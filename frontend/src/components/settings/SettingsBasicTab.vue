@@ -6,7 +6,7 @@ import AppSelect from '@/components/ui/AppSelect.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
-import { CircleAlert, CircleCheck, Network } from 'lucide-vue-next'
+import { CircleAlert, CircleCheck, Globe } from 'lucide-vue-next'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import type { LanguageCode } from '@/composables/useLanguagePreference'
 import type { ProxyTestResult, SandboxMode } from '@/types/settings'
@@ -113,7 +113,7 @@ onMounted(() => { void loadTerminal().catch(() => toast.error(t('terminalError')
     <div class="settings-card px-4 py-4 rounded-xl mt-2">
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-start gap-3 min-w-0">
-          <span class="settings-icon-tile size-[34px]"><Network :size="18" :stroke-width="1.75" aria-hidden="true" /></span>
+          <span class="settings-icon-tile size-[34px]"><Globe :size="18" :stroke-width="1.75" aria-hidden="true" /></span>
           <div>
             <div class="settings-field-label">{{ t('proxySetting') }}</div>
             <p class="proxy-help settings-item-sub mt-0.5">{{ t('proxyDescription') }}</p>
@@ -207,7 +207,7 @@ onMounted(() => { void loadTerminal().catch(() => toast.error(t('terminalError')
 </template>
 
 <style scoped>
-.proxy-status { padding: 4px 9px; border-radius: 999px; color: var(--text-secondary); background: var(--primary-alpha-07); font-size: 11px; font-weight: 600; }
+.proxy-status { padding: 4px 9px; border-radius: 999px; color: var(--text-secondary); background: var(--bg-subtle); font-size: 11px; font-weight: 600; }
 .proxy-status-on { color: var(--sb-brand); background: var(--primary-alpha-12); }
 .proxy-help { color: var(--text-secondary); }
 .proxy-save { min-height: 40px; color: white; background: var(--sb-brand); font-size: 13px; font-weight: 600; }

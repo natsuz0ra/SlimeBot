@@ -2,10 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import hljs from 'highlight.js/lib/common'
-import { mdiChevronRight, mdiClose, mdiContentCopy, mdiEyeOffOutline, mdiEyeOutline, mdiFileOutline, mdiFolderOutline, mdiRefresh, mdiArrowCollapseUp, mdiChatPlusOutline, mdiSourceBranch } from '@mdi/js'
+import { ChevronRight, ChevronsDownUp, Copy, Eye, EyeOff, FileText, Folder, GitBranch, MessageSquarePlus, RefreshCw, X } from 'lucide-vue-next'
 import { workspaceAPI, type WorkspaceFile, type WorkspaceGitDiff, type WorkspaceGitStatus, type WorkspaceTreeEntry } from '@/api/workspace'
 import CheckpointDiff from '@/components/chat/CheckpointDiff.vue'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
 import { formatSize } from '@/utils/format'
 import { modalFocusableElements, ownsModalKeyboard } from '@/utils/dialogFocus'
 import { useToast } from '@/composables/useToast'
@@ -225,8 +224,8 @@ function onKey(event: KeyboardEvent) {
         <button type="button" :aria-pressed="tab === 'files'" @click="emit('update:tab', 'files')">{{ t('workspaceFiles') }}</button>
       </div>
       <code class="workspace-path" :title="directory">{{ directoryName }}</code>
-      <button type="button" class="workspace-icon" :title="t('workspaceRefresh')" :aria-label="t('workspaceRefresh')" @click="refresh"><MdiIcon :path="mdiRefresh" :size="17" /></button>
-      <button type="button" class="workspace-icon" :aria-label="t('close')" @click="emit('close')"><MdiIcon :path="mdiClose" :size="17" /></button>
+      <button type="button" class="workspace-icon" :title="t('workspaceRefresh')" :aria-label="t('workspaceRefresh')" @click="refresh"><RefreshCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+      <button type="button" class="workspace-icon" :aria-label="t('close')" @click="emit('close')"><X :size="16" :stroke-width="1.75" aria-hidden="true" /></button>
     </header>
     <template v-if="tab === 'git'">
       <p v-if="statusLoading && !status" class="workspace-state">{{ t('loading') }}</p>
@@ -234,7 +233,7 @@ function onKey(event: KeyboardEvent) {
       <p v-else-if="!status?.isRepo" class="workspace-state">{{ t('workspaceNoGit') }}</p>
       <template v-else>
         <div class="workspace-summary">
-          <MdiIcon :path="mdiSourceBranch" :size="15" /><code>{{ status.branch }}</code>
+          <GitBranch :size="14" :stroke-width="1.75" aria-hidden="true" /><code>{{ status.branch }}</code>
           <span v-if="status.ahead" :title="t('workspaceAhead')">↑{{ status.ahead }}</span>
           <span v-if="status.behind" :title="t('workspaceBehind')">↓{{ status.behind }}</span>
           <span>{{ t('workspaceChangeCount', { count: status.changes.length, suffix: status.truncated ? '+' : '' }) }}</span>
@@ -263,8 +262,8 @@ function onKey(event: KeyboardEvent) {
     </template>
     <template v-else>
       <div class="workspace-file-tools">
-        <button type="button" class="workspace-icon" :title="t('workspaceHidden')" :aria-label="t('workspaceHidden')" :aria-pressed="hidden" @click="hidden = !hidden"><MdiIcon :path="hidden ? mdiEyeOutline : mdiEyeOffOutline" :size="16" /></button>
-        <button type="button" class="workspace-icon" :title="t('workspaceCollapse')" :aria-label="t('workspaceCollapse')" @click="expanded.clear()"><MdiIcon :path="mdiArrowCollapseUp" :size="16" /></button>
+        <button type="button" class="workspace-icon" :title="t('workspaceHidden')" :aria-label="t('workspaceHidden')" :aria-pressed="hidden" @click="hidden = !hidden"><component :is="hidden ? Eye : EyeOff" :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="workspace-icon" :title="t('workspaceCollapse')" :aria-label="t('workspaceCollapse')" @click="expanded.clear()"><ChevronsDownUp :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
       </div>
       <div class="workspace-list workspace-tree sb-scrollbar" :class="{ 'workspace-tree--full': !activePath }">
         <p v-if="loading.has('')" class="workspace-state">{{ t('loading') }}</p>
@@ -276,9 +275,9 @@ function onKey(event: KeyboardEvent) {
             :aria-expanded="entry.isDirectory ? expanded.has(entry.path) : undefined" :aria-pressed="entry.isDirectory ? undefined : activePath === entry.path"
             @click="entry.isDirectory ? toggleFolder(entry.path) : selectFile(entry.path)"
           >
-            <MdiIcon v-if="entry.isDirectory" :path="mdiChevronRight" :size="13" class="shrink-0" :class="{ 'rotate-90': expanded.has(entry.path) }" />
+            <ChevronRight v-if="entry.isDirectory" :size="13" :stroke-width="1.75" class="shrink-0" :class="{ 'rotate-90': expanded.has(entry.path) }" aria-hidden="true" />
             <span v-else class="w-[13px] shrink-0" />
-            <MdiIcon :path="entry.isDirectory ? mdiFolderOutline : mdiFileOutline" :size="15" class="shrink-0" />
+            <component :is="entry.isDirectory ? Folder : FileText" :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
             <span class="truncate">{{ entry.name }}</span>
           </button>
           <p v-if="expanded.has(entry.path) && (loading.has(entry.path) || folderErrors.has(entry.path) || folders.get(entry.path)?.length === 0)" class="workspace-tree-hint" :style="{ paddingLeft: `${36 + depth * 14}px` }">{{ t(loading.has(entry.path) ? 'loading' : folderErrors.has(entry.path) ? 'workspaceLoadFailed' : 'workspaceEmptyDirectory') }}</p>
@@ -287,8 +286,8 @@ function onKey(event: KeyboardEvent) {
       <div v-if="activePath" class="workspace-preview">
         <div class="workspace-preview-bar">
           <code class="workspace-path" :title="activePath">{{ activePath }}</code>
-          <button type="button" class="workspace-icon" :title="t('workspaceCopyPath')" :aria-label="t('workspaceCopyPath')" @click="copyPath(activePath)"><MdiIcon :path="mdiContentCopy" :size="15" /></button>
-          <button type="button" class="workspace-icon" :disabled="!canQuote" :title="t('workspaceQuotePath')" :aria-label="t('workspaceQuotePath')" @click="emit('quote', activePath)"><MdiIcon :path="mdiChatPlusOutline" :size="17" /></button>
+          <button type="button" class="workspace-icon" :title="t('workspaceCopyPath')" :aria-label="t('workspaceCopyPath')" @click="copyPath(activePath)"><Copy :size="14" :stroke-width="1.75" aria-hidden="true" /></button>
+          <button type="button" class="workspace-icon" :disabled="!canQuote" :title="t('workspaceQuotePath')" :aria-label="t('workspaceQuotePath')" @click="emit('quote', activePath)"><MessageSquarePlus :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
         </div>
         <p v-if="previewBusy" class="workspace-state">{{ t('loading') }}</p>
         <p v-else-if="previewFailed" class="workspace-state" role="alert">{{ t('workspaceLoadFailed') }}</p>
@@ -314,7 +313,7 @@ function onKey(event: KeyboardEvent) {
 .workspace-header { min-height: 44px; }
 .workspace-tabs { display: flex; padding: 2px; gap: 2px; background: var(--bg-subtle); border-radius: 8px; }
 .workspace-tabs button { padding: 4px 7px; border-radius: 6px; color: var(--text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
-.workspace-tabs button[aria-pressed="true"], .workspace-icon[aria-pressed="true"] { background: var(--bg-active); color: var(--text-primary); }
+.workspace-tabs button[aria-pressed="true"], .workspace-icon[aria-pressed="true"] { background: var(--primary-alpha-10); color: var(--sb-brand); font-weight: 500; }
 .workspace-count { padding: 0 2px; font: 11px var(--font-mono); }
 .workspace-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font: 12px var(--font-mono); }
 .workspace-icon { display: grid; place-items: center; flex: 0 0 26px; height: 26px; border-radius: 6px; color: var(--text-secondary); cursor: pointer; }
@@ -327,7 +326,7 @@ function onKey(event: KeyboardEvent) {
 .workspace-tree--full { flex: 1; max-height: none; }
 .workspace-group-title { padding: 6px 8px 2px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .workspace-row { display: flex; align-items: center; gap: 5px; width: 100%; height: 28px; min-width: 0; padding: 0 8px; border-radius: 6px; text-align: left; font: 12px var(--font-mono); cursor: pointer; }
-.workspace-row[aria-pressed="true"] { background: var(--bg-active); }
+.workspace-row[aria-pressed="true"] { background: var(--primary-alpha-08); color: var(--sb-brand); }
 .workspace-change { flex: 0 0 16px; color: var(--text-secondary); text-align: center; font-weight: 600; }
 .workspace-change[data-code="M"] { color: var(--color-warning); }
 .workspace-change[data-code="A"], .workspace-change[data-code="?"] { color: var(--color-success); }

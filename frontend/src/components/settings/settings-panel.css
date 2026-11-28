@@ -42,8 +42,8 @@
 }
 
 .settings-sidebar button.settings-tab.settings-tab-active {
-  background: var(--bg-active);
-  color: var(--text-primary);
+  background: var(--primary-alpha-10);
+  color: var(--sb-brand);
   font-weight: 600;
 }
 .settings-sidebar button.settings-tab.settings-tab-inactive {

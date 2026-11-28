@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { mdiArrowTopRight, mdiMagnify, mdiMessageTextOutline, mdiTextBoxSearchOutline } from '@mdi/js'
+import { ArrowUpRight, FileSearch, MessageSquareText, Search } from 'lucide-vue-next'
 import { sessionAPI, type ChatSearchHit, type ChatSearchScope } from '@/api/chat'
 import AppDialog from '@/components/ui/AppDialog.vue'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
 import { highlightSearchText } from '@/utils/chatSearch'
 
 const props = defineProps<{ visible: boolean; pickResult: (hit: ChatSearchHit) => Promise<void> }>()
@@ -96,7 +95,7 @@ function moveResult(direction: number) {
   <AppDialog :visible="visible" :title="t('chatSearch')" width="680px" hide-footer @cancel="emit('close')">
     <div class="chat-search" @keydown.down.prevent="moveResult(1)" @keydown.up.prevent="moveResult(-1)">
       <div class="search-field">
-        <MdiIcon :path="mdiMagnify" :size="21" aria-hidden="true" />
+        <Search :size="18" :stroke-width="1.75" aria-hidden="true" />
         <input ref="input" v-model="query" autofocus type="search" maxlength="100" autocomplete="off" :aria-label="t('chatSearchPlaceholder')" :placeholder="t('chatSearchPlaceholder')" @keydown.enter.prevent="hits[0] && pick(hits[0])" />
         <span v-if="loading" class="search-spinner" aria-hidden="true" />
       </div>
@@ -112,14 +111,14 @@ function moveResult(direction: number) {
           <button v-if="!opening" type="button" @click="search()">{{ t('chatSearchRetry') }}</button>
         </div>
         <div v-else-if="!needle || (!loading && !hits.length)" class="search-status">
-          <span class="search-empty-icon"><MdiIcon :path="mdiTextBoxSearchOutline" :size="30" aria-hidden="true" /></span>
+          <span class="search-empty-icon"><FileSearch :size="26" :stroke-width="1.75" aria-hidden="true" /></span>
           <strong>{{ t(needle ? 'chatSearchEmpty' : 'chatSearchHint') }}</strong>
           <span>{{ t(needle ? 'chatSearchEmptyHint' : 'chatSearchHintDetail') }}</span>
         </div>
         <div v-else-if="loading && !hits.length" class="search-status" role="status">{{ t('chatSearchLoading') }}</div>
         <template v-else>
           <button v-for="hit in hits" :key="`${hit.sessionId}:${hit.messageId || 'title'}`" type="button" class="search-hit" :disabled="opening" @click="pick(hit)">
-            <span class="search-hit-icon"><MdiIcon :path="mdiMessageTextOutline" :size="18" aria-hidden="true" /></span>
+            <span class="search-hit-icon"><MessageSquareText :size="16" :stroke-width="1.75" aria-hidden="true" /></span>
             <span class="search-hit-body">
               <span class="search-hit-heading">
                 <span class="search-hit-title"><template v-for="(part, index) in highlightSearchText(hit.sessionName, needle)" :key="index"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
@@ -128,7 +127,7 @@ function moveResult(direction: number) {
               <span class="search-hit-meta"><span class="search-hit-kind">{{ t(!hit.messageId ? 'chatSearchTitle' : hit.role === 'user' ? 'chatSearchUser' : 'chatSearchAssistant') }}</span><span>{{ t(hit.messageId ? 'chatSearchGoMessage' : 'chatSearchGoSession') }}</span></span>
               <span v-if="hit.messageId" class="search-snippet"><template v-for="(part, index) in highlightSearchText(hit.snippet, needle)" :key="index"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
             </span>
-            <MdiIcon class="search-hit-arrow" :path="mdiArrowTopRight" :size="17" aria-hidden="true" />
+            <ArrowUpRight class="search-hit-arrow" :size="16" :stroke-width="1.75" aria-hidden="true" />
           </button>
           <button v-if="hasMore" type="button" class="search-load-more" :disabled="loading || opening" @click="search(true)">{{ t(loading ? 'chatSearchLoading' : 'chatSearchMore') }}</button>
         </template>
@@ -145,15 +144,16 @@ function moveResult(direction: number) {
 .search-field input { flex: 1; min-width: 0; padding: 12px 0; border: 0; outline: 0; background: transparent; color: var(--text-primary); font-size: 14px; }
 .search-field input::placeholder { color: var(--text-muted); }
 .search-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 16px 0 10px; }
-.search-scopes { display: flex; gap: 4px; padding: 3px; border-radius: 9px; background: var(--primary-alpha-05); }
+.search-scopes { display: flex; gap: 4px; padding: 3px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-subtle); }
 .search-scopes button { border: 0; border-radius: 7px; padding: 6px 12px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
-.search-scopes button.active { background: var(--primary-alpha-15); color: var(--sb-brand); font-weight: 600; }
+.search-scopes button.active { background: var(--primary-alpha-12); color: var(--sb-brand); font-weight: 600; }
 .search-count { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .search-results { height: min(420px, 50vh); min-height: 200px; overflow: auto; padding: 3px; margin: 0 -3px; }
 .search-hit { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px 12px; margin-bottom: 5px; border: 1px solid transparent; border-radius: 12px; text-align: left; color: inherit; cursor: pointer; transition: background .15s, border-color .15s; }
-.search-hit:hover, .search-hit:focus-visible { background: var(--primary-alpha-05); border-color: var(--primary-alpha-20); }
+.search-hit:hover, .search-hit:focus-visible { background: var(--bg-hover); border-color: var(--border-subtle); }
 .search-hit:focus-visible, .search-scopes button:focus-visible, .search-load-more:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 1px; }
-.search-hit-icon { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9px; background: var(--primary-alpha-10); color: var(--sb-brand); }
+.search-hit-icon { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-subtle); color: var(--text-secondary); transition: color .15s, border-color .15s; }
+.search-hit:hover .search-hit-icon, .search-hit:focus-visible .search-hit-icon { color: var(--sb-brand); border-color: var(--primary-alpha-22); }
 .search-hit-body { flex: 1; min-width: 0; }
 .search-hit-heading { display: flex; align-items: center; gap: 12px; }
 .search-hit-title { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 600; }
@@ -162,11 +162,11 @@ function moveResult(direction: number) {
 .search-hit-kind { color: var(--text-secondary); }
 .search-snippet { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 8px; color: var(--text-secondary); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 mark { color: var(--text-primary); background: var(--primary-alpha-20); border-radius: 3px; padding: 0 1px; }
-.search-hit-arrow { flex-shrink: 0; margin-top: 7px; color: var(--text-muted); opacity: 0; transition: opacity .15s; }
+.search-hit-arrow { flex-shrink: 0; margin-top: 7px; color: var(--sb-brand); opacity: 0; transition: opacity .15s; }
 .search-hit:hover .search-hit-arrow, .search-hit:focus-visible .search-hit-arrow { opacity: 1; }
 .search-status { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; height: 100%; text-align: center; color: var(--text-muted); font-size: 13px; padding: 24px; }
 .search-status strong { color: var(--text-secondary); font-size: 14px; font-weight: 500; }
-.search-empty-icon { display: flex; align-items: center; justify-content: center; width: 60px; height: 60px; margin-bottom: 4px; border-radius: 18px; color: var(--sb-brand); background: var(--primary-alpha-10); }
+.search-empty-icon { display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; margin-bottom: 4px; border: 1px solid var(--border-subtle); border-radius: 12px; color: var(--text-secondary); background: var(--bg-subtle); }
 .search-error button, .search-load-more { color: var(--sb-brand); padding: 10px; cursor: pointer; font-size: 13px; }
 .search-load-more { width: 100%; border-radius: 8px; }
 .search-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--input-border); color: var(--text-muted); font-size: 11px; }

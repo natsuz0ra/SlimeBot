@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { mdiArrowCollapseDown, mdiArrowExpandUp, mdiBroom, mdiChatPlusOutline, mdiChevronDown, mdiChevronUp, mdiClose, mdiMagnify, mdiPlus, mdiRestart } from '@mdi/js'
+import { ChevronDown, ChevronUp, Maximize2, MessageSquarePlus, Minimize2, Plus, RotateCw, Search, Trash2, X } from 'lucide-vue-next'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
 import { connectTerminal } from '@/api/terminal'
 import { useTerminalStore } from '@/stores/terminal'
 import { canStageTerminalCommand, formatTerminalOutputForChat } from '@/utils/terminalLink'
@@ -249,22 +248,22 @@ function drag(event: PointerEvent) {
             <span class="terminal-dot" :class="tab.status === 'running' ? (tab.id === store.activeTabId && reconnecting ? 'reconnecting' : 'running') : tab.exitCode ? 'failed' : ''" />
             <span class="truncate">{{ tab.title }}</span>
           </button>
-          <button type="button" class="terminal-icon" :title="t('terminalCloseTab')" :aria-label="t('terminalCloseTab')" @click="closeTab(tab.id)"><MdiIcon :path="mdiClose" :size="14" /></button>
+          <button type="button" class="terminal-icon" :title="t('terminalCloseTab')" :aria-label="t('terminalCloseTab')" @click="closeTab(tab.id)"><X :size="13" :stroke-width="1.75" aria-hidden="true" /></button>
         </div>
-        <button type="button" class="terminal-icon" :disabled="!store.enabled || store.busy" :title="t('terminalNew')" :aria-label="t('terminalNew')" @click="newTab()"><MdiIcon :path="mdiPlus" :size="17" /></button>
+        <button type="button" class="terminal-icon" :disabled="!store.enabled || store.busy" :title="t('terminalNew')" :aria-label="t('terminalNew')" @click="newTab()"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
       </div>
       <div class="terminal-tools">
-        <button type="button" class="terminal-icon terminal-send" :class="{ selected: selection }" :disabled="!(selection || selectedOutput) || !canSendOutput" :title="t(selection ? 'terminalSendSelection' : 'terminalSendOutput')" @click="sendOutput"><MdiIcon :path="mdiChatPlusOutline" :size="16" /><span>{{ t(selection ? 'terminalSendSelection' : 'terminalSendOutput') }}</span></button>
+        <button type="button" class="terminal-icon terminal-send" :class="{ selected: selection }" :disabled="!(selection || selectedOutput) || !canSendOutput" :title="t(selection ? 'terminalSendSelection' : 'terminalSendOutput')" @click="sendOutput"><MessageSquarePlus :size="15" :stroke-width="1.75" aria-hidden="true" /><span>{{ t(selection ? 'terminalSendSelection' : 'terminalSendOutput') }}</span></button>
         <details v-if="store.activeTab" class="terminal-extra">
           <summary class="terminal-icon" :aria-label="t('terminalActions')">…</summary>
           <div class="terminal-extra-menu">
-            <button type="button" class="terminal-icon" :title="t('terminalSearch')" :aria-label="t('terminalSearch')" @click="toggleSearch"><MdiIcon :path="mdiMagnify" :size="16" /></button>
-            <button type="button" class="terminal-icon" :title="t('terminalClear')" :aria-label="t('terminalClear')" @click="screen?.clear()"><MdiIcon :path="mdiBroom" :size="16" /></button>
-            <button type="button" class="terminal-icon" :disabled="store.busy" :title="t('terminalRestart')" :aria-label="t('terminalRestart')" @click="newTab(true)"><MdiIcon :path="mdiRestart" :size="16" /></button>
+            <button type="button" class="terminal-icon" :aria-pressed="searching" :title="t('terminalSearch')" :aria-label="t('terminalSearch')" @click="toggleSearch"><Search :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+            <button type="button" class="terminal-icon" :title="t('terminalClear')" :aria-label="t('terminalClear')" @click="screen?.clear()"><Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+            <button type="button" class="terminal-icon" :disabled="store.busy" :title="t('terminalRestart')" :aria-label="t('terminalRestart')" @click="newTab(true)"><RotateCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
           </div>
         </details>
-        <button type="button" class="terminal-icon" :aria-pressed="store.isMaximized" :title="t('terminalMaximize')" :aria-label="t('terminalMaximize')" @click="store.isMaximized = !store.isMaximized"><MdiIcon :path="store.isMaximized ? mdiArrowCollapseDown : mdiArrowExpandUp" :size="16" /></button>
-        <button type="button" class="terminal-icon" :title="t('terminalHide')" :aria-label="t('terminalHide')" @click="store.isOpen = false"><MdiIcon :path="mdiClose" :size="16" /></button>
+        <button type="button" class="terminal-icon" :aria-pressed="store.isMaximized" :title="t('terminalMaximize')" :aria-label="t('terminalMaximize')" @click="store.isMaximized = !store.isMaximized"><component :is="store.isMaximized ? Minimize2 : Maximize2" :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="terminal-icon" :title="t('terminalHide')" :aria-label="t('terminalHide')" @click="store.isOpen = false"><X :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
       </div>
     </header>
     <div v-if="!store.enabled" class="terminal-empty">
@@ -277,9 +276,9 @@ function drag(event: PointerEvent) {
       <div ref="canvas" class="terminal-canvas" />
       <div v-if="searching" class="terminal-search" @keydown.esc.stop.prevent="toggleSearch">
         <input ref="searchBox" v-model="searchValue" :aria-label="t('terminalSearch')" :placeholder="t('terminalSearch')" @input="search(false, true)" @keydown.enter.stop.prevent="search($event.shiftKey)" />
-        <button type="button" class="terminal-icon" :aria-label="t('terminalPrevious')" @click="search(true)"><MdiIcon :path="mdiChevronUp" :size="16" /></button>
-        <button type="button" class="terminal-icon" :aria-label="t('terminalNext')" @click="search()"><MdiIcon :path="mdiChevronDown" :size="16" /></button>
-        <button type="button" class="terminal-icon" :aria-label="t('terminalHide')" @click="toggleSearch"><MdiIcon :path="mdiClose" :size="16" /></button>
+        <button type="button" class="terminal-icon" :aria-label="t('terminalPrevious')" @click="search(true)"><ChevronUp :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="terminal-icon" :aria-label="t('terminalNext')" @click="search()"><ChevronDown :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="terminal-icon" :aria-label="t('terminalHide')" @click="toggleSearch"><X :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
       </div>
     </div>
     <div v-if="error || reconnecting || store.activeTab?.status === 'exited'" class="terminal-status" role="status">
@@ -309,7 +308,7 @@ function drag(event: PointerEvent) {
 .terminal-icon { display: inline-flex; min-width: 26px; height: 26px; flex: 0 0 auto; align-items: center; justify-content: center; gap: 4px; padding: 0 4px; border-radius: 6px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
 .terminal-icon:disabled { opacity: .45; cursor: default; }
 .terminal-icon:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.terminal-send.selected { background: var(--primary-alpha-10); color: var(--sb-brand); }
+.terminal-icon[aria-pressed="true"], .terminal-send.selected { background: var(--primary-alpha-10); color: var(--sb-brand); }
 .terminal-extra { position: relative; }
 .terminal-extra summary { display: none; }
 .terminal-extra:not([open]) .terminal-extra-menu { display: flex; }

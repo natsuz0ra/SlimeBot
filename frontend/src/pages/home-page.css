@@ -57,9 +57,8 @@
 }
 .terminal-header-button:hover { background: var(--bg-hover); }
 .terminal-header-button[aria-pressed="true"] {
-  background: var(--bg-active);
-  box-shadow: inset 0 -2px var(--sb-brand);
-  color: var(--text-primary);
+  background: var(--primary-alpha-10);
+  color: var(--sb-brand);
 }
 .terminal-header-dot {
   position: absolute;
@@ -81,7 +80,8 @@
   cursor: pointer;
 }
 .workspace-header-button:hover { background: var(--bg-hover); }
-.workspace-header-button[aria-pressed="true"] { background: var(--bg-active); color: var(--text-primary); }
+.workspace-header-button[aria-pressed="true"] { background: var(--primary-alpha-10); color: var(--sb-brand); }
+.workspace-header-button[aria-pressed="true"] .workspace-header-count { border-color: var(--primary-alpha-22); background: var(--primary-alpha-08); color: var(--sb-brand); }
 .workspace-header-button code { max-width: min(90px, 12vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--font-mono); }
 .workspace-header-count { padding: 1px 4px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-subtle); font-size: 11px; }
 @media (max-width: 767px) { .workspace-header-button code { display: none; } }

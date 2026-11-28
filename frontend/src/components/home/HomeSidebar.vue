@@ -302,8 +302,8 @@ function toggleGroup(path: string) {
 <style>
 .workspace-session-row { color: var(--text-secondary); border: 1px solid transparent; transition: background 150ms ease, color 150ms ease, border-color 150ms ease; }
 .workspace-session-row:hover, .workspace-session-row:focus-within { color: var(--text-primary); background: var(--bg-hover); }
-.workspace-session-row-active { color: var(--text-primary); background: var(--bg-active); border-color: var(--border-subtle); }
-.workspace-session-row-active:hover, .workspace-session-row-active:focus-within { background: var(--bg-active); }
+.workspace-session-row-active { color: var(--sb-brand); background: var(--primary-alpha-08); border-color: var(--primary-alpha-18); }
+.workspace-session-row-active:hover, .workspace-session-row-active:focus-within { color: var(--sb-brand); background: var(--primary-alpha-10); }
 .session-running-spinner.loading-spinner-accent { color: var(--text-muted); }
 .session-unread-dot { background: var(--sb-brand); }
 @media (prefers-reduced-motion: reduce) { .session-running-spinner { animation-duration: 2.5s; } }

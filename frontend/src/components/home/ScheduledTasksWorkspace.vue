@@ -2,8 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { mdiClockOutline, mdiChevronRight, mdiRefresh, mdiCalendarClockOutline, mdiPlus, mdiPlayOutline, mdiCheckCircleOutline, mdiAlertCircleOutline, mdiPauseCircleOutline } from '@mdi/js'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
+import { CalendarClock, ChevronRight, CircleAlert, CircleCheck, CirclePause, Clock, Play, Plus, RefreshCw } from 'lucide-vue-next'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { useToast } from '@/composables/useToast'
@@ -43,7 +42,7 @@ const selectedTask = computed(() => tasks.value.find(task => task.id === taskId.
 const waitingCount = computed(() => tasks.value.filter(task => task.status === 'scheduled').length)
 const runningCount = computed(() => tasks.value.filter(task => task.status === 'running').length)
 const statuses: Array<'' | TaskRunStatus> = ['', 'running', 'ok', 'error', 'interrupted']
-const statusIcons = { running: mdiClockOutline, ok: mdiCheckCircleOutline, error: mdiAlertCircleOutline, interrupted: mdiPauseCircleOutline }
+const statusIcons = { running: Clock, ok: CircleCheck, error: CircleAlert, interrupted: CirclePause }
 let listRequest: AbortController | undefined
 let detailRequest: AbortController | undefined
 let timer: ReturnType<typeof setInterval> | undefined
@@ -227,12 +226,12 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
   <div class="schedule-tab">
     <header class="schedule-heading">
       <div>
-        <div class="schedule-page-title"><span><MdiIcon :path="mdiCalendarClockOutline" :size="25" /></span><h2>{{ t('scheduleSettings') }}</h2></div>
+        <div class="schedule-page-title"><span><CalendarClock :size="22" :stroke-width="1.75" aria-hidden="true" /></span><h2>{{ t('scheduleSettings') }}</h2></div>
         <p>{{ t('scheduleDescription') }}</p>
       </div>
       <div class="schedule-header-actions">
-        <button type="button" class="schedule-button" :disabled="loading || loadingMore" :aria-label="t('scheduleRefresh')" @click="load()"><MdiIcon :path="mdiRefresh" :size="16" /></button>
-        <button type="button" class="schedule-button schedule-new-task" @click="openCreate"><MdiIcon :path="mdiPlus" :size="16" />{{ t('scheduleCreate') }}</button>
+        <button type="button" class="schedule-button" :disabled="loading || loadingMore" :aria-label="t('scheduleRefresh')" @click="load()"><RefreshCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="schedule-button schedule-new-task" @click="openCreate"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" />{{ t('scheduleCreate') }}</button>
       </div>
     </header>
 
@@ -253,11 +252,11 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
         <select v-model="centerStatus" class="schedule-select" :aria-label="t('scheduleFilterStatus')"><option value="">{{ t('scheduleAllRuns') }}</option><option value="running">{{ t('scheduleRunStatus_running') }}</option><option value="ok">{{ t('scheduleRunStatus_ok') }}</option><option value="error">{{ t('scheduleRunStatus_error') }}</option><option value="interrupted">{{ t('scheduleRunStatus_interrupted') }}</option></select>
       </div>
       <div v-if="loading" class="schedule-empty"><LoadingSpinner /></div>
-      <div v-else-if="!filteredCenterRows.length" class="schedule-empty"><MdiIcon :path="mdiCheckCircleOutline" :size="30" /><strong>{{ t('taskCenterEmpty') }}</strong></div>
+      <div v-else-if="!filteredCenterRows.length" class="schedule-empty"><span class="schedule-empty-icon"><CircleCheck :size="26" :stroke-width="1.75" aria-hidden="true" /></span><strong>{{ t('taskCenterEmpty') }}</strong></div>
       <div v-else class="schedule-run-list">
         <article v-for="row in filteredCenterRows" :key="row.id" class="schedule-run-row">
           <button type="button" class="schedule-center-main" @click="openCenterRow(row)">
-            <span class="schedule-status-icon" :class="`status-${row.status}`"><MdiIcon :path="statusIcons[row.status]" :size="19" /></span>
+            <span class="schedule-status-icon" :class="`status-${row.status}`"><component :is="statusIcons[row.status]" :size="18" :stroke-width="1.75" aria-hidden="true" /></span>
             <span class="schedule-run-content"><span class="schedule-run-title"><strong>{{ row.title }}</strong><span class="schedule-badge" :class="`status-${row.status}`">{{ t(`scheduleRunStatus_${row.status}`) }}</span><span class="schedule-badge">{{ t({ background: 'taskCenterBackground', agent: 'taskCenterAgent', schedule: 'taskCenterSchedule' }[row.kind]) }}</span></span><span class="schedule-preview">{{ row.description }}</span><span class="schedule-run-meta">{{ date(row.startedAt) }}</span></span>
           </button>
           <div v-if="row.background && row.status !== 'running'" class="schedule-center-actions"><button type="button" class="schedule-button" :disabled="!!centerActionId" @click="backgroundAction(row, 'continue')">{{ t('taskCenterContinue') }}</button><button type="button" class="schedule-button" :disabled="!!centerActionId" @click="backgroundAction(row, 'retry')">{{ t('scheduleRetry') }}</button></div>
@@ -269,20 +268,20 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
       <div v-if="loading" class="schedule-empty"><LoadingSpinner /></div>
       <div v-else-if="error" class="schedule-error" role="alert"><span>{{ t('scheduleLoadFailed') }}</span><button type="button" @click="load()">{{ t('scheduleRetry') }}</button></div>
       <div v-else-if="!tasks.length" class="schedule-empty schedule-task-empty">
-        <span class="schedule-empty-icon"><MdiIcon :path="mdiCalendarClockOutline" :size="32" /></span>
+        <span class="schedule-empty-icon"><CalendarClock :size="28" :stroke-width="1.75" aria-hidden="true" /></span>
         <strong>{{ t('scheduleNoTasks') }}</strong><p>{{ t('scheduleTaskEmptyHint') }}</p>
         <button type="button" class="schedule-button schedule-new-task" @click="openCreate">{{ t('scheduleCreate') }}</button>
       </div>
       <article v-for="task in loading ? [] : tasks" :key="task.id" class="schedule-task-card">
         <div class="schedule-task-card-heading"><h3>{{ task.name }}</h3><span class="schedule-badge" :class="task.status === 'running' ? 'status-running' : ''">{{ t(`scheduleTaskStatus_${task.status}`) }}</span></div>
         <p class="schedule-task-prompt">{{ task.prompt }}</p>
-        <div class="schedule-rule"><MdiIcon :path="mdiClockOutline" :size="15" /><span>{{ scheduleLabel(task) }}</span></div>
+        <div class="schedule-rule"><Clock :size="14" :stroke-width="1.75" aria-hidden="true" /><span>{{ scheduleLabel(task) }}</span></div>
         <dl class="schedule-task-timing"><div><dt>{{ t('scheduleNextRun') }}</dt><dd>{{ date(task.nextRunAt) }}</dd></div><div><dt>{{ t('scheduleCompletedRuns') }}</dt><dd>{{ task.completedRuns }}</dd></div></dl>
         <div class="schedule-task-actions">
           <button type="button" class="schedule-button schedule-primary" @click="showTaskHistory(task.id)">{{ t('scheduleViewHistory') }}</button>
           <div>
             <button v-if="task.status === 'scheduled' || task.status === 'paused'" type="button" class="schedule-button schedule-text-action" :disabled="!!taskActionId" @click="taskAction(task, task.status === 'paused' ? 'resume' : 'pause')">{{ t(task.status === 'paused' ? 'scheduleResume' : 'schedulePause') }}</button>
-            <button type="button" class="schedule-button schedule-text-action" :disabled="task.status === 'running' || !!taskActionId" @click="taskAction(task, 'run')"><MdiIcon :path="mdiPlayOutline" :size="16" />{{ t('scheduleRunNow') }}</button>
+            <button type="button" class="schedule-button schedule-text-action" :disabled="task.status === 'running' || !!taskActionId" @click="taskAction(task, 'run')"><Play :size="14" :stroke-width="1.75" aria-hidden="true" />{{ t('scheduleRunNow') }}</button>
           </div>
         </div>
       </article>
@@ -310,19 +309,19 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
       </div>
       <div v-if="loading" class="schedule-empty" role="status"><LoadingSpinner /><span>{{ t('scheduleLoading') }}</span></div>
       <div v-else-if="!runs.length && !error" class="schedule-empty">
-        <span class="schedule-empty-icon"><MdiIcon :path="mdiClockOutline" :size="28" /></span>
+        <span class="schedule-empty-icon"><Clock :size="26" :stroke-width="1.75" aria-hidden="true" /></span>
         <strong>{{ t('scheduleEmpty') }}</strong>
         <p>{{ t(tasks.length ? 'scheduleEmptyFilteredHint' : 'scheduleEmptyHint') }}</p>
       </div>
       <div v-else-if="!loading" class="schedule-run-list">
         <button v-for="run in runs" :key="run.id" type="button" class="schedule-run-row" @click="openDetail(run)">
-          <span class="schedule-status-icon" :class="`status-${run.status}`"><MdiIcon :path="statusIcons[run.status]" :size="19" /></span>
+          <span class="schedule-status-icon" :class="`status-${run.status}`"><component :is="statusIcons[run.status]" :size="18" :stroke-width="1.75" aria-hidden="true" /></span>
           <span class="schedule-run-content">
             <span class="schedule-run-title"><strong>{{ run.taskName }}</strong><span class="schedule-badge" :class="`status-${run.status}`">{{ t(`scheduleRunStatus_${run.status}`) }}</span></span>
             <span class="schedule-preview">{{ preview(run) }}</span>
             <span class="schedule-run-meta"><span>{{ date(run.startedAt) }}</span><span>·</span><span>{{ duration(run) }}</span></span>
           </span>
-          <MdiIcon :path="mdiChevronRight" :size="18" class="schedule-chevron" />
+          <ChevronRight :size="16" :stroke-width="1.75" class="schedule-chevron" aria-hidden="true" />
         </button>
       </div>
       <button v-if="hasMore && !loading" type="button" class="schedule-more schedule-button" :disabled="loadingMore" @click="loadMore()">
@@ -660,9 +659,10 @@ button:focus-visible, select:focus-visible {
 .schedule-empty-icon {
   display: flex;
   padding: 14px;
-  border-radius: 16px;
-  background: var(--primary-alpha-05);
-  color: var(--sb-brand);
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 .schedule-more {
   width: 100%;
@@ -718,7 +718,7 @@ dd {
   border-left: 3px solid var(--color-danger);
   border-radius: 8px;
   margin-bottom: 18px;
-  background: var(--primary-alpha-05);
+  background: var(--bg-subtle);
 }
 h4 {
   font-size: 12px;

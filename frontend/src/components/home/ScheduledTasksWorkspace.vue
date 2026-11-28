@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { CalendarClock, ChevronRight, CircleAlert, CircleCheck, CirclePause, Clock, Play, Plus, RefreshCw } from 'lucide-vue-next'
 import AppDialog from '@/components/ui/AppDialog.vue'
+import AppSelect, { type SelectOption } from '@/components/ui/AppSelect.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { useToast } from '@/composables/useToast'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
@@ -57,6 +58,32 @@ const agentDetail = ref<TaskCenterRow | null>(null)
 const centerRows = computed(() => taskCenterRows(center.value.backgroundTasks, center.value.agents, center.value.scheduledRuns))
 const filteredCenterRows = computed(() => centerRows.value.filter(row => (!kind.value || row.kind === kind.value) && (!centerStatus.value || row.status === centerStatus.value)))
 const activeCount = computed(() => centerRows.value.filter(row => row.status === 'running').length)
+const kindOptions = computed<SelectOption[]>(() => [
+  { value: '', label: t('taskCenterAllKinds') },
+  { value: 'background', label: t('taskCenterBackground') },
+  { value: 'agent', label: t('taskCenterAgent') },
+  { value: 'schedule', label: t('taskCenterSchedule') },
+])
+const centerStatusOptions = computed<SelectOption[]>(() => [
+  { value: '', label: t('scheduleAllRuns') },
+  { value: 'running', label: t('scheduleRunStatus_running') },
+  { value: 'ok', label: t('scheduleRunStatus_ok') },
+  { value: 'error', label: t('scheduleRunStatus_error') },
+  { value: 'interrupted', label: t('scheduleRunStatus_interrupted') },
+])
+const taskFilterOptions = computed<SelectOption[]>(() => [
+  { value: '', label: t('scheduleAllTasks') },
+  ...tasks.value.map(task => ({ value: task.id, label: task.name })),
+])
+const scheduleKindOptions = computed<SelectOption[]>(() => [
+  { value: 'interval', label: t('scheduleInterval') },
+  { value: 'once', label: t('scheduleOnce') },
+  { value: 'cron', label: t('scheduleCron') },
+])
+const createModelOptions = computed<SelectOption[]>(() => [
+  { value: '', label: t('scheduleDefaultModel') },
+  ...props.modelOptions,
+])
 
 function date(value?: string) {
   if (!value) return '—'
@@ -248,8 +275,8 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
     </div>
     <section v-if="view === 'overview'" class="schedule-history">
       <div class="schedule-filters">
-        <select v-model="kind" class="schedule-select" :aria-label="t('taskCenterKind')"><option value="">{{ t('taskCenterAllKinds') }}</option><option value="background">{{ t('taskCenterBackground') }}</option><option value="agent">{{ t('taskCenterAgent') }}</option><option value="schedule">{{ t('taskCenterSchedule') }}</option></select>
-        <select v-model="centerStatus" class="schedule-select" :aria-label="t('scheduleFilterStatus')"><option value="">{{ t('scheduleAllRuns') }}</option><option value="running">{{ t('scheduleRunStatus_running') }}</option><option value="ok">{{ t('scheduleRunStatus_ok') }}</option><option value="error">{{ t('scheduleRunStatus_error') }}</option><option value="interrupted">{{ t('scheduleRunStatus_interrupted') }}</option></select>
+        <AppSelect v-model="kind" :options="kindOptions" size="xs" :aria-label="t('taskCenterKind')" />
+        <AppSelect v-model="centerStatus" :options="centerStatusOptions" size="xs" :aria-label="t('scheduleFilterStatus')" />
       </div>
       <div v-if="loading" class="schedule-empty"><LoadingSpinner /></div>
       <div v-else-if="!filteredCenterRows.length" class="schedule-empty"><span class="schedule-empty-icon"><CircleCheck :size="26" :stroke-width="1.75" aria-hidden="true" /></span><strong>{{ t('taskCenterEmpty') }}</strong></div>
@@ -289,10 +316,7 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
     <section v-else class="schedule-history" :aria-label="t('scheduleHistory')">
       <div class="schedule-toolbar">
         <h3>{{ t('scheduleHistory') }}</h3>
-        <select v-model="taskId" :aria-label="t('scheduleFilterTask')" class="schedule-select">
-          <option value="">{{ t('scheduleAllTasks') }}</option>
-          <option v-for="task in tasks" :key="task.id" :value="task.id">{{ task.name }}</option>
-        </select>
+        <AppSelect v-model="taskId" :options="taskFilterOptions" size="xs" :aria-label="t('scheduleFilterTask')" class="schedule-toolbar-select" />
       </div>
       <div v-if="selectedTask" class="schedule-task-info">
         <strong>{{ selectedTask.name }}</strong>
@@ -352,11 +376,11 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
       <form ref="taskForm" class="schedule-create-form" @submit.prevent="createTask">
         <label>{{ t('scheduleTaskName') }}<AppTextInput v-model="draft.name" required maxlength="128" :placeholder="t('scheduleTaskNamePlaceholder')" autofocus /></label>
         <label>{{ t('scheduleInstructions') }}<textarea v-model="draft.prompt" required maxlength="20000" rows="4" :placeholder="t('scheduleInstructionsPlaceholder')" /></label>
-        <label>{{ t('scheduleRule') }}<select v-model="draft.kind"><option value="interval">{{ t('scheduleInterval') }}</option><option value="once">{{ t('scheduleOnce') }}</option><option value="cron">{{ t('scheduleCron') }}</option></select></label>
+        <label>{{ t('scheduleRule') }}<AppSelect :model-value="draft.kind" :options="scheduleKindOptions" :aria-label="t('scheduleRule')" class="schedule-form-select" @update:model-value="draft.kind = $event as 'once' | 'interval' | 'cron'" /></label>
         <label v-if="draft.kind === 'once'">{{ t('scheduleRunAt') }}<input v-model="draft.runAt" required type="datetime-local" /></label>
         <label v-else-if="draft.kind === 'interval'">{{ t('scheduleIntervalMinutes') }}<input v-model.number="draft.intervalMinutes" required type="number" min="1" max="525600" /></label>
         <label v-else>{{ t('scheduleCronExpression') }}<AppTextInput v-model="draft.cronExpr" required :placeholder="'0 9 * * *'" /><span>{{ t('scheduleCronHint') }}</span></label>
-        <label>{{ t('scheduleTaskModel') }}<select v-model="draft.modelConfigId"><option value="">{{ t('scheduleDefaultModel') }}</option><option v-for="model in modelOptions" :key="model.value" :value="model.value">{{ model.label }}</option></select></label>
+        <label>{{ t('scheduleTaskModel') }}<AppSelect v-model="draft.modelConfigId" :options="createModelOptions" :aria-label="t('scheduleTaskModel')" class="schedule-form-select" /></label>
         <label>{{ t('scheduleWorkingDirectory') }}<AppTextInput v-model="draft.workingDirectory" :placeholder="t('scheduleWorkingDirectoryPlaceholder')" /></label>
         <p>{{ t('scheduleCreateHint') }}</p>
         <button type="submit" hidden />
@@ -475,17 +499,17 @@ button:focus-visible, select:focus-visible {
 .schedule-toolbar {
   margin-bottom: 14px;
 }
-.schedule-select {
+.schedule-toolbar-select {
   max-width: 60%;
   min-width: 0;
-  padding: 7px 28px 7px 10px;
-  border: 1px solid var(--input-border);
-  border-radius: 8px;
-  background: var(--input-bg);
-  color: var(--text-secondary);
-  font-size: 12px;
+}
+.schedule-toolbar-select :deep(.select-trigger) {
+  max-width: 100%;
+}
+.schedule-toolbar-select :deep(.select-trigger > span) {
+  overflow: hidden;
   text-overflow: ellipsis;
-  cursor: pointer;
+  white-space: nowrap;
 }
 .schedule-task-info {
   padding: 12px;
@@ -810,7 +834,9 @@ h4 {
 .schedule-create-form { display: flex; flex-direction: column; gap: 16px; color-scheme: light; }
 :global(.dark .schedule-create-form) { color-scheme: dark; }
 .schedule-create-form label { display: flex; flex-direction: column; gap: 8px; color: var(--text-secondary); font-size: 12px; font-weight: 550; }
-.schedule-create-form input, .schedule-create-form select, .schedule-create-form textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: var(--text-primary); font-size: 13px; font-weight: 400; }
+.schedule-create-form input, .schedule-create-form textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: var(--text-primary); font-size: 13px; font-weight: 400; }
+.schedule-form-select { display: block; width: 100%; }
+.schedule-form-select :deep(.select-trigger) { width: 100%; justify-content: space-between; min-height: 40px; padding: 8px 12px; border-radius: 9px; font-weight: 400; color: var(--text-primary); }
 .schedule-create-form textarea { min-height: 100px; resize: vertical; }
 .schedule-create-form input:focus-visible, .schedule-create-form textarea:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 2px; }
 .schedule-create-form p, .schedule-create-form label > span { color: var(--schedule-muted); font-size: 11px; line-height: 1.7; margin: 0; font-weight: 400; }

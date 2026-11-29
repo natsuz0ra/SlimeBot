@@ -188,7 +188,7 @@ Quick index (feature -> first place to inspect):
 - Release/install packaging: `scripts/`
 - GitHub Release automation: `.github/workflows/release.yml`
 - Desktop host entry: `internal/app/desktop.go`, `cmd/server/main.go`
-- Desktop packaging and preview CI: `desktop/`, `.github/workflows/desktop-preview.yml`
+- Desktop packaging and release: `desktop/`, `.github/workflows/release.yml`
 - Bundled ripgrep binaries for release packages: `third_party/ripgrep/`
 
 Notes:
@@ -251,7 +251,7 @@ git tag v1.27.1
 git push origin v1.27.1
 ```
 
-The tag push triggers `.github/workflows/release.yml`, which runs `scripts/package-release.sh` on GitHub and publishes the Release assets. Local packaging commands may be used for verification, but they are not the official publishing path.
+Pushing a stable version tag of the form `vX.Y.Z` triggers packaging and publishing in `.github/workflows/release.yml`. The workflow runs `scripts/package-release.sh` and uploads the macOS and Windows desktop installers to the same GitHub Release. Branch pushes trigger CI checks. Local packaging commands may be used for verification.
 
 Release PR descriptions should use the existing Chinese numbered-list style and include the verification commands that were actually run:
 

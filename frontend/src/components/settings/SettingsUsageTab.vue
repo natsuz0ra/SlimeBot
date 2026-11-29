@@ -6,6 +6,7 @@ import { usageAPI, type UsageGroup, type UsageSummary } from '@/api/usage'
 import { settingAPI } from '@/api/settings'
 import { useToast } from '@/composables/useToast'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import { formatCompactNumber } from '@/utils/contextSize'
 import { isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import {
   canJumpToUsageSession,
@@ -63,8 +64,12 @@ function isPlatformRow(row: UsageSummary) {
   return group.value === 'session' && isMessagePlatformSessionId(row.rootSessionId)
 }
 
-function number(value: number) {
+function exactNumber(value: number) {
   return new Intl.NumberFormat().format(value)
+}
+
+function compactNumber(value: number) {
+  return formatCompactNumber(value)
 }
 
 function isCanceledError(error: unknown) {
@@ -127,7 +132,10 @@ onUnmounted(() => {
   <div class="usage-tab">
     <p class="usage-description">{{ t('usageDescription') }}</p>
     <section class="usage-budget">
-      <label for="usage-budget">{{ t('usageBudget') }}</label>
+      <div class="usage-budget-head">
+        <label for="usage-budget">{{ t('usageBudget') }}</label>
+        <span v-if="budget > 0" class="usage-budget-preview" :title="exactNumber(budget)">{{ compactNumber(budget) }} tokens</span>
+      </div>
       <div>
         <input id="usage-budget" v-model.number="budget" type="number" min="0" max="1000000000" step="1024" />
         <button type="button" :disabled="saving" @click="save">{{ t('save') }}</button>
@@ -163,19 +171,19 @@ onUnmounted(() => {
     <div v-if="!loading && rows.length" class="usage-summary-strip">
       <div class="usage-stat">
         <span>{{ t('usageRequests') }}</span>
-        <strong>{{ number(totals.requests) }}</strong>
+        <strong :title="exactNumber(totals.requests)">{{ compactNumber(totals.requests) }}</strong>
       </div>
       <div class="usage-stat">
         <span>{{ t('usageInput') }}</span>
-        <strong>{{ number(totals.input) }}</strong>
+        <strong :title="exactNumber(totals.input)">{{ compactNumber(totals.input) }}</strong>
       </div>
       <div class="usage-stat">
         <span>{{ t('usageOutput') }}</span>
-        <strong>{{ number(totals.output) }}</strong>
+        <strong :title="exactNumber(totals.output)">{{ compactNumber(totals.output) }}</strong>
       </div>
       <div class="usage-stat">
         <span>{{ t('usageCacheRead') }}</span>
-        <strong>{{ number(totals.cacheRead) }}</strong>
+        <strong :title="exactNumber(totals.cacheRead)">{{ compactNumber(totals.cacheRead) }}</strong>
       </div>
     </div>
 
@@ -209,10 +217,10 @@ onUnmounted(() => {
             {{ t('usageSessionDeleted') }}
           </span>
         </div>
-        <span>{{ number(row.requestCount) }}</span>
-        <span>{{ number(row.inputTokens) }}</span>
-        <span>{{ number(row.outputTokens) }}</span>
-        <span>{{ number(row.cacheReadInputTokens) }}</span>
+        <span :title="exactNumber(row.requestCount)">{{ compactNumber(row.requestCount) }}</span>
+        <span :title="exactNumber(row.inputTokens)">{{ compactNumber(row.inputTokens) }}</span>
+        <span :title="exactNumber(row.outputTokens)">{{ compactNumber(row.outputTokens) }}</span>
+        <span :title="exactNumber(row.cacheReadInputTokens)">{{ compactNumber(row.cacheReadInputTokens) }}</span>
       </div>
     </div>
   </div>
@@ -222,7 +230,9 @@ onUnmounted(() => {
 .usage-tab { display: flex; flex-direction: column; gap: 16px; color: var(--text-primary); }
 .usage-description, .usage-budget p { margin: 0; font-size: 12px; color: var(--text-muted); line-height: 1.7; }
 .usage-budget { padding: 14px 16px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-subtle); }
-.usage-budget label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+.usage-budget-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.usage-budget label { display: block; font-size: 13px; font-weight: 600; margin: 0; }
+.usage-budget-preview { font-size: 12px; font-weight: 600; color: var(--sb-brand); font-variant-numeric: tabular-nums; }
 .usage-budget > div { display: flex; gap: 8px; }
 .usage-budget input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--text-primary); }
 button { padding: 6px 11px; border: 1px solid var(--input-border); border-radius: 8px; cursor: pointer; color: var(--text-secondary); background: var(--input-bg); font-size: 12px; transition: border-color 140ms ease, color 140ms ease, background 140ms ease; }

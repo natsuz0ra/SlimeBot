@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { llmAPI } from '@/api/llm'
 import { acpAPI, type ACPConfig } from '@/api/acp'
 import type { LLMConfig } from '@/types/settings'
+import { buildThinkingOptions, fitThinkingLevel, fixedThinkingLabel, normalizeThinkingLevel } from '@/utils/thinkingLevels'
 import { groupedModelOptions } from '@/utils/modelSelectOptions'
 import { acpAgentIdFromEngine, chooseEngine, composeEngineOptions, isACPEngine, resolveSessionSwitchEngine } from '@/utils/acp'
 
@@ -17,7 +18,7 @@ export function useHomeModelSelector() {
   const boundAgentId = ref<string>()
   const selectedModelId = ref('')
   const lastLocalModelId = ref('')
-  const thinkingLevel = ref(localStorage.getItem(THINKING_STORAGE_KEY) || 'off')
+  const preferredThinkingLevel = ref(normalizeThinkingLevel(localStorage.getItem(THINKING_STORAGE_KEY) ?? '') ?? 'off')
   const subagentModelId = ref(localStorage.getItem(SUBAGENT_MODEL_STORAGE_KEY) || '')
 
   const modelSelectOptions = computed(() => groupedModelOptions(modelOptions.value))
@@ -35,13 +36,10 @@ export function useHomeModelSelector() {
     return agentId ? acpAgents.value.find(agent => agent.id === agentId) : undefined
   })
   const externalEngine = computed(() => isACPEngine(selectedModelId.value))
-  const thinkingSelectOptions = computed(() => [
-    { value: 'off', label: t('thinkingOff') as string },
-    { value: 'low', label: t('thinkingLow') as string },
-    { value: 'medium', label: t('thinkingMedium') as string },
-    { value: 'high', label: t('thinkingHigh') as string },
-    { value: 'max', label: t('thinkingMax') as string },
-  ])
+  const thinkingCapability = computed(() => modelOptions.value.find(model => model.id === selectedModelId.value)?.thinking)
+  const thinkingLevel = computed(() => fitThinkingLevel(preferredThinkingLevel.value, thinkingCapability.value))
+  const thinkingSelectOptions = computed(() => buildThinkingOptions(thinkingCapability.value, t))
+  const thinkingStatus = computed(() => fixedThinkingLabel(thinkingCapability.value, t))
 
   function syncModelToLocal(modelId: string) {
     if (modelId && !isACPEngine(modelId)) {
@@ -106,8 +104,8 @@ export function useHomeModelSelector() {
   }
 
   function onThinkingLevelChange(level: string) {
-    thinkingLevel.value = level
-    localStorage.setItem(THINKING_STORAGE_KEY, level)
+    preferredThinkingLevel.value = fitThinkingLevel(level, thinkingCapability.value)
+    localStorage.setItem(THINKING_STORAGE_KEY, preferredThinkingLevel.value)
   }
 
   const subagentModelSelectOptions = computed(() => [
@@ -141,6 +139,7 @@ export function useHomeModelSelector() {
     applySessionAgent,
     thinkingLevel,
     thinkingSelectOptions,
+    thinkingStatus,
     onThinkingLevelChange,
     subagentModelId,
     subagentModelSelectOptions,

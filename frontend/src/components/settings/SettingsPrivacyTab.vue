@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import { computed, onMounted, onUnmounted, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { privacyAPI } from '@/api/privacy'
@@ -272,7 +273,7 @@ onUnmounted(() => { disposed = true; if (timer) clearInterval(timer) })
 
       <section class="settings-card privacy-card">
         <h3>{{ t('privacyProviderExceptions') }}</h3><p class="settings-item-sub">{{ t('privacyProviderHint') }}</p>
-        <div v-if="providers.length" class="privacy-provider-list"><label v-for="provider in providers" :key="provider.id"><input type="checkbox" :checked="config.bypassProviderIds.includes(provider.id)" @change="toggleProvider(provider.id, ($event.target as HTMLInputElement).checked)">{{ provider.name }}</label></div>
+        <div v-if="providers.length" class="privacy-provider-list"><label v-for="provider in providers" :key="provider.id"><input type="checkbox" :checked="config.bypassProviderIds.includes(provider.id)" @change="toggleProvider(provider.id, ($event.target as HTMLInputElement).checked)"><ProviderIcon :icon="provider.icon" :protocol="provider.protocol" :size="16" />{{ provider.name }}</label></div>
         <p v-else class="settings-item-sub">{{ t('privacyNoProviders') }}</p>
       </section>
 

@@ -605,7 +605,7 @@ onUnmounted(() => {
           <span class="sb-text-primary text-sm font-semibold">{{ t('scheduleSettings') }}</span>
         </header>
         <div v-if="isTasksWorkspace" class="sb-scrollbar flex-1 min-h-0 overflow-y-auto">
-          <ScheduledTasksWorkspace :model-options="models.modelSelectOptions" :initial-working-directory="store.currentWorkingDirectory" />
+          <ScheduledTasksWorkspace :model-options="models.modelSelectOptions" :models="models.modelOptions" :initial-working-directory="store.currentWorkingDirectory" />
         </div>
         <template v-else>
         <HomeHeaderBar
@@ -703,6 +703,7 @@ onUnmounted(() => {
                   :model-select-options="models.engineSelectOptions"
                   :selected-thinking-level="models.thinkingLevel"
                   :thinking-select-options="models.thinkingSelectOptions"
+                  :thinking-status="models.thinkingStatus"
                   :selected-subagent-model-id="models.subagentModelId"
                   :subagent-model-select-options="models.subagentModelSelectOptions"
                   :model-options-count="models.engineCount"
@@ -773,6 +774,7 @@ onUnmounted(() => {
                 :model-select-options="models.engineSelectOptions"
                 :selected-thinking-level="models.thinkingLevel"
                 :thinking-select-options="models.thinkingSelectOptions"
+                :thinking-status="models.thinkingStatus"
                 :selected-subagent-model-id="models.subagentModelId"
                 :subagent-model-select-options="models.subagentModelSelectOptions"
                 :model-options-count="models.engineCount"

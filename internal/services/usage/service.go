@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 	"slimebot/internal/services/llm"
@@ -118,11 +119,12 @@ func (s *Service) ObserveRequest(ctx context.Context, model llm.ModelRuntimeConf
 			remaining := budget - used
 			minimum := int64(1)
 			if model.Provider == llm.ProviderAnthropic {
-				minimum = int64(llm.ThinkingBudgetTokens(model.ThinkingLevel) + 1)
+				minimum = int64(llm.ResolveThinkingPlan(model, &llm.ThinkingRefusals).BudgetTokens + 1)
 			}
 			if remaining < minimum {
 				return nil, &BudgetExceededError{RootSessionID: scope.RootSessionID, Budget: budget, Used: used, Minimum: minimum}
 			}
+			model.OutputTokenLimit = int(min(remaining, int64(math.MaxInt)))
 			if int64(model.MaxOutputTokens) > remaining {
 				model.MaxOutputTokens = int(remaining)
 			}

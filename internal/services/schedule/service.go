@@ -14,6 +14,7 @@ import (
 	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	"slimebot/internal/services/llm"
 
 	"github.com/google/uuid"
 )
@@ -100,9 +101,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*domain.Schedu
 	if err != nil {
 		return nil, err
 	}
-	thinking := strings.TrimSpace(input.ThinkingLevel)
+	thinking := llm.NormalizeThinkingLevel(input.ThinkingLevel)
 	if thinking == "" {
-		thinking = "off"
+		return nil, fmt.Errorf("invalid thinking_level: %q", input.ThinkingLevel)
 	}
 	approval := strings.TrimSpace(input.ApprovalMode)
 	if approval == "" {
@@ -261,9 +262,9 @@ func (s *Service) Update(ctx context.Context, id string, input UpdateInput) (*do
 		updates["model_config_id"] = strings.TrimSpace(*input.ModelConfigID)
 	}
 	if input.ThinkingLevel != nil {
-		level := strings.TrimSpace(*input.ThinkingLevel)
+		level := llm.NormalizeThinkingLevel(*input.ThinkingLevel)
 		if level == "" {
-			level = "off"
+			return nil, fmt.Errorf("invalid thinking_level: %q", *input.ThinkingLevel)
 		}
 		updates["thinking_level"] = level
 	}

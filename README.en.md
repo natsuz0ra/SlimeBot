@@ -6,7 +6,7 @@
 
 # SlimeBot
 
-A personal AI agent demo: an extensible foundation for conversational AI apps. It ships with a **Go** backend, a **Vue 3** web UI, and a **React + Ink** terminal CLI.
+A personal AI agent demo: an extensible foundation for conversational AI apps. It ships with a **Go** backend, a **Vue 3** web UI, and a **React + Ink** terminal CLI. See [Architecture](ARCHITECTURE.en.md) ([简体中文](ARCHITECTURE.md)) for layers, turn flow, and cross-surface protocol details.
 
 ## Features
 
@@ -137,6 +137,10 @@ Captured with sample data.
 
 ![Chat with message navigation and hover preview](assets/chat-navigation-preview.png)
 
+### Task Center
+
+![Subagents, background commands, and scheduled tasks in the Task Center overview](assets/task-center-preview.png)
+
 ### Privacy & masking
 
 ![Privacy and masking settings](assets/privacy-settings-preview.png)
@@ -146,6 +150,11 @@ Captured with sample data.
 **Done:** Web/CLI chat, WebSocket streaming, agent tools, desktop Computer Use, approvals, sandbox enforcement, plan mode, thinking controls, subagents, MCP, skills, AGENTS.md instructions, SQLite-backed summaries, Telegram, multimodal chat, and JWT auth.
 
 **Planned:** More messaging platforms such as Discord and Slack.
+
+## Architecture
+
+- [Architecture (English)](ARCHITECTURE.en.md) / [架构说明（中文）](ARCHITECTURE.md): layered monolith boundaries, chat turn data flow, shared protocol (`shared/chat-protocol/`), and Web/CLI/Desktop design.
+- [Agent Execution Control](AGENT-FLOW.md): active-turn steering, background command continuation, and task center details.
 
 ## License
 

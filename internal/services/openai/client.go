@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -48,21 +49,20 @@ func (c *OpenAIClient) StreamChatWithTools(
 	if configErr != nil {
 		return nil, configErr
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(modelConfig.BaseURL), "/")
-	apiKey := strings.TrimSpace(modelConfig.APIKey)
-	model := strings.TrimSpace(modelConfig.Model)
-	if baseURL == "" || apiKey == "" || model == "" {
-		return nil, fmt.Errorf("Model config is missing baseUrl, apiKey, or model.")
-	}
-
-	client := openai.NewClient(
-		option.WithAPIKey(apiKey),
-		option.WithBaseURL(baseURL),
+	target := llmsvc.ResolveProviderEndpoint(modelConfig)
+	model := modelConfig.Model
+	opts := []option.RequestOption{
+		option.WithBaseURL(target.BaseURL),
 		option.WithHTTPClient(c.Client),
-	)
+		option.WithHeaderDel("Authorization"),
+	}
+	for name, value := range target.Headers {
+		opts = append(opts, option.WithHeader(name, value))
+	}
+	client := openai.NewClient(opts...)
 
 	capabilities := llmsvc.ResolveCapabilities(modelConfig)
-	requestMessages := buildRequestMessages(messages, capabilities.SupportsDeveloperRole)
+	requestMessages := buildRequestMessages(messages, capabilities.SupportsDeveloperRole, llmsvc.ThinkingPlan{})
 	if len(requestMessages) == 0 {
 		return nil, fmt.Errorf("Request messages are empty.")
 	}
@@ -81,27 +81,57 @@ func (c *OpenAIClient) StreamChatWithTools(
 	} else {
 		params.MaxCompletionTokens = openai.Int(int64(modelConfig.MaxOutputTokens))
 	}
-	applyThinkingStrategy(&params, capabilities.ThinkingStrategy, modelConfig.ThinkingLevel)
 
 	if len(toolDefs) > 0 {
 		params.Tools = buildToolParams(toolDefs)
 	}
 
-	result, sawStreamEvent, err := streamChatCompletion(ctx, client, params, callbacks)
-	if err != nil && !sawStreamEvent && isStreamUsageUnsupported(err) {
-		params.StreamOptions = openai.ChatCompletionStreamOptionsParam{}
-		result, _, err = streamChatCompletion(ctx, client, params, callbacks)
+	cache := &llmsvc.ThinkingRefusals
+	for retries := 0; ; retries++ {
+		plan := llmsvc.ResolveThinkingPlan(modelConfig, cache)
+		attempt := params
+		if plan.ReplayDeepSeek || plan.ReplayMiniMax {
+			attempt.Messages = buildRequestMessages(messages, capabilities.SupportsDeveloperRole, plan)
+		}
+		applyThinkingPlan(&attempt, plan)
+		result, sawStreamEvent, err := streamChatCompletion(ctx, client, attempt, callbacks)
+		if err == nil {
+			return result, nil
+		}
+		var upstream *openai.Error
+		if sawStreamEvent || retries >= llmsvc.MaxThinkingRetries || !errors.As(err, &upstream) {
+			return nil, llmsvc.ClassifyContextError(err)
+		}
+		if (upstream.StatusCode == 400 || upstream.StatusCode == 422) && params.StreamOptions.IncludeUsage.Valid() && isStreamUsageUnsupported(upstream) {
+			params.StreamOptions = openai.ChatCompletionStreamOptionsParam{}
+			continue
+		}
+		if !cache.Learn(modelConfig, plan, upstream.StatusCode, upstream.RawJSON()) {
+			return nil, llmsvc.ClassifyContextError(err)
+		}
 	}
-	if err != nil {
-		return nil, llmsvc.ClassifyContextError(err)
-	}
-	return result, nil
 }
 
 func streamChatCompletion(ctx context.Context, client openai.Client, params openai.ChatCompletionNewParams, callbacks llmsvc.StreamCallbacks) (*llmsvc.StreamResult, bool, error) {
 	stream := client.Chat.Completions.NewStreaming(ctx, params)
 	acc := openai.ChatCompletionAccumulator{}
-	var reasoningBuf strings.Builder
+	defer stream.Close()
+	var textBuf, reasoningBuf strings.Builder
+	emitText := func(value string) error {
+		textBuf.WriteString(value)
+		if callbacks.OnChunk != nil {
+			return callbacks.OnChunk(value)
+		}
+		return nil
+	}
+	emitThought := func(value string) error {
+		reasoningBuf.WriteString(value)
+		if callbacks.OnThinkingChunk != nil {
+			return callbacks.OnThinkingChunk(value)
+		}
+		return nil
+	}
+	parser := thoughtParser{onText: emitText, onThought: emitThought}
 	var tokenUsage llmsvc.TokenUsage
 	sawStreamEvent := false
 
@@ -121,20 +151,13 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 		if len(chunk.Choices) > 0 {
 			delta := chunk.Choices[0].Delta
 
-			// Handle reasoning_content from Volcengine/DeepSeek/Zhipu compatible APIs.
 			if reasoning := extractReasoningContent(delta); reasoning != "" {
-				reasoningBuf.WriteString(reasoning)
-				if callbacks.OnThinkingChunk != nil {
-					if err := callbacks.OnThinkingChunk(reasoning); err != nil {
-						return nil, sawStreamEvent, err
-					}
-				}
-			}
-
-			if delta.Content != "" && callbacks.OnChunk != nil {
-				if err := callbacks.OnChunk(delta.Content); err != nil {
+				if err := emitThought(reasoning); err != nil {
 					return nil, sawStreamEvent, err
 				}
+			}
+			if err := parser.feed(delta.Content, false); err != nil {
+				return nil, sawStreamEvent, err
 			}
 		}
 	}
@@ -146,6 +169,9 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 		return nil, sawStreamEvent, fmt.Errorf("Model stream ended without a completion")
 	}
 
+	if err := parser.feed("", true); err != nil {
+		return nil, sawStreamEvent, err
+	}
 	choice := acc.Choices[0]
 	if choice.FinishReason == "" {
 		return nil, sawStreamEvent, fmt.Errorf("Model stream ended before completion")
@@ -166,14 +192,14 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 			ToolCalls:    calls,
 			AssistantMessage: llmsvc.ChatMessage{
 				Role:             "assistant",
-				Content:          choice.Message.Content,
+				Content:          textBuf.String(),
 				ToolCalls:        calls,
 				ReasoningContent: reasoningBuf.String(),
 			},
 		}, sawStreamEvent, nil
 	}
 
-	return &llmsvc.StreamResult{Type: llmsvc.StreamResultText, FinishReason: string(choice.FinishReason), TokenUsage: nonZeroUsage(tokenUsage), AssistantMessage: llmsvc.ChatMessage{Role: "assistant", Content: choice.Message.Content, ReasoningContent: reasoningBuf.String()}}, sawStreamEvent, nil
+	return &llmsvc.StreamResult{Type: llmsvc.StreamResultText, FinishReason: string(choice.FinishReason), TokenUsage: nonZeroUsage(tokenUsage), AssistantMessage: llmsvc.ChatMessage{Role: "assistant", Content: textBuf.String(), ReasoningContent: reasoningBuf.String()}}, sawStreamEvent, nil
 }
 
 func tokenUsageFromOpenAIChunkUsage(promptTokens, cachedTokens, completionTokens, totalTokens int64) llmsvc.TokenUsage {
@@ -193,66 +219,54 @@ func nonZeroUsage(usage llmsvc.TokenUsage) *llmsvc.TokenUsage {
 }
 
 func isStreamUsageUnsupported(err error) bool {
-	if err == nil {
-		return false
-	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "stream_options") || strings.Contains(msg, "include_usage")
 }
 
-// These wrappers retain the existing package-level test/adapter API while all
-// inference lives in llmsvc.ResolveCapabilities.
-func usesCompletionTokenLimit(c llmsvc.ModelRuntimeConfig) bool {
-	return llmsvc.ResolveCapabilities(c).UsesMaxCompletionTokens
-}
-
-func applyThinkingParams(params *openai.ChatCompletionNewParams, modelConfig llmsvc.ModelRuntimeConfig) {
-	applyThinkingStrategy(params, llmsvc.ResolveCapabilities(modelConfig).ThinkingStrategy, modelConfig.ThinkingLevel)
-}
-
-func applyThinkingStrategy(params *openai.ChatCompletionNewParams, strategy llmsvc.ThinkingStrategy, level string) {
-	if strategy == llmsvc.ThinkingStrategyDeepSeek {
-		thinking := map[string]any{"type": "disabled"}
-		if effort := llmsvc.DeepSeekReasoningEffort(level); effort != "" {
-			thinking["type"] = "enabled"
-			params.ReasoningEffort = shared.ReasoningEffort(effort)
+func applyThinkingPlan(params *openai.ChatCompletionNewParams, plan llmsvc.ThinkingPlan) {
+	params.ReasoningEffort = shared.ReasoningEffort(plan.ReasoningEffort)
+	fields := map[string]any{}
+	if plan.ChatThinking != "" {
+		fields["thinking"] = map[string]string{"type": plan.ChatThinking}
+	}
+	if plan.EnableThinking != nil {
+		fields["enable_thinking"] = *plan.EnableThinking
+	}
+	if plan.ChatBudget != nil {
+		fields["thinking_budget"] = *plan.ChatBudget
+	}
+	if plan.GeminiExtraBody {
+		config := map[string]any{}
+		if plan.IncludeThoughts != nil {
+			config["include_thoughts"] = *plan.IncludeThoughts
 		}
-		params.SetExtraFields(map[string]any{"thinking": thinking})
-		return
+		if plan.GeminiLevel != "" {
+			config["thinking_level"] = plan.GeminiLevel
+		}
+		if plan.GeminiBudget != nil {
+			config["thinking_budget"] = *plan.GeminiBudget
+		}
+		fields["extra_body"] = map[string]any{"google": map[string]any{"thinking_config": config}}
 	}
-	if effort := llmsvc.ThinkingReasoningEffort(level); effort != "" {
-		params.ReasoningEffort = shared.ReasoningEffort(effort)
+	if len(fields) > 0 {
+		params.SetExtraFields(fields)
 	}
 }
 
-// extractReasoningContent extracts reasoning_content from a streaming delta.
-// Volcengine, DeepSeek, and Zhipu return thinking content via this non-standard field.
-// The openai-go SDK marks ExtraFields as status=invalid for unknown fields, so
-// we cannot use f.Valid() — we check f.Raw() instead.
 func extractReasoningContent(delta openai.ChatCompletionChunkChoiceDelta) string {
-	f, ok := delta.JSON.ExtraFields["reasoning_content"]
-	if !ok {
-		return ""
+	for _, key := range []string{"reasoning_content", "reasoning", "reasoning_text"} {
+		var reasoning string
+		if err := json.Unmarshal([]byte(delta.JSON.ExtraFields[key].Raw()), &reasoning); err == nil && reasoning != "" {
+			return reasoning
+		}
 	}
-	raw := f.Raw()
-	if raw == "" || raw == "null" {
-		return ""
-	}
-	var result string
-	if err := json.Unmarshal([]byte(raw), &result); err != nil {
-		return ""
-	}
-	return result
-}
-
-func supportsDeveloperRole(baseURL string) bool {
-	return llmsvc.ResolveCapabilities(llmsvc.ModelRuntimeConfig{BaseURL: baseURL}).SupportsDeveloperRole
+	return ""
 }
 
 // buildRequestMessages converts internal ChatMessages to SDK message params.
-func buildRequestMessages(messages []llmsvc.ChatMessage, supportDeveloperRole bool) []openai.ChatCompletionMessageParamUnion {
+func buildRequestMessages(messages []llmsvc.ChatMessage, supportDeveloperRole bool, plan llmsvc.ThinkingPlan) []openai.ChatCompletionMessageParamUnion {
 	var result []openai.ChatCompletionMessageParamUnion
-	for _, msg := range messages {
+	for i, msg := range messages {
 		content := msg.Content
 
 		switch strings.ToLower(strings.TrimSpace(msg.Role)) {
@@ -262,6 +276,14 @@ func buildRequestMessages(messages []llmsvc.ChatMessage, supportDeveloperRole bo
 			}
 			result = append(result, openai.SystemMessage(content))
 		case "assistant":
+			if plan.ReplayMiniMax && msg.ReasoningContent != "" {
+				content = "<think>" + msg.ReasoningContent + "</think>" + content
+				msg.ReasoningContent = ""
+			}
+			if plan.ReplayDeepSeek && msg.ReasoningContent == "" &&
+				(len(msg.ToolCalls) > 0 || i > 0 && strings.EqualFold(messages[i-1].Role, "tool")) {
+				msg.ReasoningContent = " "
+			}
 			ap := buildAssistantMessageParam(msg, content)
 			if ap == nil {
 				continue

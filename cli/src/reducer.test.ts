@@ -1084,3 +1084,38 @@ test("PLAN_BODY updates visible plan content without entering plan-confirm view"
 	assert.equal(state.pendingPlanContent, "");
 	assert.deepEqual(state.timeline.map((entry) => entry.kind), ["plan"]);
 });
+
+test("provider presets prefill Gemini and switch to the selected protocol endpoint", () => {
+  const state = reduce(initState(), {
+    type: "SET_PROVIDER_EDITOR_VIEW",
+    preset: {
+      id: "google", name: "Google Gemini", icon: "gemini-color", kind: "vendor", protocol: "gemini",
+      endpoints: { gemini: "https://example.test/v1beta", openai: "https://example.test/v1beta/openai" },
+      regions: [{
+        id: "default", name: "Default",
+        endpoints: { gemini: "https://example.test/v1beta", openai: "https://example.test/v1beta/openai" },
+      }],
+    },
+  });
+  assert.equal(state.modelEditorName, "Google Gemini");
+  assert.equal(state.modelEditorProvider, "gemini");
+  assert.equal(state.modelEditorBaseUrl, "https://example.test/v1beta");
+  assert.equal(state.modelEditorFocusIndex, 3);
+  assert.deepEqual(state.providerEditorMetadata, { presetId: "google", icon: "gemini-color", regionId: "default" });
+  assert.equal(reduce(state, { type: "SET_MODEL_EDITOR_PROVIDER", provider: "openai" }).modelEditorBaseUrl, "https://example.test/v1beta/openai");
+  const custom = reduce(state, { type: "SET_PROVIDER_EDITOR_VIEW" });
+  assert.deepEqual(custom.providerEditorMetadata, {});
+  assert.equal(custom.providerEditorEndpoints, undefined);
+});
+
+test("editing a provider retains its branding and authentication metadata", () => {
+  const provider = {
+    id: "one", name: "Relay", protocol: "anthropic" as const, baseUrl: "https://example.test", hasApiKey: true,
+    presetId: "openrouter", icon: "github", regionId: "us", authHeader: "bearer" as const, headers: { "X-Route": "route" },
+  };
+  const state = reduce(initState(), { type: "SET_PROVIDER_EDITOR", provider });
+  assert.equal(state.modelEditorApiKey, "");
+  assert.deepEqual(state.providerEditorMetadata, {
+    presetId: "openrouter", icon: "github", regionId: "us", authHeader: "bearer", headers: { "X-Route": "route" },
+  });
+});

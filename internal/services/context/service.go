@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/google/uuid"
 	"os"
+	"slices"
 	"slimebot/internal/domain"
 	"slimebot/internal/logging"
 	llm "slimebot/internal/services/llm"
@@ -254,6 +255,12 @@ func (r *Run) view(c llm.ModelRuntimeConfig, tools []llm.ToolDef, prune bool) ([
 			}
 			items[i].message.ThinkingBlocks = nil
 			items[i].message.ReasoningContent = ""
+			calls := slices.Clone(items[i].message.ToolCalls)
+			for j := range calls {
+				calls[j].ThoughtSignature = ""
+				calls[j].ProviderCallID = ""
+			}
+			items[i].message.ToolCalls = calls
 		}
 	}
 	if prune {
@@ -735,7 +742,11 @@ func (r *Run) ReadImage(id int64) (*llm.ChatMessage, error) {
 func (s *Service) Enabled() bool { return !s.disabled }
 
 func RouteHash(c llm.ModelRuntimeConfig) string {
-	b, _ := json.Marshal([]string{c.ConfigID, c.Provider, c.BaseURL, c.APIKey, c.Model, c.ThinkingLevel})
+	route := []any{c.ConfigID, c.Provider, c.BaseURL, c.APIKey, c.Model, c.ThinkingLevel}
+	if c.AuthHeader != "" || len(c.Headers) > 0 {
+		route = append(route, c.AuthHeader, c.Headers)
+	}
+	b, _ := json.Marshal(route)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { nextTick, ref, onMounted, onUnmounted, useId } from 'vue'
+import { computed, nextTick, ref, onMounted, onUnmounted, useId } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
+import ProviderIcon from '@/components/ui/ProviderIcon.vue'
+import type { ModelProvider } from '@/types/settings'
 
 export interface SelectOption {
   value: string
   label: string
   group?: string
+  icon?: string
+  groupIcon?: string
+  providerProtocol?: ModelProvider
 }
 
 const props = withDefaults(defineProps<{
@@ -15,12 +20,14 @@ const props = withDefaults(defineProps<{
   placeholder?: string
   variant?: 'default' | 'ghost'
   size?: 'sm' | 'xs'
+  block?: boolean
   ariaLabel?: string
 }>(), {
   disabled: false,
   placeholder: '',
   variant: 'default',
   size: 'sm',
+  block: false,
 })
 
 const emit = defineEmits<{
@@ -34,10 +41,8 @@ const dropdownStyle = ref<Record<string, string>>({})
 const goUp = ref(false)
 const listId = useId()
 
-const selectedLabel = () => {
-  const found = props.options.find((opt) => opt.value === props.modelValue)
-  return found?.label || props.placeholder || props.modelValue
-}
+const selectedOption = computed(() => props.options.find(opt => opt.value === props.modelValue))
+const selectedLabel = computed(() => selectedOption.value?.label || props.placeholder || props.modelValue)
 
 function calcDropdownStyle() {
   if (!triggerRef.value) return
@@ -138,19 +143,19 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="relative inline-block">
+  <div class="relative" :class="block ? 'block w-full' : 'inline-block'">
     <!-- Trigger -->
     <button
       ref="triggerRef"
       type="button"
       :disabled="disabled"
-      :aria-label="ariaLabel ? `${ariaLabel}: ${selectedLabel()}` : undefined"
+      :aria-label="ariaLabel ? `${ariaLabel}: ${selectedLabel}` : undefined"
       aria-haspopup="listbox"
       :aria-expanded="open"
       :aria-controls="open ? listId : undefined"
-      class="select-trigger flex items-center gap-1.5 rounded-lg cursor-pointer transition-all duration-150 select-none"
+      class="select-trigger flex items-center gap-1.5 cursor-pointer transition-all duration-150 select-none"
       :class="[
-        size === 'xs' ? 'text-xs px-2 py-1' : 'text-sm px-3 py-1.5',
+        block ? 'w-full justify-between rounded-xl px-3.5 py-2.5 text-sm select-trigger-block' : size === 'xs' ? 'rounded-lg text-xs px-2 py-1' : 'rounded-lg text-sm px-3 py-1.5',
         variant === 'default' ? 'select-trigger-default' : 'select-trigger-ghost',
         disabled ? 'opacity-50 cursor-not-allowed' : '',
         open && variant === 'default' ? 'select-trigger-focused' : '',
@@ -159,7 +164,10 @@ onUnmounted(() => {
       @keydown.down.prevent="openDropdown()"
       @keydown.up.prevent="openDropdown(Math.max(0, options.length - 1))"
     >
-      <span>{{ selectedLabel() }}</span>
+      <span class="flex items-center gap-1.5 min-w-0 truncate">
+        <ProviderIcon v-if="selectedOption?.icon || selectedOption?.providerProtocol" :icon="selectedOption.icon" :protocol="selectedOption.providerProtocol" :size="14" />
+        <span class="truncate">{{ selectedLabel }}</span>
+      </span>
       <ChevronDown
         :size="size === 'xs' ? 12 : 14"
         :stroke-width="1.75"
@@ -177,14 +185,14 @@ onUnmounted(() => {
           :id="listId"
           ref="dropdownRef"
           role="listbox"
-          :aria-label="ariaLabel || selectedLabel()"
+          :aria-label="ariaLabel || selectedLabel"
           :style="dropdownStyle"
           class="select-panel z-[9999] rounded-xl py-1"
           @click.stop
           @keydown="onOptionKeydown"
         >
           <template v-for="(opt, index) in options" :key="opt.value">
-            <div v-if="opt.group && (index === 0 || options[index - 1]?.group !== opt.group)" class="select-group-label">{{ opt.group }}</div>
+            <div v-if="opt.group && (index === 0 || options[index - 1]?.group !== opt.group)" class="select-group-label"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="14" />{{ opt.group }}</div>
             <button
               type="button"
               role="option"
@@ -201,6 +209,7 @@ onUnmounted(() => {
                 class="w-1.5 h-1.5 rounded-full flex-shrink-0 transition-all duration-150"
                 :class="opt.value === modelValue ? 'select-option-dot--active' : 'bg-transparent'"
               />
+              <ProviderIcon v-if="opt.icon || opt.providerProtocol" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
               {{ opt.label }}
             </button>
           </template>
@@ -216,6 +225,10 @@ onUnmounted(() => {
 }
 .select-trigger {
   color: var(--text-secondary);
+}
+
+.select-trigger-block {
+  color: var(--text-primary);
 }
 
 .select-trigger-default {
@@ -245,7 +258,7 @@ onUnmounted(() => {
   max-height: min(320px, 60vh);
   overflow-y: auto;
 }
-.select-group-label { padding: 9px 12px 4px; border-top: 1px solid var(--menu-border); color: var(--text-muted); font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.select-group-label { display: flex; align-items: center; gap: 6px; padding: 9px 12px 4px; border-top: 1px solid var(--menu-border); color: var(--text-muted); font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 .select-group-label:first-child { border-top: 0; }
 
 .select-option-active {

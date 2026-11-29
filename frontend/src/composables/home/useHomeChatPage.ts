@@ -144,6 +144,7 @@ export function useHomeChatPage() {
     engineSelectOptions: modelState.engineSelectOptions,
     thinkingLevel: modelState.thinkingLevel,
     thinkingSelectOptions: modelState.thinkingSelectOptions,
+    thinkingStatus: modelState.thinkingStatus,
     subagentModelId: modelState.subagentModelId,
     subagentModelSelectOptions: modelState.subagentModelSelectOptions,
     refreshModelOptions: modelState.refreshModelOptions,

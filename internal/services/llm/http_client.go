@@ -11,6 +11,13 @@ import (
 // so long thinking and long streaming responses are not truncated mid-body.
 func NewStreamingHTTPClient() *http.Client {
 	return &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			origin := via[0].URL
+			if req.URL.Host != origin.Host || req.URL.Scheme != origin.Scheme || len(via) >= 10 {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
 		Transport: &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{

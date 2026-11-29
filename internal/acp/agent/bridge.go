@@ -14,6 +14,7 @@ import (
 	"slimebot/internal/domain"
 	sandboxpolicy "slimebot/internal/sandbox"
 	chatsvc "slimebot/internal/services/chat"
+	llmsvc "slimebot/internal/services/llm"
 	sessionsvc "slimebot/internal/services/session"
 
 	sdk "github.com/coder/acp-go-sdk"
@@ -49,7 +50,7 @@ func (b *bridge) initialState(ctx context.Context, cwd string) (sessionState, er
 	if approval == "" {
 		approval = constants.ApprovalModeStandard
 	}
-	return sessionState{cwd: resolved, model: model, mode: "code", thinking: "medium", approval: approval}, nil
+	return sessionState{cwd: resolved, model: model, mode: "code", thinking: fitThinking("medium", modelThinking(models, model)), approval: approval}, nil
 }
 
 func chooseModel(models []domain.LLMConfig, preferred string) string {
@@ -105,6 +106,10 @@ func (b *bridge) options(ctx context.Context, state sessionState) ([]sdk.Session
 	if err != nil {
 		return nil, err
 	}
+	return configOptions(models, state), nil
+}
+
+func configOptions(models []domain.LLMConfig, state sessionState) []sdk.SessionConfigOption {
 	choices := make([]sdk.SessionConfigSelectOption, 0, len(models))
 	for _, model := range models {
 		choices = append(choices, sdk.SessionConfigSelectOption{Value: sdk.SessionConfigValueId(model.ID), Name: model.Name})
@@ -113,12 +118,22 @@ func (b *bridge) options(ctx context.Context, state sessionState) ([]sdk.Session
 	thought := sdk.SessionConfigOptionCategoryThoughtLevel
 	result := []sdk.SessionConfigOption{
 		selectOption("mode", "Mode", state.mode, &mode, []sdk.SessionConfigSelectOption{{Value: "code", Name: "Code"}, {Value: "plan", Name: "Plan"}}),
-		selectOption("thinkingLevel", "Thinking level", state.thinking, &thought, []sdk.SessionConfigSelectOption{
-			{Value: "off", Name: "Off"}, {Value: "low", Name: "Low"}, {Value: "medium", Name: "Medium"}, {Value: "high", Name: "High"},
-		}),
 		selectOption("approvalMode", "Approval", state.approval, nil, []sdk.SessionConfigSelectOption{
 			{Value: "standard", Name: "Standard"}, {Value: "auto_review", Name: "Auto review"}, {Value: "auto", Name: "Auto"},
 		}),
+	}
+	capability := modelThinking(models, state.model)
+	levels := make([]sdk.SessionConfigSelectOption, 0, len(capability.Levels))
+	names := map[string]string{"off": "Off", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"}
+	for _, level := range capability.Levels {
+		name := names[level]
+		if capability.Mode == "toggle" && level == "high" {
+			name = "On"
+		}
+		levels = append(levels, sdk.SessionConfigSelectOption{Value: sdk.SessionConfigValueId(level), Name: name})
+	}
+	if len(levels) > 0 {
+		result = append(result, selectOption("thinkingLevel", "Thinking level", fitThinking(state.thinking, capability), &thought, levels))
 	}
 	if len(choices) > 0 {
 		category := sdk.SessionConfigOptionCategoryModel
@@ -128,7 +143,23 @@ func (b *bridge) options(ctx context.Context, state sessionState) ([]sdk.Session
 		}
 		result = append(result, selectOption("model", "Model", current, &category, choices))
 	}
-	return result, nil
+	return result
+}
+
+func modelThinking(models []domain.LLMConfig, id string) *domain.ThinkingCapability {
+	for _, model := range models {
+		if model.ID == id && model.Thinking != nil {
+			return model.Thinking
+		}
+	}
+	return &domain.ThinkingCapability{Mode: "unknown", Levels: llmsvc.EffortRank}
+}
+
+func fitThinking(level string, capability *domain.ThinkingCapability) string {
+	if capability.Mode == "none" || capability.Mode == "always" {
+		return llmsvc.ThinkingLevelOff
+	}
+	return llmsvc.NearestEffort(level, capability.Levels)
 }
 
 func (b *bridge) NewSession(ctx context.Context, req sdk.NewSessionRequest) (sdk.NewSessionResponse, error) {
@@ -212,22 +243,23 @@ func (b *bridge) SetSessionConfigOption(ctx context.Context, req sdk.SetSessionC
 	}
 	input := req.ValueId
 	value := string(input.Value)
+	models, err := b.Models.List(ctx)
+	if err != nil {
+		return sdk.SetSessionConfigOptionResponse{}, err
+	}
 	switch input.ConfigId {
 	case "mode":
 		if value != "code" && value != "plan" {
 			return sdk.SetSessionConfigOptionResponse{}, sdk.NewInvalidParams("Unknown mode")
 		}
 	case "model", "modelId":
-		models, err := b.Models.List(ctx)
-		if err != nil {
-			return sdk.SetSessionConfigOptionResponse{}, err
-		}
 		value = chooseModel(models, value)
 		if value == "" {
 			return sdk.SetSessionConfigOptionResponse{}, sdk.NewInvalidParams("Unknown model")
 		}
 	case "thinkingLevel":
-		if value != "off" && value != "low" && value != "medium" && value != "high" {
+		value = llmsvc.NormalizeThinkingLevel(value)
+		if value == "" {
 			return sdk.SetSessionConfigOptionResponse{}, sdk.NewInvalidParams("Unknown thinking level")
 		}
 	case "approvalMode":
@@ -248,15 +280,20 @@ func (b *bridge) SetSessionConfigOption(ctx context.Context, req sdk.SetSessionC
 		state.mode = value
 	case "model", "modelId":
 		state.model = value
+		state.thinking = fitThinking(state.thinking, modelThinking(models, value))
 	case "thinkingLevel":
-		state.thinking = value
+		capability := modelThinking(models, state.model)
+		if len(capability.Levels) == 0 {
+			b.mu.Unlock()
+			return sdk.SetSessionConfigOptionResponse{}, sdk.NewInvalidParams("The selected model has no configurable thinking levels")
+		}
+		state.thinking = fitThinking(value, capability)
 	case "approvalMode":
 		state.approval = value
 	}
 	b.states[input.SessionId] = state
 	b.mu.Unlock()
-	options, err := b.options(ctx, state)
-	return sdk.SetSessionConfigOptionResponse{ConfigOptions: options}, err
+	return sdk.SetSessionConfigOptionResponse{ConfigOptions: configOptions(models, state)}, nil
 }
 
 func sameWorkspaceDirectory(saved, current string) bool {

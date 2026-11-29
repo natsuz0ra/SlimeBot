@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ProviderIcon from '@/components/ui/ProviderIcon.vue'
+import { providerProtocolLabels } from '@/utils/providerPresets'
 import { ChevronLeft, ChevronRight, Pencil, Plus, RefreshCw, Search, Server, Trash2, X } from 'lucide-vue-next'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { formatContextSize } from '@/utils/contextSize'
@@ -54,8 +56,8 @@ function availableDiscovered(providerId: string) {
   return props.visibleDiscovered.slice(0, 100).filter(model => !current.has(model.id))
 }
 
-function protocolLabel(protocol: string) {
-  return t(protocol === 'anthropic' ? 'providerAnthropic' : protocol === 'deepseek' ? 'providerDeepSeek' : 'providerOpenAI')
+function protocolLabel(protocol: LLMProvider['protocol']) {
+  return t(providerProtocolLabels[protocol])
 }
 
 function backToProviders() {
@@ -85,7 +87,7 @@ function backToProviders() {
 
       <div class="flex flex-col gap-2.5">
         <button v-for="provider in providers" :key="provider.id" type="button" class="settings-card llm-provider-entry w-full rounded-xl px-4 py-3.5" @click="selectedProviderId = provider.id">
-          <span class="settings-icon-tile size-[38px]"><Server :size="19" :stroke-width="1.75" aria-hidden="true" /></span>
+          <span class="settings-icon-tile size-[38px]"><ProviderIcon :icon="provider.icon" :protocol="provider.protocol" :size="20" /></span>
           <span class="flex-1 min-w-0 text-left">
             <span class="flex flex-wrap items-center gap-2"><span class="settings-item-name llm-provider-name">{{ provider.name }}</span><span class="llm-protocol-badge">{{ protocolLabel(provider.protocol) }}</span></span>
             <span class="settings-item-sub llm-provider-url truncate block mt-1" :title="provider.baseUrl">{{ provider.baseUrl }}</span>
@@ -100,7 +102,7 @@ function backToProviders() {
       <button type="button" class="llm-back-button mb-3" @click="backToProviders"><ChevronLeft :size="16" :stroke-width="1.75" aria-hidden="true" />{{ t('modelProviders') }}</button>
       <section class="settings-card llm-provider-card rounded-xl overflow-hidden">
         <div class="llm-provider-header flex items-start gap-3 px-4 py-4">
-          <div class="settings-icon-tile size-[38px]"><Server :size="19" :stroke-width="1.75" aria-hidden="true" /></div>
+          <div class="settings-icon-tile size-[38px]"><ProviderIcon :icon="selectedProvider.icon" :protocol="selectedProvider.protocol" :size="20" /></div>
           <div class="flex-1 min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="settings-item-name llm-provider-name">{{ selectedProvider.name }}</h3>
@@ -119,8 +121,11 @@ function backToProviders() {
           <div v-for="model in modelsFor(selectedProvider.id)" :key="model.id" class="llm-model-row flex items-center gap-3 px-4 py-2.5">
             <div class="llm-model-dot flex-shrink-0" />
             <div class="flex-1 min-w-0">
-              <div class="settings-item-name truncate">{{ model.name }}</div>
-              <div class="settings-item-sub truncate mt-0.5">{{ model.model }} · {{ t('contextSize') }} {{ formatContextSize(model.contextSize || 1_000_000) }} <span class="llm-context-source">{{ t(model.contextSizeSource === 'detected' ? 'contextSizeDetected' : model.contextSizeSource === 'fallback' ? 'contextSizeEstimated' : 'contextSizeCustom') }}</span></div>
+              <div class="flex items-center gap-2">
+                <span class="settings-item-name truncate">{{ model.name }}</span>
+                <span v-if="model.thinking?.supported && model.thinking.mode !== 'unknown'" class="llm-protocol-badge">{{ t('thinkingBadge') }}</span>
+              </div>
+              <div class="settings-item-sub truncate mt-0.5">{{ model.model }} · {{ t('contextSize') }} {{ formatContextSize(model.contextSize) }} <span class="llm-context-source">{{ t(model.contextSizeSource === 'detected' ? 'contextSizeDetected' : model.contextSizeSource === 'fallback' ? 'contextSizeEstimated' : 'contextSizeCustom') }}</span></div>
             </div>
             <button type="button" class="llm-icon-button" :title="t('editModel')" :aria-label="t('editModel')" @click="emit('editModel', model)"><Pencil :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
             <button type="button" class="llm-icon-button llm-danger-button" :title="t('delete')" :aria-label="t('delete')" @click="emit('deleteModel', model.id)"><Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
@@ -158,7 +163,7 @@ function backToProviders() {
               <label v-for="model in visibleDiscovered.slice(0, 100)" :key="model.id" class="llm-discovery-row flex items-center gap-2.5">
                 <input type="checkbox" :checked="selectedModelIds.includes(model.id) || modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" :disabled="modelIdsByProvider.get(selectedProvider.id)?.has(model.id) || discoverySaving" @change="emit('toggleModel', model.id)" />
                 <span class="flex-1 min-w-0"><strong class="truncate block">{{ model.name }}</strong><small class="truncate block">{{ model.id }}</small></span>
-                <span v-if="model.contextSize && !modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" class="llm-discovery-context">{{ formatContextSize(model.contextSize) }}</span>
+                <span v-if="model.contextSize && !modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" class="llm-discovery-context" :title="model.contextSize.toLocaleString()">{{ formatContextSize(model.contextSize) }}</span>
                 <span v-if="modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" class="llm-added-label">{{ t('alreadyAdded') }}</span>
               </label>
               <p v-if="visibleDiscovered.length === 0" class="llm-no-models px-3 py-4">{{ t('noDiscoveredModels') }}</p>
@@ -175,8 +180,8 @@ function backToProviders() {
 <style scoped>
 .llm-description { color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
 .llm-main-action { white-space: nowrap; flex-shrink: 0; }
-.llm-provider-entry { display: flex; align-items: center; gap: 12px; text-align: left; cursor: pointer; transition: border-color .18s, background .18s; }
-.llm-provider-entry:hover { border-color: var(--sb-brand); background: var(--primary-alpha-05); }
+.llm-provider-entry { display: flex; align-items: center; gap: 12px; text-align: left; cursor: pointer; border: 0; box-shadow: inset 0 0 0 1px var(--card-border); transition: box-shadow .18s, background .18s; }
+.llm-provider-entry:hover { box-shadow: inset 0 0 0 1px var(--sb-brand); background: var(--primary-alpha-05); }
 .llm-provider-entry:focus-visible, .llm-back-button:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 2px; }
 .llm-provider-count { flex-shrink: 0; color: var(--text-secondary); font-size: 11px; }
 .llm-entry-chevron { color: var(--text-muted); transition: color .18s, transform .18s; }

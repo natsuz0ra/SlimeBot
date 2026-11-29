@@ -46,7 +46,7 @@ test('composeEngineOptions returns local options untouched without enabled exter
   )
 })
 
-test('composeEngineOptions groups local models and enabled external agents', () => {
+test('composeEngineOptions preserves model provider groups alongside enabled external agents', () => {
   const options = composeEngineOptions(
     localOptions,
     [
@@ -59,8 +59,8 @@ test('composeEngineOptions groups local models and enabled external agents', () 
   )
 
   assert.deepEqual(options, [
-    { value: 'a1', label: 'Prime', group: 'SlimeBot 模型' },
-    { value: 'b1', label: 'Atlas', group: 'SlimeBot 模型' },
+    { value: 'a1', label: 'Prime', group: 'Alpha' },
+    { value: 'b1', label: 'Atlas', group: 'Beta' },
     { value: 'acp:on', label: 'Zed', group: '外部 ACP 代理' },
     { value: 'acp:on2', label: 'Claude Code', group: '外部 ACP 代理' },
   ])

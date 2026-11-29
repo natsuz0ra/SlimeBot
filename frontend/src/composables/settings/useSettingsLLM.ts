@@ -1,14 +1,11 @@
 import { computed, ref, type Ref } from 'vue'
 import { llmAPI } from '@/api/llm'
-import type { DiscoveredModel, LLMConfig, LLMProvider } from '@/types/settings'
+import type { DiscoveredModel, LLMConfig, LLMProvider, ProviderForm } from '@/types/settings'
+import { createProviderForm } from '@/utils/providerPresets'
 import { CONTEXT_SIZE_DEFAULT, clampContextSize, formatContextSize } from '@/utils/contextSize'
 
 type ToastLike = { error(message: string): void }
 type Translate = (key: string) => string
-
-function emptyProviderForm() {
-  return { name: '', protocol: 'openai' as LLMProvider['protocol'], baseUrl: '', apiKey: '', clearApiKey: false }
-}
 
 function emptyModelForm(providerId = '') {
   return { providerId, name: '', model: '', contextSize: 0, contextSizeSource: 'auto' as 'auto' | 'detected' | 'fallback' | 'manual' }
@@ -31,7 +28,7 @@ export function useSettingsLLM(options: {
   onChanged?: () => void
 }) {
   const { llmList, providerList, providerDialogVisible, modelDialogVisible, llmSubmitting, providerSubmitting, toast, t, onChanged } = options
-  const providerForm = ref(emptyProviderForm())
+  const providerForm = ref<ProviderForm>(createProviderForm())
   const providerEditingId = ref('')
   const modelForm = ref(emptyModelForm())
   const modelEditingId = ref('')
@@ -45,7 +42,6 @@ export function useSettingsLLM(options: {
   let discoveryRequest = 0
   const llmRows = computed(() => llmList.value || [])
   const providerRows = computed(() => providerList.value || [])
-  const providerDialogTitleKey = computed(() => providerEditingId.value ? 'editProvider' : 'addProvider')
   const modelDialogTitleKey = computed(() => modelEditingId.value ? 'editModel' : 'addModel')
   const contextSizeDisplay = computed(() => modelForm.value.contextSize > 0 ? formatContextSize(modelForm.value.contextSize) : t('contextSizeAuto'))
   const contextSizeManual = computed(() => modelForm.value.contextSizeSource === 'manual')
@@ -66,26 +62,30 @@ export function useSettingsLLM(options: {
   }
 
   function openProviderDialog() {
-    providerForm.value = emptyProviderForm()
+    providerForm.value = createProviderForm()
     providerEditingId.value = ''
     providerDialogVisible.value = true
   }
 
   function openProviderEditDialog(item: LLMProvider) {
-    providerForm.value = { name: item.name, protocol: item.protocol, baseUrl: item.baseUrl, apiKey: '', clearApiKey: false }
+    providerForm.value = {
+      ...createProviderForm(), name: item.name, protocol: item.protocol, baseUrl: item.baseUrl,
+      presetId: item.presetId ?? '', icon: item.icon ?? '', regionId: item.regionId ?? '',
+      authHeader: item.authHeader ?? '', headers: item.headers ?? {},
+    }
     providerEditingId.value = item.id
     providerDialogVisible.value = true
   }
 
-  async function saveProvider() {
-    if (!providerForm.value.name.trim() || !providerForm.value.baseUrl.trim()) {
+  async function saveProvider(form: ProviderForm) {
+    if (!form.name.trim() || !form.baseUrl.trim()) {
       toast.error(t('providerFormIncomplete'))
       return
     }
     providerSubmitting.value = true
     try {
-      if (providerEditingId.value) await llmAPI.updateProvider(providerEditingId.value, providerForm.value)
-      else await llmAPI.createProvider(providerForm.value)
+      if (providerEditingId.value) await llmAPI.updateProvider(providerEditingId.value, form)
+      else await llmAPI.createProvider(form)
       await refresh()
       onChanged?.()
       providerDialogVisible.value = false
@@ -193,7 +193,7 @@ export function useSettingsLLM(options: {
   }
 
   return {
-    llmRows, providerRows, providerForm, providerEditingId, modelForm, providerDialogTitleKey, modelDialogTitleKey,
+    llmRows, providerRows, providerForm, providerEditingId, modelForm, modelDialogTitleKey,
     contextSizeDisplay, contextSizeManual, setContextSizeManual, discoveryProviderId, discoveredModels, visibleDiscovered,
     discovering, discoverySaving, discoveryQuery, selectedModelIds,
     openProviderDialog, openProviderEditDialog, saveProvider, deleteProvider,

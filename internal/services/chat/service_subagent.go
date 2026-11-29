@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"slimebot/internal/domain"
 	llmsvc "slimebot/internal/services/llm"
 )
 
@@ -19,15 +20,15 @@ func (s *ChatService) ResolveModelRuntimeConfig(ctx context.Context, modelID str
 	if err != nil {
 		return llmsvc.ModelRuntimeConfig{}, err
 	}
+	return runtimeConfigFromLLMConfig(cfg), nil
+}
+
+func runtimeConfigFromLLMConfig(cfg *domain.LLMConfig) llmsvc.ModelRuntimeConfig {
 	return llmsvc.ModelRuntimeConfig{
-		ConfigID:    cfg.ID,
-		ProviderID:  cfg.ProviderID,
-		Provider:    cfg.Provider,
-		BaseURL:     cfg.BaseURL,
-		APIKey:      cfg.APIKey,
-		Model:       cfg.Model,
-		ContextSize: cfg.ContextSize,
-	}, nil
+		ConfigID: cfg.ID, ProviderID: cfg.ProviderID, Provider: cfg.Provider,
+		BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, Model: cfg.Model, ContextSize: cfg.ContextSize,
+		PresetID: cfg.ProviderPresetID, RegionID: cfg.ProviderRegionID, AuthHeader: cfg.ProviderAuthHeader, Headers: cfg.ProviderHeaders,
+	}
 }
 
 // BuildSubagentMessages builds an isolated message list: system prompts + the delegated task.

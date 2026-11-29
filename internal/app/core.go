@@ -22,6 +22,7 @@ import (
 	authsvc "slimebot/internal/services/auth"
 	chatsvc "slimebot/internal/services/chat"
 	configsvc "slimebot/internal/services/config"
+	geminisvc "slimebot/internal/services/gemini"
 	llmsvc "slimebot/internal/services/llm"
 	memorysvc "slimebot/internal/services/memory"
 	oaisvc "slimebot/internal/services/openai"
@@ -130,6 +131,7 @@ func newCore(cfg config.Config, desktop bool) (*Core, error) {
 	}
 	providerFactory := llmsvc.NewFactory(privacyService.Wrap(openaiClient))
 	providerFactory.Register(llmsvc.ProviderAnthropic, privacyService.Wrap(anthropicClient))
+	providerFactory.Register(llmsvc.ProviderGemini, privacyService.Wrap(geminisvc.NewGeminiClient()))
 	providerFactory.SetTextProtector(privacyService.ProtectText)
 	mcpManager := mcp.NewManager()
 	settingsService := settingssvc.NewSettingsService(repo)

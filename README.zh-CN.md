@@ -6,7 +6,7 @@
 
 # SlimeBot
 
-个人练手的 Agent Demo，目标是搭建可扩展的 AI 会话应用雏形。采用 **Go** 后端、**Vue 3** Web 前端，以及 **React + Ink** 终端 CLI。
+个人练手的 Agent Demo，目标是搭建可扩展的 AI 会话应用雏形。采用 **Go** 后端、**Vue 3** Web 前端，以及 **React + Ink** 终端 CLI。系统分层与数据流详见 [架构说明](ARCHITECTURE.md)（[English](ARCHITECTURE.en.md)）。
 
 ## 当前支持功能
 
@@ -136,6 +136,10 @@ macOS 服务 label 为 `com.natsuzora.slimebot`，plist 位于 `~/Library/Launch
 
 ![会话内的消息导航和悬停预览](assets/chat-navigation-preview.png)
 
+### 任务中心
+
+![任务中心总览中的子代理、后台命令与定时任务](assets/task-center-preview.png)
+
 ### 隐私与脱敏
 
 ![隐私与脱敏设置](assets/privacy-settings-preview.png)
@@ -145,6 +149,11 @@ macOS 服务 label 为 `com.natsuzora.slimebot`，plist 位于 `~/Library/Launch
 **已完成：** Web/CLI 会话、WebSocket 流式回复、Agent 工具、桌面 Computer Use、审批、沙盒约束、规划模式、思考控制、子代理、MCP、Skills、AGENTS.md 指令、SQLite 摘要、Telegram、多模态与 JWT 认证。
 
 **待完成：** 更多消息平台接入，如 Discord、Slack 等。
+
+## 架构文档
+
+- [架构说明（中文）](ARCHITECTURE.md) / [Architecture (English)](ARCHITECTURE.en.md)：整体分层、对话回合数据流、跨端共享协议（`shared/chat-protocol/`）与客户端状态设计。
+- [对话执行控制](AGENT-FLOW.md)：运行中调整任务、后台命令自动继续与任务中心说明。
 
 ## 许可
 

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useId, watch
 import { mdiChevronLeft, mdiChevronRight, mdiClose, mdiPaperclip, mdiSend, mdiStop, mdiTuneVariant } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
@@ -26,6 +27,7 @@ const props = defineProps<{
   modelSelectOptions: SelectOption[]
   selectedThinkingLevel: string
   thinkingSelectOptions: SelectOption[]
+  thinkingStatus?: string
   selectedSubagentModelId: string
   subagentModelSelectOptions: SelectOption[]
   modelOptionsCount: number
@@ -244,14 +246,12 @@ const approvalTooltipState = reactive({
   y: 0,
 })
 
-const currentModelLabel = computed(() => {
-  const found = props.modelSelectOptions.find((o) => o.value === props.selectedModelId)
-  return found?.label || props.selectedModelId
-})
+const currentModel = computed(() => props.modelSelectOptions.find(option => option.value === props.selectedModelId))
+const currentModelLabel = computed(() => currentModel.value?.label || props.selectedModelId)
 
 const currentThinkingLabel = computed(() => {
   const found = props.thinkingSelectOptions.find((o) => o.value === props.selectedThinkingLevel)
-  return found?.label || props.selectedThinkingLevel
+  return props.thinkingStatus || found?.label || props.selectedThinkingLevel
 })
 
 const currentSubagentModelLabel = computed(() => {
@@ -545,7 +545,7 @@ onUnmounted(() => {
               <span>{{ t('model') }}</span>
             </button>
             <template v-for="(opt, index) in modelSelectOptions" :key="opt.value">
-              <div v-if="opt.group && (index === 0 || modelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group">{{ opt.group }}</div>
+              <div v-if="opt.group && (index === 0 || modelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="14" />{{ opt.group }}</div>
               <button
                 type="button"
                 class="composer-submenu-option"
@@ -556,6 +556,7 @@ onUnmounted(() => {
                   class="w-1.5 h-1.5 rounded-full flex-shrink-0"
                   :class="opt.value === selectedModelId ? 'composer-option-dot--active' : 'bg-transparent'"
                 />
+                <ProviderIcon v-if="opt.icon || opt.providerProtocol" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
                 <span class="composer-option-label">{{ opt.label }}</span>
                 <span v-if="isACPEngine(opt.value)" class="composer-acp-pill">{{ t('acpEnginePill') }}</span>
               </button>
@@ -571,7 +572,7 @@ onUnmounted(() => {
               <span>{{ t('subagentModelLabel') }}</span>
             </button>
             <template v-for="(opt, index) in subagentModelSelectOptions" :key="opt.value">
-              <div v-if="opt.group && (index === 0 || subagentModelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group">{{ opt.group }}</div>
+              <div v-if="opt.group && (index === 0 || subagentModelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="14" />{{ opt.group }}</div>
               <button
                 type="button"
                 class="composer-submenu-option"
@@ -582,6 +583,7 @@ onUnmounted(() => {
                   class="w-1.5 h-1.5 rounded-full flex-shrink-0"
                   :class="opt.value === selectedSubagentModelId ? 'composer-option-dot--active' : 'bg-transparent'"
                 />
+                <ProviderIcon v-if="opt.icon || opt.providerProtocol" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
                 {{ opt.label }}
               </button>
             </template>
@@ -590,7 +592,7 @@ onUnmounted(() => {
 
         <!-- Submenu: thinking -->
         <Transition name="composer-submenu">
-          <div v-if="submenuKey === 'thinking'" class="composer-submenu sb-scrollbar">
+          <div v-if="submenuKey === 'thinking' && thinkingSelectOptions.length" class="composer-submenu sb-scrollbar">
             <button type="button" class="composer-submenu-header" @click="submenuKey = null">
               <MdiIcon :path="mdiChevronLeft" :size="16" />
               <span>{{ t('thinkingStrength') }}</span>
@@ -662,6 +664,7 @@ onUnmounted(() => {
             <div>
               <div class="composer-menu-item-label">{{ t('model') }}</div>
               <div class="composer-menu-item-value flex items-center gap-1.5">
+                <ProviderIcon v-if="currentModel?.icon || currentModel?.providerProtocol" :icon="currentModel.icon" :protocol="currentModel.providerProtocol" :size="14" />
                 {{ currentModelLabel }}
                 <span v-if="externalEngine" class="composer-acp-pill">{{ t('acpEnginePill') }}</span>
               </div>
@@ -684,12 +687,12 @@ onUnmounted(() => {
             </button>
           </template>
           <div class="composer-menu-divider" />
-          <button type="button" class="composer-menu-item" @click="submenuKey = 'thinking'">
+          <button type="button" class="composer-menu-item" :disabled="!thinkingSelectOptions.length" @click="submenuKey = 'thinking'">
             <div>
               <div class="composer-menu-item-label">{{ t('thinkingStrength') }}</div>
               <div class="composer-menu-item-value">{{ currentThinkingLabel }}</div>
             </div>
-            <MdiIcon :path="mdiChevronRight" :size="14" class="sb-text-muted" />
+            <MdiIcon v-if="thinkingSelectOptions.length" :path="mdiChevronRight" :size="14" class="sb-text-muted" />
           </button>
           <div class="composer-menu-divider" />
           <button type="button" class="composer-menu-item" @click="submenuKey = 'approval'">
@@ -1032,6 +1035,9 @@ onUnmounted(() => {
 }
 
 .composer-model-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 9px 12px 4px;
   border-top: 1px solid var(--menu-border);
   color: var(--text-muted);

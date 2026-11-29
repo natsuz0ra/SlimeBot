@@ -11,6 +11,7 @@ import (
 	"slimebot/internal/domain"
 	"slimebot/internal/runtime"
 	sandboxpolicy "slimebot/internal/sandbox"
+	"slimebot/internal/services/llm"
 	"strconv"
 	"strings"
 )
@@ -115,7 +116,8 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(messagePlatformThinkingLevel) == "" {
+	messagePlatformThinkingLevel = llm.NormalizeThinkingLevel(messagePlatformThinkingLevel)
+	if messagePlatformThinkingLevel == "" {
 		messagePlatformThinkingLevel = "off"
 	}
 	messagePlatformApprovalMode, err := s.store.GetSetting(ctx, constants.SettingMessagePlatformApprovalMode)
@@ -143,6 +145,10 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 	thinkingLevel, err := s.store.GetSetting(ctx, constants.SettingThinkingLevel)
 	if err != nil {
 		return nil, err
+	}
+	thinkingLevel = llm.NormalizeThinkingLevel(thinkingLevel)
+	if thinkingLevel == "" {
+		thinkingLevel = llm.ThinkingLevelOff
 	}
 	sandboxMode, err := s.store.GetSetting(ctx, constants.SettingSandboxMode)
 	if err != nil {
@@ -283,9 +289,9 @@ func (s *SettingsService) Update(ctx context.Context, input UpdateSettingsInput)
 		}
 	}
 	if input.MessagePlatformThinkingLevel != nil {
-		thinkingLevel := strings.TrimSpace(*input.MessagePlatformThinkingLevel)
+		thinkingLevel := llm.NormalizeThinkingLevel(*input.MessagePlatformThinkingLevel)
 		if thinkingLevel == "" {
-			thinkingLevel = "off"
+			return fmt.Errorf("%w: invalid message platform thinking level", apperrors.ErrInvalidInput)
 		}
 		if err := s.store.SetSetting(ctx, constants.SettingMessagePlatformThinkingLevel, thinkingLevel); err != nil {
 			return err
@@ -317,8 +323,12 @@ func (s *SettingsService) Update(ctx context.Context, input UpdateSettingsInput)
 			return err
 		}
 	}
-	if input.ThinkingLevel != nil && strings.TrimSpace(*input.ThinkingLevel) != "" {
-		if err := s.store.SetSetting(ctx, constants.SettingThinkingLevel, *input.ThinkingLevel); err != nil {
+	if input.ThinkingLevel != nil {
+		thinkingLevel := llm.NormalizeThinkingLevel(*input.ThinkingLevel)
+		if thinkingLevel == "" {
+			return fmt.Errorf("%w: invalid thinking level", apperrors.ErrInvalidInput)
+		}
+		if err := s.store.SetSetting(ctx, constants.SettingThinkingLevel, thinkingLevel); err != nil {
 			return err
 		}
 	}

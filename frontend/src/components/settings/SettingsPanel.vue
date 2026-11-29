@@ -9,6 +9,7 @@ import AppTextInput from '@/components/ui/AppTextInput.vue'
 import AppPasswordInput from '@/components/ui/AppPasswordInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import SettingsBasicTab from '@/components/settings/SettingsBasicTab.vue'
+import ProviderPresetDialog from '@/components/settings/ProviderPresetDialog.vue'
 import SettingsLLMTab from '@/components/settings/SettingsLLMTab.vue'
 import SettingsMCPTab from '@/components/settings/SettingsMCPTab.vue'
 import SettingsACPTab from '@/components/settings/SettingsACPTab.vue'
@@ -151,7 +152,6 @@ const {
   providerForm,
   providerEditingId,
   modelForm,
-  providerDialogTitleKey,
   modelDialogTitleKey,
   contextSizeDisplay,
   contextSizeManual,
@@ -243,6 +243,8 @@ const {
   telegramConfig,
   messagePlatformModelOptions,
   messagePlatformThinkingOptions,
+  messagePlatformEffectiveThinkingLevel,
+  messagePlatformThinkingStatus,
   messagePlatformApprovalOptions,
   openMessagePlatformDialog,
   saveMessagePlatformConfig,
@@ -687,7 +689,8 @@ watch(tab, (nextTab) => {
           v-if="tab === 'platform'"
           :message-platform-default-model="messagePlatformDefaultModel"
           :message-platform-model-options="messagePlatformModelOptions"
-          :message-platform-thinking-level="messagePlatformThinkingLevel"
+          :message-platform-thinking-level="messagePlatformEffectiveThinkingLevel"
+          :message-platform-thinking-status="messagePlatformThinkingStatus"
           :message-platform-thinking-options="messagePlatformThinkingOptions"
           :message-platform-approval-mode="messagePlatformApprovalMode"
           :message-platform-approval-options="messagePlatformApprovalOptions"
@@ -713,52 +716,13 @@ watch(tab, (nextTab) => {
     </div>
   </div>
 
-  <AppDialog
+  <ProviderPresetDialog
     v-model:visible="providerDialogVisible"
-    :title="t(providerDialogTitleKey)"
-    :confirm-text="t('confirm')"
-    :cancel-text="t('cancel')"
-    :confirm-loading="providerSubmitting"
-    width="440px"
-    @confirm="saveProvider"
-  >
-    <div class="flex flex-col gap-4">
-      <div class="flex flex-col gap-1.5">
-        <label class="settings-dialog-label">{{ t('provider') }}</label>
-        <div class="flex gap-3">
-          <label class="flex items-center gap-1.5 cursor-pointer settings-radio-label">
-            <input type="radio" v-model="providerForm.protocol" value="openai" style="accent-color: var(--sb-brand)" />
-            {{ t('providerOpenAI') }}
-          </label>
-          <label class="flex items-center gap-1.5 cursor-pointer settings-radio-label">
-            <input type="radio" v-model="providerForm.protocol" value="anthropic" style="accent-color: var(--sb-brand)" />
-            {{ t('providerAnthropic') }}
-          </label>
-          <label class="flex items-center gap-1.5 cursor-pointer settings-radio-label">
-            <input type="radio" v-model="providerForm.protocol" value="deepseek" style="accent-color: var(--sb-brand)" />
-            {{ t('providerDeepSeek') }}
-          </label>
-        </div>
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <label for="llm-provider-name" class="settings-dialog-label">{{ t('name') }}</label>
-        <AppTextInput id="llm-provider-name" v-model="providerForm.name" />
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <label for="llm-provider-url" class="settings-dialog-label">{{ t('baseUrl') }}</label>
-        <AppTextInput id="llm-provider-url" v-model="providerForm.baseUrl" placeholder="https://api.example.com/v1" />
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <label for="llm-provider-key" class="settings-dialog-label">{{ t('apiKey') }}</label>
-        <AppPasswordInput id="llm-provider-key" v-model="providerForm.apiKey" :disabled="providerForm.clearApiKey" autocomplete="new-password" />
-        <span class="settings-item-meta">{{ t(providerEditingId ? 'providerKeyHint' : 'providerKeyOptionalHint') }}</span>
-        <label v-if="providerEditingId && providerRows.find(item => item.id === providerEditingId)?.hasApiKey" class="flex items-center gap-2 settings-radio-label cursor-pointer">
-          <input v-model="providerForm.clearApiKey" type="checkbox" style="accent-color: var(--sb-brand)" />
-          {{ t('clearProviderKey') }}
-        </label>
-      </div>
-    </div>
-  </AppDialog>
+    :initial-form="providerForm"
+    :editing-provider="providerRows.find(provider => provider.id === providerEditingId)"
+    :saving="providerSubmitting"
+    @save="saveProvider"
+  />
 
   <AppDialog
     v-model:visible="llmDialogVisible"

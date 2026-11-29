@@ -17,6 +17,10 @@ func (s *llmConfigStoreStub) ListLLMConfigs(context.Context) ([]domain.LLMConfig
 	return []domain.LLMConfig{s.created}, nil
 }
 
+func (s *llmConfigStoreStub) GetLLMConfigByID(context.Context, string) (*domain.LLMConfig, error) {
+	return &s.created, nil
+}
+
 func (s *llmConfigStoreStub) CreateLLMConfig(_ context.Context, item domain.LLMConfig) (*domain.LLMConfig, error) {
 	s.created = item
 	return &item, nil

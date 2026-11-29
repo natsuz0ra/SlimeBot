@@ -93,7 +93,7 @@ func TestObserverClampsRemainingOutputBudget(t *testing.T) {
 func TestObserverPreservesAnthropicThinkingMinimum(t *testing.T) {
 	store := &memoryStore{records: []domain.UsageRecord{{RootSessionID: "root", OutputTokens: 50}}}
 	provider := &provider{result: &llm.StreamResult{}}
-	service := NewService(store, settingsStore{"sessionOutputTokenBudget": "8000"})
+	service := NewService(store, settingsStore{"sessionOutputTokenBudget": "4000"})
 	ctx := llm.WithRequestObserver(WithScope(context.Background(), Scope{RootSessionID: "root"}), service.ObserveRequest)
 	_, err := llm.NewFactory(provider).GetProvider(llm.ProviderAnthropic).StreamChatWithTools(ctx, llm.ModelRuntimeConfig{Provider: llm.ProviderAnthropic, ContextSize: 100000, MaxOutputTokens: 20000, ThinkingLevel: "low"}, nil, nil, llm.StreamCallbacks{})
 	if !errors.Is(err, ErrSessionOutputTokenBudgetExceeded) || provider.calls != 0 {

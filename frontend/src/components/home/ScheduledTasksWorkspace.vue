@@ -15,17 +15,20 @@ import { taskRunDurationSeconds, taskRunPreview } from '@/utils/scheduleHistory'
 import { renderMarkdown } from '@/utils/markdown'
 import { taskCenterAPI, type TaskCenterSnapshot } from '@/api/taskCenter'
 import { cooperativeAPI } from '@/api/cooperative'
+import type { LLMConfig, ThinkingLevel } from '@/types/settings'
+import { buildThinkingOptions, fitThinkingLevel, fixedThinkingLabel, normalizeThinkingLevel } from '@/utils/thinkingLevels'
 import { taskCenterRows, type TaskCenterRow } from '@/utils/taskCenter'
 
-const props = defineProps<{ modelOptions: Array<{ value: string; label: string }>; initialWorkingDirectory?: string }>()
+const props = defineProps<{ modelOptions: SelectOption[]; models: LLMConfig[]; initialWorkingDirectory?: string }>()
 const toast = useToast()
 const router = useRouter()
 const view = ref<'overview' | 'tasks' | 'history'>('overview')
 const createVisible = ref(false)
+const editingTaskId = ref('')
 const creating = ref(false)
 const taskActionId = ref('')
 const taskForm = ref<HTMLFormElement | null>(null)
-const draft = reactive({ name: '', prompt: '', kind: 'interval' as 'once' | 'interval' | 'cron', runAt: '', intervalMinutes: 60, cronExpr: '0 9 * * *', modelConfigId: '', workingDirectory: '' })
+const draft = reactive({ name: '', prompt: '', kind: 'interval' as 'once' | 'interval' | 'cron', runAt: '', intervalMinutes: 60, cronExpr: '0 9 * * *', modelConfigId: '', thinkingLevel: 'off' as ThinkingLevel, workingDirectory: '' })
 const { t, locale } = useI18n()
 const tasks = ref<ScheduledTask[]>([])
 const runs = ref<ScheduledTaskRun[]>([])
@@ -84,6 +87,11 @@ const createModelOptions = computed<SelectOption[]>(() => [
   { value: '', label: t('scheduleDefaultModel') },
   ...props.modelOptions,
 ])
+
+const thinkingCapability = computed(() => props.models.find(model => model.id === draft.modelConfigId)?.thinking)
+const thinkingOptions = computed(() => buildThinkingOptions(thinkingCapability.value, t))
+const thinkingLevel = computed(() => fitThinkingLevel(draft.thinkingLevel, thinkingCapability.value))
+const thinkingStatus = computed(() => fixedThinkingLabel(thinkingCapability.value, t))
 
 function date(value?: string) {
   if (!value) return '—'
@@ -200,25 +208,40 @@ function scheduleLabel(task: ScheduledTask) {
   return t('scheduleOnceLabel', { time: date(task.runAt) })
 }
 function openCreate() {
+  editingTaskId.value = ''
   const next = new Date(Date.now() + 3600000)
   const localTime = new Date(next.getTime() - next.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-  Object.assign(draft, { name: '', prompt: '', kind: 'interval', runAt: localTime, intervalMinutes: 60, cronExpr: '0 9 * * *', modelConfigId: '', workingDirectory: props.initialWorkingDirectory ?? '' })
+  Object.assign(draft, { name: '', prompt: '', kind: 'interval', runAt: localTime, intervalMinutes: 60, cronExpr: '0 9 * * *', modelConfigId: '', thinkingLevel: 'off', workingDirectory: props.initialWorkingDirectory ?? '' })
   createVisible.value = true
 }
-async function createTask() {
+function openEditModel(task: ScheduledTask) {
+  editingTaskId.value = task.id
+  draft.modelConfigId = task.modelConfigId ?? ''
+  draft.thinkingLevel = normalizeThinkingLevel(task.thinkingLevel ?? '') ?? 'off'
+  createVisible.value = true
+}
+async function saveTask() {
   if (creating.value || !taskForm.value?.reportValidity()) return
   creating.value = true
   try {
+    const execution = { modelConfigId: draft.modelConfigId, thinkingLevel: thinkingLevel.value }
+    if (editingTaskId.value) {
+      await scheduleAPI.updateModel(editingTaskId.value, execution)
+      createVisible.value = false
+      await load(true)
+      toast.success(t('scheduleTaskUpdated'))
+      return
+    }
     const schedule: CreateScheduledTaskInput['schedule'] = { kind: draft.kind }
     if (draft.kind === 'once') schedule.runAt = new Date(draft.runAt).toISOString()
     if (draft.kind === 'interval') schedule.intervalMinutes = Number(draft.intervalMinutes)
     if (draft.kind === 'cron') schedule.cronExpr = draft.cronExpr.trim()
-    await scheduleAPI.create({ name: draft.name.trim(), prompt: draft.prompt.trim(), workingDirectory: draft.workingDirectory.trim(), modelConfigId: draft.modelConfigId, schedule })
+    await scheduleAPI.create({ name: draft.name.trim(), prompt: draft.prompt.trim(), workingDirectory: draft.workingDirectory.trim(), ...execution, schedule })
     createVisible.value = false
     view.value = 'tasks'
     await load()
     toast.success(t('scheduleCreated'))
-  } catch { toast.error(t('scheduleCreateFailed')) }
+  } catch { toast.error(t(editingTaskId.value ? 'scheduleEditModelFailed' : 'scheduleCreateFailed')) }
   finally { creating.value = false }
 }
 async function taskAction(task: ScheduledTask, action: 'pause' | 'resume' | 'run') {
@@ -307,6 +330,7 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
         <div class="schedule-task-actions">
           <button type="button" class="schedule-button schedule-primary" @click="showTaskHistory(task.id)">{{ t('scheduleViewHistory') }}</button>
           <div>
+            <button type="button" class="schedule-button schedule-text-action" @click="openEditModel(task)">{{ t('editConfig') }}</button>
             <button v-if="task.status === 'scheduled' || task.status === 'paused'" type="button" class="schedule-button schedule-text-action" :disabled="!!taskActionId" @click="taskAction(task, task.status === 'paused' ? 'resume' : 'pause')">{{ t(task.status === 'paused' ? 'scheduleResume' : 'schedulePause') }}</button>
             <button type="button" class="schedule-button schedule-text-action" :disabled="task.status === 'running' || !!taskActionId" @click="taskAction(task, 'run')"><Play :size="14" :stroke-width="1.75" aria-hidden="true" />{{ t('scheduleRunNow') }}</button>
           </div>
@@ -372,17 +396,23 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
       </div>
     </AppDialog>
     <AppDialog :visible="!!agentDetail" :title="agentDetail?.title || t('taskCenterAgent')" width="800px" hide-footer @update:visible="agentDetail = null"><CooperativePanel v-if="agentDetail" :session-id="agentDetail.sessionId" /></AppDialog>
-    <AppDialog v-model:visible="createVisible" :title="t('scheduleCreate')" :confirm-text="t('scheduleCreate')" :confirm-loading="creating" width="540px" @confirm="createTask">
-      <form ref="taskForm" class="schedule-create-form" @submit.prevent="createTask">
-        <label>{{ t('scheduleTaskName') }}<AppTextInput v-model="draft.name" required maxlength="128" :placeholder="t('scheduleTaskNamePlaceholder')" autofocus /></label>
-        <label>{{ t('scheduleInstructions') }}<textarea v-model="draft.prompt" required maxlength="20000" rows="4" :placeholder="t('scheduleInstructionsPlaceholder')" /></label>
-        <label>{{ t('scheduleRule') }}<AppSelect :model-value="draft.kind" :options="scheduleKindOptions" :aria-label="t('scheduleRule')" class="schedule-form-select" @update:model-value="draft.kind = $event as 'once' | 'interval' | 'cron'" /></label>
-        <label v-if="draft.kind === 'once'">{{ t('scheduleRunAt') }}<input v-model="draft.runAt" required type="datetime-local" /></label>
-        <label v-else-if="draft.kind === 'interval'">{{ t('scheduleIntervalMinutes') }}<input v-model.number="draft.intervalMinutes" required type="number" min="1" max="525600" /></label>
-        <label v-else>{{ t('scheduleCronExpression') }}<AppTextInput v-model="draft.cronExpr" required :placeholder="'0 9 * * *'" /><span>{{ t('scheduleCronHint') }}</span></label>
+    <AppDialog v-model:visible="createVisible" :title="t(editingTaskId ? 'scheduleEditModel' : 'scheduleCreate')" :confirm-text="t(editingTaskId ? 'save' : 'scheduleCreate')" :confirm-loading="creating" width="540px" @confirm="saveTask">
+      <form ref="taskForm" class="schedule-create-form" @submit.prevent="saveTask">
+        <template v-if="!editingTaskId">
+          <label>{{ t('scheduleTaskName') }}<AppTextInput v-model="draft.name" required maxlength="128" :placeholder="t('scheduleTaskNamePlaceholder')" autofocus /></label>
+          <label>{{ t('scheduleInstructions') }}<textarea v-model="draft.prompt" required maxlength="20000" rows="4" :placeholder="t('scheduleInstructionsPlaceholder')" /></label>
+          <label>{{ t('scheduleRule') }}<AppSelect :model-value="draft.kind" :options="scheduleKindOptions" :aria-label="t('scheduleRule')" class="schedule-form-select" @update:model-value="draft.kind = $event as 'once' | 'interval' | 'cron'" /></label>
+          <label v-if="draft.kind === 'once'">{{ t('scheduleRunAt') }}<input v-model="draft.runAt" required type="datetime-local" /></label>
+          <label v-else-if="draft.kind === 'interval'">{{ t('scheduleIntervalMinutes') }}<input v-model.number="draft.intervalMinutes" required type="number" min="1" max="525600" /></label>
+          <label v-else>{{ t('scheduleCronExpression') }}<AppTextInput v-model="draft.cronExpr" required :placeholder="'0 9 * * *'" /><span>{{ t('scheduleCronHint') }}</span></label>
+        </template>
         <label>{{ t('scheduleTaskModel') }}<AppSelect v-model="draft.modelConfigId" :options="createModelOptions" :aria-label="t('scheduleTaskModel')" class="schedule-form-select" /></label>
-        <label>{{ t('scheduleWorkingDirectory') }}<AppTextInput v-model="draft.workingDirectory" :placeholder="t('scheduleWorkingDirectoryPlaceholder')" /></label>
-        <p>{{ t('scheduleCreateHint') }}</p>
+        <label>{{ t('thinkingStrength') }}
+          <AppSelect v-if="thinkingOptions.length" :model-value="thinkingLevel" :options="thinkingOptions" :aria-label="t('thinkingStrength')" class="schedule-form-select" @update:model-value="draft.thinkingLevel = $event as ThinkingLevel" />
+          <span v-else>{{ thinkingStatus }}</span>
+        </label>
+        <label v-if="!editingTaskId">{{ t('scheduleWorkingDirectory') }}<AppTextInput v-model="draft.workingDirectory" :placeholder="t('scheduleWorkingDirectoryPlaceholder')" /></label>
+        <p v-if="!editingTaskId">{{ t('scheduleCreateHint') }}</p>
         <button type="submit" hidden />
       </form>
     </AppDialog>

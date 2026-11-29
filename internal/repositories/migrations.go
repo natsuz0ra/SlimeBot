@@ -2,6 +2,10 @@ package repositories
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
+
+	"slimebot/internal/services/llm"
 	"time"
 
 	"slimebot/internal/domain"
@@ -58,6 +62,7 @@ var schemaMigrationSteps = []schemaMigrationStep{
 	// upgrades legacy databases; it is not a substitute for crash recovery.
 	{version: 2, name: "migrate_scheduled_run_contexts", apply: migrateScheduledRunContexts},
 	{version: 3, name: "migrate_legacy_llm_providers", apply: migrateLegacyLLMProviders},
+	{version: 4, name: "backfill_llm_provider_presets_and_icons", apply: backfillLLMProviderPresetsAndIcons},
 }
 
 // RunMigrations synchronizes the current schema and applies each unrecorded
@@ -93,4 +98,65 @@ func RunMigrations(db *gorm.DB) error {
 
 func recoverPendingContextCheckpoints(db *gorm.DB) error {
 	return db.Model(&domain.ContextCheckpoint{}).Where("status = ?", "pending").Update("status", "interrupted").Error
+}
+
+func backfillLLMProviderPresetsAndIcons(db *gorm.DB) error {
+	var providers []domain.LLMProvider
+	if err := db.Where("preset_id = '' AND icon = ''").Find(&providers).Error; err != nil {
+		return err
+	}
+	for _, provider := range providers {
+		preset, icon := legacyProviderBrand(provider.BaseURL, provider.Protocol)
+		if icon != "" {
+			if err := db.Model(&provider).UpdateColumns(map[string]any{"preset_id": preset, "icon": icon}).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func legacyProviderBrand(baseURL, protocol string) (preset, icon string) {
+	if endpoint, err := url.Parse(baseURL); err == nil {
+		host := strings.ToLower(endpoint.Hostname())
+		switch {
+		case host == "api.openai.com":
+			return "openai", "openai"
+		case host == "api.anthropic.com":
+			return "anthropic", "claude-color"
+		case host == "api.deepseek.com":
+			return "deepseek", "deepseek-color"
+		case host == "generativelanguage.googleapis.com":
+			return "google", "gemini-color"
+		case host == "aiplatform.googleapis.com":
+			return "google-vertex", "vertexai-color"
+		case host == "openrouter.ai":
+			return "openrouter", "openrouter"
+		case host == "dashscope.aliyuncs.com":
+			return "qwen-cn", "qwen-color"
+		case strings.HasPrefix(host, "dashscope") && strings.HasSuffix(host, ".aliyuncs.com"):
+			return "qwen", "qwen-color"
+		case host == "open.bigmodel.cn":
+			return "zhipu", "zhipu-color"
+		case host == "api.moonshot.cn":
+			return "moonshot-cn", "kimi"
+		case host == "api.moonshot.ai":
+			return "moonshot", "kimi"
+		case strings.HasPrefix(host, "ark.") && strings.HasSuffix(host, ".volces.com"):
+			return "volcengine", "volcengine-color"
+		case llm.IsAzureHost(host):
+			return "azure", "azure-color"
+		case (host == "localhost" || host == "127.0.0.1" || host == "::1") && endpoint.Port() == "11434":
+			return "ollama", "ollama"
+		}
+	}
+	switch protocol {
+	case "anthropic":
+		return "", "claude-color"
+	case "deepseek":
+		return "", "deepseek-color"
+	case "gemini":
+		return "", "gemini-color"
+	}
+	return "", ""
 }

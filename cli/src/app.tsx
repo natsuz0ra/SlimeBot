@@ -24,7 +24,7 @@ import CooperativeView from "./components/CooperativeView.js";
 import type { CooperativeSnapshot } from "./types/cooperative.js";
 import TeamView from "./components/TeamView.js";
 import { ModelEditor } from "./components/ModelEditor.js";
-import { ProviderEditor } from "./components/ProviderEditor.js";
+import { ProviderEditor, PROVIDERS } from "./components/ProviderEditor.js";
 import { TextInput } from "./components/TextInput.js";
 import { Timeline } from "./components/Timeline.js";
 import { UpdateView } from "./components/UpdateView.js";
@@ -52,6 +52,7 @@ import type {
   AppAction,
   LLMConfig,
   LLMProvider,
+  ProviderPreset,
   DiscoveredModel,
   MCPConfig,
   MCPTemplate,
@@ -62,16 +63,15 @@ import type {
   Skill,
 } from "./types.js";
 import { SUPPORTED_COMMANDS, THINKING_LEVELS } from "./types.js";
+import { availableThinkingLevels, fitThinkingLevel, fixedThinkingStatus, normalizeThinkingLevel, thinkingLabel } from "./utils/thinkingLevels.js";
 
 export { getChatFooterHint, handleChatShortcut } from "./controllers/commands.js";
 
-const MODEL_PROVIDER_ORDER: ModelProvider[] = ["openai", "anthropic", "deepseek"];
+const MODEL_PROVIDER_ORDER = PROVIDERS.map(provider => provider.value);
 
-function moveModelProvider(current: ModelProvider, delta: number): ModelProvider {
-  const currentIndex = MODEL_PROVIDER_ORDER.indexOf(current);
-  const start = currentIndex >= 0 ? currentIndex : 0;
-  const next = (start + delta + MODEL_PROVIDER_ORDER.length) % MODEL_PROVIDER_ORDER.length;
-  return MODEL_PROVIDER_ORDER[next];
+function moveModelProvider(options: ModelProvider[], current: ModelProvider, delta: number): ModelProvider {
+  const currentIndex = options.indexOf(current);
+  return options[(currentIndex + delta + options.length) % options.length];
 }
 
 function formatModelLine(model?: Pick<LLMConfig, "name" | "model">, fallback = "(none)"): string {
@@ -249,6 +249,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         type: "SET_MODEL",
         modelId,
         modelName: model ? formatModelLine(model, modelId) : "",
+        thinking: model?.thinking,
       } as AppAction);
     } catch {
       // Ignore when no model is configured.
@@ -268,10 +269,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const loadThinkingLevel = useCallback(async () => {
     try {
       const settings = await apiRef.current.getSettings();
-      const level = (settings as Record<string, unknown>).thinkingLevel as string || "off";
-      if ((THINKING_LEVELS as readonly string[]).includes(level)) {
-        dispatch({ type: "SET_THINKING_LEVEL", level } as AppAction);
-      }
+      const level = normalizeThinkingLevel(settings.thinkingLevel ?? "") ?? "off";
+      dispatch({ type: "SET_THINKING_LEVEL", level });
     } catch {
       // Ignore
     }
@@ -291,18 +290,15 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     }
   }, [appendSystem]);
 
-  const THINKING_LEVEL_DESC: Record<string, string> = {
-    off: "No extended thinking",
-    low: "Light reasoning (8K budget)",
-    medium: "Moderate reasoning (16K budget)",
-    high: "Deep reasoning (32K budget)",
-    max: "Maximum reasoning (64K budget or provider max)",
-  };
-
   const toggleThinkingLevel = useCallback(() => {
-    const items: MenuItem[] = THINKING_LEVELS.map((level) => ({
-      title: level,
-      desc: (level === state.thinkingLevel ? "current · " : "") + (THINKING_LEVEL_DESC[level] || ""),
+    const status = fixedThinkingStatus(state.modelThinking);
+    if (status) {
+      appendSystem(status);
+      return;
+    }
+    const items: MenuItem[] = availableThinkingLevels(state.modelThinking).map((level) => ({
+      title: thinkingLabel(level, state.modelThinking),
+      desc: level === state.thinkingLevel ? "Current" : "",
       data: level,
     }));
     dispatch({
@@ -311,23 +307,32 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       title: "Thinking Level",
       items,
       hint: "↑↓ navigate · Enter select · Esc cancel",
-    } as AppAction);
-  }, [state.thinkingLevel]);
+    });
+  }, [appendSystem, state.modelThinking, state.thinkingLevel]);
 
   const setThinkingLevel = useCallback(async (level: string) => {
-    const normalized = level.toLowerCase().trim();
-    if (!(THINKING_LEVELS as readonly string[]).includes(normalized)) {
+    const normalized = normalizeThinkingLevel(level);
+    if (!normalized) {
       appendSystem(`Invalid thinking level: ${level}. Use: ${THINKING_LEVELS.join(", ")}`);
       return;
     }
-    dispatch({ type: "SET_THINKING_LEVEL", level: normalized } as AppAction);
-    appendSystem(`Thinking level set to: ${normalized}`);
+    const status = fixedThinkingStatus(state.modelThinking);
+    if (status) {
+      appendSystem(status);
+      return;
+    }
+    const fitted = fitThinkingLevel(normalized, state.modelThinking);
+    const label = thinkingLabel(fitted, state.modelThinking);
+    dispatch({ type: "SET_THINKING_LEVEL", level: normalized });
+    appendSystem(fitted === normalized
+      ? `Thinking level set to: ${label}`
+      : `The selected model maps ${normalized} to ${label}.`);
     try {
       await apiRef.current.updateSettings({ thinkingLevel: normalized });
     } catch {
-      // Silently ignore persistence failures.
+      // The current invocation still uses the selected preference.
     }
-  }, [appendSystem]);
+  }, [appendSystem, state.modelThinking]);
 
   const loadSessions = useCallback(async () => {
     try {
@@ -378,10 +383,27 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       dispatch({
         type: "SET_MENU", kind: "provider", title: "Model Providers",
         items: providers.map(provider => ({ title: provider.name, desc: `${provider.protocol} · ${provider.baseUrl}`, data: provider })),
-        hint: "Enter models · A add · E edit · D delete · R discover · Esc back",
+        hint: "Enter models · A add from preset · E edit · D delete · R discover · Esc back",
       } as AppAction);
     } catch (error) {
       appendSystem(`Failed to load providers: ${(error as Error).message}`);
+    }
+  }, [appendSystem]);
+
+  const loadProviderPresets = useCallback(async () => {
+    try {
+      const { presets } = await apiRef.current.listLLMProviderPresets();
+      dispatch({
+        type: "SET_MENU", kind: "provider-preset", title: "Add Provider",
+        items: [
+          { title: "Custom provider", desc: "Enter connection details manually", data: undefined },
+          ...presets.map(preset => ({ title: preset.name, desc: [preset.kind, preset.note].filter(Boolean).join(" · "), data: preset })),
+        ],
+        hint: "Enter configure · Esc providers",
+      });
+    } catch (error) {
+      appendSystem(`Failed to load provider presets: ${(error as Error).message}`);
+      dispatch({ type: "SET_PROVIDER_EDITOR_VIEW" });
     }
   }, [appendSystem]);
 
@@ -690,6 +712,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           type: "SET_MODEL",
           modelId: model.id,
           modelName: formatModelLine(model, model.id),
+          thinking: model.thinking,
         } as AppAction);
         dispatch({ type: "CLOSE_MENU" } as AppAction);
         appendSystem(`Model switched to ${model.name}.`);
@@ -700,6 +723,10 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       }
       if (state.menuKind === "provider") {
         await loadProviderModels(item.data as LLMProvider);
+        return;
+      }
+      if (state.menuKind === "provider-preset") {
+        dispatch({ type: "SET_PROVIDER_EDITOR_VIEW", preset: item.data as ProviderPreset | undefined });
         return;
       }
       if (state.menuKind === "provider-model") {
@@ -727,15 +754,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         return;
       }
       if (state.menuKind === "effort") {
-        const level = item.data as string;
-        dispatch({ type: "SET_THINKING_LEVEL", level } as AppAction);
-        dispatch({ type: "CLOSE_MENU" } as AppAction);
-        appendSystem(`Thinking level set to: ${level}`);
-        try {
-          await apiRef.current.updateSettings({ thinkingLevel: level });
-        } catch {
-          // Silently ignore persistence failures.
-        }
+        dispatch({ type: "CLOSE_MENU" });
+        await setThinkingLevel(item.data as string);
         return;
       }
       if (state.menuKind === "sandbox") {
@@ -784,7 +804,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     } catch (error) {
       appendSystem(`Menu action failed: ${(error as Error).message}`);
     }
-  }, [appendSystem, handleBackgroundAction, loadProviderModels, loadSandboxSettings, refreshContextUsage, state.menuKind, state.sessionId, switchSession]);
+  }, [appendSystem, handleBackgroundAction, loadProviderModels, loadSandboxSettings, refreshContextUsage, setThinkingLevel, state.menuKind, state.sessionId, switchSession]);
 
   const handleMenuDelete = useCallback(async (item: MenuItem | undefined) => {
     if (!item || !state.menuKind) return;
@@ -854,11 +874,11 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     } else if (state.menuKind === "model") {
       void loadProviders();
     } else if (state.menuKind === "provider") {
-      dispatch({ type: "SET_PROVIDER_EDITOR_VIEW" } as AppAction);
+      void loadProviderPresets();
     } else if (state.menuKind === "provider-model" && providerMenuRef.current) {
       dispatch({ type: "SET_MODEL_EDITOR_VIEW", providerId: providerMenuRef.current.id } as AppAction);
     }
-  }, [loadProviders, state.menuKind]);
+  }, [loadProviderPresets, loadProviders, state.menuKind]);
 
   const handleMenuEdit = useCallback((item: MenuItem | undefined) => {
     if (!item) return;
@@ -983,6 +1003,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const saveProviderConfig = useCallback(async () => {
     try {
       const payload = {
+        ...state.providerEditorMetadata,
         name: state.modelEditorName,
         protocol: state.modelEditorProvider,
         baseUrl: state.modelEditorBaseUrl,
@@ -997,7 +1018,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     } catch (error) {
       appendSystem(`Failed to save provider: ${(error as Error).message}`);
     }
-  }, [appendSystem, loadProviders, state.modelEditorName, state.modelEditorProvider, state.modelEditorBaseUrl, state.modelEditorApiKey, state.modelEditorId]);
+  }, [appendSystem, loadProviders, state.modelEditorName, state.modelEditorProvider, state.modelEditorBaseUrl, state.modelEditorApiKey, state.modelEditorId, state.providerEditorMetadata]);
 
   const saveMCPConfig = useCallback(async () => {
     try {
@@ -1303,13 +1324,18 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
 
   const workspaceLayout = terminalWorkspaceLayout(width, terminalRows, [
     `SlimeBot CLI ${state.version}${state.updateCheck?.updateAvailable ? " [new]" : ""}${state.approvalMode === "auto_review" ? " [auto review]" : state.approvalMode === "auto" ? " [auto]" : ""}`,
-    `${state.modelName || "(none)"}${state.thinkingLevel && state.thinkingLevel !== "off" ? ` [think:${state.thinkingLevel}]` : ""}`,
+    `${state.modelName || "(none)"}${state.modelThinking?.mode === "always" ? " [think:always]" : state.thinkingLevel !== "off" ? ` [think:${thinkingLabel(state.thinkingLevel, state.modelThinking)}]` : ""}`,
     state.cwd,
   ], Boolean(state.contextUsage));
   const menuPageSize = state.view === "menu" ? getMenuViewport(
     state.menuItems, state.menuCursor, width, workspaceLayout.height, state.menuHint,
     state.menuKind === "session" ? MENU_VISIBLE_LIMIT : undefined,
   ).items.length : 1;
+
+  const providerEndpoints = state.providerEditorEndpoints;
+  const providerProtocols = providerEndpoints
+    ? MODEL_PROVIDER_ORDER.filter(protocol => protocol in providerEndpoints)
+    : MODEL_PROVIDER_ORDER;
 
   useCliKeyboard({
     state,
@@ -1340,7 +1366,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     saveModelConfig,
     saveProviderConfig,
     selectMCPTemplate,
-    moveModelProvider,
+    moveModelProvider: (current, delta) => moveModelProvider(providerProtocols, current, delta),
+    canChangeProviderProtocol: providerProtocols.length > 1,
   });
 
   const topLevelThinkingActive = state.timeline.some((entry) =>
@@ -1737,7 +1764,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           apiKey={state.modelEditorApiKey}
           focusIndex={state.modelEditorFocusIndex}
           protocolSelect={state.modelEditorProviderSelect}
-          protocolCursor={Math.max(0, MODEL_PROVIDER_ORDER.indexOf(state.modelEditorProvider))}
+          protocols={providerProtocols}
+          baseUrlPlaceholder={state.providerEditorEndpointPlaceholder}
           onNameChange={(name) => dispatch({ type: "SET_MODEL_EDITOR_NAME", name } as AppAction)}
           onBaseUrlChange={(url) => dispatch({ type: "SET_MODEL_EDITOR_BASE_URL", baseUrl: url } as AppAction)}
           onApiKeyChange={(key) => dispatch({ type: "SET_MODEL_EDITOR_API_KEY", apiKey: key } as AppAction)}

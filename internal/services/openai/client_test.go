@@ -48,14 +48,14 @@ func TestStreamingOutputBudgetAndFinishReason(t *testing.T) {
 func TestSupportsDeveloperRole(t *testing.T) {
 	t.Run("dashscope compatible mode should disable developer role", func(t *testing.T) {
 		baseURL := "https://dashscope.aliyuncs.com/compatible-mode/v1"
-		if supportsDeveloperRole(baseURL) {
+		if llmsvc.ResolveCapabilities(llmsvc.ModelRuntimeConfig{BaseURL: baseURL}).SupportsDeveloperRole {
 			t.Fatalf("expected developer role unsupported for %q", baseURL)
 		}
 	})
 
 	t.Run("openai endpoint should keep developer role", func(t *testing.T) {
 		baseURL := "https://api.openai.com/v1"
-		if !supportsDeveloperRole(baseURL) {
+		if !llmsvc.ResolveCapabilities(llmsvc.ModelRuntimeConfig{BaseURL: baseURL}).SupportsDeveloperRole {
 			t.Fatalf("expected developer role supported for %q", baseURL)
 		}
 	})
@@ -66,7 +66,7 @@ func TestBuildRequestMessages_DeveloperRoleFallback(t *testing.T) {
 		{Role: "developer", Content: "memory context"},
 	}
 
-	unsupportedMsgs := buildRequestMessages(source, false)
+	unsupportedMsgs := buildRequestMessages(source, false, llmsvc.ThinkingPlan{})
 	rawUnsupported, err := json.Marshal(unsupportedMsgs)
 	if err != nil {
 		t.Fatalf("marshal unsupported messages failed: %v", err)
@@ -79,7 +79,7 @@ func TestBuildRequestMessages_DeveloperRoleFallback(t *testing.T) {
 		t.Fatalf("unexpected developer role in unsupported provider payload: %s", unsupportedJSON)
 	}
 
-	supportedMsgs := buildRequestMessages(source, true)
+	supportedMsgs := buildRequestMessages(source, true, llmsvc.ThinkingPlan{})
 	rawSupported, err := json.Marshal(supportedMsgs)
 	if err != nil {
 		t.Fatalf("marshal supported messages failed: %v", err)
@@ -100,7 +100,7 @@ func TestApplyThinkingParamsDeepSeek(t *testing.T) {
 	}{
 		{name: "off disables thinking", level: "off", wantThinking: `"thinking":{"type":"disabled"}`, forbidEffort: true},
 		{name: "empty disables thinking", level: "", wantThinking: `"thinking":{"type":"disabled"}`, forbidEffort: true},
-		{name: "low maps to high", level: "low", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"high"`},
+		{name: "low stays low", level: "low", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"low"`},
 		{name: "medium maps to high", level: "medium", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"high"`},
 		{name: "high maps to high", level: "high", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"high"`},
 		{name: "max maps to max", level: "max", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"max"`},
@@ -109,10 +109,10 @@ func TestApplyThinkingParamsDeepSeek(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			params := openai.ChatCompletionNewParams{}
-			applyThinkingParams(&params, llmsvc.ModelRuntimeConfig{
+			applyThinkingPlan(&params, llmsvc.ResolveThinkingPlan(llmsvc.ModelRuntimeConfig{
 				Provider:      llmsvc.ProviderDeepSeek,
 				ThinkingLevel: tt.level,
-			})
+			}, nil))
 			raw, err := json.Marshal(params)
 			if err != nil {
 				t.Fatalf("marshal params failed: %v", err)
@@ -133,10 +133,10 @@ func TestApplyThinkingParamsDeepSeek(t *testing.T) {
 
 func TestApplyThinkingParamsOpenAIDoesNotSendDeepSeekThinking(t *testing.T) {
 	params := openai.ChatCompletionNewParams{}
-	applyThinkingParams(&params, llmsvc.ModelRuntimeConfig{
+	applyThinkingPlan(&params, llmsvc.ResolveThinkingPlan(llmsvc.ModelRuntimeConfig{
 		Provider:      llmsvc.ProviderOpenAI,
 		ThinkingLevel: "high",
-	})
+	}, nil))
 	raw, err := json.Marshal(params)
 	if err != nil {
 		t.Fatalf("marshal params failed: %v", err)
@@ -195,7 +195,7 @@ func TestBuildRequestMessages_UserContentParts(t *testing.T) {
 		},
 	}
 
-	msgs := buildRequestMessages(source, true)
+	msgs := buildRequestMessages(source, true, llmsvc.ThinkingPlan{})
 	raw, err := json.Marshal(msgs)
 	if err != nil {
 		t.Fatalf("marshal messages failed: %v", err)
@@ -222,7 +222,7 @@ func TestBuildAssistantMessageParamPreservesReasoningContentWithToolCalls(t *tes
 			Name:      "exec__run",
 			Arguments: `{"command":"pwd"}`,
 		}},
-	}}, true)
+	}}, true, llmsvc.ThinkingPlan{})
 
 	raw, err := json.Marshal(msgs)
 	if err != nil {
@@ -241,7 +241,7 @@ func TestBuildAssistantMessageParamPreservesReasoningOnlyAssistantMessage(t *tes
 	msgs := buildRequestMessages([]llmsvc.ChatMessage{{
 		Role:             "assistant",
 		ReasoningContent: "Reasoning-only compatible response.",
-	}}, true)
+	}}, true, llmsvc.ThinkingPlan{})
 
 	raw, err := json.Marshal(msgs)
 	if err != nil {
@@ -314,8 +314,38 @@ func TestOutputBudgetEndpointCompatibility(t *testing.T) {
 		{"https://example.com/v1", "gpt-5-mini", true},
 		{"https://dashscope.aliyuncs.com/compatible-mode/v1", "gpt-5-alias", false},
 	} {
-		if got := usesCompletionTokenLimit(llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI, BaseURL: tc.base, Model: tc.model}); got != tc.want {
+		if got := llmsvc.ResolveCapabilities(llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI, BaseURL: tc.base, Model: tc.model}).UsesMaxCompletionTokens; got != tc.want {
 			t.Errorf("%s %s: completion field=%v want=%v", tc.base, tc.model, got, tc.want)
 		}
+	}
+}
+
+func TestAzureStreamingUsesAPIKeyAndCustomHeaders(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "ambient-secret")
+	for _, tc := range []struct {
+		name, preset, key, authorization, azureKey string
+	}{
+		{"azure", "azure", "azure-secret", "", "azure-secret"},
+		{"openai", "", "openai-secret", "Bearer openai-secret", ""},
+		{"keyless", "", "no-key-required", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/openai/v1/chat/completions" || r.Header.Get("Api-Key") != tc.azureKey ||
+					r.Header.Get("Authorization") != tc.authorization || r.Header.Get("X-Route") != "test-route" {
+					t.Errorf("unexpected request: %s %#v", r.URL, r.Header)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: {\"id\":\"test\",\"object\":\"chat.completion.chunk\",\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			}))
+			defer server.Close()
+			_, err := NewOpenAIClient().StreamChatWithTools(context.Background(), llmsvc.ModelRuntimeConfig{
+				Provider: llmsvc.ProviderOpenAI, PresetID: tc.preset, BaseURL: server.URL + "/openai/v1", Model: "test", APIKey: tc.key,
+				Headers: map[string]string{"X-Route": "test-route"},
+			}, []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}, nil, llmsvc.StreamCallbacks{})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

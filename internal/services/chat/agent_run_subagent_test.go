@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -526,7 +527,7 @@ func TestHandleRunSubagentTool_InheritsParentModelForEmptyOrDefaultModelID(t *te
 				t.Fatalf("expected one child model config, got %d", len(provider.modelConfigs))
 			}
 			effectiveParent, _ := llmsvc.ResolveRequestConfig(parentModel)
-			if got := provider.modelConfigs[0]; got != effectiveParent {
+			if got := provider.modelConfigs[0]; !reflect.DeepEqual(got, effectiveParent) {
 				t.Fatalf("child model did not inherit parent config:\n got=%+v\nwant=%+v", got, parentModel)
 			}
 		})
@@ -582,7 +583,7 @@ func TestHandleRunSubagentTool_UserConfiguredModelKeepsParentThinkingLevel(t *te
 	want := host.resolved
 	want.ThinkingLevel = "medium"
 	want, _ = llmsvc.ResolveRequestConfig(want)
-	if got := provider.modelConfigs[0]; got != want {
+	if got := provider.modelConfigs[0]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("child override did not keep parent thinking level:\n got=%+v\nwant=%+v", got, want)
 	}
 }

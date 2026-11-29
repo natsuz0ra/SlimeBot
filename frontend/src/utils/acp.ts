@@ -17,7 +17,7 @@ export function composeEngineOptions(local: SelectOption[], external: ACPConfig[
   const agents = external.filter(agent => agent.isEnabled)
   if (!agents.length) return local
   return [
-    ...local.map(option => ({ ...option, group: localGroup })),
+    ...local.map(option => ({ ...option, group: option.group ?? localGroup })),
     ...agents.map(agent => ({ value: acpEngineId(agent.id), label: agent.name, group: externalGroup })),
   ]
 }

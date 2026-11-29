@@ -162,3 +162,37 @@ func openMigrationTestDB(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { _ = pool.Close() })
 	return db
 }
+
+func TestProviderBrandMigrationPreservesCustomValues(t *testing.T) {
+	db := NewSQLiteDBTest(t, "provider_brand_migration")
+	if err := db.Delete(&SchemaMigration{}, 4).Error; err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct {
+		provider     domain.LLMProvider
+		preset, icon string
+	}{
+		{domain.LLMProvider{ID: "openai", Name: "My OpenAI", BaseURL: "https://api.openai.com/v1", Protocol: "openai"}, "openai", "openai"},
+		{domain.LLMProvider{ID: "azure", Name: "My Azure", BaseURL: "https://resource.services.ai.azure.com", Protocol: "openai"}, "azure", "azure-color"},
+		{domain.LLMProvider{ID: "gateway", Name: "My Gateway", BaseURL: "https://custom.example", Protocol: "anthropic"}, "", "claude-color"},
+		{domain.LLMProvider{ID: "custom-icon", Name: "My Icon", BaseURL: "https://api.openai.com/v1", Protocol: "openai", Icon: "github"}, "", "github"},
+		{domain.LLMProvider{ID: "custom-preset", Name: "My Preset", BaseURL: "https://api.openai.com/v1", Protocol: "openai", PresetID: "custom"}, "custom", ""},
+	}
+	for _, row := range rows {
+		if err := db.Create(&row.provider).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := RunMigrations(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := New(db)
+	for _, row := range rows {
+		item, err := repo.GetLLMProvider(context.Background(), row.provider.ID)
+		if err != nil || item.PresetID != row.preset || item.Icon != row.icon || item.Name != row.provider.Name || item.BaseURL != row.provider.BaseURL {
+			t.Errorf("%s: %+v, %v", row.provider.ID, item, err)
+		}
+	}
+}

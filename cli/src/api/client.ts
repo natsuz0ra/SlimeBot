@@ -10,6 +10,8 @@ import type {
   SessionHistoryPayload,
   LLMConfig,
   LLMProvider,
+  LLMProviderInput,
+  ProviderPresetCatalog,
   DiscoveredModel,
   MCPConfig,
   MCPToolListResponse,
@@ -260,15 +262,19 @@ export class APIClient {
     return this.request(`/api/llm-configs/${id}`, { method: "DELETE" }).then(() => {});
   }
 
+  listLLMProviderPresets(): Promise<ProviderPresetCatalog> {
+    return this.request("/api/llm-providers/presets");
+  }
+
   listLLMProviders(): Promise<LLMProvider[]> {
     return this.request("/api/llm-providers");
   }
 
-  createLLMProvider(data: { name: string; protocol: string; baseUrl: string; apiKey: string }): Promise<LLMProvider> {
+  createLLMProvider(data: LLMProviderInput): Promise<LLMProvider> {
     return this.request("/api/llm-providers", { method: "POST", body: JSON.stringify(data) });
   }
 
-  updateLLMProvider(id: string, data: { name: string; protocol: string; baseUrl: string; apiKey: string; clearApiKey?: boolean }): Promise<void> {
+  updateLLMProvider(id: string, data: LLMProviderInput): Promise<void> {
     return this.request(`/api/llm-providers/${id}`, { method: "PUT", body: JSON.stringify(data) }).then(() => {});
   }
 

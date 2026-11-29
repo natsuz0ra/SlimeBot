@@ -78,15 +78,7 @@ func (s *ChatService) GetContextUsageDetailed(ctx context.Context, sessionID str
 	if err != nil {
 		return ContextUsage{}, false, err
 	}
-	result, err := s.buildContextMessagesDetailed(ctx, sessionID, llmsvc.ModelRuntimeConfig{
-		ConfigID:    llmConfig.ID,
-		ProviderID:  llmConfig.ProviderID,
-		Provider:    llmConfig.Provider,
-		BaseURL:     llmConfig.BaseURL,
-		APIKey:      llmConfig.APIKey,
-		Model:       llmConfig.Model,
-		ContextSize: llmConfig.ContextSize,
-	})
+	result, err := s.buildContextMessagesDetailed(ctx, sessionID, runtimeConfigFromLLMConfig(llmConfig))
 	if err != nil {
 		return ContextUsage{}, false, err
 	}

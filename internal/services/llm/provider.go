@@ -66,13 +66,13 @@ func NormalizeProviderName(provider string) string {
 	return normalized
 }
 
-// ValidateProviderName rejects unsupported wire protocols explicitly.
-func ValidateProviderName(provider string) error {
-	switch NormalizeProviderName(provider) {
-	case ProviderOpenAI, ProviderDeepSeek, ProviderAnthropic:
-		return nil
+func ParseProviderName(provider string) (string, error) {
+	name := NormalizeProviderName(provider)
+	switch name {
+	case ProviderOpenAI, ProviderDeepSeek, ProviderAnthropic, ProviderGemini:
+		return name, nil
 	default:
-		return fmt.Errorf("%w: unsupported LLM provider %q (supported: %s, %s, %s)", apperrors.ErrInvalidInput, strings.TrimSpace(provider), ProviderOpenAI, ProviderDeepSeek, ProviderAnthropic)
+		return "", fmt.Errorf("%w: unsupported LLM provider %q (supported: %s, %s, %s, %s)", apperrors.ErrInvalidInput, name, ProviderOpenAI, ProviderDeepSeek, ProviderAnthropic, ProviderGemini)
 	}
 }
 
@@ -80,8 +80,8 @@ func ValidateProviderName(provider string) error {
 // Unknown protocols and known protocols without an implementation are errors;
 // neither case silently falls back to OpenAI.
 func (f *Factory) ResolveProvider(provider string) (Provider, error) {
-	name := NormalizeProviderName(provider)
-	if err := ValidateProviderName(name); err != nil {
+	name, err := ParseProviderName(provider)
+	if err != nil {
 		return nil, err
 	}
 	p, ok := f.providers[name]
@@ -100,7 +100,8 @@ func (f *Factory) GetProvider(provider string) Provider {
 	if err == nil {
 		return p
 	}
-	if ValidateProviderName(provider) != nil {
+	name, err := ParseProviderName(provider)
+	if err != nil || name == ProviderGemini {
 		return nil
 	}
 	fallback := f.providers[ProviderOpenAI]

@@ -49,7 +49,7 @@ type chatIncoming struct {
 	ToolCallID      string   `json:"toolCallId"`      // Tool call ID (for approval flow)
 	Approved        *bool    `json:"approved"`        // Approval outcome
 	Answers         string   `json:"answers"`         // JSON-encoded answers for ask_questions tool
-	ThinkingLevel   string   `json:"thinkingLevel"`   // Thinking level: off, low, medium, high
+	ThinkingLevel   string   `json:"thinkingLevel"`   // Reasoning effort preference
 	PlanMode        bool     `json:"planMode"`        // Plan mode: LLM generates plan instead of executing
 	PlanID          string   `json:"planId"`          // Plan ID (for approve/reject)
 	SubagentModelID string   `json:"subagentModelId"` // User-selected subagent model override (empty = inherit)
@@ -338,6 +338,12 @@ func (w *Controller) startReadLoop(
 				continue
 			}
 
+			if incoming.Type == "chat" || incoming.Type == "chat_edit" {
+				incoming.ThinkingLevel = llmsvc.NormalizeThinkingLevel(incoming.ThinkingLevel)
+				if incoming.ThinkingLevel == "" {
+					incoming.ThinkingLevel = llmsvc.ThinkingLevelOff
+				}
+			}
 			if incoming.Type == "chat" || incoming.Type == "chat_edit" || incoming.Type == "watch_session" {
 				watch(strings.TrimSpace(incoming.SessionID))
 			}

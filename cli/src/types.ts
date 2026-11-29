@@ -1,10 +1,10 @@
 import type { RuntimeTodoItem, ContextUsageData as ContextUsage } from "../../shared/chat-protocol/dispatch.js";
 import type { ToolCallStatus } from "../../shared/chat-protocol/events.js";
 
-import type { ApprovalMode, QAAnswer, QAQuestion } from "./types/uiTypes.js";
+import type { ApprovalMode, QAAnswer, QAQuestion, ThinkingCapability, ThinkingLevel } from "./types/uiTypes.js";
 import type { MemoryConsoleEditField, MemoryConsoleMode } from "./utils/memoryConsole.js";
 
-export type { ApprovalMode, QAAnswer, QAQuestion } from "./types/uiTypes.js";
+export type { ApprovalMode, QAAnswer, QAQuestion, ThinkingCapability, ThinkingLevel } from "./types/uiTypes.js";
 
 // ===== Domain types =====
 
@@ -26,11 +26,14 @@ export interface Message {
 }
 
 export interface LLMConfig {
+  thinking?: ThinkingCapability;
   id: string;
   name: string;
   providerId: string;
   providerName?: string;
-  provider: string;
+  providerIcon?: string;
+  providerPresetId?: string;
+  provider: ModelProvider;
   baseUrl: string;
   model: string;
   contextSize?: number;
@@ -39,7 +42,23 @@ export interface LLMConfig {
   updatedAt: string;
 }
 
-export interface LLMProvider {
+export interface ProviderMetadata {
+  presetId?: string;
+  icon?: string;
+  regionId?: string;
+  authHeader?: "" | "x-api-key" | "bearer";
+  headers?: Record<string, string>;
+}
+
+export interface LLMProviderInput extends ProviderMetadata {
+  name: string;
+  protocol: ModelProvider;
+  baseUrl: string;
+  apiKey: string;
+  clearApiKey?: boolean;
+}
+
+export interface LLMProvider extends ProviderMetadata {
   id: string;
   name: string;
   protocol: ModelProvider;
@@ -47,7 +66,41 @@ export interface LLMProvider {
   hasApiKey: boolean;
 }
 
+export type ProviderEndpoints = Partial<Record<ModelProvider, string>>;
+
+export interface ProviderPresetRegion {
+  id: string;
+  name: string;
+  endpoints: ProviderEndpoints;
+  website?: string;
+  keysUrl?: string;
+  lists?: boolean;
+  defaultModels?: string[];
+}
+
+export interface ProviderPreset extends Omit<ProviderPresetRegion, "lists"> {
+  protocol: ModelProvider;
+  icon: string;
+  kind: "vendor" | "relay" | "local";
+  note?: string;
+  regionLabel?: string;
+  regions?: ProviderPresetRegion[];
+  noKey?: boolean;
+  noList?: boolean;
+  keyHint?: string;
+  endpointHint?: string;
+  endpointPlaceholder?: string;
+  headerHints?: string[];
+  modelPrefix?: string;
+}
+
+export interface ProviderPresetCatalog {
+  presets: ProviderPreset[];
+  moreIcons: string[];
+}
+
 export interface DiscoveredModel {
+  thinking?: ThinkingCapability;
   id: string;
   name: string;
   contextSize?: number;
@@ -77,6 +130,7 @@ export interface Skill {
 
 export interface Settings {
   defaultModel: string;
+  thinkingLevel?: ThinkingLevel;
   approvalMode?: string;
   sessionOutputTokenBudget?: number;
   memoryEnabled?: boolean;
@@ -152,8 +206,7 @@ export interface UpdateJobStatus {
 }
 
 // Thinking level cycle order
-export const THINKING_LEVELS = ["off", "low", "medium", "high", "max"] as const;
-export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+export { THINKING_LEVELS } from "./types/uiTypes.js";
 
 // ===== API response types =====
 
@@ -338,6 +391,7 @@ export type MenuKind =
   | "session"
   | "model"
   | "provider"
+  | "provider-preset"
   | "provider-model"
   | "discovered-model"
   | "skills"
@@ -383,7 +437,7 @@ export const MCP_TEMPLATES: MCPTemplate[] = [
 
 // ===== Model provider types =====
 
-export type ModelProvider = "openai" | "anthropic" | "deepseek";
+export type ModelProvider = "openai" | "anthropic" | "deepseek" | "gemini";
 
 export interface SubagentThinking {
   content: string;
@@ -497,7 +551,7 @@ export const SUPPORTED_COMMANDS: CommandMeta[] = [
   { command: "/model", description: "Choose the default model", category: "model" },
   { command: "/provider", description: "Manage model providers and discovered models", category: "model" },
   { command: "/subagent_model", description: "Choose sub-agent model", category: "model" },
-  { command: "/effort", description: "Set thinking level (off/low/medium/high/max)", category: "model", acceptsArgs: true },
+  { command: "/effort", description: "Set the selected model’s thinking level", category: "model", acceptsArgs: true },
   { command: "/plan", description: "Toggle plan mode (on/off)", category: "workspace" },
   { command: "/checkpoint", description: "Browse file checkpoints, diffs, and rollback", category: "workspace", acceptsArgs: true },
   { command: "/background", description: "Inspect, continue, retry, or stop background tasks", category: "workspace", acceptsArgs: true },
@@ -527,6 +581,8 @@ export interface AppState {
   subagentModelId: string;
   subagentModelName: string;
   thinkingLevel: ThinkingLevel;
+  thinkingPreference: ThinkingLevel;
+  modelThinking?: ThinkingCapability;
   approvalMode: ApprovalMode;
   timeline: TimelineEntry[];
   streaming: boolean;
@@ -608,6 +664,9 @@ export interface AppState {
   modelEditorContextSizeSource: "auto" | "detected" | "fallback" | "manual";
   modelEditorFocusIndex: number;
   modelEditorProviderSelect: boolean;
+  providerEditorMetadata: ProviderMetadata;
+  providerEditorEndpoints?: ProviderEndpoints;
+  providerEditorEndpointPlaceholder?: string;
 
   // Approval
   approvalToolCallId: string;
@@ -652,7 +711,7 @@ export type AppAction =
   | { type: "SET_SESSION"; sessionId: string; sessionName?: string }
   | { type: "SET_SESSION_NAME"; sessionName: string }
   | { type: "APPLY_SESSION_TITLE"; sessionId?: string; title: string }
-  | { type: "SET_MODEL"; modelId: string; modelName: string }
+  | { type: "SET_MODEL"; modelId: string; modelName: string; thinking?: ThinkingCapability }
   | { type: "STREAM_START"; startedAt?: number }
   | { type: "STREAM_CHUNK"; chunk: string }
   | { type: "STREAM_DONE"; error: string | null }
@@ -688,7 +747,7 @@ export type AppAction =
   | { type: "SET_MCP_TOOLS_LOADING"; loading: boolean }
   | { type: "SET_MCP_TOOLS_RESULT"; result: MCPToolListResponse | null; error: string }
   | { type: "SET_MODEL_EDITOR_VIEW"; providerId?: string }
-  | { type: "SET_PROVIDER_EDITOR_VIEW" }
+  | { type: "SET_PROVIDER_EDITOR_VIEW"; preset?: ProviderPreset }
   | { type: "SET_PROVIDER_EDITOR"; provider: LLMProvider }
   | { type: "SET_MODEL_EDITOR"; config: LLMConfig }
   | { type: "SET_MODEL_EDITOR_NAME"; name: string }

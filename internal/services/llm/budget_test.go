@@ -7,10 +7,10 @@ import (
 
 func TestRequestOutputAndThinkingBudget(t *testing.T) {
 	c, err := ResolveRequestConfig(ModelRuntimeConfig{Provider: ProviderAnthropic, ContextSize: 32768, ThinkingLevel: "medium", MaxOutputTokens: 4096})
-	if err != nil || c.MaxOutputTokens != 16385 {
+	if err != nil || c.MaxOutputTokens != 10001 {
 		t.Fatalf("thinking/output mismatch: %+v %v", c, err)
 	}
-	if _, err := ResolveRequestConfig(ModelRuntimeConfig{Provider: ProviderAnthropic, ContextSize: 32768, ThinkingLevel: "max"}); err == nil {
+	if _, err := ResolveRequestConfig(ModelRuntimeConfig{Provider: ProviderAnthropic, ContextSize: 32000, ThinkingLevel: "max"}); err == nil {
 		t.Fatal("incompatible thinking window accepted")
 	}
 }

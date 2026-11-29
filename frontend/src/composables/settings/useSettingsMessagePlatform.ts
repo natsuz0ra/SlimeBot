@@ -3,7 +3,8 @@ import { settingAPI } from '@/api/settings'
 import { messagePlatformAPI } from '@/api/messagePlatform'
 import type { ApprovalMode, LLMConfig, MessagePlatformConfig, ThinkingLevel } from '@/types/settings'
 import { getApprovalModeOptions } from '@/utils/approvalMode'
-import { createMessagePlatformThinkingOptions, shouldSaveMessagePlatformDefaultModel } from '@/utils/messagePlatformSettings'
+import { createMessagePlatformThinkingOptions } from '@/utils/messagePlatformSettings'
+import { fitThinkingLevel, fixedThinkingLabel } from '@/utils/thinkingLevels'
 import { groupedModelOptions } from '@/utils/modelSelectOptions'
 
 type ToastLike = {
@@ -45,10 +46,13 @@ export function useSettingsMessagePlatform(options: {
 
   const telegramConfig = computed(() => messagePlatformList.value.find((item) => item.platform === 'telegram'))
   const messagePlatformModelOptions = computed(() => {
-    const base = groupedModelOptions(toValue(llmRows) || [])
+    const base = groupedModelOptions(toValue(llmRows))
     return [{ value: '', label: t('messagePlatformModelUnset') }, ...base]
   })
-  const messagePlatformThinkingOptions = computed(() => createMessagePlatformThinkingOptions(t))
+  const thinkingCapability = computed(() => toValue(llmRows).find(model => model.id === messagePlatformDefaultModel.value)?.thinking)
+  const messagePlatformThinkingOptions = computed(() => createMessagePlatformThinkingOptions(t, thinkingCapability.value))
+  const messagePlatformEffectiveThinkingLevel = computed(() => fitThinkingLevel(messagePlatformThinkingLevel.value, thinkingCapability.value))
+  const messagePlatformThinkingStatus = computed(() => fixedThinkingLabel(thinkingCapability.value, t))
   const messagePlatformApprovalOptions = computed(() =>
     getApprovalModeOptions().map((item) => ({ value: item.value, label: t(item.labelKey) })),
   )
@@ -131,8 +135,9 @@ export function useSettingsMessagePlatform(options: {
 
   async function saveMessagePlatformDefaultModel(modelId: string) {
     messagePlatformDefaultModel.value = modelId
-    if (!shouldSaveMessagePlatformDefaultModel(modelId)) return
-    await settingAPI.update({ messagePlatformDefaultModel: modelId })
+    const level = messagePlatformEffectiveThinkingLevel.value
+    await settingAPI.update({ messagePlatformDefaultModel: modelId, messagePlatformThinkingLevel: level })
+    messagePlatformThinkingLevel.value = level
   }
 
   async function saveMessagePlatformThinkingLevel(level: ThinkingLevel) {
@@ -150,6 +155,8 @@ export function useSettingsMessagePlatform(options: {
     telegramConfig,
     messagePlatformModelOptions,
     messagePlatformThinkingOptions,
+    messagePlatformEffectiveThinkingLevel,
+    messagePlatformThinkingStatus,
     messagePlatformApprovalOptions,
     openMessagePlatformDialog,
     saveMessagePlatformConfig,

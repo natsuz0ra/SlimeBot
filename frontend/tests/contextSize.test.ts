@@ -7,6 +7,7 @@ import {
   clampContextSize,
   contextSizeToSlider,
   contextUsageTone,
+  formatCompactNumber,
   formatContextSize,
   formatContextTokenCount,
   sliderToContextSize,
@@ -22,14 +23,21 @@ test('clampContextSize keeps values in the supported range', () => {
 test('formatContextSize renders compact labels', () => {
   assert.equal(formatContextSize(8_000), '8K')
   assert.equal(formatContextSize(128_000), '128K')
+  assert.equal(formatContextSize(131_072), '128K')
+  assert.equal(formatContextSize(262_144), '256K')
   assert.equal(formatContextSize(1_000_000), '1M')
+  assert.equal(formatContextSize(1_048_576), '1M')
+  assert.equal(formatContextSize(1_047_576), '1M')
+  assert.equal(formatContextSize(1_500_000), '1.5M')
   assert.equal(formatContextSize(2_000_000), '2M')
 })
 
-test('formatContextTokenCount renders K and M units', () => {
+test('formatCompactNumber and formatContextTokenCount render K, M and B units', () => {
   assert.equal(formatContextTokenCount(987), '987')
   assert.equal(formatContextTokenCount(23_700), '23.7K')
   assert.equal(formatContextTokenCount(1_240_000), '1.2M')
+  assert.equal(formatCompactNumber(1_000_000), '1M')
+  assert.equal(formatCompactNumber(1_250_000_000), '1.3B')
 })
 
 test('contextUsageTone maps usage percent to visual states', () => {

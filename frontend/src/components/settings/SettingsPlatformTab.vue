@@ -10,6 +10,7 @@ defineProps<{
   messagePlatformModelOptions: SelectOption[]
   messagePlatformThinkingLevel: ThinkingLevel
   messagePlatformThinkingOptions: SelectOption[]
+  messagePlatformThinkingStatus: string
   messagePlatformApprovalMode: ApprovalMode
   messagePlatformApprovalOptions: SelectOption[]
   llmRowsEmpty: boolean
@@ -41,10 +42,12 @@ const { t } = useI18n()
     <div class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl mb-2">
       <span class="settings-field-label">{{ t('messagePlatformThinkingLevel') }}</span>
       <AppSelect
+        v-if="messagePlatformThinkingOptions.length"
         :model-value="messagePlatformThinkingLevel"
         :options="messagePlatformThinkingOptions"
         @update:model-value="emit('update:messagePlatformThinkingLevel', $event as ThinkingLevel)"
       />
+      <span v-else>{{ messagePlatformThinkingStatus }}</span>
     </div>
     <div class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl mb-2">
       <span class="settings-field-label">{{ t('messagePlatformApprovalMode') }}</span>

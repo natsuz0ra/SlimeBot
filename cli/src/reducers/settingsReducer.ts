@@ -1,11 +1,15 @@
 import type { AppAction, AppState, ModelProvider } from "../types.js";
+import { fitThinkingLevel } from "../utils/thinkingLevels.js";
 import { CONTEXT_SIZE_DEFAULT } from "../utils/contextSize.js";
 
 /** Model selection plus model/provider/MCP editor state. */
 export function settingsReducer(state: AppState, action: AppAction): AppState | null {
   switch (action.type) {
     case "SET_MODEL":
-      return { ...state, modelId: action.modelId, modelName: action.modelName };
+      return {
+        ...state, modelId: action.modelId, modelName: action.modelName, modelThinking: action.thinking,
+        thinkingLevel: fitThinkingLevel(state.thinkingPreference, action.thinking),
+      };
     case "SET_MCP_EDITOR":
       return {
         ...state,
@@ -62,32 +66,46 @@ export function settingsReducer(state: AppState, action: AppAction): AppState | 
         modelEditorFocusIndex: 0,
         modelEditorProviderSelect: false,
       };
-    case "SET_PROVIDER_EDITOR_VIEW":
+    case "SET_PROVIDER_EDITOR_VIEW": {
+      const { preset } = action;
+      const region = preset?.regions?.[0];
+      const endpoints = region?.endpoints ?? preset?.endpoints;
+      const protocol = preset?.protocol ?? "openai";
+      const baseUrl = endpoints?.[protocol] ?? "";
       return {
         ...state,
         view: "provider-editor",
         modelEditorId: "",
         modelEditorProviderId: "",
-        modelEditorName: "",
-        modelEditorProvider: "openai" as ModelProvider,
-        modelEditorBaseUrl: "",
+        modelEditorName: preset?.name ?? "",
+        modelEditorProvider: protocol,
+        modelEditorBaseUrl: baseUrl,
         modelEditorApiKey: "",
-        modelEditorFocusIndex: 0,
+        modelEditorFocusIndex: preset ? (baseUrl ? 3 : 2) : 0,
         modelEditorProviderSelect: false,
+        providerEditorMetadata: preset ? { presetId: preset.id, icon: preset.icon, regionId: region?.id } : {},
+        providerEditorEndpoints: endpoints,
+        providerEditorEndpointPlaceholder: preset?.endpointPlaceholder,
       };
-    case "SET_PROVIDER_EDITOR":
+    }
+    case "SET_PROVIDER_EDITOR": {
+      const { id, name, protocol, baseUrl, presetId, icon, regionId, authHeader, headers } = action.provider;
       return {
         ...state,
         view: "provider-editor",
-        modelEditorId: action.provider.id,
+        modelEditorId: id,
         modelEditorProviderId: "",
-        modelEditorName: action.provider.name,
-        modelEditorProvider: action.provider.protocol,
-        modelEditorBaseUrl: action.provider.baseUrl,
+        modelEditorName: name,
+        modelEditorProvider: protocol,
+        modelEditorBaseUrl: baseUrl,
         modelEditorApiKey: "",
         modelEditorFocusIndex: 0,
         modelEditorProviderSelect: false,
+        providerEditorMetadata: { presetId, icon, regionId, authHeader, headers },
+        providerEditorEndpoints: undefined,
+        providerEditorEndpointPlaceholder: undefined,
       };
+    }
     case "SET_MODEL_EDITOR":
       return {
         ...state,
@@ -104,7 +122,11 @@ export function settingsReducer(state: AppState, action: AppAction): AppState | 
     case "SET_MODEL_EDITOR_NAME":
       return { ...state, modelEditorName: action.name };
     case "SET_MODEL_EDITOR_PROVIDER":
-      return { ...state, modelEditorProvider: action.provider };
+      return {
+        ...state,
+        modelEditorProvider: action.provider,
+        modelEditorBaseUrl: state.providerEditorEndpoints?.[action.provider] ?? state.modelEditorBaseUrl,
+      };
     case "SET_MODEL_EDITOR_BASE_URL":
       return { ...state, modelEditorBaseUrl: action.baseUrl };
     case "SET_MODEL_EDITOR_API_KEY":
@@ -134,7 +156,10 @@ export function settingsReducer(state: AppState, action: AppAction): AppState | 
     case "SET_APPROVAL_MODE":
       return { ...state, approvalMode: action.mode };
     case "SET_THINKING_LEVEL":
-      return { ...state, thinkingLevel: action.level };
+      return {
+        ...state, thinkingPreference: action.level,
+        thinkingLevel: fitThinkingLevel(action.level, state.modelThinking),
+      };
     case "SET_SUBAGENT_MODEL":
       return { ...state, subagentModelId: action.modelId, subagentModelName: action.modelName };
     default:

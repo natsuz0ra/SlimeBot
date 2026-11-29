@@ -5,6 +5,7 @@ import "context"
 // LLMConfigStore persists LLM model configs.
 type LLMConfigStore interface {
 	ListLLMConfigs(ctx context.Context) ([]LLMConfig, error)
+	GetLLMConfigByID(ctx context.Context, id string) (*LLMConfig, error)
 	CreateLLMConfig(ctx context.Context, item LLMConfig) (*LLMConfig, error)
 	UpdateLLMConfig(ctx context.Context, id string, item LLMConfig) error
 	DeleteLLMConfig(ctx context.Context, id string) error
@@ -14,7 +15,7 @@ type LLMProviderStore interface {
 	ListLLMProviders(ctx context.Context) ([]LLMProvider, error)
 	GetLLMProvider(ctx context.Context, id string) (*LLMProvider, error)
 	CreateLLMProvider(ctx context.Context, item LLMProvider) (*LLMProvider, error)
-	UpdateLLMProvider(ctx context.Context, id string, item LLMProvider) error
+	UpdateLLMProvider(ctx context.Context, id string, update func(LLMProvider) (LLMProvider, error)) error
 	DeleteLLMProvider(ctx context.Context, id string) error
 }
 

@@ -8,18 +8,31 @@ export function clampContextSize(value: number | string | null | undefined): num
   return Math.min(CONTEXT_SIZE_MAX, Math.max(CONTEXT_SIZE_MIN, Math.round(numeric)))
 }
 
-export function formatContextSize(value: number): string {
-  const size = Number.isFinite(value) && value > 0 ? Math.round(value) : CONTEXT_SIZE_DEFAULT
+function formatDecimalUnit(value: number, divisor: number, suffix: string): string {
+  return `${(value / divisor).toFixed(1).replace(/\.0$/, '')}${suffix}`
+}
+
+export function formatContextSize(value?: number): string {
+  const size = value !== undefined && Number.isFinite(value) && value > 0 ? Math.round(value) : CONTEXT_SIZE_DEFAULT
   if (size % 1_000_000 === 0) return `${size / 1_000_000}M`
+  if (size % 1_048_576 === 0) return `${size / 1_048_576}M`
+  if (size >= 1_000_000) return formatDecimalUnit(size, 1_000_000, 'M')
   if (size % 1_000 === 0) return `${size / 1_000}K`
-  return size.toLocaleString()
+  if (size >= 8_192 && size % 1_024 === 0) return `${size / 1_024}K`
+  if (size >= 1_000) return formatDecimalUnit(size, 1_000, 'K')
+  return String(size)
+}
+
+export function formatCompactNumber(value: number): string {
+  const count = Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0
+  if (count < 1_000) return String(count)
+  if (count < 999_950) return formatDecimalUnit(count, 1_000, 'K')
+  if (count < 999_950_000) return formatDecimalUnit(count, 1_000_000, 'M')
+  return formatDecimalUnit(count, 1_000_000_000, 'B')
 }
 
 export function formatContextTokenCount(value: number): string {
-  const count = Math.max(0, Math.round(value))
-  if (count < 1_000) return String(count)
-  if (count < 1_000_000) return `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}K`
-  return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  return formatCompactNumber(value)
 }
 
 export type ContextUsageTone = 'normal' | 'warning' | 'danger'

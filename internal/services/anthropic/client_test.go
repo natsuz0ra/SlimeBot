@@ -71,7 +71,7 @@ func TestStreamChatWithToolsCapturesCompatibleReasoningContentAsThinking(t *test
 	if result.Type != llmsvc.StreamResultToolCalls {
 		t.Fatalf("result type = %v, want tool calls", result.Type)
 	}
-	if request["max_tokens"] != float64(llmsvc.ThinkingBudgetTokens("low")+1) || result.FinishReason != "tool_use" {
+	if request["max_tokens"] != float64(llmsvc.BudgetForEffort("low")+4096) || result.FinishReason != "tool_use" {
 		t.Fatalf("thinking output budget/termination lost: request=%v finish=%s", request, result.FinishReason)
 	}
 	messages := request["messages"].([]any)
@@ -154,6 +154,41 @@ func TestStreamingPreservesInitialBlocksAndOptionalCallback(t *testing.T) {
 				if err := json.Unmarshal([]byte(result.ToolCalls[0].Arguments), &input); err != nil || input["title"] != "worker" || input["task"] != "write proof" {
 					t.Fatalf("tool input lost: %+v error=%v", result.ToolCalls, err)
 				}
+			}
+		})
+	}
+}
+
+func TestAnthropicStreamingAuthenticationModes(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "ambient-secret")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "ambient-token")
+	for _, tc := range []struct {
+		name, mode, preset, key, apiKey, bearer string
+	}{
+		{"automatic", "", "", "secret", "secret", "Bearer secret"},
+		{"bearer", "bearer", "", "secret", "", "Bearer secret"},
+		{"api-key", "x-api-key", "", "secret", "secret", ""},
+		{"bedrock", "bearer", "bedrock", "secret", "secret", ""},
+		{"keyless", "", "ollama", "no-key-required", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/messages" || r.Header.Get("X-Api-Key") != tc.apiKey ||
+					r.Header.Get("Authorization") != tc.bearer || r.Header.Get("Anthropic-Version") != "2024-01-01" {
+					t.Errorf("unexpected request: %s %#v", r.URL, r.Header)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"test\",\"role\":\"assistant\",\"content\":[]}}\n\n")
+				fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n")
+				fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+			}))
+			defer server.Close()
+			_, err := NewAnthropicClient().StreamChatWithTools(context.Background(), llmsvc.ModelRuntimeConfig{
+				Provider: llmsvc.ProviderAnthropic, PresetID: tc.preset, BaseURL: server.URL + "/v1", Model: "claude-test", APIKey: tc.key, AuthHeader: tc.mode,
+				Headers: map[string]string{"Anthropic-Version": "2024-01-01"},
+			}, []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}, nil, llmsvc.StreamCallbacks{})
+			if err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

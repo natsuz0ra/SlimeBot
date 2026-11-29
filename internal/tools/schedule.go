@@ -48,7 +48,7 @@ func (s *scheduleTool) Commands() []Command {
 				{Name: "interval_minutes", Required: false, Description: "Positive interval in minutes for interval schedules.", Example: "60", Schema: map[string]any{"type": "integer", "minimum": 1}},
 				{Name: "cron_expr", Required: false, Description: "5-field cron expression for cron schedules.", Example: "0 9 * * *"},
 				{Name: "model_config_id", Required: false, Description: "Optional model config ID. Defaults to global default model at run time.", Example: "model-id"},
-				{Name: "thinking_level", Required: false, Description: "Optional thinking level: off, low, medium, high, max. Defaults to off.", Example: "off"},
+				{Name: "thinking_level", Required: false, Description: "Optional thinking level: off, minimal, low, medium, high, xhigh, max. Defaults to off.", Example: "off"},
 				{Name: "approval_mode", Required: false, Description: "Optional approval mode for runs. Defaults to auto.", Example: "auto", Schema: map[string]any{"type": "string", "enum": []string{"standard", "auto_review", "auto"}}},
 				{Name: "max_runs", Required: false, Description: "Optional maximum run count. 0 means unlimited.", Example: "0", Schema: map[string]any{"type": "integer", "minimum": 0}},
 			},

@@ -7,6 +7,7 @@ const (
 	ProviderOpenAI    = "openai"
 	ProviderAnthropic = "anthropic"
 	ProviderDeepSeek  = "deepseek"
+	ProviderGemini    = "gemini"
 )
 
 // Provider-neutral value types live in domain so persistence does not depend
@@ -25,53 +26,6 @@ const (
 	ChatMessageContentPartTypeAudio = domain.ChatMessageContentPartTypeAudio
 	ChatMessageContentPartTypeFile  = domain.ChatMessageContentPartTypeFile
 )
-
-// ThinkingBudgetTokens maps a thinking level to Anthropic budget_tokens.
-// Returns 0 for off/empty, meaning extended thinking is disabled.
-func ThinkingBudgetTokens(level string) int {
-	switch level {
-	case "low":
-		return 8192
-	case "medium":
-		return 16384
-	case "high":
-		return 32768
-	case "max":
-		return 65536
-	default:
-		return 0
-	}
-}
-
-// ThinkingReasoningEffort maps a thinking level to OpenAI reasoning_effort.
-// Returns empty string for off/empty, meaning reasoning is disabled.
-func ThinkingReasoningEffort(level string) string {
-	switch level {
-	case "low":
-		return "low"
-	case "medium":
-		return "medium"
-	case "high":
-		return "high"
-	case "max":
-		return "xhigh"
-	default:
-		return ""
-	}
-}
-
-// DeepSeekReasoningEffort maps the shared thinking level to DeepSeek's
-// OpenAI-compatible reasoning_effort values.
-func DeepSeekReasoningEffort(level string) string {
-	switch level {
-	case "low", "medium", "high":
-		return "high"
-	case "max":
-		return "max"
-	default:
-		return ""
-	}
-}
 
 // StreamCallbacks groups streaming output callbacks for Provider implementations.
 type StreamCallbacks struct {

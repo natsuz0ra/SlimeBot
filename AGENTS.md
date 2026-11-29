@@ -63,8 +63,10 @@ internal/
 │  ├─ auth/                  # Auth service logic
 │  ├─ chat/                  # Chat orchestration, tool dispatch, subagent execution, and active-turn steering
 │  ├─ context/               # Model transcript projection, per-request budgets, pruning, and atomic checkpoints
-│  ├─ config/                # Config service logic
-│  ├─ llm/                   # LLM abstraction/service
+│  ├─ config/                # Configuration, LLM provider presets, and model discovery
+│  ├─ gemini/                # Native Google Gemini streaming and tool calling
+│  ├─ llm/                   # LLM abstraction, thinking effort planning, and retry constraints
+│  │  └─ catalog/           # Embedded reasoning and context capabilities from models.dev
 │  ├─ memory/                # Long-term file memory store/service
 │  ├─ openai/                # OpenAI provider integration
 │  ├─ plan/                  # Planning workflow logic
@@ -83,6 +85,8 @@ internal/
 ├─ updater/                  # Release update checking/apply helper
 └─ version/                  # Build/version metadata
 ```
+
+Frontend assets in `frontend/public/provider-icons/` contain the bundled provider logos copied into the web build.
 
 Frontend structure (`frontend/src`):
 
@@ -144,7 +148,9 @@ Quick index (feature -> first place to inspect):
 - External ACP agents: `internal/acp/client/`, `internal/services/chat/acp.go`, `internal/services/config/acp_config.go`, `internal/repositories/repo_acp_configs.go`, `internal/server/controller/acp_configs.go`, `internal/command/command.go`
 - Web ACP settings and external engine picker: `frontend/src/components/settings/SettingsACPTab.vue`, `frontend/src/api/acp.ts`, `frontend/src/utils/acp.ts`, `frontend/src/composables/home/useHomeModelSelector.ts`
 - Sandbox policy and command isolation: `internal/sandbox/`
-- LLM abstraction/provider wiring: `internal/services/llm/` (compatibility aliases), `internal/domain/llm_types.go` (provider-neutral values), `internal/services/openai/`, `internal/services/anthropic/`
+- LLM abstraction/provider wiring: `internal/services/llm/` (compatibility aliases and HTTP authentication), `internal/domain/llm_types.go` (provider-neutral values), `internal/services/openai/`, `internal/services/anthropic/`, `internal/services/gemini/`
+- Model reasoning capabilities and wire parameters: `internal/services/llm/catalog/`, `internal/services/llm/effort.go`, `internal/services/llm/thinking_plan.go`, `internal/services/llm/refusal_cache.go`
+- Provider presets and model discovery: `internal/services/config/provider_presets.go`, `internal/services/config/llm_discovery.go`, `frontend/src/components/settings/ProviderPresetDialog.vue`, CLI `/provider`
 - Turn tool execution: `internal/services/chat/tool_dispatcher.go`, `internal/services/chat/special_tool_handlers.go`, `internal/tools/runtime_context.go` (per-turn dependencies, tool batches, approvals, and special handlers)
 - Nested subagent execution: `internal/services/chat/agent_run_subagent.go` (shared executor contract and team lifecycle for cooperative and direct execution)
 - Active-turn steering: `internal/services/chat/steering.go`, `internal/services/chat/agent.go`, `AGENT-FLOW.md`

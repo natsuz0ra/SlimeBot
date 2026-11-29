@@ -6,6 +6,10 @@ type ModelRuntimeConfig struct {
 	ConfigID string
 	// ProviderID is the persisted provider used by request privacy policy.
 	ProviderID string
+	PresetID   string
+	RegionID   string
+	AuthHeader string
+	Headers    map[string]string
 	// Provider selects which backend implementation to use.
 	Provider string
 	// Base URL for OpenAI-compatible APIs (Anthropic may also use a custom base URL).
@@ -18,11 +22,23 @@ type ModelRuntimeConfig struct {
 	ContextSize int
 	// Sampling temperature.
 	Temperature float64
-	// Thinking level: off, low, medium, high, max. Empty or "off" = no extended thinking.
+	// ThinkingLevel is a canonical effort preference. Empty uses off.
 	ThinkingLevel string
 	// MaxOutputTokens is resolved once and shared with context budgeting.
 	MaxOutputTokens int
-	Purpose         string
+	// OutputTokenLimit is the remaining session budget for the request.
+	OutputTokenLimit int
+	Purpose          string
+}
+
+// ThinkingCapability describes the reasoning controls available for a saved model.
+type ThinkingCapability struct {
+	Supported    bool     `json:"supported"`
+	Mode         string   `json:"mode"`
+	CanDisable   bool     `json:"canDisable"`
+	AlwaysOn     bool     `json:"alwaysOn,omitempty"`
+	Levels       []string `json:"levels,omitempty"`
+	DefaultLevel string   `json:"defaultLevel,omitempty"`
 }
 
 // ToolDef describes one callable tool schema passed to the LLM tools API.
@@ -109,7 +125,9 @@ func (u TokenUsage) IsZero() bool {
 
 // ToolCallInfo describes one tool invocation from the model.
 type ToolCallInfo struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Arguments        string `json:"arguments"`
+	ThoughtSignature string `json:"thoughtSignature,omitempty"`
+	ProviderCallID   string `json:"providerCallId,omitempty"`
 }

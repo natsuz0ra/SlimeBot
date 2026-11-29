@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -18,7 +19,9 @@ func (r *Repository) ListLLMProviders(ctx context.Context) ([]domain.LLMProvider
 	items := make([]domain.LLMProvider, 0)
 	err := r.dbWithContext(ctx).Order("name asc").Order("created_at asc").Find(&items).Error
 	for i := range items {
-		items[i].HasAPIKey = items[i].APIKey != ""
+		if hydrateErr := hydrateLLMProvider(&items[i]); hydrateErr != nil {
+			return nil, hydrateErr
+		}
 	}
 	return items, err
 }
@@ -29,12 +32,15 @@ func (r *Repository) GetLLMProvider(ctx context.Context, id string) (*domain.LLM
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("LLM provider %s: %w", id, apperrors.ErrNotFound)
 	}
-	item.HasAPIKey = item.APIKey != ""
-	return &item, err
+	if err != nil {
+		return nil, err
+	}
+	return &item, hydrateLLMProvider(&item)
 }
 
 func (r *Repository) CreateLLMProvider(ctx context.Context, item domain.LLMProvider) (*domain.LLMProvider, error) {
 	item.ID = uuid.NewString()
+	encodeProviderHeaders(&item)
 	if err := r.dbWithContext(ctx).Create(&item).Error; err != nil {
 		return nil, err
 	}
@@ -42,14 +48,20 @@ func (r *Repository) CreateLLMProvider(ctx context.Context, item domain.LLMProvi
 	return &item, nil
 }
 
-func (r *Repository) UpdateLLMProvider(ctx context.Context, id string, item domain.LLMProvider) error {
+func (r *Repository) UpdateLLMProvider(ctx context.Context, id string, update func(domain.LLMProvider) (domain.LLMProvider, error)) error {
 	return r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current domain.LLMProvider
 		if err := tx.First(&current, "id = ?", id).Error; err != nil {
 			return err
 		}
+		item, err := update(current)
+		if err != nil {
+			return err
+		}
+		encodeProviderHeaders(&item)
 		if err := tx.Model(&current).Updates(map[string]any{
 			"name": item.Name, "protocol": item.Protocol, "base_url": item.BaseURL, "api_key": item.APIKey,
+			"preset_id": item.PresetID, "icon": item.Icon, "region_id": item.RegionID, "auth_header": item.AuthHeader, "headers_json": item.HeadersJSON,
 		}).Error; err != nil {
 			return err
 		}
@@ -58,6 +70,20 @@ func (r *Repository) UpdateLLMProvider(ctx context.Context, id string, item doma
 			"provider": item.Protocol, "base_url": item.BaseURL, "api_key": providerRuntimeKey(item),
 		}).Error
 	})
+}
+
+func encodeProviderHeaders(item *domain.LLMProvider) {
+	if len(item.Headers) == 0 {
+		item.HeadersJSON = "{}"
+		return
+	}
+	encoded, _ := json.Marshal(item.Headers)
+	item.HeadersJSON = string(encoded)
+}
+
+func hydrateLLMProvider(item *domain.LLMProvider) error {
+	item.HasAPIKey = item.APIKey != ""
+	return json.Unmarshal([]byte(item.HeadersJSON), &item.Headers)
 }
 
 func providerRuntimeKey(item domain.LLMProvider) string {

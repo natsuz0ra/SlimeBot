@@ -73,26 +73,6 @@ onMounted(() => { void loadTerminal().catch(() => toast.error(t('terminalError')
 
 <template>
   <div>
-    <section v-if="terminalSettings" class="settings-card px-4 py-3.5 rounded-xl mb-2">
-      <div class="flex items-center justify-between gap-3">
-        <label id="settings-terminal-enabled" class="settings-field-label">{{ t('terminalEnable') }}</label>
-        <ToggleSwitch
-          :model-value="terminalSettings.enabled" :disabled="terminalSettings.lockedByEnv || savingTerminal"
-          aria-labelledby="settings-terminal-enabled" role="switch" :aria-checked="terminalSettings.enabled"
-          @update:model-value="saveTerminal"
-        />
-      </div>
-      <p v-if="terminalSettings.lockedByEnv" class="settings-item-sub mt-1"><code>SLIMEBOT_TERMINAL_ENABLED=false</code></p>
-      <label for="settings-terminal-shell" class="settings-field-label block mt-3 mb-1">{{ t('terminalDefaultShell') }}</label>
-      <div class="flex gap-2">
-        <AppTextInput
-          id="settings-terminal-shell" v-model="shellDraft" class="min-w-0 flex-1"
-          :placeholder="terminalSettings.detectedShell || t('terminalSystemShell')" spellcheck="false"
-          @keydown.enter="saveTerminal()"
-        />
-        <button type="button" class="proxy-save px-4 rounded-lg" :disabled="savingTerminal || shellDraft === terminalSettings.defaultShell" @click="saveTerminal()">{{ t('save') }}</button>
-      </div>
-    </section>
     <div v-if="!isDesktop" class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl mb-2">
       <span class="settings-field-label">{{ t('accountEdit') }}</span>
       <button type="button" class="px-3 py-1.5 rounded-lg cursor-pointer account-edit-btn settings-action-text" @click="emit('openAccount')">
@@ -188,6 +168,26 @@ onMounted(() => { void loadTerminal().catch(() => toast.error(t('terminalError')
         <ToggleSwitch :model-value="sandboxNetworkEnabled" @update:model-value="emit('sandboxNetworkChange', $event)" />
       </div>
     </div>
+    <section v-if="terminalSettings" class="settings-card px-4 py-3.5 rounded-xl mt-2">
+      <div class="flex items-center justify-between gap-3">
+        <label id="settings-terminal-enabled" class="settings-field-label">{{ t('terminalEnable') }}</label>
+        <ToggleSwitch
+          :model-value="terminalSettings.enabled" :disabled="terminalSettings.lockedByEnv || savingTerminal"
+          aria-labelledby="settings-terminal-enabled" role="switch" :aria-checked="terminalSettings.enabled"
+          @update:model-value="saveTerminal"
+        />
+      </div>
+      <p v-if="terminalSettings.lockedByEnv" class="settings-item-sub mt-1"><code>SLIMEBOT_TERMINAL_ENABLED=false</code></p>
+      <label for="settings-terminal-shell" class="settings-dialog-label block mt-3 mb-1.5">{{ t('terminalDefaultShell') }}</label>
+      <div class="flex gap-2">
+        <AppTextInput
+          id="settings-terminal-shell" v-model="shellDraft" class="min-w-0 flex-1"
+          :placeholder="terminalSettings.detectedShell || t('terminalSystemShell')" spellcheck="false"
+          @keydown.enter="saveTerminal()"
+        />
+        <button type="button" class="proxy-save min-w-[72px] flex-shrink-0 px-4 rounded-xl cursor-pointer transition-colors duration-200" :disabled="savingTerminal || shellDraft === terminalSettings.defaultShell" @click="saveTerminal()">{{ t('save') }}</button>
+      </div>
+    </section>
     <div class="settings-card px-4 py-3.5 rounded-xl mt-2">
       <div class="flex items-center justify-between gap-3">
         <span class="settings-field-label">{{ t('webSearchSetting') }}</span>

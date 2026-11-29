@@ -121,6 +121,7 @@ func (h *HTTPController) CreateScheduledTask(c WebContext) {
 		Prompt           string                   `json:"prompt"`
 		WorkingDirectory string                   `json:"workingDirectory"`
 		ModelConfigID    string                   `json:"modelConfigId"`
+		ThinkingLevel    string                   `json:"thinkingLevel"`
 		Schedule         schedulesvc.ScheduleSpec `json:"schedule"`
 	}
 	if !bindJSONOrBadRequest(c, &input, "Invalid task payload.") {
@@ -146,12 +147,34 @@ func (h *HTTPController) CreateScheduledTask(c WebContext) {
 		jsonError(c, http.StatusBadRequest, "Execution time must be in the future.")
 		return
 	}
-	task, err := h.schedule.Create(c.Request().Context(), schedulesvc.CreateInput{Name: input.Name, Prompt: input.Prompt, WorkingDirectory: input.WorkingDirectory, ModelConfigID: input.ModelConfigID, Schedule: input.Schedule})
+	task, err := h.schedule.Create(c.Request().Context(), schedulesvc.CreateInput{Name: input.Name, Prompt: input.Prompt, WorkingDirectory: input.WorkingDirectory, ModelConfigID: input.ModelConfigID, ThinkingLevel: input.ThinkingLevel, Schedule: input.Schedule})
 	if err != nil {
 		jsonError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	c.JSON(http.StatusCreated, task)
+}
+
+func (h *HTTPController) UpdateScheduledTaskModel(c WebContext) {
+	var input struct {
+		ModelConfigID *string `json:"modelConfigId"`
+		ThinkingLevel *string `json:"thinkingLevel"`
+	}
+	if !bindJSONOrBadRequest(c, &input, "Invalid task payload.") {
+		return
+	}
+	task, err := h.schedule.Update(c.Request().Context(), c.Param("id"), schedulesvc.UpdateInput{
+		ModelConfigID: input.ModelConfigID, ThinkingLevel: input.ThinkingLevel,
+	})
+	if errors.Is(err, apperrors.ErrNotFound) {
+		jsonError(c, http.StatusNotFound, "Task not found.")
+		return
+	}
+	if err != nil {
+		jsonError(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, task)
 }
 
 func (h *HTTPController) ActOnScheduledTask(c WebContext) {

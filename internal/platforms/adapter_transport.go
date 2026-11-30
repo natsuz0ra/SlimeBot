@@ -1,0 +1,461 @@
+package platforms
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"slimebot/internal/constants"
+	chatsvc "slimebot/internal/services/chat"
+)
+
+const (
+	MaxPlatformPayload = 4 << 20
+	maxAttachmentBytes = 20 << 20
+)
+
+func AdapterHTTPClient(timeout time.Duration) *http.Client {
+	client := NewHTTPClient(timeout)
+	// Many platform URLs carry credentials in the query or path.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client
+}
+
+func ReadWebhook(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxPlatformPayload))
+	if err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	}
+	return body, err == nil
+}
+
+func JSONResponse(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func Bearer(token string) http.Header {
+	h := make(http.Header)
+	if token != "" {
+		h.Set("Authorization", "Bearer "+token)
+	}
+	return h
+}
+
+// ParsePlatformURL validates administrator-configured HTTP and WebSocket endpoints.
+func ParsePlatformURL(raw string, schemes ...string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err == nil && u.Hostname() != "" && u.User == nil && u.Fragment == "" {
+		for _, scheme := range schemes {
+			if u.Scheme == scheme {
+				return u, nil
+			}
+		}
+	}
+	return nil, PublicConnectionError("Invalid message platform URL.")
+}
+
+func PlatformSocketURL(base, path string) (string, error) {
+	u, err := ParsePlatformURL(base, "http", "https", "ws", "wss")
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme == "http" {
+		u.Scheme = "ws"
+	} else if u.Scheme == "https" {
+		u.Scheme = "wss"
+	}
+	return u.JoinPath(path).String(), nil
+}
+
+type PlatformHTTPError int
+
+func (e PlatformHTTPError) Error() string {
+	if phrase := http.StatusText(int(e)); phrase != "" {
+		return "Message platform API returned " + phrase + "."
+	}
+	return "Message platform API returned an unexpected HTTP status."
+}
+
+func PlatformRequest(ctx context.Context, client *http.Client, method, endpoint string, headers http.Header, body io.Reader, limit int64) ([]byte, http.Header, error) {
+	resp, err := openPlatformResponse(ctx, client, method, endpoint, headers, body)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return nil, nil, PublicConnectionError("Unable to read the message platform response.")
+	}
+	return data, resp.Header, nil
+}
+
+func openPlatformResponse(ctx context.Context, client *http.Client, method, endpoint string, headers http.Header, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+	if err != nil {
+		return nil, PublicConnectionError("Invalid message platform URL.")
+	}
+	if headers != nil {
+		req.Header = headers.Clone()
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, PublicConnectionError("Unable to reach the message platform.")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		_ = resp.Body.Close()
+		return nil, PlatformHTTPError(resp.StatusCode)
+	}
+	return resp, nil
+}
+
+// StartHTTPStream opens and reconnects a streaming GET. Only the initial response
+// has a timeout, so quiet streams stay open until shutdown or server disconnect.
+func (a *AdapterRuntime) StartHTTPStream(ctx context.Context, client *http.Client, endpoint string, headers http.Header, read func(io.Reader)) error {
+	return a.StartWorker(ctx, func(ctx context.Context) {
+		var backoff PlatformBackoff
+		for ctx.Err() == nil {
+			stream, cancel := context.WithCancel(ctx)
+			timeout := time.AfterFunc(15*time.Second, cancel)
+			resp, err := openPlatformResponse(stream, client, http.MethodGet, endpoint, headers, nil)
+			timeout.Stop()
+			if err == nil {
+				started := time.Now()
+				a.Connected(nil)
+				read(resp.Body)
+				_ = resp.Body.Close()
+				err = PublicConnectionError("Message platform stream disconnected. Reconnecting.")
+				if time.Since(started) >= time.Minute {
+					backoff.Reset()
+				}
+			}
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			a.Connected(err)
+			if !backoff.Wait(ctx) {
+				return
+			}
+		}
+	})
+}
+
+func PlatformJSON(ctx context.Context, client *http.Client, method, endpoint string, headers http.Header, input, output any) error {
+	var body io.Reader
+	if input != nil {
+		data, err := json.Marshal(input)
+		if err != nil {
+			return PublicConnectionError("Invalid message platform payload.")
+		}
+		body = bytes.NewReader(data)
+		if headers == nil {
+			headers = make(http.Header)
+		} else {
+			headers = headers.Clone()
+		}
+		headers.Set("Content-Type", "application/json")
+	}
+	data, _, err := PlatformRequest(ctx, client, method, endpoint, headers, body, MaxPlatformPayload)
+	if err != nil {
+		return err
+	}
+	if output != nil && json.Unmarshal(data, output) != nil {
+		return PublicConnectionError("Invalid message platform response.")
+	}
+	return nil
+}
+
+func NewRequestID() string {
+	var id [16]byte
+	_, _ = rand.Read(id[:])
+	return hex.EncodeToString(id[:])
+}
+
+// ExpiringToken serializes refreshes. The refresh function returns the provider's lifetime.
+type ExpiringToken struct {
+	mu        sync.Mutex
+	value     string
+	refreshAt time.Time
+}
+
+func (t *ExpiringToken) Get(ctx context.Context, fetch func(context.Context) (string, time.Duration, error)) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if time.Now().Before(t.refreshAt) {
+		return t.value, nil
+	}
+	value, ttl, err := fetch(ctx)
+	if err != nil {
+		return "", err
+	}
+	if value == "" || ttl <= 0 {
+		return "", PublicConnectionError("Message platform did not return a valid access token.")
+	}
+	t.value = value
+	t.refreshAt = time.Now().Add(ttl - min(ttl/10, time.Minute))
+	return value, nil
+}
+
+func (t *ExpiringToken) Invalidate(value string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if value == t.value {
+		t.refreshAt = time.Time{}
+	}
+}
+
+// ContextCache retains the latest 2,000 chat contexts with bounded memory.
+type ContextCache[T any] struct {
+	mu     sync.Mutex
+	values map[string]T
+	order  []string
+}
+
+func (c *ContextCache[T]) Put(key string, value T) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.values == nil {
+		c.values = make(map[string]T)
+	}
+	if _, exists := c.values[key]; !exists {
+		if len(c.order) == DefaultDedupLimit {
+			delete(c.values, c.order[0])
+			c.order = c.order[1:]
+		}
+		c.order = append(c.order, key)
+	}
+	c.values[key] = value
+}
+
+func (c *ContextCache[T]) Get(key string) T {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.values[key]
+}
+
+// Update changes an existing context atomically and returns its previous value.
+func (c *ContextCache[T]) Update(key string, update func(T) T) T {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	old, exists := c.values[key]
+	if exists {
+		c.values[key] = update(old)
+	}
+	return old
+}
+
+func SleepPlatform(ctx context.Context, duration time.Duration) bool {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+type PlatformBackoff struct{ failures int }
+
+func (b *PlatformBackoff) Reset() { b.failures = 0 }
+
+func (b *PlatformBackoff) Wait(ctx context.Context) bool {
+	delays := [...]time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 30 * time.Second}
+	delay := delays[b.failures]
+	b.failures = min(b.failures+1, len(delays)-1)
+	return SleepPlatform(ctx, delay)
+}
+
+// Socket serializes writes and closes reads promptly when the transport context ends.
+type Socket struct {
+	*websocket.Conn
+	mu          sync.Mutex
+	cancelClose func() bool
+}
+
+func DialPlatformSocket(ctx context.Context, endpoint string, headers http.Header) (*Socket, error) {
+	conn, resp, err := NewWebSocketDialer().DialContext(ctx, endpoint, headers)
+	if err != nil {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, PublicConnectionError("Unable to connect to the message platform WebSocket.")
+	}
+	conn.SetReadLimit(MaxPlatformPayload)
+	s := &Socket{Conn: conn}
+	s.cancelClose = context.AfterFunc(ctx, func() { _ = conn.Close() })
+	return s, nil
+}
+
+func (s *Socket) Close() error {
+	s.cancelClose()
+	return s.Conn.Close()
+}
+
+func (s *Socket) Write(ctx context.Context, kind int, data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	_ = s.SetWriteDeadline(deadline)
+	if err := s.WriteMessage(kind, data); err != nil {
+		return PublicConnectionError("Message platform WebSocket write failed.")
+	}
+	return nil
+}
+
+func (s *Socket) JSON(ctx context.Context, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return PublicConnectionError("Invalid message platform WebSocket payload.")
+	}
+	return s.Write(ctx, websocket.TextMessage, data)
+}
+
+// StartSocket establishes the initial session, then reconnects while the adapter remains enabled.
+func (a *AdapterRuntime) StartSocket(ctx context.Context, connect func(context.Context) (*Socket, error), read func(context.Context, *Socket)) error {
+	socket, err := connect(ctx)
+	if err != nil {
+		return err
+	}
+	err = a.StartWorker(ctx, func(ctx context.Context) {
+		var backoff PlatformBackoff
+		for {
+			if socket != nil {
+				current := socket
+				started := time.Now()
+				a.Connected(nil)
+				stopClose := context.AfterFunc(ctx, func() { _ = current.Conn.Close() })
+				read(ctx, current)
+				stopClose()
+				_ = current.Close()
+				if time.Since(started) >= time.Minute {
+					backoff.Reset()
+				}
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			a.Connected(PublicConnectionError("Message platform WebSocket disconnected. Reconnecting."))
+			if !backoff.Wait(ctx) {
+				return
+			}
+			socket, _ = connect(ctx)
+		}
+	})
+	if err != nil {
+		_ = socket.Close()
+	}
+	return err
+}
+
+// RunSocketHeartbeat writes periodically while a read loop owns the socket.
+func RunSocketHeartbeat(ctx context.Context, socket *Socket, interval time.Duration, ping func(context.Context) error) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for SleepPlatform(ctx, interval) {
+			if ping(ctx) != nil {
+				_ = socket.Close()
+				return
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// SplitPlatformText uses the same catalog limits for direct sends and dispatcher replies.
+func SplitPlatformText(platform, text string) []string {
+	spec, _ := findPlatformSpec(platform)
+	return splitTextForSend(text, spec.MaxMessageLen, spec.MaxMessageUnit)
+}
+
+func HTTPSHost(raw string, domains ...string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, domain := range domains {
+		if host == domain || strings.HasSuffix(host, "."+domain) {
+			return true
+		}
+	}
+	return false
+}
+
+type PlatformMedia struct {
+	ID, Name, MIME, Source, URL string
+	Headers                     http.Header
+}
+
+func (a *AdapterRuntime) DownloadMedia(ctx context.Context, client *http.Client, message *InboundMessage, candidates []PlatformMedia) error {
+	if a.Deps.Uploads == nil || len(candidates) == 0 {
+		return nil
+	}
+	var files []chatsvc.LocalAttachmentFile
+	var metadata []InboundAttachment
+	failed := len(candidates) > 5
+	for _, media := range candidates[:min(5, len(candidates))] {
+		data, headers, err := PlatformRequest(ctx, client, http.MethodGet, media.URL, media.Headers, nil, maxAttachmentBytes)
+		if err != nil || len(data) == 0 {
+			failed = true
+			continue
+		}
+		name := media.Name
+		if name == "" {
+			_, params, _ := mime.ParseMediaType(headers.Get("Content-Disposition"))
+			name = params["filename"]
+			if name == "" {
+				name = media.Source + "-" + media.ID
+			}
+		}
+		mimeType := media.MIME
+		if mimeType == "" {
+			mimeType, _, _ = mime.ParseMediaType(headers.Get("Content-Type"))
+		}
+		files = append(files, chatsvc.LocalAttachmentFile{Name: name, MimeType: mimeType, Data: data})
+		metadata = append(metadata, InboundAttachment{ProviderFileID: media.ID, Source: media.Source, Name: name, MimeType: mimeType, SizeBytes: int64(len(data))})
+	}
+	if len(files) != 0 {
+		registered, err := a.Deps.Uploads.RegisterLocalFiles(constants.MessagePlatformSessionIDFor(a.name), files)
+		if err != nil {
+			return PublicConnectionError("Unable to register message platform attachments.")
+		}
+		for i, item := range registered {
+			message.AttachmentIDs = append(message.AttachmentIDs, item.ID)
+			if i < len(metadata) {
+				metadata[i].Category = item.Category
+				message.Attachments = append(message.Attachments, metadata[i])
+			}
+		}
+	}
+	if failed {
+		return PublicConnectionError("Unable to download message platform attachments.")
+	}
+	return nil
+}

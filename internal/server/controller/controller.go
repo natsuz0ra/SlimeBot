@@ -3,12 +3,13 @@ package controller
 import (
 	"context"
 	"mime/multipart"
-	acpclient "slimebot/internal/acp/client"
-	"slimebot/internal/domain"
-	"slimebot/internal/services/terminal"
+	"sync"
 	"time"
 
+	acpclient "slimebot/internal/acp/client"
 	"slimebot/internal/auth"
+	"slimebot/internal/domain"
+	"slimebot/internal/platforms"
 	agentssvc "slimebot/internal/services/agents"
 	chatsvc "slimebot/internal/services/chat"
 	configsvc "slimebot/internal/services/config"
@@ -18,6 +19,7 @@ import (
 	sessionsvc "slimebot/internal/services/session"
 	settingssvc "slimebot/internal/services/settings"
 	subagentsvc "slimebot/internal/services/subagent"
+	"slimebot/internal/services/terminal"
 	"slimebot/internal/updater"
 )
 
@@ -77,6 +79,7 @@ type mcpConfigService interface {
 
 type messagePlatformConfigService interface {
 	List(ctx context.Context) ([]domain.MessagePlatformConfig, error)
+	Get(ctx context.Context, id string) (*domain.MessagePlatformConfig, error)
 	Create(ctx context.Context, input configsvc.MessagePlatformConfigInput) (*domain.MessagePlatformConfig, error)
 	Update(ctx context.Context, id string, input configsvc.MessagePlatformConfigInput) error
 	Delete(ctx context.Context, id string) error
@@ -127,6 +130,8 @@ type HTTPController struct {
 	llmConfigs       llmConfigService
 	mcpConfigs       mcpConfigService
 	platforms        messagePlatformConfigService
+	platformManager  *platforms.Manager
+	platformConfigMu sync.Mutex
 	plans            planService
 	chatUsage        chatContextUsageService
 	schedule         *schedulesvc.Service
@@ -138,6 +143,10 @@ type HTTPController struct {
 	usage            usageService
 	checkpoints      fileCheckpointService
 	tokenManager     *auth.TokenManager
+}
+
+func (h *HTTPController) SetPlatformManager(manager *platforms.Manager) {
+	h.platformManager = manager
 }
 
 // NewHTTPController constructs the HTTP controller with injected services.

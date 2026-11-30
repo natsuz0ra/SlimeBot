@@ -56,7 +56,7 @@ export function useHomeSessionActions(options: {
     if (isMessagePlatformSession.value) {
       return {
         id: store.currentSessionId!,
-        name: platformSessionName(store.currentSessionId!, t('telegram')),
+        name: platformSessionName(store.currentSessionId!, t),
         updatedAt: current?.updatedAt ?? '',
       }
     }

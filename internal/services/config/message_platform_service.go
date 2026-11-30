@@ -26,22 +26,26 @@ func (s *MessagePlatformConfigService) List(ctx context.Context) ([]domain.Messa
 	return s.store.ListMessagePlatformConfigs(ctx)
 }
 
+func (s *MessagePlatformConfigService) Get(ctx context.Context, id string) (*domain.MessagePlatformConfig, error) {
+	return s.store.GetMessagePlatformConfigByID(ctx, id)
+}
+
 func (s *MessagePlatformConfigService) Create(ctx context.Context, input MessagePlatformConfigInput) (*domain.MessagePlatformConfig, error) {
-	return s.store.CreateMessagePlatformConfig(ctx, domain.MessagePlatformConfig{
-		Platform:       strings.ToLower(strings.TrimSpace(input.Platform)),
-		DisplayName:    strings.TrimSpace(input.DisplayName),
-		AuthConfigJSON: strings.TrimSpace(input.AuthConfigJSON),
-		IsEnabled:      input.IsEnabled,
-	})
+	item := normalizeMessagePlatformConfig(input)
+	return s.store.CreateMessagePlatformConfig(ctx, item)
 }
 
 func (s *MessagePlatformConfigService) Update(ctx context.Context, id string, input MessagePlatformConfigInput) error {
-	return s.store.UpdateMessagePlatformConfig(ctx, id, domain.MessagePlatformConfig{
+	return s.store.UpdateMessagePlatformConfig(ctx, id, normalizeMessagePlatformConfig(input))
+}
+
+func normalizeMessagePlatformConfig(input MessagePlatformConfigInput) domain.MessagePlatformConfig {
+	return domain.MessagePlatformConfig{
 		Platform:       strings.ToLower(strings.TrimSpace(input.Platform)),
 		DisplayName:    strings.TrimSpace(input.DisplayName),
 		AuthConfigJSON: strings.TrimSpace(input.AuthConfigJSON),
 		IsEnabled:      input.IsEnabled,
-	})
+	}
 }
 
 func (s *MessagePlatformConfigService) Delete(ctx context.Context, id string) error {

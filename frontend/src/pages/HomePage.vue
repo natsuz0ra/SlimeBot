@@ -32,12 +32,12 @@ import { useAuthStore } from '@/stores/auth'
 import { useTerminalStore } from '@/stores/terminal'
 import { extractTerminalCommand, canStageTerminalCommand } from '@/utils/terminalLink'
 import { acpAPI } from '@/api/acp'
+import { messagePlatformAPI } from '@/api/messagePlatform'
 import { skillsAPI } from '@/api/skills'
 import type { SessionItem } from '@/api/chat'
-import type { SkillItem } from '@/types/settings'
+import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
 import { workspaceAPI, type WorkspaceGitStatus } from '@/api/workspace'
-import type { SettingsTabKey } from '@/types/settings'
 
 const {
   t,
@@ -78,6 +78,8 @@ const toast = useToast()
 const exportSession = ref<SessionItem>()
 const pinning = new Set<string>()
 const skills = ref<SkillItem[]>([])
+const configuredPlatforms = ref<MessagePlatformConfig[]>([])
+let platformConfigsRequest: AbortController | undefined
 const slashCommands = computed(() => getSlashCommands(
   skills.value, command => t(`slashCommand.${command}`), name => t('slashSkillPrompt', { name }),
 ))
@@ -188,7 +190,23 @@ async function refreshSlashSkills() {
   }
 }
 
-watch(() => ui.settingsVisible, visible => { if (!visible) void refreshSlashSkills() })
+async function refreshPlatformConfigs() {
+  platformConfigsRequest?.abort()
+  const request = new AbortController()
+  platformConfigsRequest = request
+  try {
+    const configs = await messagePlatformAPI.list(request.signal)
+    if (!request.signal.aborted) configuredPlatforms.value = configs
+  } catch {
+    // Keep the last loaded configs if the request fails.
+  }
+}
+
+watch(() => ui.settingsVisible, visible => {
+  if (visible) return
+  void refreshSlashSkills()
+  void refreshPlatformConfigs()
+})
 
 async function toggleSessionPin(session: SessionItem) {
   sessions.activeSessionMenu = null
@@ -505,6 +523,7 @@ const { isMac, isDesktop } = useHomeShortcuts({
 onMounted(() => {
   drawerMedia.addEventListener('change', updateWorkspaceMedia)
   void refreshSlashSkills()
+  void refreshPlatformConfigs()
   void terminal.refresh().catch(() => {})
   void checkForUpdate()
   window.addEventListener('dragover', onWindowDragOver)
@@ -516,6 +535,7 @@ onMounted(() => {
 onUnmounted(() => {
   drawerMedia.removeEventListener('change', updateWorkspaceMedia)
   statusRequest?.abort()
+  platformConfigsRequest?.abort()
   window.removeEventListener('dragover', onWindowDragOver)
   window.removeEventListener('drop', onWindowDrop)
   window.removeEventListener('dragend', resetDragDepth)
@@ -572,6 +592,7 @@ onUnmounted(() => {
           v-if="ui.drawerOpen"
           :inert="workspaceOverlay"
           :sessions="store.sessions"
+          :configured-platforms="configuredPlatforms"
           :current-session-id="isTasksWorkspace ? undefined : store.currentSessionId"
           :tasks-active="isTasksWorkspace"
           :is-dark="isDark"

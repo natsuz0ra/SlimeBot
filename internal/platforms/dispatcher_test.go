@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"slimebot/internal/constants"
 	chatsvc "slimebot/internal/services/chat"
@@ -17,6 +18,96 @@ type mockPlatformChatService struct{}
 
 func (m *mockPlatformChatService) EnsureMessagePlatformSession(_ context.Context, _ string) (*domain.Session, error) {
 	return &domain.Session{ID: constants.MessagePlatformSessionID, Name: constants.MessagePlatformSessionName}, nil
+}
+
+type contextualTestSender struct {
+	mockSender
+	textMeta     map[string]string
+	approvalMeta map[string]string
+}
+
+func (s *contextualTestSender) SendTextWithContext(_ context.Context, _ string, text string, meta map[string]string) error {
+	s.textMeta = meta
+	return s.SendText("", text)
+}
+
+func (s *contextualTestSender) SendApprovalWithContext(_ context.Context, _ string, text, approve, reject string, meta map[string]string) error {
+	s.approvalMeta = meta
+	return s.SendApprovalKeyboard("", text, approve, reject)
+}
+
+func TestDispatcherShortcutsAndContext(t *testing.T) {
+	broker := NewApprovalBroker()
+	dispatcher := NewDispatcher(&captureAttachmentChatService{}, broker)
+	sender := &contextualTestSender{}
+	message := InboundMessage{Platform: "irc", ChatID: "room", Metadata: map[string]string{"thread": "id"}}
+	if _, _, err := broker.RegisterForPlatform("irc", "call", "room", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ command, reply string }{
+		{"同意", "Approved"},
+		{"/deny", "no pending approval"},
+		{"/help", "Available commands"},
+		{"/status", "Session: im-platform-session:irc"},
+	} {
+		message.Text = tc.command
+		if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil || !strings.Contains(sender.items[len(sender.items)-1], tc.reply) {
+			t.Fatalf("shortcut %q, messages = %v, err = %v", tc.command, sender.items, err)
+		}
+	}
+	result, err := broker.WaitForPlatform(t.Context(), "irc", "call")
+	if err != nil || !result.Approved || sender.textMeta["thread"] != "id" {
+		t.Fatalf("approval = %+v, metadata = %v, err = %v", result, sender.textMeta, err)
+	}
+}
+
+type promptOnlyChat struct{ mockApprovalChatService }
+
+func (promptOnlyChat) RunTurn(_ context.Context, _ chatsvc.ChatTurnRequest, callbacks chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+	return nil, callbacks.OnToolCallStart(chatsvc.ApprovalRequest{ToolCallID: "prompt", ToolName: "tool", RequiresApproval: true})
+}
+
+func TestDispatcherApprovalPromptByCapability(t *testing.T) {
+	dispatcher := NewDispatcher(&promptOnlyChat{}, NewApprovalBroker())
+	for _, tc := range []struct {
+		platform, prompt string
+		button           bool
+	}{
+		{"irc", "Reply /approve to approve or /deny to reject.", false},
+		{"slack", "Please choose Approve or Reject.", true},
+	} {
+		sender := &contextualTestSender{}
+		msg := InboundMessage{Platform: tc.platform, ChatID: "room", Text: "hello", Metadata: map[string]string{"thread": "id"}}
+		if err := dispatcher.HandleInbound(t.Context(), msg, sender); err != nil {
+			t.Fatal(err)
+		}
+		if len(sender.items) != 1 || !strings.Contains(sender.items[0], tc.prompt) || (sender.approveData != "") != tc.button {
+			t.Fatalf("%s approval = %+v", tc.platform, sender)
+		}
+		if tc.button && sender.approvalMeta["thread"] != "id" || !tc.button && sender.textMeta["thread"] != "id" {
+			t.Fatalf("%s did not pass approval metadata", tc.platform)
+		}
+	}
+}
+
+func TestDispatcherUTF8Limits(t *testing.T) {
+	for _, platform := range []string{"irc", "wecom_callback", "telegram", "discord"} {
+		spec, _ := LookupPlatformSpec(platform)
+		text := strings.Repeat("汉😀", spec.MaxMessageLen)
+		chunks := splitTextForSend(text, spec.MaxMessageLen, spec.MaxMessageUnit)
+		if strings.Join(chunks, "") != text || len(chunks) < 2 {
+			t.Fatalf("%s changed the message", platform)
+		}
+		for _, chunk := range chunks {
+			length := len(chunk)
+			if spec.MaxMessageUnit == "runes" {
+				length = utf8.RuneCountInString(chunk)
+			}
+			if !utf8.ValidString(chunk) || length > spec.MaxMessageLen {
+				t.Fatalf("%s sent invalid UTF-8 or length %d", platform, length)
+			}
+		}
+	}
 }
 
 func (m *mockPlatformChatService) ResolvePlatformModel(_ context.Context) (string, error) {
@@ -272,13 +363,13 @@ func TestFormatToolApprovalPrompt_ShowsExecCommandParam(t *testing.T) {
 }
 
 func TestFormatToolApprovalPrompt_TruncatesLongExecCommandByRunes(t *testing.T) {
-	longCommand := strings.Repeat("测", telegramApprovalCommandMaxRunes+1)
+	longCommand := strings.Repeat("测", approvalCommandMaxRunes+1)
 	got := formatToolApprovalPrompt(chatsvc.ApprovalRequest{
 		ToolName: "exec",
 		Command:  "run",
 		Params:   map[string]any{"command": longCommand},
 	})
-	commandLine := "Command: " + strings.Repeat("测", telegramApprovalCommandMaxRunes) + "..."
+	commandLine := "Command: " + strings.Repeat("测", approvalCommandMaxRunes) + "..."
 	if !strings.Contains(got, commandLine) {
 		t.Fatalf("expected truncated rune-safe command line, got=%q", got)
 	}
@@ -465,15 +556,16 @@ func TestDispatcherHandleInbound_DoesNotSendMarkerOnlyFinalAnswer(t *testing.T) 
 }
 
 func TestSplitTelegramTextForSend_LimitsLongMessages(t *testing.T) {
-	longLine := strings.Repeat("x", telegramMessageChunkLimit+25)
-	chunks := splitTelegramTextForSend("intro\n\n" + longLine)
+	spec, _ := LookupPlatformSpec("telegram")
+	longLine := strings.Repeat("x", spec.MaxMessageLen+25)
+	chunks := splitTextForSend("intro\n\n"+longLine, spec.MaxMessageLen, spec.MaxMessageUnit)
 
 	if len(chunks) < 2 {
 		t.Fatalf("expected multiple chunks, got %#v", chunks)
 	}
 	for _, chunk := range chunks {
-		if len(chunk) > telegramMessageChunkLimit {
-			t.Fatalf("chunk length = %d, limit = %d", len(chunk), telegramMessageChunkLimit)
+		if len(chunk) > spec.MaxMessageLen {
+			t.Fatalf("chunk length = %d, limit = %d", len(chunk), spec.MaxMessageLen)
 		}
 		if strings.TrimSpace(chunk) == "" {
 			t.Fatalf("unexpected blank chunk in %#v", chunks)

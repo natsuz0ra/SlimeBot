@@ -12,14 +12,26 @@ type update struct {
 }
 
 type message struct {
-	MessageID int64            `json:"message_id"`
-	Chat      chat             `json:"chat"`
-	Text      string           `json:"text"`
-	Caption   string           `json:"caption"`
-	Photo     []photoSize      `json:"photo"`
-	Voice     *voiceAttachment `json:"voice"`
-	Audio     *audioAttachment `json:"audio"`
-	Document  *docAttachment   `json:"document"`
+	MessageID       int64            `json:"message_id"`
+	MessageThreadID int64            `json:"message_thread_id"`
+	From            user             `json:"from"`
+	Chat            chat             `json:"chat"`
+	Text            string           `json:"text"`
+	Caption         string           `json:"caption"`
+	Entities        []messageEntity  `json:"entities"`
+	CaptionEntities []messageEntity  `json:"caption_entities"`
+	ReplyToMessage  *message         `json:"reply_to_message"`
+	Photo           []photoSize      `json:"photo"`
+	Voice           *voiceAttachment `json:"voice"`
+	Audio           *audioAttachment `json:"audio"`
+	Document        *docAttachment   `json:"document"`
+}
+
+type messageEntity struct {
+	Type   string `json:"type"`
+	Offset int    `json:"offset"`
+	Length int    `json:"length"`
+	User   *user  `json:"user"`
 }
 
 type photoSize struct {
@@ -48,7 +60,8 @@ type docAttachment struct {
 }
 
 type chat struct {
-	ID int64 `json:"id"`
+	ID   int64  `json:"id"`
+	Type string `json:"type"`
 }
 
 type callbackQuery struct {
@@ -59,7 +72,16 @@ type callbackQuery struct {
 }
 
 type user struct {
-	ID int64 `json:"id"`
+	ID        int64  `json:"id"`
+	IsBot     bool   `json:"is_bot"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Username  string `json:"username"`
+}
+
+type getMeResponse struct {
+	OK     bool `json:"ok"`
+	Result user `json:"result"`
 }
 
 type getFileResponse struct {

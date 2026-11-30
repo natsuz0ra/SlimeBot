@@ -30,6 +30,7 @@ type MCPConfigStore interface {
 // MessagePlatformConfigStore persists message platform configs.
 type MessagePlatformConfigStore interface {
 	ListMessagePlatformConfigs(ctx context.Context) ([]MessagePlatformConfig, error)
+	GetMessagePlatformConfigByID(ctx context.Context, id string) (*MessagePlatformConfig, error)
 	CreateMessagePlatformConfig(ctx context.Context, item MessagePlatformConfig) (*MessagePlatformConfig, error)
 	UpdateMessagePlatformConfig(ctx context.Context, id string, item MessagePlatformConfig) error
 	DeleteMessagePlatformConfig(ctx context.Context, id string) error

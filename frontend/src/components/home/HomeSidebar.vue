@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { mdiSlack, mdiWechat } from '@mdi/js'
 import { CalendarClock, ChevronDown, Folder, MessageSquareText, Moon, Pin, Plus, Search, SlidersHorizontal, Sun } from 'lucide-vue-next'
 import type { SessionItem } from '@/api/chat'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
+import PlatformIcon from '@/components/ui/PlatformIcon.vue'
 import AppLogo from '@/components/ui/AppLogo.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
@@ -14,12 +13,14 @@ import { useChatStore } from '@/stores/chat'
 import { buildSidebarSessionGroups, type SessionGroup } from '@/utils/sessionGroups'
 import { isMessagePlatformSessionId, listPlatformSessions, platformFromSessionId, platformSessionName } from '@/utils/messagePlatformSessions'
 import { detectMacPlatform, formatShortcutKeys } from '@/utils/shortcuts'
+import type { MessagePlatformConfig } from '@/types/settings'
 
 const INITIAL_GROUP_SESSION_COUNT = 6
 
 const props = defineProps<{
   tasksActive?: boolean
   sessions: SessionItem[]
+  configuredPlatforms: MessagePlatformConfig[]
   currentSessionId?: string
   isDark: boolean
   hasUpdateNotice: boolean
@@ -63,14 +64,7 @@ const directoryOptions = computed(() => [
 watch(directoryOptions, options => {
   if (!options.some(option => option.value === directoryFilter.value)) directoryFilter.value = 'all'
 })
-const platformSessions = computed(() => listPlatformSessions(props.sessions))
-function platformBrandIcon(id: string) {
-  switch (platformFromSessionId(id)) {
-    case 'slack': return mdiSlack
-    case 'wechat': return mdiWechat
-    default: return ''
-  }
-}
+const platformSessions = computed(() => listPlatformSessions(props.sessions, props.configuredPlatforms))
 
 function sessionLimit(path: string) {
   return groupSessionLimits.value[path] || INITIAL_GROUP_SESSION_COUNT
@@ -186,10 +180,8 @@ function toggleGroup(path: string) {
               @click="emit('pickSession', item.id)"
             >
               <span v-if="item.id === currentSessionId" class="session-active-indicator absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full" />
-              <img v-if="platformFromSessionId(item.id) === 'telegram'" src="/im_icon/telegram.svg" alt="" class="mr-2 h-4 w-4 flex-shrink-0" />
-              <MdiIcon v-else-if="platformBrandIcon(item.id)" :path="platformBrandIcon(item.id)" :size="16" class="mr-2 flex-shrink-0" />
-              <MessageSquareText v-else :size="16" :stroke-width="1.75" class="mr-2 flex-shrink-0" aria-hidden="true" />
-              <TruncationTooltip inherit-group :text="platformSessionName(item.id, t('telegram'))" wrapper-class="min-w-0 flex-1" content-class="text-sm" />
+              <PlatformIcon :platform="platformFromSessionId(item.id)" :size="16" class="mr-2" />
+              <TruncationTooltip inherit-group :text="platformSessionName(item.id, t)" wrapper-class="min-w-0 flex-1" content-class="text-sm" />
             </button>
           </div>
         </div>

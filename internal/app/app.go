@@ -10,9 +10,33 @@ import (
 
 	"slimebot/internal/auth"
 	"slimebot/internal/config"
+	"slimebot/internal/constants"
 	"slimebot/internal/logging"
 	"slimebot/internal/platforms"
+	"slimebot/internal/platforms/bluebubbles"
+	"slimebot/internal/platforms/dingtalk"
+	"slimebot/internal/platforms/discord"
+	"slimebot/internal/platforms/email"
+	"slimebot/internal/platforms/feishu"
+	"slimebot/internal/platforms/googlechat"
+	"slimebot/internal/platforms/homeassistant"
+	"slimebot/internal/platforms/irc"
+	"slimebot/internal/platforms/line"
+	"slimebot/internal/platforms/matrix"
+	"slimebot/internal/platforms/mattermost"
+	"slimebot/internal/platforms/ntfy"
+	"slimebot/internal/platforms/qqbot"
+	"slimebot/internal/platforms/signal"
+	"slimebot/internal/platforms/simplex"
+	"slimebot/internal/platforms/slack"
+	"slimebot/internal/platforms/sms"
+	"slimebot/internal/platforms/teams"
 	"slimebot/internal/platforms/telegram"
+	"slimebot/internal/platforms/webhook"
+	"slimebot/internal/platforms/wecom"
+	"slimebot/internal/platforms/weixin"
+	"slimebot/internal/platforms/whatsapp"
+	"slimebot/internal/platforms/yuanbao"
 	"slimebot/internal/server/controller"
 	"slimebot/internal/server/router"
 	"slimebot/internal/server/ws"
@@ -26,7 +50,7 @@ type App struct {
 	terminalManager *terminal.Manager
 	httpServer      *http.Server
 	listener        net.Listener
-	telegramWorker  *telegram.Worker
+	platformManager *platforms.Manager
 	scheduleRunner  *schedulesvc.Scheduler
 	core            *Core
 	cliToken        string
@@ -60,15 +84,17 @@ func newApp(cfg config.Config, desktopToken string) (*App, error) {
 		return nil, err
 	}
 
-	approvalBroker := telegram.NewApprovalBroker()
-	platformDispatcher := platforms.NewDispatcher(core.ChatService, approvalBroker)
-	telegramWorker := telegram.NewWorker(core.Repo, platformDispatcher, core.ChatUpload)
+	platformManager, err := wirePlatformManager(core)
+	if err != nil {
+		return nil, err
+	}
 
 	subDist, err := fs.Sub(web.DistFS, "dist")
 	if err != nil {
 		return nil, err
 	}
 	httpController := wireHTTPController(core, tokenManager)
+	httpController.SetPlatformManager(platformManager)
 	wsController := ws.NewController(core.ChatService, core.PlanService, cfg.Frontend)
 	engine := router.New(cfg, tokenManager, httpController, wsController, subDist,
 		router.RouterConfig{DesktopToken: desktopToken})
@@ -89,9 +115,9 @@ func newApp(cfg config.Config, desktopToken string) (*App, error) {
 			ReadTimeout:       30 * time.Second,
 			IdleTimeout:       120 * time.Second,
 		},
-		telegramWorker: telegramWorker,
-		scheduleRunner: schedulesvc.NewScheduler(core.ScheduleService, 30*time.Second),
-		core:           core,
+		platformManager: platformManager,
+		scheduleRunner:  schedulesvc.NewScheduler(core.ScheduleService, 30*time.Second),
+		core:            core,
 	}
 	core.ScheduleService.SetRunner(scheduleChatRunner{core: core})
 	core.WarmupInBackground(context.Background())
@@ -104,7 +130,7 @@ func newApp(cfg config.Config, desktopToken string) (*App, error) {
 	return app, nil
 }
 
-// NewHeadless builds a CLI headless app: no Telegram, no SPA; uses CLI token bypass auth.
+// NewHeadless builds a CLI headless app without a platform runtime or SPA.
 // Returns the app instance and the generated CLI token.
 func NewHeadless(cfg config.Config) (*App, error) {
 	core, err := NewCore(cfg)
@@ -126,6 +152,11 @@ func NewHeadless(cfg config.Config) (*App, error) {
 	cliToken := auth.GenerateCLIToken()
 
 	httpController := wireHTTPController(core, tokenManager)
+	platformManager, err := wirePlatformManager(core)
+	if err != nil {
+		return nil, err
+	}
+	httpController.SetPlatformManager(platformManager)
 	wsController := ws.NewController(core.ChatService, core.PlanService)
 	engine := router.New(cfg, tokenManager, httpController, wsController, nil,
 		router.RouterConfig{
@@ -172,9 +203,7 @@ func (a *App) Addr() string {
 
 // Run starts platform workers and the HTTP server, then cleans up resources on exit.
 func (a *App) Run(ctx context.Context) error {
-	if a.telegramWorker != nil {
-		a.telegramWorker.Start(ctx)
-	}
+	a.startPlatforms(ctx)
 	if a.scheduleRunner != nil {
 		a.scheduleRunner.Start(ctx)
 	}
@@ -192,9 +221,7 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.listener = ln
-	if a.telegramWorker != nil {
-		a.telegramWorker.Start(ctx)
-	}
+	a.startPlatforms(ctx)
 	if a.scheduleRunner != nil {
 		a.scheduleRunner.Start(ctx)
 	}
@@ -270,6 +297,13 @@ func (a *App) startHTTPServer(ctx context.Context) error {
 
 // cleanup closes memory, MCP, and other background resources to avoid lingering handles on exit.
 func (a *App) cleanup(ctx context.Context) {
+	if a.platformManager != nil {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
+		defer cancel()
+		if err := a.platformManager.StopAll(stopCtx); err != nil {
+			logging.Warn("message_platform_stop_failed", "err", err)
+		}
+	}
 	if a.scheduleRunner != nil {
 		stopCtx := ctx
 		if stopCtx.Err() != nil {
@@ -287,6 +321,53 @@ func (a *App) cleanup(ctx context.Context) {
 		a.terminalManager.CloseAll(deadline)
 	}
 	a.core.Close(ctx)
+}
+
+func (a *App) startPlatforms(ctx context.Context) {
+	if a.platformManager != nil {
+		if err := a.platformManager.Start(ctx); err != nil {
+			logging.Warn("message_platform_start_failed", "err", err)
+		}
+	}
+}
+
+func wirePlatformManager(core *Core) (*platforms.Manager, error) {
+	dispatcher := platforms.NewDispatcher(core.ChatService, platforms.NewApprovalBroker())
+	manager := platforms.NewManager(core.Repo, platforms.AdapterDeps{Dispatcher: dispatcher, Uploads: core.ChatUpload})
+	factories := map[string]platforms.AdapterFactory{
+		constants.TelegramPlatformName: telegram.NewRuntimeAdapter,
+		"feishu":                       feishu.NewRuntimeAdapter,
+		"dingtalk":                     dingtalk.NewRuntimeAdapter,
+		"wecom":                        wecom.NewRuntimeAdapter,
+		"wecom_callback":               wecom.NewCallbackRuntimeAdapter,
+		"weixin":                       weixin.NewRuntimeAdapter,
+		"qqbot":                        qqbot.NewRuntimeAdapter,
+		"yuanbao":                      yuanbao.NewRuntimeAdapter,
+		"discord":                      discord.NewRuntimeAdapter,
+		"slack":                        slack.NewRuntimeAdapter,
+		"whatsapp_cloud":               whatsapp.NewCloudRuntimeAdapter,
+		"whatsapp":                     whatsapp.NewBridgeRuntimeAdapter,
+		"teams":                        teams.NewRuntimeAdapter,
+		"line":                         line.NewRuntimeAdapter,
+		"google_chat":                  googlechat.NewRuntimeAdapter,
+		"mattermost":                   mattermost.NewRuntimeAdapter,
+		"matrix":                       matrix.NewRuntimeAdapter,
+		"signal":                       signal.NewRuntimeAdapter,
+		"bluebubbles":                  bluebubbles.NewRuntimeAdapter,
+		"email":                        email.NewRuntimeAdapter,
+		"sms":                          sms.NewRuntimeAdapter,
+		"irc":                          irc.NewRuntimeAdapter,
+		"ntfy":                         ntfy.NewRuntimeAdapter,
+		"simplex":                      simplex.NewRuntimeAdapter,
+		"homeassistant":                homeassistant.NewRuntimeAdapter,
+		"webhook":                      webhook.NewRuntimeAdapter,
+	}
+	for _, spec := range platforms.Catalog() {
+		if err := manager.Register(spec.ID, factories[spec.ID]); err != nil {
+			return nil, err
+		}
+	}
+	return manager, nil
 }
 
 func wireHTTPController(core *Core, tokenManager *auth.TokenManager) *controller.HTTPController {

@@ -59,6 +59,12 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 		if rc.DesktopToken == "" {
 			api.With(httprate.LimitByIP(30, time.Minute)).Post("/login", adapt(httpController.Login))
 		}
+		api.Route("/webhooks/platforms", func(webhooks chi.Router) {
+			webhooks.Use(httprate.LimitByIP(120, time.Minute))
+			handler := platformWebhookHandler(httpController.ServePlatformWebhook)
+			webhooks.Get("/{platform}", handler)
+			webhooks.Post("/{platform}", handler)
+		})
 
 		authmw := middleware.RequireJWT(tokenManager, rc.CLIToken, rc.DesktopToken)
 		api.With(authmw).Route("/", func(api chi.Router) {
@@ -157,7 +163,11 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 			api.Post("/acp-configs/{id}/test", adapt(httpController.TestACPConnection))
 
 			api.Get("/message-platform-configs", adapt(httpController.ListMessagePlatformConfigs))
+			api.Get("/message-platform-configs/catalog", adapt(httpController.ListMessagePlatformCatalog))
 			api.Post("/message-platform-configs", adapt(httpController.CreateMessagePlatformConfig))
+			api.Post("/message-platform-configs/test", adapt(httpController.TestMessagePlatformConnection))
+			api.Post("/message-platform-configs/weixin/qr-start", adapt(httpController.StartWeixinQR))
+			api.Get("/message-platform-configs/weixin/qr-poll", adapt(httpController.PollWeixinQR))
 			api.Put("/message-platform-configs/{id}", adapt(httpController.UpdateMessagePlatformConfig))
 			api.Delete("/message-platform-configs/{id}", adapt(httpController.DeleteMessagePlatformConfig))
 
@@ -188,7 +198,18 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 	return r
 }
 
-// adapt bridges WebContext-style handlers to net/http.
+func platformWebhookHandler(serve func(string, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+	const bodyLimit = 4 << 20
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > bodyLimit {
+			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
+		serve(chi.URLParam(r, "platform"), w, r)
+	}
+}
+
 func serveSPA(staticFS fs.FS) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -206,6 +227,7 @@ func serveSPA(staticFS fs.FS) http.HandlerFunc {
 	}
 }
 
+// adapt bridges WebContext-style handlers to net/http.
 func adapt(fn func(controller.WebContext)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		fn(controller.NewChiContext(w, r))

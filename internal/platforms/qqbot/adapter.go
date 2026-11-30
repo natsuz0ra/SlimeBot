@@ -1,0 +1,352 @@
+package qqbot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"slimebot/internal/platforms"
+)
+
+const intents = (1 << 25) | (1 << 30) | (1 << 12) | (1 << 26)
+
+type config struct {
+	AppID, ClientSecret string
+	Sandbox             bool
+}
+
+type adapter struct {
+	*platforms.AdapterRuntime
+	platforms.AdapterSender
+	cfg           config
+	client        *http.Client
+	api, oauth    string
+	token         platforms.ExpiringToken
+	interval      time.Duration
+	session, self string
+	seq           atomic.Int64
+	latest        platforms.ContextCache[*reply]
+	replies       platforms.ContextCache[*reply]
+}
+
+type reply struct {
+	id       string
+	sequence atomic.Uint32
+}
+
+type gatewayFrame struct {
+	Op   int             `json:"op"`
+	Data json.RawMessage `json:"d"`
+	Seq  *int64          `json:"s"`
+	Type string          `json:"t"`
+}
+
+type inboundMessage struct {
+	ID, Content string
+	ChannelID   string `json:"channel_id"`
+	GuildID     string `json:"guild_id"`
+	GroupOpenID string `json:"group_openid"`
+	Author      struct {
+		ID, Username string
+		Bot          bool
+		OpenID       string `json:"user_openid"`
+		MemberID     string `json:"member_openid"`
+	}
+}
+
+var botMention = regexp.MustCompile(`^<@!?[0-9]+>\s*`)
+
+func NewRuntimeAdapter(raw string, deps platforms.AdapterDeps) (platforms.RuntimeAdapter, error) {
+	a := &adapter{client: platforms.AdapterHTTPClient(15 * time.Second), api: "https://api.sgroup.qq.com", oauth: "https://bots.qq.com/app/getAppAccessToken"}
+	rt, err := platforms.NewAdapterRuntime("qqbot", raw, &a.cfg, deps)
+	if err != nil {
+		return nil, err
+	}
+	if a.cfg.Sandbox {
+		a.api = "https://sandbox.api.sgroup.qq.com"
+	}
+	a.seq.Store(-1)
+	a.AdapterRuntime = rt
+	a.AdapterSender.Send = a.send
+	return a, nil
+}
+
+func (a *adapter) access(ctx context.Context) (string, error) {
+	return a.token.Get(ctx, func(ctx context.Context) (string, time.Duration, error) {
+		var response struct {
+			Token   string      `json:"access_token"`
+			Expires json.Number `json:"expires_in"`
+		}
+		payload := map[string]string{"appId": a.cfg.AppID, "clientSecret": a.cfg.ClientSecret}
+		if err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.oauth, nil, payload, &response); err != nil {
+			return "", 0, err
+		}
+		seconds, _ := response.Expires.Int64()
+		return response.Token, time.Duration(seconds) * time.Second, nil
+	})
+}
+
+func (a *adapter) auth(token string) http.Header {
+	return http.Header{"Authorization": {"QQBot " + token}}
+}
+
+func (a *adapter) gateway(ctx context.Context, token string) (string, error) {
+	var response struct{ URL string }
+	if err := platforms.PlatformJSON(ctx, a.client, http.MethodGet, a.api+"/gateway", a.auth(token), nil, &response); err != nil {
+		return "", err
+	}
+	u, err := url.Parse(response.URL)
+	if err != nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "wss" && u.Scheme != "ws") {
+		return "", platforms.PublicConnectionError("QQ Bot did not return a valid Gateway endpoint.")
+	}
+	return u.String(), nil
+}
+
+func (a *adapter) TestConnection(ctx context.Context) error {
+	token, err := a.access(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = a.gateway(ctx, token)
+	return err
+}
+
+func (a *adapter) Start(ctx context.Context) error { return a.StartSocket(ctx, a.connect, a.read) }
+
+func (a *adapter) connect(ctx context.Context) (*platforms.Socket, error) {
+	token, err := a.access(ctx)
+	if err != nil {
+		return nil, err
+	}
+	endpoint, err := a.gateway(ctx, token)
+	if err != nil {
+		var status platforms.PlatformHTTPError
+		if errors.As(err, &status) && int(status) == http.StatusUnauthorized {
+			a.token.Invalidate(token)
+		}
+		return nil, err
+	}
+	socket, err := platforms.DialPlatformSocket(ctx, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	_ = socket.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var hello gatewayFrame
+	var data struct {
+		Interval int `json:"heartbeat_interval"`
+	}
+	if socket.ReadJSON(&hello) != nil || hello.Op != 10 || json.Unmarshal(hello.Data, &data) != nil || data.Interval <= 0 {
+		_ = socket.Close()
+		return nil, platforms.PublicConnectionError("QQ Bot Gateway did not complete Hello.")
+	}
+	a.interval = time.Duration(min(data.Interval, 300000)) * time.Millisecond * 4 / 5
+	op := 2
+	var payload any = map[string]any{"token": "QQBot " + token, "intents": intents, "shard": []int{0, 1},
+		"properties": map[string]string{"$os": runtime.GOOS, "$browser": "SlimeBot", "$device": "SlimeBot"}}
+	if a.session != "" && a.seq.Load() >= 0 {
+		op = 6
+		payload = map[string]any{"token": "QQBot " + token, "session_id": a.session, "seq": a.seq.Load()}
+	}
+	if err := socket.JSON(ctx, map[string]any{"op": op, "d": payload}); err != nil {
+		_ = socket.Close()
+		return nil, err
+	}
+	return socket, nil
+}
+
+func (a *adapter) reset() { a.session = ""; a.seq.Store(-1) }
+
+func (a *adapter) read(ctx context.Context, socket *platforms.Socket) {
+	var pending atomic.Bool
+	ping := func(ctx context.Context) error {
+		var seq any
+		if s := a.seq.Load(); s >= 0 {
+			seq = s
+		}
+		pending.Store(true)
+		return socket.JSON(ctx, map[string]any{"op": 1, "d": seq})
+	}
+	stop := platforms.RunSocketHeartbeat(ctx, socket, a.interval, func(ctx context.Context) error {
+		if pending.Load() {
+			return platforms.PublicConnectionError("QQ Bot Gateway missed a heartbeat acknowledgement.")
+		}
+		return ping(ctx)
+	})
+	defer stop()
+	for {
+		_ = socket.SetReadDeadline(time.Now().Add(2*a.interval + 10*time.Second))
+		var f gatewayFrame
+		if err := socket.ReadJSON(&f); err != nil {
+			if websocket.IsCloseError(err, 4004, 4006, 4007, 4009) {
+				a.reset()
+			}
+			return
+		}
+		if f.Seq != nil {
+			a.seq.Store(*f.Seq)
+		}
+		switch f.Op {
+		case 0:
+			if f.Type == "READY" {
+				var ready struct {
+					Session string `json:"session_id"`
+					User    struct{ ID string }
+				}
+				if json.Unmarshal(f.Data, &ready) == nil {
+					a.session, a.self = ready.Session, ready.User.ID
+				}
+				continue
+			}
+			var m inboundMessage
+			if json.Unmarshal(f.Data, &m) == nil {
+				a.inbound(f.Type, m)
+			}
+		case 1:
+			if ping(ctx) != nil {
+				return
+			}
+		case 7:
+			return
+		case 9:
+			var resume bool
+			_ = json.Unmarshal(f.Data, &resume)
+			if !resume {
+				a.reset()
+			}
+			return
+		case 11:
+			pending.Store(false)
+		}
+	}
+}
+
+func (a *adapter) inbound(kind string, e inboundMessage) {
+	if e.Author.Bot || a.self != "" && e.Author.ID == a.self {
+		return
+	}
+	m := platforms.InboundMessage{MessageID: e.ID, SenderID: e.Author.ID, SenderName: e.Author.Username, Text: strings.TrimSpace(e.Content)}
+	switch kind {
+	case "C2C_MESSAGE_CREATE":
+		m.SenderID = e.Author.OpenID
+		if m.SenderID == "" {
+			m.SenderID = e.Author.ID
+		}
+		if m.SenderID == "" {
+			return
+		}
+		m.ChatID = "c2c:" + m.SenderID
+	case "GROUP_AT_MESSAGE_CREATE":
+		if e.GroupOpenID == "" {
+			return
+		}
+		m.SenderID = e.Author.MemberID
+		if m.SenderID == "" {
+			m.SenderID = e.Author.ID
+		}
+		m.ChatID, m.IsGroup, m.IsMentioned = "group:"+e.GroupOpenID, true, true
+	case "AT_MESSAGE_CREATE", "GUILD_AT_MESSAGE_CREATE", "GUILD_MESSAGE_CREATE":
+		if e.ChannelID == "" {
+			return
+		}
+		m.ChatID, m.IsGroup, m.IsMentioned = "channel:"+e.ChannelID, true, kind != "GUILD_MESSAGE_CREATE"
+	case "DIRECT_MESSAGE_CREATE":
+		if e.GuildID == "" {
+			return
+		}
+		m.ChatID = "dms:" + e.GuildID
+	default:
+		return
+	}
+	if m.IsMentioned {
+		m.Text = strings.TrimSpace(botMention.ReplaceAllString(m.Text, ""))
+	}
+	if a.Policy.Allows(m) && m.SenderID != "" && m.MessageID != "" {
+		key := m.ChatID + "\x00" + m.MessageID
+		if a.replies.Get(key) == nil {
+			r := &reply{id: m.MessageID}
+			a.replies.Put(key, r)
+			a.latest.Put(m.ChatID, r)
+		}
+		m.Metadata = map[string]string{"messageID": m.MessageID}
+	}
+	a.Dispatch(m, a, nil)
+}
+
+func replyPath(chat string) (string, error) {
+	kind, id, ok := strings.Cut(chat, ":")
+	if !ok || id == "" || id == "." || id == ".." {
+		return "", platforms.PublicConnectionError("Invalid QQ Bot chat ID.")
+	}
+	id = url.PathEscape(id)
+	switch kind {
+	case "c2c":
+		return "/v2/users/" + id + "/messages", nil
+	case "group":
+		return "/v2/groups/" + id + "/messages", nil
+	case "channel":
+		return "/channels/" + id + "/messages", nil
+	case "dms":
+		return "/dms/" + id + "/messages", nil
+	}
+	return "", platforms.PublicConnectionError("Invalid QQ Bot conversation type.")
+}
+
+func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]string) error {
+	path, err := replyPath(chat)
+	if err != nil {
+		return err
+	}
+	var r *reply
+	if id := meta["messageID"]; id != "" {
+		r = a.replies.Get(chat + "\x00" + id)
+		if r == nil {
+			return platforms.PublicConnectionError("QQ Bot reply context expired.")
+		}
+	} else {
+		r = a.latest.Get(chat)
+	}
+	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+		payload := map[string]any{"content": chunk, "msg_type": 0}
+		if r != nil {
+			payload["msg_id"] = r.id
+			payload["msg_seq"] = r.sequence.Add(1)
+		}
+		if err := a.deliver(ctx, path, payload); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *adapter) deliver(ctx context.Context, path string, payload any) error {
+	for range 2 {
+		token, err := a.access(ctx)
+		if err != nil {
+			return err
+		}
+		var response struct{ Code int }
+		err = platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.api+path, a.auth(token), payload, &response)
+		var status platforms.PlatformHTTPError
+		if errors.As(err, &status) && int(status) == http.StatusUnauthorized {
+			a.token.Invalidate(token)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if response.Code != 0 {
+			return platforms.PublicConnectionError("QQ Bot rejected the message.")
+		}
+		return nil
+	}
+	return platforms.PublicConnectionError("QQ Bot rejected the access token.")
+}

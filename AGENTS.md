@@ -45,8 +45,33 @@ internal/
 ├─ domain/                   # Domain models, provider-neutral LLM value types, and shared service/tool DTOs
 ├─ logging/                  # Logger setup and helpers
 ├─ mcp/                      # MCP protocol integration
-├─ platforms/
-│  └─ telegram/              # Telegram platform adapter
+├─ platforms/                # Messaging platform catalog, runtime, access policies, and approvals
+│  ├─ bluebubbles/            # BlueBubbles iMessage callbacks and chat replies
+│  ├─ dingtalk/              # DingTalk Stream Mode and session webhook replies
+│  ├─ discord/               # Discord Gateway, REST, attachments, and approval buttons
+│  ├─ email/                 # IMAP polling, MIME parsing, and threaded SMTP replies
+│  ├─ feishu/                # Feishu and Lark WebSocket, webhooks, attachments, and approval cards
+│  ├─ googlechat/            # Google Chat webhooks and service account OAuth
+│  ├─ homeassistant/         # Home Assistant entity state events and notifications
+│  ├─ irc/                   # IRC TCP/TLS registration, SASL, and channel messages
+│  ├─ line/                  # LINE signed webhooks, reply/push messages, media, and postbacks
+│  ├─ matrix/                # Matrix password login, room sync, and message sends
+│  ├─ mattermost/            # Mattermost authenticated WebSocket and thread replies
+│  ├─ ntfy/                  # ntfy topic streaming and reply publishing
+│  ├─ pbwire/                # Shared Protobuf wire-format primitives
+│  ├─ platformtest/          # Local HTTP and WebSocket fixtures for adapter tests
+│  ├─ qqbot/                 # QQ Bot Gateway and conversation-specific REST replies
+│  ├─ signal/                # signal-cli event streaming and JSON-RPC sends
+│  ├─ simplex/               # SimpleX CLI WebSocket commands and chat events
+│  ├─ slack/                 # Slack Socket Mode, threaded replies, files, and Block Kit approvals
+│  ├─ sms/                   # Twilio signed callbacks and SMS REST sends
+│  ├─ teams/                 # Teams Bot Framework activities and Azure AD OAuth
+│  ├─ telegram/              # Telegram long polling, media, and approval buttons
+│  ├─ webhook/               # Signed or Bearer-authenticated JSON events and reply callbacks
+│  ├─ wecom/                 # WeCom smart bot WebSocket and encrypted app callbacks
+│  ├─ weixin/                # WeChat iLink polling, contextual replies, and QR login
+│  ├─ whatsapp/              # WhatsApp Cloud API webhooks and self-hosted bridge
+│  └─ yuanbao/               # Yuanbao signed authentication and Protobuf WebSocket
 ├─ repositories/             # Persistence/data access, versioned schema migrations, and atomic scheduled-run transactions
 ├─ runtime/                  # Host state, lifecycle, and managed agent execution
 │  ├─ agent/                 # Durable activations, inbox scheduling, root budgets, and database ownership
@@ -140,6 +165,7 @@ Quick index (feature -> first place to inspect):
 
 - HTTP route definitions: `internal/server/router/`
 - HTTP controller behavior: `internal/server/controller/`
+- Messaging platform gateway and configuration: `internal/platforms/catalog.go`, `internal/platforms/manager.go`, `internal/platforms/adapter_runtime.go`, `internal/platforms/adapter_transport.go`, `internal/app/app.go` (`wirePlatformManager`), `internal/server/controller/message_platform_configs.go`
 - WebSocket server flow: `internal/server/ws/`
 - Shared chat wire contract and history timeline: `internal/server/ws/events.go`, `shared/chat-protocol/` (Vue and CLI decoding, projection, and cross-surface golden fixtures)
 - Integrated terminal: `internal/services/terminal/`, `internal/server/controller/terminal.go`, `internal/server/ws/terminal.go`, `frontend/src/components/chat/TerminalDrawer.vue`

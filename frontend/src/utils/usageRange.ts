@@ -32,12 +32,12 @@ export function resolveUsageTimeRange(range: UsageTimeRange, now: Date = new Dat
 export function formatUsageRowLabel(
   group: UsageGroup,
   row: UsageSummary,
-  labels: { unclassified: string; telegram: string },
+  labels: { unclassified: string; telegram: string; translate?: (key: string) => string },
 ): string {
   if (group === 'session') {
     const id = (row.rootSessionId || row.groupKey || '').trim()
     if (id && isMessagePlatformSessionId(id)) {
-      return platformSessionName(id, labels.telegram)
+      return platformSessionName(id, labels.translate ?? labels.telegram)
     }
     if (row.sessionName?.trim()) {
       return row.sessionName.trim()

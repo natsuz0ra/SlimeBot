@@ -187,24 +187,26 @@ onUnmounted(() => {
             class="flex items-center justify-end gap-2 dialog-footer"
             :class="compact ? 'px-4 py-2' : 'px-5 py-3'"
           >
-            <button
-              v-if="showCancel"
-              type="button"
-              class="px-4 py-2 text-sm rounded-xl transition-all duration-150 cursor-pointer dialog-cancel-btn"
-              @click="close"
-            >
-              {{ resolvedCancelText }}
-            </button>
-            <button
-              type="button"
-              class="px-4 py-2 text-sm rounded-xl text-white transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
-              :class="confirmDanger ? 'dialog-confirm-danger' : 'dialog-confirm-primary'"
-              :disabled="confirmLoading"
-              @click="onConfirm"
-            >
-              <LoadingSpinner v-if="confirmLoading" size-class="w-3.5 h-3.5" />
-              {{ resolvedConfirmText }}
-            </button>
+            <slot name="footer">
+              <button
+                v-if="showCancel"
+                type="button"
+                class="px-4 py-2 text-sm rounded-xl transition-all duration-150 cursor-pointer dialog-cancel-btn"
+                @click="close"
+              >
+                {{ resolvedCancelText }}
+              </button>
+              <button
+                type="button"
+                class="px-4 py-2 text-sm rounded-xl text-white transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                :class="confirmDanger ? 'dialog-confirm-danger' : 'dialog-confirm-primary'"
+                :disabled="confirmLoading"
+                @click="onConfirm"
+              >
+                <LoadingSpinner v-if="confirmLoading" size-class="w-3.5 h-3.5" />
+                {{ resolvedConfirmText }}
+              </button>
+            </slot>
           </div>
         </div>
       </div>

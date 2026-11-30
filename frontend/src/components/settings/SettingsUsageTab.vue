@@ -46,6 +46,7 @@ function label(row: UsageSummary) {
   return formatUsageRowLabel(group.value, row, {
     unclassified: t('usageUnclassified'),
     telegram: t('telegram'),
+    translate: t,
   })
 }
 

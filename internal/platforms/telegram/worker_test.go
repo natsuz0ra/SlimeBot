@@ -159,7 +159,7 @@ func TestHandleApprovalCallback_InvalidDataAnswerError(t *testing.T) {
 		},
 	}
 
-	w.handleApprovalCallback(&callbackQuery{
+	w.handleApprovalCallback(context.Background(), &callbackQuery{
 		ID:   "cb_1",
 		Data: "ap:invalid",
 		Message: &message{
@@ -179,6 +179,7 @@ func TestProcessUpdates_UsesCaptionWhenTextEmpty(t *testing.T) {
 	dispatched := make(chan platforms.InboundMessage, 1)
 	w := &Worker{
 		dispatchSlots: make(chan struct{}, 1),
+		dedup:         platforms.NewDeduplicator(0, 0),
 	}
 	w.dispatchInbound = func(_ context.Context, inbound platforms.InboundMessage, _ platforms.OutboundSender) error {
 		dispatched <- inbound
@@ -213,6 +214,7 @@ func TestProcessUpdates_MediaMessageBuildsAttachmentIDs(t *testing.T) {
 	w := &Worker{
 		dispatchSlots: make(chan struct{}, 1),
 		uploads:       &mockUploadService{},
+		dedup:         platforms.NewDeduplicator(0, 0),
 	}
 	w.dispatchInbound = func(_ context.Context, inbound platforms.InboundMessage, _ platforms.OutboundSender) error {
 		dispatched <- inbound
@@ -271,5 +273,100 @@ func TestProcessUpdates_MediaMessageBuildsAttachmentIDs(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("expected inbound dispatch")
+	}
+}
+
+func TestTelegramWorkerAccessDedupAndContext(t *testing.T) {
+	allowed, err := platforms.ParseAccessPolicy(`{"allowedUsers":"12"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inbound := make(chan platforms.InboundMessage, 8)
+	w := &Worker{
+		policy: allowed, dedup: platforms.NewDeduplicator(0, 0), bot: user{ID: 99, Username: "SlimeBot"},
+		dispatchSlots: make(chan struct{}, 8),
+		dispatchInbound: func(_ context.Context, msg platforms.InboundMessage, _ platforms.OutboundSender) error {
+			inbound <- msg
+			return nil
+		},
+	}
+	adapter := &Adapter{token: "test", http: &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("unexpected Telegram call")
+		return nil, errors.New("unexpected Telegram call")
+	})}}
+	room := chat{ID: -123, Type: "supergroup"}
+	qualified := &message{MessageID: 35, Chat: room, From: user{ID: 12, FirstName: "Alice"},
+		MessageThreadID: 3, Text: "😀 @SLIMEBOT 你好", Entities: []messageEntity{{Type: "mention", Offset: 3, Length: 9}}}
+	offset := w.processUpdates(t.Context(), adapter, []update{
+		{UpdateID: 1, Message: &message{Chat: room, From: user{ID: 12}, Text: "ignored"}},
+		{UpdateID: 2, Message: &message{Chat: chat{ID: 34, Type: "private"}, From: user{ID: 34}, Text: "unauthorized"}},
+		{UpdateID: 3, Message: qualified},
+		{UpdateID: 3, Message: qualified},
+	}, 0)
+	w.dispatches.Wait()
+	if offset != 4 || len(inbound) != 1 {
+		t.Fatalf("offset = %d, dispatched = %d", offset, len(inbound))
+	}
+	msg := <-inbound
+	if !msg.IsGroup || !msg.IsMentioned || msg.SenderID != "12" || msg.SenderName != "Alice" || msg.MessageID != "35" ||
+		msg.ThreadID != "3" || msg.Metadata["message_thread_id"] != "3" {
+		t.Fatalf("normalized message = %+v", msg)
+	}
+}
+
+func TestTelegramWorkerProbeAndStop(t *testing.T) {
+	runtime, err := NewRuntimeAdapter(`{"botToken":"credential"}`, platforms.AdapterDeps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := runtime.(*Worker)
+	polling := make(chan struct{})
+	w.adapter.http.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/getMe"):
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":{"id":1,"username":"bot"}}`))}, nil
+		case strings.HasSuffix(r.URL.Path, "/getUpdates"):
+			close(polling)
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		default:
+			return nil, errors.New("unexpected method")
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := w.TestConnection(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-polling:
+	case <-ctx.Done():
+		t.Fatal("Telegram did not start polling")
+	}
+	if err := w.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w.adapter.http.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("private URL: " + r.URL.String())
+	})
+	if err := w.TestConnection(ctx); err == nil || strings.Contains(err.Error(), "credential") {
+		t.Fatalf("unsanitized connection error: %v", err)
+	}
+}
+
+func TestTelegramApprovalReplyBypassesBusySlots(t *testing.T) {
+	w := &Worker{dispatchSlots: make(chan struct{}, 1)}
+	w.dispatchSlots <- struct{}{}
+	called := false
+	w.dispatchInbound = func(_ context.Context, msg platforms.InboundMessage, _ platforms.OutboundSender) error {
+		called = msg.Text == "/approve"
+		return nil
+	}
+	w.dispatchInboundAsync(t.Context(), platforms.InboundMessage{ChatID: "group", Text: "/approve"}, &mockWorkerSender{})
+	if !called {
+		t.Fatal("approval reply was blocked by active turns")
 	}
 }

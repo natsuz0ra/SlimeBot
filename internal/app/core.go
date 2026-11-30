@@ -73,7 +73,7 @@ type Core struct {
 	warmupStarted atomic.Bool
 }
 
-// NewCore wires reusable services; it does not include HTTP routes, Telegram, or auth wiring.
+// NewCore wires services shared by the server and headless entry points.
 func NewCore(cfg config.Config) (*Core, error) {
 	return newCore(cfg, false)
 }

@@ -19,6 +19,7 @@ import SettingsMemoryTab from '@/components/settings/SettingsMemoryTab.vue'
 import SettingsPrivacyTab from '@/components/settings/SettingsPrivacyTab.vue'
 import SettingsUsageTab from '@/components/settings/SettingsUsageTab.vue'
 import SettingsPlatformTab from '@/components/settings/SettingsPlatformTab.vue'
+import PlatformConfigDialog from '@/components/settings/PlatformConfigDialog.vue'
 import SettingsUpdateTab from '@/components/settings/SettingsUpdateTab.vue'
 import SettingsAboutTab from '@/components/settings/SettingsAboutTab.vue'
 import AccountEditDialog from '@/components/settings/AccountEditDialog.vue'
@@ -28,8 +29,7 @@ import { settingAPI } from '@/api/settings'
 import { memoryAPI } from '@/api/memory'
 import { agentsInstructionsAPI } from '@/api/agentsInstructions'
 import { skillsAPI } from '@/api/skills'
-import { messagePlatformAPI } from '@/api/messagePlatform'
-import type { AppSettings, ApprovalMode, LLMConfig, LLMProvider, MCPConfig, MemorySnapshot, MemoryTarget, MessagePlatformConfig, ProxyTestResult, SandboxMode, SettingsTabKey, SkillItem, ThinkingLevel } from '@/types/settings'
+import type { AppSettings, ApprovalMode, LLMConfig, LLMProvider, MCPConfig, MemorySnapshot, MemoryTarget, ProxyTestResult, SandboxMode, SettingsTabKey, SkillItem, ThinkingLevel } from '@/types/settings'
 import { useToast } from '@/composables/useToast'
 import { useSettingsLLM } from '@/composables/settings/useSettingsLLM'
 import { useSettingsMCP } from '@/composables/settings/useSettingsMCP'
@@ -93,7 +93,6 @@ const llmList = ref<LLMConfig[]>([])
 const providerList = ref<LLMProvider[]>([])
 const mcpList = ref<MCPConfig[]>([])
 const skillsList = ref<SkillItem[]>([])
-const messagePlatformList = ref<MessagePlatformConfig[]>([])
 const loading = ref(false)
 const llmDialogVisible = ref(false)
 const providerDialogVisible = ref(false)
@@ -121,8 +120,6 @@ watch(proxyUrl, () => {
 })
 const skillsFileInputRef = ref<HTMLInputElement | null>(null)
 const accountDialogVisible = ref(false)
-const messagePlatformDialogVisible = ref(false)
-const messagePlatformSubmitting = ref(false)
 const messagePlatformDefaultModel = ref('')
 watch(llmList, (models) => {
   if (messagePlatformDefaultModel.value && !models.some((model) => model.id === messagePlatformDefaultModel.value)) {
@@ -239,8 +236,18 @@ const {
 } = skillsActions
 
 const {
-  messagePlatformForm,
-  telegramConfig,
+  platforms,
+  catalog: platformCatalog,
+  catalogLoading: platformCatalogLoading,
+  catalogFailed: platformCatalogFailed,
+  listLoading: platformListLoading,
+  listFailed: platformListFailed,
+  mutating: platformMutating,
+  dialogVisible: messagePlatformDialogVisible,
+  editingPlatform,
+  tests: platformTests,
+  loadCatalog: loadPlatformCatalog,
+  refreshPlatforms,
   messagePlatformModelOptions,
   messagePlatformThinkingOptions,
   messagePlatformEffectiveThinkingLevel,
@@ -248,14 +255,14 @@ const {
   messagePlatformApprovalOptions,
   openMessagePlatformDialog,
   saveMessagePlatformConfig,
-  toggleTelegramEnabled,
+  togglePlatform,
+  removePlatform,
+  testPlatform,
   saveMessagePlatformDefaultModel,
   saveMessagePlatformThinkingLevel,
   saveMessagePlatformApprovalMode,
 } = useSettingsMessagePlatform({
-  messagePlatformList,
-  messagePlatformDialogVisible,
-  messagePlatformSubmitting,
+  active: () => tab.value === 'platform',
   messagePlatformDefaultModel,
   messagePlatformThinkingLevel,
   messagePlatformApprovalMode,
@@ -294,7 +301,6 @@ async function loadData() {
     const agentsInstructions = await agentsInstructionsAPI.get()
     agentsInstructionsContent.value = agentsInstructions.content
     agentsInstructionsPath.value = agentsInstructions.path
-    messagePlatformList.value = await messagePlatformAPI.list()
     await loadMemorySnapshot()
   } finally {
     loading.value = false
@@ -488,6 +494,11 @@ function deleteSkill(id: string) {
   openConfirmDialog(async () => {
     await removeSkill(id)
   })
+}
+
+function deletePlatform(id: string) {
+  confirmDeleteDescription.value = 'platformGateway.deleteConfirm'
+  openConfirmDialog(() => removePlatform(id))
 }
 
 function toggleSkillEnabled(id: string, enabled: boolean) {
@@ -695,12 +706,21 @@ watch(tab, (nextTab) => {
           :message-platform-approval-mode="messagePlatformApprovalMode"
           :message-platform-approval-options="messagePlatformApprovalOptions"
           :llm-rows-empty="llmRows.length === 0"
-          :telegram-config="telegramConfig"
+          :platforms="platforms"
+          :catalog="platformCatalog"
+          :loading="platformListLoading"
+          :failed="platformListFailed"
+          :mutating="platformMutating"
+          :tests="platformTests"
           @update:message-platform-default-model="saveMessagePlatformDefaultModel($event)"
           @update:message-platform-thinking-level="saveMessagePlatformThinkingLevel($event)"
           @update:message-platform-approval-mode="saveMessagePlatformApprovalMode($event)"
-          @toggle-telegram="toggleTelegramEnabled"
-          @open-bind="openMessagePlatformDialog"
+          @add="openMessagePlatformDialog()"
+          @edit="openMessagePlatformDialog"
+          @toggle="togglePlatform"
+          @test="testPlatform"
+          @remove="deletePlatform"
+          @retry="refreshPlatforms(true)"
         />
 
         <SettingsUpdateTab v-if="tab === 'update'" @update-check-loaded="props.setUpdateCheckResult" />
@@ -847,23 +867,17 @@ watch(tab, (nextTab) => {
     </div>
   </AppDialog>
 
-  <AppDialog
+  <PlatformConfigDialog
     v-model:visible="messagePlatformDialogVisible"
-    :title="t('messagePlatformBindTitle')"
-    :confirm-text="t('confirm')"
-    :cancel-text="t('cancel')"
-    :confirm-loading="messagePlatformSubmitting"
-    width="480px"
-    @confirm="saveMessagePlatformConfig"
-  >
-    <div class="flex flex-col gap-3">
-      <p class="settings-item-sub">{{ t('messagePlatformBindDesc') }}</p>
-      <div class="flex flex-col gap-1.5">
-        <label class="settings-dialog-label">{{ t('botToken') }}</label>
-        <AppPasswordInput v-model="messagePlatformForm.botToken" />
-      </div>
-    </div>
-  </AppDialog>
+    :catalog="platformCatalog"
+    :configs="platforms"
+    :editing="editingPlatform"
+    :catalog-loading="platformCatalogLoading"
+    :catalog-failed="platformCatalogFailed"
+    :saving="platformMutating"
+    @retry-catalog="loadPlatformCatalog"
+    @save="saveMessagePlatformConfig"
+  />
 </template>
 
 <style>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useTheme } from '@/composables/useTheme'
+import { useTheme, type ThemePreference } from '@/composables/useTheme'
 import LanguageSwitcher from '@/components/ui/LanguageSwitcher.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
@@ -42,12 +42,56 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const { isDark, toggleTheme } = useTheme()
+const { themePreference, setThemePreference } = useTheme()
+const themeOptions = computed<SelectOption[]>(() => [
+  { value: 'system', label: t('themeSystem') },
+  { value: 'light', label: t('themeLight') },
+  { value: 'dark', label: t('themeDark') },
+])
+function onThemePreferenceChange(value: string) {
+  if (value === 'system' || value === 'light' || value === 'dark') {
+    setThemePreference(value as ThemePreference)
+  }
+}
 const terminal = useTerminalStore()
 const toast = useToast()
 const terminalSettings = ref<TerminalStatus>()
 const shellDraft = ref('')
 const savingTerminal = ref(false)
+const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDesktop?.getCloseBehavior)
+const closeBehavior = ref<'ask' | 'tray' | 'quit'>('ask')
+const savingCloseBehavior = ref(false)
+const closeBehaviorOptions = computed<SelectOption[]>(() => [
+  { value: 'ask', label: t('desktopCloseAsk') },
+  { value: 'tray', label: t('desktopCloseToTray') },
+  { value: 'quit', label: t('desktopCloseQuit') },
+])
+
+async function loadCloseBehavior() {
+  if (!isDesktop) return
+  try {
+    const value = await window.slimebotDesktop?.getCloseBehavior?.()
+    if (value === 'ask' || value === 'tray' || value === 'quit') closeBehavior.value = value
+  } catch {
+    // Keep default fallback.
+  }
+}
+
+async function onCloseBehaviorChange(value: string) {
+  if (!isDesktop || savingCloseBehavior.value) return
+  if (value !== 'ask' && value !== 'tray' && value !== 'quit') return
+  const previous = closeBehavior.value
+  closeBehavior.value = value
+  savingCloseBehavior.value = true
+  try {
+    await window.slimebotDesktop?.setCloseBehavior?.(value)
+  } catch {
+    closeBehavior.value = previous
+    toast.error(t('desktopCloseSaveFailed'))
+  } finally {
+    savingCloseBehavior.value = false
+  }
+}
 
 async function loadTerminal() {
   terminalSettings.value = await getTerminalStatus()
@@ -67,14 +111,22 @@ async function saveTerminal(enabled?: boolean) {
   }
 }
 
-onMounted(() => { void loadTerminal().catch(() => toast.error(t('terminalError'))) })
+onMounted(() => {
+  void loadTerminal().catch(() => toast.error(t('terminalError')))
+  void loadCloseBehavior()
+})
 </script>
 
 <template>
   <div>
-    <div class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl mb-2">
-      <span class="settings-field-label">{{ t('desktopDarkMode') }}</span>
-      <button type="button" class="desktop-theme-switch" role="switch" :aria-checked="isDark" :aria-label="t('desktopDarkMode')" @click="toggleTheme" />
+    <div class="settings-card flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl mb-2">
+      <span class="settings-field-label">{{ t('themeSetting') }}</span>
+      <AppSelect
+        :model-value="themePreference"
+        :options="themeOptions"
+        :aria-label="t('themeSetting')"
+        @update:model-value="onThemePreferenceChange"
+      />
     </div>
     <div class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl">
       <span class="settings-field-label">{{ t('language') }}</span>
@@ -85,6 +137,19 @@ onMounted(() => { void loadTerminal().catch(() => toast.error(t('terminalError')
         shadow-mode="none"
         :aria-label="t('selectLanguage')"
         @update:model-value="emit('languageChange', $event as LanguageCode)"
+      />
+    </div>
+    <div v-if="isDesktop" class="settings-card flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl mt-2">
+      <div class="min-w-0">
+        <div class="settings-field-label">{{ t('desktopCloseSetting') }}</div>
+        <p class="proxy-help settings-item-sub mt-0.5">{{ t('desktopCloseSettingHint') }}</p>
+      </div>
+      <AppSelect
+        :model-value="closeBehavior"
+        :options="closeBehaviorOptions"
+        :disabled="savingCloseBehavior"
+        :aria-label="t('desktopCloseSetting')"
+        @update:model-value="onCloseBehaviorChange"
       />
     </div>
     <div class="settings-card px-4 py-4 rounded-xl mt-2">

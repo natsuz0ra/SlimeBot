@@ -2,6 +2,7 @@ export const workbenchMessages = {
   'zh-CN': {
     sessionPinned: '已置顶',
     sessionAllDirectories: '全部目录',
+    sessionClearDirectoryFilter: '清除目录筛选',
     sessionPin: '置顶会话',
     sessionUnpin: '取消置顶',
     sessionPinFailed: '更新会话置顶状态失败',
@@ -50,6 +51,7 @@ export const workbenchMessages = {
   'en-US': {
     sessionPinned: 'Pinned',
     sessionAllDirectories: 'All directories',
+    sessionClearDirectoryFilter: 'Clear directory filter',
     sessionPin: 'Pin conversation',
     sessionUnpin: 'Unpin conversation',
     sessionPinFailed: 'Could not change the conversation pin',

@@ -5,10 +5,10 @@ import { CircleAlert, CircleCheck, Download, ExternalLink, RefreshCw } from 'luc
 
 import { updateAPI } from '@/api/update'
 import type { UpdateCheckResult, UpdateJobStatus } from '@/types/update'
-import { isUpdateJobActive, normalizeUpdateJob, updateJobProgressPercent, updateJobStatusLabelKey, updatePhaseTone } from '@/utils/updateStatus'
+import { isUpdateJobActive, normalizeUpdateJob, selectLocalizedReleaseNotes, updateJobProgressPercent, updateJobStatusLabelKey, updatePhaseTone } from '@/utils/updateStatus'
 import { renderMarkdown } from '@/utils/markdown'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const isDesktop = Boolean(window.slimebotDesktop)
 const emit = defineEmits<{
   updateCheckLoaded: [result: UpdateCheckResult]
@@ -27,7 +27,7 @@ const hasActiveUpdateJob = computed(() => isUpdateJobActive(job.value.phase))
 const shouldShowTerminalJob = computed(() => job.value.phase === 'ready' || (!hasUpdate.value && (job.value.phase === 'succeeded' || job.value.phase === 'failed')))
 const canApplyUpdate = computed(() => Boolean(checkResult.value?.canApply) && !checking.value && !applying.value && !hasActiveUpdateJob.value)
 const releaseNotes = computed(() => {
-  const notes = checkResult.value?.releaseNotes?.trim() || ''
+  const notes = selectLocalizedReleaseNotes(checkResult.value?.releaseNotes || '', locale.value)
   if (!notes) return ''
   return renderMarkdown(notes)
 })

@@ -1,6 +1,11 @@
 .settings-sidebar {
   border-right: 1px solid var(--card-border);
   background: var(--glass-sidebar);
+  scrollbar-gutter: stable;
+}
+
+.settings-content {
+  scrollbar-gutter: stable;
 }
 
 .settings-tab {
@@ -268,7 +273,7 @@ button.account-edit-btn:hover {
 
 .memory-page-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
@@ -514,6 +519,11 @@ button.account-edit-btn:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  margin-top: 8px;
+}
+
+.memory-content-section > .memory-card-heading {
+  margin-bottom: 0;
 }
 
 .memory-library-grid {

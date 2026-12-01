@@ -273,6 +273,7 @@ onUnmounted(() => {
 }
 .dialog-fade-enter-active .dialog-panel,
 .dialog-fade-leave-active .dialog-panel {
+  will-change: transform, opacity;
   transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease-out;
 }
 .dialog-fade-enter-from,

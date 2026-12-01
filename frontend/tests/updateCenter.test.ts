@@ -6,6 +6,7 @@ import {
   isUpdateJobActive,
   normalizeUpdateCheck,
   normalizeUpdateJob,
+  selectLocalizedReleaseNotes,
   updateJobProgressPercent,
   updateJobStatusLabelKey,
   updatePhaseTone,
@@ -82,6 +83,7 @@ test('update settings tab renders update center hooks', () => {
   assert.match(source, /progressPercent/)
   assert.match(source, /manualHint/)
   assert.match(source, /renderMarkdown\(notes\)/)
+  assert.match(source, /selectLocalizedReleaseNotes/)
   assert.match(source, /v-html="releaseNotes"/)
   assert.doesNotMatch(source, /<pre v-if="releaseNotes"/)
   assert.doesNotMatch(source, /t\('updateCenterTitle'\)/)
@@ -202,4 +204,37 @@ test('i18n contains update center labels in both languages', () => {
   assert.match(source, /updateManualHint/)
   assert.match(source, /updateConfirmTitle/)
   assert.match(source, /updateDownloadProgress/)
+})
+
+test('selectLocalizedReleaseNotes picks Chinese or English sections across bilingual formats', () => {
+  const hrNotes = [
+    '- **Unified Task Center**: Manage background tasks and subagents.',
+    '- **File Checkpoints**: Snapshot and rollback edits.',
+    '------',
+    '- **统一任务中心**：集中管理后台任务与子代理。',
+    '- **文件检查点**：支持快照与回滚。',
+  ].join('\n')
+
+  assert.match(selectLocalizedReleaseNotes(hrNotes, 'zh-CN'), /统一任务中心/)
+  assert.doesNotMatch(selectLocalizedReleaseNotes(hrNotes, 'zh-CN'), /Unified Task Center/)
+  assert.match(selectLocalizedReleaseNotes(hrNotes, 'en-US'), /Unified Task Center/)
+  assert.doesNotMatch(selectLocalizedReleaseNotes(hrNotes, 'en-US'), /统一任务中心/)
+
+  const headingNotes = [
+    '## Update',
+    '- Add full-text chat search.',
+    '',
+    '## 更新',
+    '- 新增聊天正文搜索。',
+  ].join('\n')
+
+  assert.equal(selectLocalizedReleaseNotes(headingNotes, 'zh-CN'), '- 新增聊天正文搜索。')
+  assert.equal(selectLocalizedReleaseNotes(headingNotes, 'en-US'), '- Add full-text chat search.')
+
+  const standardNotes = '## English\n- Faster startup.\n\n## 中文\n- 更快的启动速度。'
+  assert.equal(selectLocalizedReleaseNotes(standardNotes, 'zh-CN'), '- 更快的启动速度。')
+  assert.equal(selectLocalizedReleaseNotes(standardNotes, 'en-US'), '- Faster startup.')
+
+  const singleLang = '- Single language note only.'
+  assert.equal(selectLocalizedReleaseNotes(singleLang, 'zh-CN'), singleLang)
 })

@@ -8,7 +8,7 @@ const CURSOR_BLINK_CYCLES = 2
 const PUNCTUATION_PAUSE_MS = 140
 const TYPING_BASE_MS = 58
 const TYPING_FAST_MS = 42
-const CHAT_SWITCH_ANIMATION_MS = 210
+const CHAT_SWITCH_ANIMATION_MS = 175
 
 export function useHomeTransitions(options: {
   t: ComposerTranslation

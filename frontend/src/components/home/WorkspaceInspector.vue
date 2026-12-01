@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FileDiff, Files, History, Maximize2, Minimize2, Plus, TerminalSquare, Users, X } from 'lucide-vue-next'
 import { launcherShortcuts, type InspectorAction, type InspectorTab } from '@/utils/workspaceInspector'
+import { useResizablePanel } from '@/composables/home/useResizablePanel'
 
 const props = defineProps<{
   tab: InspectorTab | null
@@ -13,9 +14,33 @@ const props = defineProps<{
   pendingApprovals: number
   canCheckpoint: boolean
 }>()
-const emit = defineEmits<{ select: [tab: InspectorAction]; widen: []; close: [] }>()
+const emit = defineEmits<{ select: [tab: InspectorAction]; widen: []; close: []; customResize: [] }>()
 const { t } = useI18n()
 const panel = ref<HTMLElement>()
+const {
+  width: inspectorWidth,
+  resizing: inspectorResizing,
+  startResize: startInspectorResize,
+  resetWidth: resetInspectorWidth,
+} = useResizablePanel({
+  storageKey: 'slimebot:inspector-width',
+  defaultWidth: 360,
+  minWidth: 280,
+  maxWidth: () => (typeof window === 'undefined' ? 760 : Math.min(880, Math.round(window.innerWidth * 0.72))),
+  edge: 'left',
+  onResizeStart: () => {
+    if (props.wide) emit('customResize')
+  },
+})
+
+function onResizePointerDown(event: PointerEvent) {
+  startInspectorResize(event, panel.value?.offsetWidth)
+}
+
+function onResizeDoubleClick() {
+  resetInspectorWidth()
+  if (props.wide) emit('customResize')
+}
 const tabs = computed(() => [
   { id: 'diff', text: t('desktopDiff') },
   { id: 'agents', text: t('desktopAgents') },
@@ -53,8 +78,26 @@ function onKey(event: KeyboardEvent) {
 </script>
 
 <template>
-  <aside ref="panel" tabindex="-1" class="inspector" :class="{ 'inspector-open': tab, 'inspector-wide': wide && tab }"
-    :inert="!tab" :aria-label="t('desktopOpenInspector')" @keydown="onKey">
+  <aside
+    ref="panel"
+    tabindex="-1"
+    class="inspector"
+    :class="{ 'inspector-open': tab, 'inspector-wide': wide && tab, 'inspector-resizing': inspectorResizing }"
+    :style="tab && !wide ? { flexBasis: `${inspectorWidth}px` } : undefined"
+    :inert="!tab"
+    :aria-label="t('desktopOpenInspector')"
+    @keydown="onKey"
+  >
+    <div
+      v-if="tab"
+      class="inspector-resize-handle"
+      :class="{ 'is-resizing': inspectorResizing }"
+      role="separator"
+      aria-orientation="vertical"
+      :aria-label="t('workspaceResize')"
+      @pointerdown="onResizePointerDown"
+      @dblclick="onResizeDoubleClick"
+    />
     <header v-if="tab" class="inspector-header">
       <nav class="inspector-tabs" :aria-label="t('desktopOpenPanel')">
         <button v-for="item in tabs" :key="item.id" type="button" class="inspector-tab"
@@ -91,9 +134,13 @@ function onKey(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.inspector { display: flex; flex-direction: column; flex: 0 0 0; min-width: 0; overflow: hidden; opacity: 0; outline: none; background: var(--glass-inspector); backdrop-filter: var(--glass-blur-l1); box-shadow: var(--glass-rim); transition: flex-basis 220ms var(--ease-out-expo), opacity 170ms ease; }
+.inspector { position: relative; display: flex; flex-direction: column; flex: 0 0 0; min-width: 0; overflow: hidden; opacity: 0; outline: none; background: var(--glass-inspector); backdrop-filter: var(--glass-blur-l1); box-shadow: var(--glass-rim); transition: flex-basis 220ms var(--ease-out-expo), opacity 170ms ease; }
 .inspector-open { flex-basis: clamp(305px, 30vw, 385px); border-left: 1px solid var(--border-default); opacity: 1; }
 .inspector-wide { flex-basis: min(55%, 680px); }
+.inspector-resizing { transition: none !important; }
+.inspector-resize-handle { position: absolute; top: 0; left: 0; bottom: 0; width: 6px; z-index: 30; cursor: col-resize; }
+.inspector-resize-handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: transparent; transition: background 140ms ease; }
+.inspector-resize-handle:hover::after, .inspector-resize-handle.is-resizing::after { background: var(--primary-alpha-38); }
 .inspector-header { height: 36px; padding: 0 7px; display: flex; justify-content: space-between; align-items: center; gap: 4px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
 .inspector-tabs { display: flex; align-items: center; gap: 2px; }
 .inspector-tab { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; padding: 3px 7px; min-height: 25px; border-radius: 6px; color: var(--text-secondary); }

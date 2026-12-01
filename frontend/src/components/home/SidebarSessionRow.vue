@@ -16,6 +16,7 @@ const store = useChatStore()
   <div
     class="workspace-session-row group group/tip relative flex h-9 min-w-0 items-center rounded-lg"
     :class="active ? 'workspace-session-row-active' : ''"
+    @contextmenu.prevent.stop="emit('menu', $event)"
   >
     <button
       type="button"

@@ -18,6 +18,7 @@ function browserStorage() {
 
 export function useUpdateNotice() {
   const latestVersion = computed(() => checkResult.value?.latest || '')
+  const hasUpdateAvailable = computed(() => Boolean(checkResult.value?.updateAvailable))
   const hasUnreadUpdate = computed(() =>
     shouldShowUpdateNotice(checkResult.value, readLatestVersion.value),
   )
@@ -51,6 +52,7 @@ export function useUpdateNotice() {
     checkResult,
     checking,
     latestVersion,
+    hasUpdateAvailable,
     hasUnreadUpdate,
     checkForUpdate,
     setUpdateCheckResult,

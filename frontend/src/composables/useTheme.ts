@@ -4,15 +4,24 @@ const STORAGE_KEY = 'slimebot:theme'
 const THEME_SWITCHING_CLASS = 'theme-switching'
 const THEME_TRANSITION_DURATION_MS = 220
 
-type Theme = 'dark' | 'light'
+export type ThemePreference = 'system' | 'light' | 'dark'
+type ResolvedTheme = 'dark' | 'light'
 
-function getInitialTheme(): Theme {
-  const saved = localStorage.getItem(STORAGE_KEY) as Theme | null
-  if (saved === 'dark' || saved === 'light') return saved
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+function getSystemTheme(): ResolvedTheme {
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
-function applyTheme(theme: Theme) {
+function getInitialThemePreference(): ThemePreference {
+  const saved = localStorage.getItem(STORAGE_KEY)
+  if (saved === 'dark' || saved === 'light' || saved === 'system') return saved
+  return 'system'
+}
+
+function resolveTheme(preference: ThemePreference): ResolvedTheme {
+  return preference === 'system' ? getSystemTheme() : preference
+}
+
+function applyTheme(theme: ResolvedTheme) {
   if (theme === 'dark') {
     document.documentElement.classList.add('dark')
   } else {
@@ -20,9 +29,12 @@ function applyTheme(theme: Theme) {
   }
 }
 
+const themePreference = ref<ThemePreference>('system')
 const isDark = ref<boolean>(false)
 const isThemeTransitioning = ref<boolean>(false)
 let themeTransitionTimer: number | null = null
+let systemThemeMedia: MediaQueryList | null = null
+let systemThemeListenerRegistered = false
 
 function prefersReducedMotion() {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -60,32 +72,51 @@ function startThemeTransition() {
   }, THEME_TRANSITION_DURATION_MS)
 }
 
-function setTheme(theme: Theme, options?: { persist?: boolean; animate?: boolean }) {
+function applyResolvedTheme(theme: ResolvedTheme, options?: { animate?: boolean }) {
   if (options?.animate) {
     startThemeTransition()
   }
   isDark.value = theme === 'dark'
   applyTheme(theme)
   void window.slimebotDesktop?.setTitleBarTheme(theme).catch(() => {})
+}
+
+function setThemePreference(preference: ThemePreference, options?: { persist?: boolean; animate?: boolean }) {
+  themePreference.value = preference
+  applyResolvedTheme(resolveTheme(preference), { animate: options?.animate })
   if (options?.persist) {
-    localStorage.setItem(STORAGE_KEY, theme)
+    localStorage.setItem(STORAGE_KEY, preference)
   }
+}
+
+function ensureSystemThemeListener() {
+  if (systemThemeListenerRegistered || typeof window === 'undefined' || !window.matchMedia) return
+  systemThemeMedia = window.matchMedia('(prefers-color-scheme: dark)')
+  systemThemeMedia.addEventListener('change', () => {
+    if (themePreference.value === 'system') {
+      applyResolvedTheme(getSystemTheme(), { animate: true })
+    }
+  })
+  systemThemeListenerRegistered = true
 }
 
 export function useTheme() {
   function init() {
-    const theme = getInitialTheme()
-    setTheme(theme)
+    ensureSystemThemeListener()
+    const preference = getInitialThemePreference()
+    setThemePreference(preference)
   }
 
   function toggleTheme() {
-    const nextTheme: Theme = isDark.value ? 'light' : 'dark'
-    setTheme(nextTheme, { persist: true, animate: true })
+    const nextPreference: ThemePreference = isDark.value ? 'light' : 'dark'
+    setThemePreference(nextPreference, { persist: true, animate: true })
   }
 
   return {
+    themePreference,
     isDark,
     isThemeTransitioning,
+    setThemePreference: (preference: ThemePreference) => setThemePreference(preference, { persist: true, animate: true }),
     toggleTheme,
     init,
     THEME_TRANSITION_DURATION_MS,

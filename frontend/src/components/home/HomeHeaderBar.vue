@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { ChevronDown, Download, History, Menu, Pencil, Pin, PinOff, RotateCcw, ShieldOff, Trash2 } from 'lucide-vue-next'
+import { ChevronDown, Download, History, PanelLeftOpen, Pencil, Pin, PinOff, RotateCcw, ShieldOff, Trash2 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import type { SessionItem } from '@/api/chat'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
@@ -9,6 +9,7 @@ const props = defineProps<{
   currentSession?: SessionItem
   canManageCurrentSession: boolean
   topMenuVisible: boolean
+  sidebarOpen?: boolean
   networkStatusText: string
   connectionStatus: string
   acpAgentName?: string
@@ -58,50 +59,120 @@ function onClearPrivacyClick() {
 <template>
   <header class="header-bar desktop-drag relative z-30 flex items-center h-10 flex-shrink-0 px-3 gap-2" @keydown.esc="dismissTopMenu">
     <button
+      v-if="!sidebarOpen"
       type="button"
-      class="sb-text-muted w-8 h-8 flex shrink-0 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+      class="sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
       :aria-label="t('scheduleToggleSidebar')"
+      :title="t('scheduleToggleSidebar')"
       @click.stop="emit('toggleSidebar')"
     >
-      <Menu :size="19" :stroke-width="1.75" aria-hidden="true" />
+      <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
     </button>
 
-    <div class="min-w-0 flex flex-1 items-center">
-    <button
-      v-if="currentSession && canManageCurrentSession"
-      ref="titleButton"
-      type="button"
-      :aria-expanded="topMenuVisible"
-      class="group/tip flex min-w-0 items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors duration-150 cursor-pointer max-w-full header-title-btn"
-      @click.stop="toggleTopMenu"
-    >
-      <TruncationTooltip
-        inherit-group
-        :text="currentSession.name"
-        wrapper-class="min-w-0 flex-1 text-left"
-        content-class="sb-text-primary text-sm font-semibold"
-      />
-      <ChevronDown
-        :size="14"
-        :stroke-width="1.75"
-        class="sb-text-muted flex-shrink-0 transition-transform duration-200"
-        :class="topMenuVisible ? 'rotate-180' : ''"
-        aria-hidden="true"
-      />
-    </button>
-    <div
-      v-else-if="currentSession"
-      class="group/tip flex min-w-0 items-center gap-1.5 px-3 py-1.5 rounded-xl max-w-[260px]"
-    >
-      <TruncationTooltip
-        inherit-group
-        :text="currentSession.name"
-        wrapper-class="min-w-0 flex-1"
-        content-class="sb-text-primary text-sm font-semibold"
-      />
-      <span class="text-[10px] px-1.5 py-0.5 rounded-md platform-badge">IM</span>
-    </div>
-    <span v-if="acpAgentName" class="acp-header-badge" :title="t('acpStatusHint')">ACP · {{ acpAgentName }}</span>
+    <div class="min-w-0 flex flex-1 items-center gap-1.5">
+      <div v-if="currentSession && canManageCurrentSession" class="relative flex min-w-0 max-w-full items-center">
+        <button
+          ref="titleButton"
+          type="button"
+          :aria-expanded="topMenuVisible"
+          class="group/tip flex min-w-0 items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors duration-150 cursor-pointer max-w-full header-title-btn"
+          @click.stop="toggleTopMenu"
+        >
+          <TruncationTooltip
+            inherit-group
+            :text="currentSession.name"
+            wrapper-class="min-w-0 flex-1 text-left"
+            content-class="sb-text-primary text-sm font-semibold"
+          />
+          <ChevronDown
+            :size="14"
+            :stroke-width="1.75"
+            class="sb-text-muted flex-shrink-0 transition-transform duration-200"
+            :class="topMenuVisible ? 'rotate-180' : ''"
+            aria-hidden="true"
+          />
+        </button>
+
+        <Transition name="top-menu-pop">
+          <div
+            v-if="topMenuVisible"
+            class="absolute top-[calc(100%+6px)] left-0 w-max min-w-44 max-w-[calc(100vw-2rem)] origin-top-left rounded-lg py-1 overflow-hidden z-[85] top-menu-glass"
+            @click.stop
+          >
+            <button
+              type="button"
+              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
+              @click="dismissTopMenu(); emit('pinCurrent')"
+            >
+              <component :is="currentSession.isPinned ? PinOff : Pin" :size="14" :stroke-width="1.75" aria-hidden="true" />
+              {{ t(currentSession.isPinned ? 'sessionUnpin' : 'sessionPin') }}
+            </button>
+            <button
+              type="button"
+              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item"
+              @click="onRenameClick"
+            >
+              <Pencil :size="14" :stroke-width="1.75" aria-hidden="true" />
+              <span>{{ t('rename') }}</span>
+            </button>
+            <button
+              type="button"
+              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
+              @click="dismissTopMenu(); emit('exportCurrent')"
+            >
+              <Download :size="14" :stroke-width="1.75" aria-hidden="true" />
+              {{ t('sessionExport') }}
+            </button>
+            <button
+              v-if="acpAgentName"
+              type="button"
+              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item"
+              @click="dismissTopMenu(); emit('resetACPSession')"
+            >
+              <RotateCcw :size="14" :stroke-width="1.75" aria-hidden="true" />
+              <span>{{ t('acpRestartSession') }}</span>
+            </button>
+            <button
+              v-if="currentSession.workingDirectory?.trim()"
+              type="button"
+              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item"
+              @click="onCheckpointsClick"
+            >
+              <History :size="14" :stroke-width="1.75" aria-hidden="true" />
+              <span>{{ t('checkpoints.title') }}</span>
+            </button>
+            <button
+              type="button"
+              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm text-left transition-colors duration-150 cursor-pointer menu-item"
+              @click="onClearPrivacyClick"
+            >
+              <ShieldOff :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+              <span>{{ t('sessionPrivacyDestroyTitle') }}</span>
+            </button>
+            <button
+              type="button"
+              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm border-t border-[var(--border-subtle)] transition-colors duration-150 cursor-pointer menu-item-danger"
+              @click="emit('removeCurrent')"
+            >
+              <Trash2 :size="14" :stroke-width="1.75" aria-hidden="true" />
+              <span>{{ t('delete') }}</span>
+            </button>
+          </div>
+        </Transition>
+      </div>
+      <div
+        v-else-if="currentSession"
+        class="group/tip flex min-w-0 items-center gap-1.5 px-3 py-1.5 rounded-xl max-w-[260px]"
+      >
+        <TruncationTooltip
+          inherit-group
+          :text="currentSession.name"
+          wrapper-class="min-w-0 flex-1"
+          content-class="sb-text-primary text-sm font-semibold"
+        />
+        <span class="text-[10px] px-1.5 py-0.5 rounded-md platform-badge">IM</span>
+      </div>
+      <span v-if="acpAgentName" class="acp-header-badge" :title="t('acpStatusHint')">ACP · {{ acpAgentName }}</span>
     </div>
 
     <div class="flex shrink-0 items-center gap-1.5">
@@ -115,76 +186,6 @@ function onClearPrivacyClick() {
       </div>
       <slot name="right" />
     </div>
-
-    <Transition name="top-menu-pop">
-      <div
-        v-if="topMenuVisible && canManageCurrentSession"
-        class="absolute top-[39px] left-1/2 -translate-x-1/2 w-max min-w-40 max-w-[calc(100vw-2rem)] rounded-lg py-1 overflow-hidden z-[85] top-menu-glass"
-        @click.stop
-      >
-        <button
-          v-if="currentSession" type="button"
-          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
-          @click="dismissTopMenu(); emit('pinCurrent')"
-        >
-          <component :is="currentSession.isPinned ? PinOff : Pin" :size="14" :stroke-width="1.75" aria-hidden="true" />
-          {{ t(currentSession.isPinned ? 'sessionUnpin' : 'sessionPin') }}
-        </button>
-        <button
-          v-if="currentSession"
-          type="button"
-          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item"
-          @click="onRenameClick"
-        >
-          <Pencil :size="14" :stroke-width="1.75" aria-hidden="true" />
-          <span>{{ t('rename') }}</span>
-        </button>
-        <button
-          v-if="currentSession" type="button"
-          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
-          @click="dismissTopMenu(); emit('exportCurrent')"
-        >
-          <Download :size="14" :stroke-width="1.75" aria-hidden="true" />
-          {{ t('sessionExport') }}
-        </button>
-        <button
-          v-if="currentSession && acpAgentName"
-          type="button"
-          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item"
-          @click="dismissTopMenu(); emit('resetACPSession')"
-        >
-          <RotateCcw :size="14" :stroke-width="1.75" aria-hidden="true" />
-          <span>{{ t('acpRestartSession') }}</span>
-        </button>
-        <button
-          v-if="currentSession?.workingDirectory?.trim()"
-          type="button"
-          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item"
-          @click="onCheckpointsClick"
-        >
-          <History :size="14" :stroke-width="1.75" aria-hidden="true" />
-          <span>{{ t('checkpoints.title') }}</span>
-        </button>
-        <button
-          v-if="currentSession"
-          type="button"
-          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm text-left transition-colors duration-150 cursor-pointer menu-item"
-          @click="onClearPrivacyClick"
-        >
-          <ShieldOff :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
-          <span>{{ t('sessionPrivacyDestroyTitle') }}</span>
-        </button>
-        <button
-          v-if="currentSession"
-          type="button"
-          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm border-t border-[var(--border-subtle)] transition-colors duration-150 cursor-pointer menu-item-danger"
-          @click="emit('removeCurrent')"
-        >
-          <Trash2 :size="14" :stroke-width="1.75" aria-hidden="true" />
-          <span>{{ t('delete') }}</span>
-        </button>
-      </div>
-    </Transition>
   </header>
 </template>
 

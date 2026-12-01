@@ -509,11 +509,10 @@ watch(tab, (nextTab) => {
     <div class="flex flex-1 overflow-hidden settings-body">
       <aside class="w-44 flex-shrink-0 p-2.5 flex flex-col gap-1 overflow-y-auto settings-sidebar">
         <button
-          v-for="(item, index) in settingsTabs"
-          :style="{ '--reveal-index': index }"
+          v-for="item in settingsTabs"
           :key="item.key"
           type="button"
-          class="relative w-full text-left px-3.5 h-9 rounded-xl transition-all duration-150 cursor-pointer settings-tab motion-cascade flex items-center gap-2"
+          class="relative w-full text-left px-3.5 h-9 rounded-xl transition-colors duration-150 cursor-pointer settings-tab flex items-center gap-2"
           :class="tab === item.key ? 'settings-tab-active' : 'settings-tab-inactive'"
           @click="tab = item.key"
         >
@@ -530,7 +529,7 @@ watch(tab, (nextTab) => {
 
       <section
         ref="settingsContent"
-        class="flex-1 min-w-0 overflow-y-auto px-5 py-5 relative settings-content motion-cascade"
+        class="flex-1 min-w-0 overflow-y-auto px-5 py-5 relative settings-content"
         :aria-labelledby="tabTitleId"
       >
         <h2 :id="tabTitleId" class="settings-page-title">{{ tabTitle }}</h2>

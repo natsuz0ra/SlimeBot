@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CalendarClock, ChevronDown, Folder, MessageSquareText, Moon, Pin, Plus, Search, SlidersHorizontal, Sun } from 'lucide-vue-next'
+import { CalendarClock, ChevronDown, CircleArrowUp, Folder, MessageSquareText, Moon, PanelLeftClose, Pin, Plus, Search, SlidersHorizontal, Sun } from 'lucide-vue-next'
 import type { SessionItem } from '@/api/chat'
 import PlatformIcon from '@/components/ui/PlatformIcon.vue'
 import AppLogo from '@/components/ui/AppLogo.vue'
-import AppSelect from '@/components/ui/AppSelect.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import SidebarDirectoryFilter, { type DirectoryFilterOption } from '@/components/home/SidebarDirectoryFilter.vue'
 import SidebarSessionRow from '@/components/home/SidebarSessionRow.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import { useChatStore } from '@/stores/chat'
 import { buildSidebarSessionGroups, type SessionGroup } from '@/utils/sessionGroups'
 import { isMessagePlatformSessionId, listPlatformSessions, platformFromSessionId, platformSessionName } from '@/utils/messagePlatformSessions'
 import { detectMacPlatform, formatShortcutKeys } from '@/utils/shortcuts'
+import { useResizablePanel } from '@/composables/home/useResizablePanel'
 import type { MessagePlatformConfig } from '@/types/settings'
 
 const INITIAL_GROUP_SESSION_COUNT = 6
@@ -24,6 +25,8 @@ const props = defineProps<{
   currentSessionId?: string
   isDark: boolean
   hasUpdateNotice: boolean
+  updateAvailable?: boolean
+  updateLatestVersion?: string
   setSidebarListRef: (el: unknown) => void
 }>()
 
@@ -31,7 +34,9 @@ const emit = defineEmits<{
   createSession: [workingDirectory?: string]
   pickSession: [sessionId: string]
   toggleSessionMenu: [sessionId: string, event: MouseEvent]
+  toggleSidebar: []
   toggleTheme: []
+  quickUpdate: []
   openSettings: []
   openSearch: []
   openTasks: []
@@ -52,19 +57,37 @@ const platformCollapsed = ref(false)
 const groupSessionLimits = ref<Record<string, number>>({})
 const pinnedCollapsed = ref(false)
 const directoryFilter = ref('all')
+const nonPlatformSessions = computed(() => props.sessions.filter(session => !isMessagePlatformSessionId(session.id)))
 const sidebarGroups = computed(() => buildSidebarSessionGroups(
-  props.sessions.filter(session => !isMessagePlatformSessionId(session.id)),
+  nonPlatformSessions.value,
   t('workspaceUnclassified'),
   directoryFilter.value === 'all' ? undefined : directoryFilter.value.slice(4),
 ))
-const directoryOptions = computed(() => [
-  { value: 'all', label: t('sessionAllDirectories') },
-  ...sidebarGroups.value.directories.map(group => ({ value: `dir:${group.path}`, label: group.name })),
+const directoryOptions = computed<DirectoryFilterOption[]>(() => [
+  { value: 'all', label: t('sessionAllDirectories'), count: nonPlatformSessions.value.length, isAll: true },
+  ...sidebarGroups.value.directories.map(group => ({
+    value: `dir:${group.path}`,
+    label: group.name,
+    path: group.path || undefined,
+    count: group.sessions.length,
+  })),
 ])
 watch(directoryOptions, options => {
   if (!options.some(option => option.value === directoryFilter.value)) directoryFilter.value = 'all'
 })
 const platformSessions = computed(() => listPlatformSessions(props.sessions, props.configuredPlatforms))
+const {
+  width: sidebarWidth,
+  resizing: sidebarResizing,
+  startResize: startSidebarResize,
+  resetWidth: resetSidebarWidth,
+} = useResizablePanel({
+  storageKey: 'slimebot:sidebar-width',
+  defaultWidth: 222,
+  minWidth: 190,
+  maxWidth: () => (typeof window === 'undefined' ? 420 : Math.min(440, Math.round(window.innerWidth * 0.4))),
+  edge: 'right',
+})
 
 function sessionLimit(path: string) {
   return groupSessionLimits.value[path] || INITIAL_GROUP_SESSION_COUNT
@@ -99,31 +122,44 @@ function toggleGroup(path: string) {
 </script>
 
 <template>
-  <aside class="sidebar-panel relative flex flex-col z-30">
-    <div class="sidebar-header desktop-drag flex shrink-0 items-center justify-between px-3 h-10">
-      <div class="flex items-center gap-2 min-w-0">
-        <AppLogo :size="21" />
+  <aside
+    class="sidebar-panel relative flex flex-col z-30"
+    :class="{ 'sidebar-panel--resizing': sidebarResizing }"
+    :style="{ '--sidebar-width': `${sidebarWidth}px` }"
+  >
+    <div class="sidebar-header desktop-drag flex shrink-0 items-center justify-between px-2.5 h-10">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <button
+          type="button"
+          class="sidebar-header-btn sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg transition-colors duration-150 cursor-pointer"
+          :aria-label="t('scheduleToggleSidebar')"
+          :title="t('scheduleToggleSidebar')"
+          @click="emit('toggleSidebar')"
+        >
+          <PanelLeftClose :size="17" :stroke-width="1.75" aria-hidden="true" />
+        </button>
+        <AppLogo :size="20" />
         <span class="sb-text-primary text-[15px] font-semibold brand-tech-font sidebar-brand-name truncate">SlimeBot</span>
       </div>
 
-      <div class="flex items-center gap-1 flex-shrink-0">
+      <div class="flex items-center gap-0.5 flex-shrink-0">
         <button
           type="button"
-          class="sb-text-muted w-8 h-8 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
-          :aria-label="t('newChat')"
-          :title="`${t('newChat')} (${newChatShortcut})`"
+          class="sidebar-header-btn sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
+          :aria-label="t('shortcutNewChat')"
+          :title="`${t('shortcutNewChat')} (${newChatShortcut})`"
           @click="emit('createSession')"
         >
-          <Plus :size="20" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
+          <Plus :size="18" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
         </button>
         <button
           type="button"
-          class="sb-text-muted w-8 h-8 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
+          class="sidebar-header-btn sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
           :aria-label="t('chatSearch')"
           :title="`${t('chatSearch')} (${searchShortcut})`"
           @click="emit('openSearch')"
         >
-          <Search :size="20" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
+          <Search :size="17" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -135,8 +171,13 @@ function toggleGroup(path: string) {
       </button>
     </nav>
     <div :ref="setSidebarListRef" class="scroll-area flex-1 overflow-y-auto py-2 px-1">
-      <div v-if="directoryOptions.length > 2 || directoryFilter !== 'all'" class="mx-1 mb-2">
-        <AppSelect v-model="directoryFilter" :options="directoryOptions" size="xs" :aria-label="t('sessionAllDirectories')" />
+      <div v-if="directoryOptions.length > 2 || directoryFilter !== 'all'" class="px-1 pb-2">
+        <SidebarDirectoryFilter
+          v-model="directoryFilter"
+          :options="directoryOptions"
+          :label="t('sessionAllDirectories')"
+          :clear-label="t('sessionClearDirectoryFilter')"
+        />
       </div>
       <section v-if="sidebarGroups.pinnedSessions.length" class="motion-cascade mb-1 border-b border-[var(--border-subtle)] pb-1">
         <button
@@ -253,24 +294,44 @@ function toggleGroup(path: string) {
       <div class="flex items-center gap-1">
         <button
           type="button"
-          class="sb-text-muted w-9 h-9 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
-          :aria-label="t('toggleTheme')"
-          @click="emit('toggleTheme')"
-        >
-          <component :is="isDark ? Sun : Moon" :size="20" :stroke-width="1.75" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          class="settings-action-btn flex-1 flex items-center gap-2.5 px-3 h-9 rounded-xl text-sm transition-all duration-150 cursor-pointer"
+          class="settings-action-btn flex-1 min-w-0 flex items-center gap-2.5 px-3 h-9 rounded-xl text-sm transition-all duration-150 cursor-pointer"
           :title="`${t('settings')} (${settingsShortcut})`"
           @click="emit('openSettings')"
         >
           <SlidersHorizontal :size="19" :stroke-width="1.75" aria-hidden="true" />
-          <span class="font-medium">{{ t('settings') }}</span>
+          <span class="font-medium truncate">{{ t('settings') }}</span>
           <span v-if="hasUpdateNotice" class="update-notice-dot" aria-hidden="true" />
+        </button>
+        <button
+          v-if="updateAvailable"
+          type="button"
+          class="sidebar-quick-update-btn w-8 h-8 flex items-center justify-center rounded-full transition-all duration-150 cursor-pointer flex-shrink-0"
+          :title="updateLatestVersion ? t('updateQuickActionVersion', { version: updateLatestVersion }) : t('updateQuickAction')"
+          :aria-label="updateLatestVersion ? t('updateQuickActionVersion', { version: updateLatestVersion }) : t('updateQuickAction')"
+          @click="emit('quickUpdate')"
+        >
+          <CircleArrowUp :size="18" :stroke-width="2" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sidebar-theme-btn sb-text-muted w-9 h-9 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
+          :title="t('toggleTheme')"
+          :aria-label="t('toggleTheme')"
+          @click="emit('toggleTheme')"
+        >
+          <component :is="isDark ? Sun : Moon" :size="19" :stroke-width="1.75" aria-hidden="true" />
         </button>
       </div>
     </div>
+    <div
+      class="sidebar-resize-handle"
+      :class="{ 'is-resizing': sidebarResizing }"
+      role="separator"
+      aria-orientation="vertical"
+      :aria-label="t('workspaceResize')"
+      @pointerdown="startSidebarResize($event)"
+      @dblclick="resetSidebarWidth"
+    />
   </aside>
 </template>
 
@@ -294,6 +355,50 @@ function toggleGroup(path: string) {
   border-radius: 999px;
   background: #ef4444;
   box-shadow: 0 0 0 2px var(--sidebar-bg);
+}
+.sidebar-quick-update-btn {
+  color: var(--tool-success-dot);
+  background: var(--tool-success-bg);
+  border: 1px solid var(--tool-success-border);
+}
+.sidebar-quick-update-btn:hover {
+  color: var(--tool-success-text);
+  background: var(--tool-success-bg-hover);
+  transform: translateY(-0.5px);
+}
+.sidebar-quick-update-btn:focus-visible,
+.sidebar-theme-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.sidebar-theme-btn:hover,
+.sidebar-header-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  z-index: 40;
+  cursor: col-resize;
+  -webkit-app-region: no-drag;
+}
+.sidebar-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 140ms ease;
+}
+.sidebar-resize-handle:hover::after,
+.sidebar-resize-handle.is-resizing::after {
+  background: var(--primary-alpha-38);
 }
 </style>
 

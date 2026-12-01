@@ -8,6 +8,7 @@ import AppTextInput from '@/components/ui/AppTextInput.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { useToast } from '@/composables/useToast'
+import { copyTextToClipboard } from '@/utils/clipboard'
 import { parseACPArguments } from '@/utils/acp'
 
 const emit = defineEmits<{ changed: [] }>()
@@ -41,10 +42,8 @@ async function load() {
 onMounted(load)
 
 async function copy(value: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    toast.success(t('messageCopySuccess'))
-  } catch { toast.error(t('messageCopyFailed')) }
+  if (await copyTextToClipboard(value)) toast.success(t('messageCopySuccess'))
+  else toast.error(t('messageCopyFailed'))
 }
 
 function edit(agent?: ACPConfig) {

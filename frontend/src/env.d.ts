@@ -2,6 +2,8 @@
 
 declare const __APP_VERSION__: string
 
+type DesktopCloseBehavior = 'ask' | 'tray' | 'quit'
+
 interface Window {
   slimebotDesktop?: {
     platform: string
@@ -13,5 +15,10 @@ interface Window {
     updateApply: () => Promise<import('@/types/update').UpdateJobStatus>
     chooseWorkingDirectory: (currentPath?: string) => Promise<string>
     notify?: (body: string) => Promise<boolean>
+    writeClipboard?: (text: string) => Promise<void>
+    getCloseBehavior?: () => Promise<DesktopCloseBehavior>
+    setCloseBehavior?: (behavior: DesktopCloseBehavior) => Promise<DesktopCloseBehavior>
+    respondClose?: (payload: { action: 'tray' | 'quit'; remember: boolean }) => Promise<void>
+    onCloseRequested?: (callback: () => void) => () => void
   }
 }

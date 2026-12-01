@@ -16,7 +16,7 @@ import { renderMarkdown } from '@/utils/markdown'
 import { taskCenterAPI, type TaskCenterSnapshot } from '@/api/taskCenter'
 import { cooperativeAPI } from '@/api/cooperative'
 import type { LLMConfig, ThinkingLevel } from '@/types/settings'
-import { buildThinkingOptions, fitThinkingLevel, fixedThinkingLabel, normalizeThinkingLevel } from '@/utils/thinkingLevels'
+import { buildThinkingOptions, fixedThinkingLabel, normalizeThinkingLevel, selectThinkingLevel } from '@/utils/thinkingLevels'
 import { taskCenterRows, type TaskCenterRow } from '@/utils/taskCenter'
 
 const props = defineProps<{ modelOptions: SelectOption[]; models: LLMConfig[]; initialWorkingDirectory?: string }>()
@@ -90,7 +90,7 @@ const createModelOptions = computed<SelectOption[]>(() => [
 
 const thinkingCapability = computed(() => props.models.find(model => model.id === draft.modelConfigId)?.thinking)
 const thinkingOptions = computed(() => buildThinkingOptions(thinkingCapability.value, t))
-const thinkingLevel = computed(() => fitThinkingLevel(draft.thinkingLevel, thinkingCapability.value))
+const thinkingLevel = computed(() => selectThinkingLevel(draft.thinkingLevel, thinkingCapability.value))
 const thinkingStatus = computed(() => fixedThinkingLabel(thinkingCapability.value, t))
 
 function date(value?: string) {

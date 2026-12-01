@@ -101,8 +101,9 @@ func TestApplyThinkingParamsDeepSeek(t *testing.T) {
 		{name: "off disables thinking", level: "off", wantThinking: `"thinking":{"type":"disabled"}`, forbidEffort: true},
 		{name: "empty disables thinking", level: "", wantThinking: `"thinking":{"type":"disabled"}`, forbidEffort: true},
 		{name: "low stays low", level: "low", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"low"`},
-		{name: "medium maps to high", level: "medium", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"high"`},
+		{name: "medium stays medium", level: "medium", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"medium"`},
 		{name: "high maps to high", level: "high", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"high"`},
+		{name: "xhigh maps to max", level: "xhigh", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"max"`},
 		{name: "max maps to max", level: "max", wantThinking: `"thinking":{"type":"enabled"}`, wantEffort: `"reasoning_effort":"max"`},
 	}
 

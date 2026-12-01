@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ThinkingCapability, ThinkingLevel } from '../src/types/settings'
-import { buildThinkingOptions, fitThinkingLevel, fixedThinkingLabel, normalizeThinkingLevel, THINKING_LEVEL_ORDER } from '../src/utils/thinkingLevels'
+import { buildThinkingOptions, fitThinkingLevel, fixedThinkingLabel, GRADED_THINKING_LEVELS, normalizeThinkingLevel, selectThinkingLevel, THINKING_LEVEL_ORDER } from '../src/utils/thinkingLevels'
 
 const model = (mode: ThinkingCapability['mode'], levels?: ThinkingLevel[]): ThinkingCapability => ({
   mode, supported: mode !== 'none', canDisable: levels?.includes('off') ?? false, levels,
@@ -38,4 +38,16 @@ test('uses the model controls and labels in effort pickers', () => {
   assert.equal(fixedThinkingLabel(model('none'), t), 'thinkingUnsupported')
   assert.equal(fitThinkingLevel('max', model('toggle')), 'high')
   assert.equal(fitThinkingLevel('max', model('always')), 'off')
+
+  // Graded models expose the full Hermes canonical ladder and annotate clamped wire levels.
+  const deepseek = model('levels', ['off', 'low', 'medium', 'high', 'max'])
+  const deepseekOptions = buildThinkingOptions(deepseek, t)
+  assert.deepEqual(deepseekOptions.map(option => option.value), THINKING_LEVEL_ORDER)
+  assert.equal(deepseekOptions.find(option => option.value === 'medium')?.label, 'thinkingMedium')
+  assert.equal(deepseekOptions.find(option => option.value === 'xhigh')?.label, 'thinkingXHigh (thinkingMax)')
+  assert.equal(selectThinkingLevel('xhigh', deepseek), 'xhigh')
+
+  const required = model('levels', ['low', 'medium', 'high', 'max'])
+  assert.deepEqual(buildThinkingOptions(required, t).map(option => option.value), GRADED_THINKING_LEVELS)
+  assert.equal(selectThinkingLevel('off', required), 'low')
 })

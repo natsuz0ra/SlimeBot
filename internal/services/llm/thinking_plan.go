@@ -56,9 +56,10 @@ var (
 
 var (
 	threeLevels   = []string{"low", "medium", "high"}
+	fourLevels    = []string{"low", "medium", "high", "max"}
 	fiveLevels    = []string{"low", "medium", "high", "xhigh", "max"}
 	sparseLevels  = []string{"low", "high", "max"}
-	unknownLevels = []string{"off", "low", "medium", "high", "max"}
+	unknownLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 )
 
 func ModelCatalogSpec(cfg ModelRuntimeConfig) catalog.Spec {
@@ -131,7 +132,7 @@ func resolveThinkingModel(cfg ModelRuntimeConfig) thinkingModel {
 		m.set("always", nil, false, false, false)
 	case (m.protocol == ProviderDeepSeek || m.preset == "deepseek" || m.host == "api.deepseek.com") && (strings.HasPrefix(id, "deepseek-") || !m.known),
 		strings.HasPrefix(id, "deepseek-v4"), id == "deepseek-flash":
-		m.set("deepseek", sparseLevels, true, false, true)
+		m.set("deepseek", fourLevels, true, false, true)
 	case geminiVersion.MatchString(id):
 		parts := geminiVersion.FindStringSubmatch(id)
 		m.major, m.minor = modelVersion(parts[1], parts[2])
@@ -180,7 +181,7 @@ func resolveThinkingModel(cfg ModelRuntimeConfig) thinkingModel {
 			m.set("claude-budget", nil, false, true, true)
 		}
 	case strings.HasPrefix(id, "glm-5.3"):
-		m.set("glm-required", sparseLevels, false, false, false)
+		m.set("glm-required", fourLevels, false, false, false)
 	case strings.HasPrefix(id, "glm-5.2"):
 		m.set("glm-levels", []string{"high", "max"}, true, false, true)
 	case strings.HasPrefix(id, "glm-") && (m.thinks || strings.HasPrefix(id, "glm-4.5") || strings.HasPrefix(id, "glm-4.6") || strings.HasPrefix(id, "glm-4.7") || strings.HasPrefix(id, "glm-5")):
@@ -523,7 +524,9 @@ func deepseekEffort(want string) string {
 	switch want {
 	case "minimal", "low":
 		return "low"
-	case "max":
+	case "medium":
+		return "medium"
+	case "xhigh", "max":
 		return "max"
 	default:
 		return "high"
@@ -583,7 +586,7 @@ func (m thinkingModel) chatPlan(want string, p ThinkingPlan) ThinkingPlan {
 		case on && len(levels) > 0:
 			p.ReasoningEffort = NearestEffort(want, levels)
 		case on && !m.known:
-			p.ReasoningEffort = NearestEffort(want, []string{"low", "medium", "high", "xhigh"})
+			p.ReasoningEffort = NearestEffort(want, []string{"minimal", "low", "medium", "high", "xhigh", "max"})
 		}
 	}
 	return p

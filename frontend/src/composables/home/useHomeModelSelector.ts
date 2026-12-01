@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { llmAPI } from '@/api/llm'
 import { acpAPI, type ACPConfig } from '@/api/acp'
 import type { LLMConfig } from '@/types/settings'
-import { buildThinkingOptions, fitThinkingLevel, fixedThinkingLabel, normalizeThinkingLevel } from '@/utils/thinkingLevels'
+import { buildThinkingOptions, fixedThinkingLabel, normalizeThinkingLevel, selectThinkingLevel } from '@/utils/thinkingLevels'
 import { groupedModelOptions } from '@/utils/modelSelectOptions'
 import { acpAgentIdFromEngine, chooseEngine, composeEngineOptions, isACPEngine, resolveSessionSwitchEngine } from '@/utils/acp'
 
@@ -37,7 +37,7 @@ export function useHomeModelSelector() {
   })
   const externalEngine = computed(() => isACPEngine(selectedModelId.value))
   const thinkingCapability = computed(() => modelOptions.value.find(model => model.id === selectedModelId.value)?.thinking)
-  const thinkingLevel = computed(() => fitThinkingLevel(preferredThinkingLevel.value, thinkingCapability.value))
+  const thinkingLevel = computed(() => selectThinkingLevel(preferredThinkingLevel.value, thinkingCapability.value))
   const thinkingSelectOptions = computed(() => buildThinkingOptions(thinkingCapability.value, t))
   const thinkingStatus = computed(() => fixedThinkingLabel(thinkingCapability.value, t))
 
@@ -104,7 +104,7 @@ export function useHomeModelSelector() {
   }
 
   function onThinkingLevelChange(level: string) {
-    preferredThinkingLevel.value = fitThinkingLevel(level, thinkingCapability.value)
+    preferredThinkingLevel.value = selectThinkingLevel(level, thinkingCapability.value)
     localStorage.setItem(THINKING_STORAGE_KEY, preferredThinkingLevel.value)
   }
 

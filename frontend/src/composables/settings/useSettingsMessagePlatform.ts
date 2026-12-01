@@ -5,7 +5,7 @@ import type { MessagePlatformConfigInput } from '@/api/messagePlatform'
 import type { ApprovalMode, LLMConfig, MessagePlatformConfig, MessagePlatformSpec, MessagePlatformTestResult, ThinkingLevel } from '@/types/settings'
 import { getApprovalModeOptions } from '@/utils/approvalMode'
 import { createMessagePlatformThinkingOptions } from '@/utils/messagePlatformSettings'
-import { fitThinkingLevel, fixedThinkingLabel } from '@/utils/thinkingLevels'
+import { fixedThinkingLabel, selectThinkingLevel } from '@/utils/thinkingLevels'
 import { groupedModelOptions } from '@/utils/modelSelectOptions'
 import { platformRequestError } from '@/utils/messagePlatformForm'
 
@@ -53,7 +53,7 @@ export function useSettingsMessagePlatform(options: {
   })
   const thinkingCapability = computed(() => toValue(llmRows).find(model => model.id === messagePlatformDefaultModel.value)?.thinking)
   const messagePlatformThinkingOptions = computed(() => createMessagePlatformThinkingOptions(t, thinkingCapability.value))
-  const messagePlatformEffectiveThinkingLevel = computed(() => fitThinkingLevel(messagePlatformThinkingLevel.value, thinkingCapability.value))
+  const messagePlatformEffectiveThinkingLevel = computed(() => selectThinkingLevel(messagePlatformThinkingLevel.value, thinkingCapability.value))
   const messagePlatformThinkingStatus = computed(() => fixedThinkingLabel(thinkingCapability.value, t))
   const messagePlatformApprovalOptions = computed(() =>
     getApprovalModeOptions().map((item) => ({ value: item.value, label: t(item.labelKey) })),

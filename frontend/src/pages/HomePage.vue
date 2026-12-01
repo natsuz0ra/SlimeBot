@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, toRef, watch } from 'v
 import { useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { apiClient } from '@/api/client'
-import { CalendarClock, Download, Folder, GitBranch, Menu, Paperclip, Pencil, Pin, PinOff, Terminal, Trash2 } from 'lucide-vue-next'
+import { CalendarClock, Download, List, PanelBottom, PanelLeft, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2 } from 'lucide-vue-next'
 
 import QuestionAnswerDrawer from '@/components/chat/QuestionAnswerDrawer.vue'
 import TodoPanel from '@/components/chat/TodoPanel.vue'
@@ -14,27 +14,32 @@ import WorkspaceDrawer from '@/components/chat/WorkspaceDrawer.vue'
 import ChatCheckpointDialog from '@/components/chat/ChatCheckpointDialog.vue'
 import CooperativePanel from '@/components/chat/CooperativePanel.vue'
 import ChatMessageList from '@/components/chat/ChatMessageList.vue'
+import ToolCallCard from '@/components/chat/ToolCallCard.vue'
 import HomeDialogs from '@/components/home/HomeDialogs.vue'
 import HomeHeaderBar from '@/components/home/HomeHeaderBar.vue'
+import SettingsModal from '@/components/home/SettingsModal.vue'
+import WorkspaceInspector from '@/components/home/WorkspaceInspector.vue'
+import WorkspaceUtilityRail from '@/components/home/WorkspaceUtilityRail.vue'
 import ChatSearchDialog from '@/components/home/ChatSearchDialog.vue'
 import ScheduledTasksWorkspace from '@/components/home/ScheduledTasksWorkspace.vue'
 import HomeSidebar from '@/components/home/HomeSidebar.vue'
 import AppLogo from '@/components/ui/AppLogo.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
-import { provideChatContext } from '@/composables/chat/useChatContext'
+import { provideChatContext, type ToolCallLocation } from '@/composables/chat/useChatContext'
 import { useHomeChatPage } from '@/composables/home/useHomeChatPage'
 import { useHomeShortcuts } from '@/composables/home/useHomeShortcuts'
 import { useHomeTransitions } from '@/composables/home/useHomeTransitions'
 import { useUpdateNotice } from '@/composables/useUpdateNotice'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
-import { useAuthStore } from '@/stores/auth'
 import { useTerminalStore } from '@/stores/terminal'
 import { extractTerminalCommand, canStageTerminalCommand } from '@/utils/terminalLink'
 import { acpAPI } from '@/api/acp'
 import { messagePlatformAPI } from '@/api/messagePlatform'
 import { skillsAPI } from '@/api/skills'
-import type { SessionItem } from '@/api/chat'
+import { sessionAPI, type SessionItem } from '@/api/chat'
+import { checkpointAPI } from '@/api/checkpoints'
+import { inspectionState, resolveWorkspacePath, type InspectorAction, type InspectorTab } from '@/utils/workspaceInspector'
 import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
 import { workspaceAPI, type WorkspaceGitStatus } from '@/api/workspace'
@@ -105,22 +110,122 @@ async function resetACPSession() {
     resettingACPSession.value = false
   }
 }
-const workspaceOpen = ref(false)
-const workspaceTab = ref<'git' | 'files'>('git')
-const workspaceSwitch = ref<HTMLButtonElement>()
-const cooperative = ref<InstanceType<typeof CooperativePanel>>()
+const railVisible = ref(true)
+const inspectorTab = ref<InspectorTab | null>(null)
+const inspectorWide = ref(false)
+const inspectorButton = ref<HTMLButtonElement>()
+const focusedAgent = ref<{ id: string }>()
+const selectedTool = ref<ToolCallLocation>()
+const directAgentTool = computed(() => selectedTool.value && tools.getReplyToolItem(selectedTool.value.messageId, selectedTool.value.toolCallId))
+const requestedPath = ref('')
+const agentSummary = ref<{ agents: { id: string; title: string; status: string; activity: string }[]; active: number; approvals: number }>({
+  agents: [], active: 0, approvals: 0,
+})
+const checkpointCount = ref<number>()
 const gitStatus = ref<WorkspaceGitStatus>()
 const gitLoading = ref(false)
 const gitFailed = ref(false)
-const workspaceDirectory = computed(() => sessions.currentSession?.workingDirectory?.trim() || '')
-const workspaceName = computed(() => workspaceDirectory.value.split(/[\\/]/).filter(Boolean).pop() || workspaceDirectory.value)
-const drawerMedia = window.matchMedia('(max-width: 1023px)')
-const workspaceModal = ref(drawerMedia.matches)
-const workspaceOverlay = computed(() => workspaceOpen.value && workspaceModal.value)
+const workspaceDirectory = computed(() => store.currentWorkingDirectory.trim())
+const layout = computed(() => inspectionState(railVisible.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen))
+const platform = window.slimebotDesktop?.platform
 let statusRequest: AbortController | undefined
+let checkpointRequest: AbortController | undefined
 
-function updateWorkspaceMedia(event: MediaQueryListEvent) {
-  workspaceModal.value = event.matches
+async function refreshWorkspace() {
+  await Promise.all([refreshGitStatus(), refreshCheckpointCount()])
+}
+
+async function refreshCheckpointCount() {
+  checkpointRequest?.abort()
+  const id = checkpointSession.value?.id
+  if (!id || isTasksWorkspace.value) return
+  const request = new AbortController()
+  checkpointRequest = request
+  try {
+    const list = await checkpointAPI.list(id, request.signal)
+    if (!request.signal.aborted) checkpointCount.value = list?.length ?? 0
+  } catch {
+    if (!request.signal.aborted) checkpointCount.value = undefined
+  }
+}
+
+function openCheckpoints() {
+  if (checkpointSession.value) checkpointSessionId.value = checkpointSession.value.id
+  else toast.warning(t('slashNeedsWorkspace'))
+}
+
+function openInspector(action: InspectorAction, focus?: string) {
+  if (action === 'terminal') {
+    if (!terminal.isOpen) void toggleTerminal()
+    return
+  }
+  if (action === 'checkpoints') {
+    openCheckpoints()
+    return
+  }
+  if (action === 'diff') requestedPath.value = focus ? resolveWorkspacePath(workspaceDirectory.value, focus, platform === 'win32') : ''
+  if (action === 'agents') {
+    focusedAgent.value = focus ? { id: focus } : undefined
+    selectedTool.value = undefined
+  }
+  inspectorTab.value = action
+  if (action === 'diff') void refreshGitStatus()
+}
+
+async function closeInspector() {
+  inspectorTab.value = null
+  inspectorWide.value = false
+  railVisible.value = true
+  await nextTick()
+  inspectorButton.value?.focus()
+}
+
+function toggleLeftSidebar() {
+  if (inspectorWide.value) {
+    inspectorWide.value = false
+    ui.drawerOpen = true
+  } else {
+    ui.toggleSidebar()
+  }
+}
+
+function toggleUtilityRail() {
+  if (inspectorTab.value) void closeInspector()
+  else railVisible.value = !railVisible.value
+}
+
+async function openDesktopDirectory(inEditor = false) {
+  const desktop = window.slimebotDesktop
+  if (!workspaceDirectory.value) return
+  if (!desktop) {
+    toast.warning(t('desktopRequiresApp'))
+    return
+  }
+  try {
+    if (inEditor) await desktop.openInEditor(workspaceDirectory.value)
+    else await desktop.openPath(workspaceDirectory.value)
+  } catch {
+    toast.error(t(inEditor ? 'desktopOpenEditorFailed' : 'desktopOpenFolderFailed'))
+  }
+}
+
+async function changeWorkspaceDirectory() {
+  const desktop = window.slimebotDesktop
+  if (!desktop) {
+    toast.warning(t('desktopRequiresApp'))
+    return
+  }
+  const sessionId = store.currentSessionId
+  try {
+    const path = await desktop.chooseWorkingDirectory(workspaceDirectory.value)
+    if (!path) return
+    const selected = await sessionAPI.validateWorkingDirectory(path)
+    if (sessionId !== store.currentSessionId || isTasksWorkspace.value) return
+    if (sessionId) await sessions.createSession(selected.path)
+    else store.setDraftWorkingDirectory(selected.path)
+  } catch {
+    toast.error(t('workspaceInvalid'))
+  }
 }
 
 async function refreshGitStatus() {
@@ -142,43 +247,28 @@ async function refreshGitStatus() {
 }
 
 watch([() => store.currentSessionId, workspaceDirectory, isTasksWorkspace], () => {
-  workspaceOpen.value = false
+  requestedPath.value = ''
+  focusedAgent.value = undefined
+  selectedTool.value = undefined
+  agentSummary.value = { agents: [], active: 0, approvals: 0 }
+  checkpointCount.value = undefined
   gitStatus.value = undefined
   gitLoading.value = false
   gitFailed.value = false
-  void refreshGitStatus()
+  if (isTasksWorkspace.value) {
+    inspectorTab.value = null
+    inspectorWide.value = false
+  }
+  void refreshWorkspace()
 }, { immediate: true })
-watch(() => store.waiting, (waiting, wasWaiting) => {
-  if (!waiting && wasWaiting) void refreshGitStatus()
+watch([() => store.waiting, () => store.backgroundTaskCount], ([waiting, jobs], [wasWaiting, previousJobs]) => {
+  if ((!waiting && wasWaiting) || jobs < previousJobs) void refreshWorkspace()
 })
-
-async function closeWorkspace(restoreFocus = true) {
-  workspaceOpen.value = false
-  if (restoreFocus) {
-    await nextTick()
-    workspaceSwitch.value?.focus()
-  }
-}
-
-function openWorkspace(toggle = false) {
-  if (!workspaceDirectory.value || !store.currentSessionId) {
-    toast.warning(t('slashNeedsWorkspace'))
-    return
-  }
-  if (workspaceOpen.value && toggle) {
-    void closeWorkspace()
-    return
-  }
-  cooperative.value?.close()
-  workspaceTab.value = gitStatus.value?.isRepo ? 'git' : 'files'
-  workspaceOpen.value = true
-}
 
 async function quoteWorkspacePath(path: string) {
   const longest = Math.max(0, ...(path.match(/`+/g) ?? []).map(match => match.length))
   const fence = '`'.repeat(longest + 1)
   const text = path.replace(/[\r\n]/g, ' ')
-  if (workspaceOverlay.value) await closeWorkspace(false)
   await appendToComposer(t('workspaceQuote', { path: `${fence} ${text} ${fence}` }))
 }
 
@@ -202,8 +292,15 @@ async function refreshPlatformConfigs() {
   }
 }
 
-watch(() => ui.settingsVisible, visible => {
-  if (visible) return
+let settingsTrigger: HTMLElement | null = null
+watch(() => ui.settingsVisible, async visible => {
+  if (visible) {
+    settingsTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    return
+  }
+  await nextTick()
+  if (!ui.settingsVisible && settingsTrigger?.isConnected) settingsTrigger.focus()
+  settingsTrigger = null
   void refreshSlashSkills()
   void refreshPlatformConfigs()
 })
@@ -233,15 +330,12 @@ function runSlashAction(command: WorkspaceCommand) {
       if (store.currentSessionId) void store.compactContext(models.selectedModelId)
       else toast.warning(t('slashNeedsSession'))
       break
-    case 'checkpoints':
-      if (checkpointSession.value) checkpointSessionId.value = checkpointSession.value.id
-      else toast.warning(t('slashNeedsWorkspace'))
-      break
+    case 'checkpoints': openCheckpoints(); break
     case 'clear-privacy':
       if (sessions.currentSession) openPrivacyMappingConfirmation()
       else toast.warning(t('slashNeedsSession'))
       break
-    case 'workspace': openWorkspace(); break
+    case 'workspace': openInspector('files'); break
   }
 }
 
@@ -321,7 +415,6 @@ async function openTasks() {
   ui.topMenuVisible = false
   sessions.activeSessionMenu = null
   await router.push('/tasks')
-  if (window.matchMedia('(max-width: 767px)').matches) ui.drawerOpen = false
 }
 async function pickChat(id: string) {
   await sessions.pickSession(id)
@@ -417,25 +510,25 @@ const {
   setUpdateCheckResult,
   markUpdateNoticeRead,
 } = useUpdateNotice()
-const authStore = useAuthStore()
 const {
-  playHomeLoginEnter,
   playChatContentSwitch,
   chatContentSwitchDirection,
-  accountDialogVisible,
   isChatAssistantAvatarAnimated,
-  onAccountUpdated,
 } = useHomeTransitions({
   t,
   route,
   store,
   loading: toRef(ui, 'loading'),
   isEmptySession: toRef(ui, 'isEmptySession'),
-  authStore,
 })
 
 provideChatContext({
   sendToTerminal,
+  openWorkspaceDiff: path => openInspector('diff', path),
+  openAgentDetails: (id, tool) => {
+    openInspector('agents', id)
+    selectedTool.value = tool
+  },
   waiting: computed(() => store.waiting),
   planGenerating: computed(() => store.planGenerating),
   latestEditableUserMessageId: computed(() => store.latestEditableUserMessageId),
@@ -472,10 +565,8 @@ const { isMac, isDesktop } = useHomeShortcuts({
     || ui.renameVisible
     || ui.deleteConfirmVisible
     || tools.toolDetailVisible
-    || accountDialogVisible.value
     || checkpointSessionId.value
     || exportSession.value
-    || workspaceOverlay.value
     || privacyMappingTarget.value
     || store.pendingQuestions,
   ),
@@ -498,7 +589,7 @@ const { isMac, isDesktop } = useHomeShortcuts({
         void sessions.createSession().then(() => nextTick(() => composerRef.value?.focus()))
         break
       case 'toggle-sidebar':
-        ui.toggleSidebar()
+        toggleLeftSidebar()
         break
       case 'toggle-terminal':
         void toggleTerminal()
@@ -521,7 +612,7 @@ const { isMac, isDesktop } = useHomeShortcuts({
 })
 
 onMounted(() => {
-  drawerMedia.addEventListener('change', updateWorkspaceMedia)
+  window.addEventListener('focus', refreshWorkspace)
   void refreshSlashSkills()
   void refreshPlatformConfigs()
   void terminal.refresh().catch(() => {})
@@ -533,7 +624,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  drawerMedia.removeEventListener('change', updateWorkspaceMedia)
+  window.removeEventListener('focus', refreshWorkspace)
+  checkpointRequest?.abort()
   statusRequest?.abort()
   platformConfigsRequest?.abort()
   window.removeEventListener('dragover', onWindowDragOver)
@@ -555,7 +647,7 @@ onUnmounted(() => {
     :turn-running="store.waiting"
     :workspace-running="store.waiting || store.backgroundTaskCount > 0"
     @close="checkpointSessionId = undefined"
-    @restored="refreshGitStatus"
+    @restored="refreshWorkspace"
   />
   <AppDialog
     :visible="!!privacyMappingTarget"
@@ -579,18 +671,22 @@ onUnmounted(() => {
   <p class="sr-only" role="status">{{ announcePrivacyMappingCleared ? t('sessionPrivacyDestroyed') : '' }}</p>
   <div
     class="page-shell h-screen w-screen flex overflow-hidden transition-colors duration-200"
-    :class="{ 'home-login-entering': playHomeLoginEnter }"
+    :class="{
+      'desktop-windows': platform === 'win32',
+      'desktop-mac': platform === 'darwin',
+      'desktop-sidebar-hidden': !layout.sidebar,
+    }"
   >
     <!-- Full-bleed edge-to-edge workspace shell -->
     <div
       class="page-card relative w-full h-full flex overflow-hidden"
+      :inert="ui.settingsVisible"
     >
 
       <!-- ───── Sidebar ───── -->
       <Transition name="sidebar">
         <HomeSidebar
-          v-if="ui.drawerOpen"
-          :inert="workspaceOverlay"
+          v-if="layout.sidebar"
           :sessions="store.sessions"
           :configured-platforms="configuredPlatforms"
           :current-session-id="isTasksWorkspace ? undefined : store.currentSessionId"
@@ -608,20 +704,9 @@ onUnmounted(() => {
         />
       </Transition>
 
-      <!-- Sidebar overlay -->
-      <Transition name="mask-fade">
-        <div
-          v-if="ui.drawerOpen"
-          class="sidebar-mask absolute inset-0 z-20 md:hidden"
-          @click="ui.drawerOpen = false"
-        />
-      </Transition>
-
-      <!-- ───── Main content ───── -->
-      <main class="relative z-0 flex-1 flex flex-col min-w-0" :inert="workspaceOverlay">
-
-        <header v-if="isTasksWorkspace" class="header-bar flex items-center gap-2.5 h-12 shrink-0 px-3">
-          <button type="button" class="sb-text-muted w-8 h-8 flex items-center justify-center rounded-lg cursor-pointer" :aria-label="t('scheduleToggleSidebar')" @click="ui.toggleSidebar"><Menu :size="18" :stroke-width="1.75" aria-hidden="true" /></button>
+      <main class="relative z-0 flex-1 flex flex-col min-w-0">
+        <header v-if="isTasksWorkspace" class="header-bar desktop-drag flex items-center gap-2.5 h-10 shrink-0 px-3">
+          <button type="button" class="sb-text-muted w-8 h-8 flex items-center justify-center rounded-lg cursor-pointer" :aria-label="t('scheduleToggleSidebar')" @click="ui.toggleSidebar"><PanelLeft :size="16" :stroke-width="1.75" aria-hidden="true" /></button>
           <CalendarClock :size="17" :stroke-width="1.75" class="sb-text-muted" aria-hidden="true" />
           <span class="sb-text-primary text-sm font-semibold">{{ t('scheduleSettings') }}</span>
         </header>
@@ -636,39 +721,31 @@ onUnmounted(() => {
           :network-status-text="network.networkStatusText"
           :connection-status="store.connectionStatus"
           :acp-agent-name="acpAgentName"
-          @toggle-sidebar="ui.toggleSidebar"
+          @toggle-sidebar="toggleLeftSidebar"
           @update:top-menu-visible="ui.topMenuVisible = $event"
           @rename-current="sessions.currentSession && sessions.openRename(sessions.currentSession.id, sessions.currentSession.name)"
           @pin-current="sessions.currentSession && toggleSessionPin(sessions.currentSession)"
           @export-current="showSessionExport(sessions.currentSession)"
           @remove-current="sessions.currentSession && sessions.removeSession(sessions.currentSession.id)"
-          @open-checkpoints="checkpointSessionId = checkpointSession?.id"
+          @open-checkpoints="openCheckpoints"
           @clear-privacy-mappings="openPrivacyMappingConfirmation"
           @reset-acp-session="resetACPSession"
         >
           <template #right>
-            <button
-              v-if="workspaceDirectory" ref="workspaceSwitch" type="button" class="workspace-header-button"
-              :aria-pressed="workspaceOpen" :aria-label="t('workspaceDrawer')" :title="workspaceDirectory"
-              @click="openWorkspace(true)"
-            >
-              <component :is="gitStatus?.isRepo ? GitBranch : Folder" :size="15" :stroke-width="1.75" aria-hidden="true" />
-              <code>{{ gitStatus?.isRepo ? gitStatus.branch : workspaceName }}</code>
-              <span v-if="gitStatus?.changes.length" class="workspace-header-count">{{ gitStatus.changes.length }}{{ gitStatus.truncated ? '+' : '' }}</span>
-            </button>
-            <button type="button" class="terminal-header-button" :aria-pressed="terminal.isOpen" :title="t('terminalTitle') + (isMac ? ' (⌘`)' : ' (Ctrl+`)')" :aria-label="t('terminalTitle')" @click="toggleTerminal">
-              <Terminal :size="17" :stroke-width="1.75" aria-hidden="true" />
+            <button type="button" class="desktop-icon" :aria-pressed="layout.rail" :aria-label="t('desktopUtilityRail')"
+              :title="t('desktopUtilityRail')" @click="toggleUtilityRail"><List :size="16" aria-hidden="true" /></button>
+            <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" :title="t('terminalTitle') + (isMac ? ' (⌘`)' : ' (Ctrl+`)')"
+              :aria-label="t('terminalTitle')" @click="toggleTerminal">
+              <PanelBottom :size="16" aria-hidden="true" />
               <span v-if="terminal.hasRunning && !terminal.isOpen" class="terminal-header-dot" />
             </button>
-            <CooperativePanel
-              ref="cooperative"
-              header
-              :session-id="store.currentSessionId"
-              @opened="closeWorkspace(false)"
-              @settled="id => { if (!store.waiting) { void store.loadNewMessagesForSession(id); void refreshGitStatus() } }"
-            />
+            <button ref="inspectorButton" type="button" class="desktop-icon" :aria-pressed="Boolean(inspectorTab)"
+              :aria-label="t('desktopOpenInspector')" :title="t('desktopOpenInspector')"
+              @click="inspectorTab ? closeInspector() : openInspector('launcher')"><PanelRight :size="16" aria-hidden="true" /></button>
           </template>
         </HomeHeaderBar>
+        <div class="desktop-body">
+          <div class="desktop-chat-column">
         <div
           v-show="!(terminal.isOpen && terminal.isMaximized)"
           class="chat-content-shell relative"
@@ -851,15 +928,46 @@ onUnmounted(() => {
           :open="store.todoPanelOpen"
           @toggle="store.toggleTodoPanel"
         />
+          </div>
+          <Transition name="utility-rail">
+            <WorkspaceUtilityRail v-if="layout.rail"
+              :directory="workspaceDirectory" :existing-session="Boolean(store.currentSessionId)" :git="gitStatus" :git-failed="gitFailed"
+              :checkpoint-count="checkpointCount" :can-checkpoint="Boolean(checkpointSession)"
+              :agents="agentSummary.agents" :active-agents="agentSummary.active"
+              @folder="openDesktopDirectory()" @change-directory="changeWorkspaceDirectory"
+              @editor="openDesktopDirectory(true)" @launcher="openInspector('launcher')"
+              @diff="openInspector('diff')" @checkpoints="openCheckpoints" @agents="openInspector('agents', $event)"
+            />
+          </Transition>
+          <WorkspaceInspector :tab="inspectorTab" :wide="inspectorWide" :changes="gitStatus?.changes.length"
+            :truncated="gitStatus?.truncated" :active-agents="agentSummary.active" :pending-approvals="agentSummary.approvals"
+            :can-checkpoint="Boolean(checkpointSession)" @select="openInspector" @widen="inspectorWide = !inspectorWide" @close="closeInspector()">
+            <template #workspace>
+              <WorkspaceDrawer v-if="store.currentSessionId && workspaceDirectory"
+                :session-id="store.currentSessionId" :directory="workspaceDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"
+                :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed" :requested-path="requestedPath"
+                :can-quote="!sessions.isMessagePlatformSession" :can-checkpoint="Boolean(checkpointSession)"
+                @refresh="refreshWorkspace" @quote="quoteWorkspacePath" @checkpoints="openCheckpoints"
+              />
+              <p v-else class="desktop-panel-empty">{{ t('slashNeedsWorkspace') }}</p>
+            </template>
+            <template #agents>
+              <div v-if="inspectorTab === 'agents' && selectedTool && directAgentTool" class="desktop-direct-agent sb-scrollbar">
+                <ToolCallCard :item="directAgentTool" dense
+                  :nested-tools="tools.getSubagentChildTools(selectedTool.messageId, selectedTool.toolCallId)"
+                  @approve="store.approveToolCall($event, true)" @reject="store.approveToolCall($event, false)"
+                />
+              </div>
+              <CooperativePanel inline :active-pane="inspectorTab === 'agents' && !directAgentTool" :focused-agent="focusedAgent"
+                :session-id="store.currentSessionId" @summary="agentSummary = $event"
+                @settled="id => { if (!store.waiting) { void store.loadNewMessagesForSession(id); void refreshWorkspace() } }"
+              />
+              <p v-if="inspectorTab === 'agents' && !store.currentSessionId" class="desktop-panel-empty">{{ t('slashNeedsSession') }}</p>
+            </template>
+          </WorkspaceInspector>
+        </div>
         </template>
       </main>
-      <WorkspaceDrawer
-        v-if="workspaceOpen && store.currentSessionId && !isTasksWorkspace" v-model:tab="workspaceTab"
-        :session-id="store.currentSessionId" :directory="workspaceDirectory"
-        :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed"
-        :can-quote="!sessions.isMessagePlatformSession" :modal="workspaceModal"
-        @close="closeWorkspace()" @refresh="refreshGitStatus" @quote="quoteWorkspacePath"
-      />
     </div>
 
     <!-- ───── Floating session menu ───── -->
@@ -911,31 +1019,32 @@ onUnmounted(() => {
       @cancel="store.cancelQuestionAnswers"
     />
 
+    <SettingsModal
+      v-model:visible="ui.settingsVisible"
+      :initial-tab="settingsInitialTab"
+      :has-update-notice="hasUnreadUpdate"
+      :mark-update-notice-read="markUpdateNoticeRead"
+      :set-update-check-result="setUpdateCheckResult"
+      @refresh-model-options="models.refreshModelOptions"
+      @open-session="openSessionFromSettings"
+      @budget-saved="onUsageBudgetSaved"
+    />
+
     <HomeDialogs
       v-model:rename-visible="ui.renameVisible"
       v-model:rename-value="ui.renameValue"
       v-model:delete-confirm-visible="ui.deleteConfirmVisible"
       v-model:tool-detail-visible="tools.toolDetailVisible"
-      v-model:settings-visible="ui.settingsVisible"
-      v-model:account-dialog-visible="accountDialogVisible"
       v-model:shortcuts-help-visible="shortcutsHelpVisible"
-      :settings-initial-tab="settingsInitialTab"
       :is-mac="isMac"
       :is-desktop="isDesktop"
       :tool-detail-dialog-width="tools.toolDetailDialogWidth"
       :tool-detail-items="tools.toolDetailItems"
       :tool-detail-tool-timeline="tools.toolDetailToolTimeline"
-      :has-update-notice="hasUnreadUpdate"
-      :mark-update-notice-read="markUpdateNoticeRead"
-      :set-update-check-result="setUpdateCheckResult"
       @confirm-rename="sessions.confirmRename"
       @confirm-delete-session="sessions.confirmDeleteSession"
       @approve-tool-call="store.approveToolCall($event, true)"
       @reject-tool-call="store.approveToolCall($event, false)"
-      @refresh-model-options="models.refreshModelOptions"
-      @open-session="openSessionFromSettings"
-      @budget-saved="onUsageBudgetSaved"
-      @account-updated="onAccountUpdated"
     />
 
   </div>

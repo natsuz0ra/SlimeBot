@@ -1,23 +1,22 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import hljs from 'highlight.js/lib/common'
-import { ChevronRight, ChevronsDownUp, Copy, Eye, EyeOff, FileText, Folder, GitBranch, MessageSquarePlus, RefreshCw, X } from 'lucide-vue-next'
+import { ChevronRight, ChevronsDownUp, Copy, Eye, EyeOff, FileText, Folder, GitBranch, MessageSquarePlus, RefreshCw, History } from 'lucide-vue-next'
 import { workspaceAPI, type WorkspaceFile, type WorkspaceGitDiff, type WorkspaceGitStatus, type WorkspaceTreeEntry } from '@/api/workspace'
 import CheckpointDiff from '@/components/chat/CheckpointDiff.vue'
 import { formatSize } from '@/utils/format'
-import { modalFocusableElements, ownsModalKeyboard } from '@/utils/dialogFocus'
+import { selectWorkspaceChange } from '@/utils/workspaceInspector'
 import { useToast } from '@/composables/useToast'
 
 const props = defineProps<{
   sessionId: string; directory: string; status?: WorkspaceGitStatus; statusLoading: boolean
-  statusFailed: boolean; tab: 'git' | 'files'; canQuote: boolean; modal: boolean
+  statusFailed: boolean; tab: 'git' | 'files'; canQuote: boolean
+  requestedPath?: string; canCheckpoint?: boolean
 }>()
-const emit = defineEmits<{ close: []; refresh: []; quote: [path: string]; 'update:tab': [tab: 'git' | 'files'] }>()
+const emit = defineEmits<{ refresh: []; quote: [path: string]; checkpoints: [] }>()
 const { t } = useI18n()
 const toast = useToast()
-const panel = ref<HTMLElement>()
-const width = ref(420)
 const hidden = ref(false)
 const folders = reactive(new Map<string, WorkspaceTreeEntry[]>())
 const expanded = reactive(new Set<string>())
@@ -31,17 +30,14 @@ const activeChange = ref('')
 const previewBusy = ref(false)
 const previewFailed = ref(false)
 let previewRequest: AbortController | undefined
-let dragStart = 0
-let dragWidth = 0
-let dragging = false
 
 const directoryName = computed(() => props.directory.split(/[\\/]/).filter(Boolean).pop() || props.directory)
 const gitGroups = computed(() => {
   const changes = props.status?.changes ?? []
   return [
-    { key: 'staged', items: changes.filter(item => !!item.staged).map(item => ({ ...item, code: item.staged, staged: true })) },
-    { key: 'changes', items: changes.filter(item => !!item.unstaged).map(item => ({ ...item, code: item.unstaged, staged: false })) },
-    { key: 'untracked', items: changes.filter(item => item.untracked).map(item => ({ ...item, code: '?', staged: false })) },
+    { key: 'staged', items: changes.filter(item => !!item.staged).map(item => ({ ...item, code: item.staged, staged: true, stats: item.stagedStats })) },
+    { key: 'changes', items: changes.filter(item => !!item.unstaged).map(item => ({ ...item, code: item.unstaged, staged: false, stats: item.unstagedStats })) },
+    { key: 'untracked', items: changes.filter(item => item.untracked).map(item => ({ ...item, code: '?', staged: false, stats: item.unstagedStats })) },
   ].filter(group => group.items.length)
 })
 
@@ -130,7 +126,9 @@ async function selectChange(path: string, staged: boolean) {
   previewRequest = request
   previewBusy.value = true
   try {
-    const content = await workspaceAPI.diff(props.sessionId, path, staged, request.signal)
+    const change = props.status?.changes.find(item => item.path === path)
+    const oldPath = (staged ? change?.staged : change?.unstaged) === 'R' ? change?.oldPath : undefined
+    const content = await workspaceAPI.diff(props.sessionId, path, staged, request.signal, oldPath)
     if (!request.signal.aborted) diff.value = content
   } catch {
     if (!request.signal.aborted) previewFailed.value = true
@@ -145,9 +143,6 @@ function refresh() {
   if (props.tab === 'files') {
     void loadFolder('')
     if (activePath.value) void selectFile(activePath.value)
-  } else if (activeChange.value) {
-    const [staged, ...path] = activeChange.value.split(':')
-    void selectChange(path.join(':'), staged === 'true')
   }
 }
 
@@ -165,10 +160,22 @@ watch(hidden, () => {
   clearPreview()
   void loadFolder('')
 })
-watch(() => panel.value, async () => {
-  await nextTick()
-  panel.value?.focus()
-}, { flush: 'post' })
+watch([() => props.tab, () => props.status, () => props.requestedPath], ([tab, status, requested], [, , oldRequested]) => {
+  if (tab !== 'git') return
+  const changes = status?.changes ?? []
+  if (requested === oldRequested && activeChange.value) {
+    const stage = activeChange.value.startsWith('true:')
+    const path = activeChange.value.slice(stage ? 5 : 6)
+    const change = changes.find(item => item.path === path)
+    if (stage ? change?.staged : change?.unstaged || change?.untracked) {
+      void selectChange(path, stage)
+      return
+    }
+  }
+  const selected = selectWorkspaceChange(changes, requested)
+  if (selected) void selectChange(selected.path, selected.staged)
+  else clearPreview()
+}, { immediate: true })
 onBeforeUnmount(() => { clearFiles(); clearPreview() })
 
 async function copyPath(path: string) {
@@ -178,54 +185,14 @@ async function copyPath(path: string) {
   } catch { toast.error(t('messageCopyFailed')) }
 }
 
-function resize(value: number) {
-  width.value = Math.min(640, Math.max(320, value))
-}
-function startResize(event: PointerEvent) {
-  dragStart = event.clientX
-  dragWidth = width.value
-  dragging = true
-  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
-}
-function drag(event: PointerEvent) {
-  if (dragging) resize(dragWidth + dragStart - event.clientX)
-}
-function onKey(event: KeyboardEvent) {
-  if (props.modal && !ownsModalKeyboard(panel.value)) return
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    emit('close')
-  }
-  if (event.key !== 'Tab' || !panel.value || !props.modal) return
-  const elements = modalFocusableElements(panel.value)
-  const first = elements[0]
-  const last = elements[elements.length - 1]
-  if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.value)) {
-    event.preventDefault()
-    last?.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first?.focus()
-  }
-}
 </script>
 
 <template>
-  <aside ref="panel" tabindex="-1" class="workspace-drawer" :style="{ '--workspace-width': `${width}px` }" :aria-label="t('workspaceDrawer')" :role="modal ? 'dialog' : undefined" :aria-modal="modal || undefined" data-modal-layer="40" @keydown="onKey">
-    <div
-      class="workspace-resize" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="t('workspaceResize')"
-      @pointerdown.prevent="startResize" @pointermove="drag" @lostpointercapture="dragging = false"
-      @keydown.left.prevent="resize(width + 16)" @keydown.right.prevent="resize(width - 16)"
-    />
+  <section class="workspace-drawer" :aria-label="t('workspaceDrawer')">
     <header class="workspace-header">
-      <div class="workspace-tabs" role="group" :aria-label="t('workspaceDrawer')">
-        <button type="button" :aria-pressed="tab === 'git'" @click="emit('update:tab', 'git')">{{ t('workspaceGit') }} <span v-if="status?.changes.length" class="workspace-count">{{ status.changes.length }}</span></button>
-        <button type="button" :aria-pressed="tab === 'files'" @click="emit('update:tab', 'files')">{{ t('workspaceFiles') }}</button>
-      </div>
       <code class="workspace-path" :title="directory">{{ directoryName }}</code>
       <button type="button" class="workspace-icon" :title="t('workspaceRefresh')" :aria-label="t('workspaceRefresh')" @click="refresh"><RefreshCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-      <button type="button" class="workspace-icon" :aria-label="t('close')" @click="emit('close')"><X :size="16" :stroke-width="1.75" aria-hidden="true" /></button>
+      <button v-if="tab === 'git' && canCheckpoint" type="button" class="workspace-icon" :aria-label="t('checkpoints.title')" :title="t('checkpoints.title')" @click="emit('checkpoints')"><History :size="15" aria-hidden="true" /></button>
     </header>
     <template v-if="tab === 'git'">
       <p v-if="statusLoading && !status" class="workspace-state">{{ t('loading') }}</p>
@@ -244,7 +211,10 @@ function onKey(event: KeyboardEvent) {
             <div class="workspace-group-title">{{ t(`workspaceGitGroup.${group.key}`) }} ({{ group.items.length }})</div>
             <button v-for="change in group.items" :key="change.path" type="button" class="workspace-row" :aria-pressed="activeChange === `${change.staged}:${change.path}`" :title="change.oldPath ? `${change.oldPath} → ${change.path}` : change.path" @click="selectChange(change.path, change.staged)">
               <span class="workspace-change" :data-code="change.code">{{ change.code }}</span>
-              <span class="truncate">{{ change.path }}</span>
+              <span class="truncate grow">{{ change.path }}</span>
+              <span v-if="change.stats && !change.stats.binary" class="workspace-line-stats">
+                <span>+{{ change.stats.added }}</span> <span>−{{ change.stats.deleted }}</span>
+              </span>
             </button>
           </div>
         </div>
@@ -302,13 +272,14 @@ function onKey(event: KeyboardEvent) {
         </template>
       </div>
     </template>
-  </aside>
+  </section>
 </template>
 
 <style scoped>
-.workspace-drawer { position: relative; z-index: 10; display: flex; flex-direction: column; flex: 0 0 min(var(--workspace-width), 47vw); width: min(var(--workspace-width), 47vw); min-height: 0; border-left: 1px solid var(--border-subtle); background: var(--bg-main); color: var(--text-primary); outline: none; font-size: 13px; }
-.workspace-resize { position: absolute; z-index: 2; top: 0; bottom: 0; left: -2px; width: 4px; cursor: col-resize; touch-action: none; }
-.workspace-resize:hover, .workspace-resize:focus-visible { border-left: 2px solid var(--sb-brand); }
+.workspace-drawer { display: flex; flex-direction: column; flex: 1; min-height: 0; color: var(--text-primary); font-size: 13px; }
+.workspace-line-stats { flex-shrink: 0; font-size: 11px; }
+.workspace-line-stats span:first-child { color: var(--tool-success-text); }
+.workspace-line-stats span:last-child { color: var(--tool-error-text); }
 .workspace-header, .workspace-preview-bar, .workspace-summary, .workspace-file-tools { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; min-height: 34px; padding: 0 8px; border-bottom: 1px solid var(--border-subtle); }
 .workspace-header { min-height: 44px; }
 .workspace-tabs { display: flex; padding: 2px; gap: 2px; background: var(--bg-subtle); border-radius: 8px; }
@@ -345,9 +316,4 @@ function onKey(event: KeyboardEvent) {
 .workspace-code :deep(.hljs-number) { color: var(--tool-pending-text); }
 .workspace-code .workspace-lines { position: sticky; left: 0; padding-inline: 10px; text-align: right; color: var(--text-muted); background: var(--bg-subtle); user-select: none; }
 .workspace-drawer button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-@media (max-width: 1023px) {
-  .workspace-drawer { position: absolute; z-index: 40; inset: 0 0 0 auto; width: min(480px, 100%); }
-  .workspace-resize { display: none; }
-}
-@media (max-width: 767px) { .workspace-drawer { inset: 0; width: 100%; } }
 </style>

@@ -4,7 +4,7 @@
 
 # SlimeBot Architecture
 
-SlimeBot is a **layered monolith delivered as a single binary with multi-surface clients sharing one backend**. The Go backend owns agent orchestration, tool sandboxing, persistence, and external integrations, while the Vue 3 Web UI (embedded via `go:embed`), Electron desktop app, React + Ink CLI (backed by Go headless mode), Telegram adapter, and external ACP clients all talk to the same application services and SQLite store.
+SlimeBot ships an Electron desktop app with a Vue 3 renderer, a React + Ink terminal UI, and an ACP agent over stdio. These entry points share the Go application services, agent orchestration, tool sandboxing, and SQLite store.
 
 ---
 
@@ -13,7 +13,7 @@ SlimeBot is a **layered monolith delivered as a single binary with multi-surface
 ```text
                     +-------------------------------------------------------+
                     |                  Client Surfaces                      |
-                    |  Vue 3 Web  |  Electron  |  Ink CLI  |  Telegram/ACP  |
+                    |    Electron + Vue 3     |  Ink CLI  |  Telegram/ACP  |
                     +------+-----------+------------+------------+----------+
                            | REST / WS | Loopback   | Loopback   | Bot / JSON-RPC
                            v           v            v            v
@@ -88,7 +88,7 @@ ChatTurnRequest
 
 | Layer | Packages | Responsibilities |
 | --- | --- | --- |
-| Entry & Composition | `cmd/server`, `cmd/cli`, `internal/app` | Server / Desktop / CLI Headless / ACP Agent entrypoints, strict config validation (`config.LoadValidated`), explicit wiring (`Core` / `App`), graceful shutdown |
+| Entry & Composition | `cmd/server`, `cmd/cli`, `internal/app` | Desktop Host / CLI Headless / ACP Agent entrypoints, strict config validation (`config.LoadValidated`), explicit wiring (`Core` / `App`), graceful shutdown |
 | Transport & API | `internal/server/router`, `controller`, `ws`, `apierrors` | Chi REST routes, unified error codes & internal error redaction (`apierrors.MapError`), single-writer WebSocket loop & approval broker |
 | Platforms & Bridges | `internal/platforms/telegram`, `internal/acp/{agent,client}`, `internal/mcp` | Telegram bot & approvals, bidirectional ACP (expose SlimeBot as an ACP agent + drive external ACP agents), MCP server pool |
 | Chat & LLM | `internal/services/chat`, `context`, `llm`, `openai`, `anthropic` | Turn orchestration, tool dispatching, unified `SubagentExecutor`, context budgeting & compaction, explicit `ResolveProvider`, `ProviderCapabilities`, phased streaming HTTP timeouts |
@@ -110,10 +110,10 @@ ChatTurnRequest
 - `timeline.ts`: Unified `TOOL_CALL` / `THINKING` / `PLAN_START` / `PLAN_END` marker parsing and `projectChatHistory`, preserving ordered arrays of subagent thinking segments.
 - `fixtures/`: `ws-events.golden.json`, `timeline.golden.json`, and `turn-consistency.json`, verified by Go, Vue, and CLI test suites to prevent cross-surface drift.
 
-### 4.2 Vue 3 Web Frontend (`frontend/src/`)
+### 4.2 Vue 3 Desktop Renderer (`frontend/src/`)
 
 - **Pure Reducer + Effect Shell**: `stores/chatSessionReducer.ts` owns turn/message/tool/thinking/plan/approval state invariants, while `stores/chatSessionRuntime.ts` manages per-session WebSocket lifecycle, API calls, and UI notifications.
-- **Packaging**: `vue-tsc -b && vite build` writes into `web/dist/`, embedded into the Go server binary via `web/embed.go`.
+- **Packaging**: `vue-tsc -b && vite build` writes into `web/dist/`, embedded into the desktop host via `web/embed.go`. The CLI/ACP archives use the `slimebot_cli` build tag to omit the renderer.
 
 ### 4.3 React + Ink CLI (`cli/src/`)
 
@@ -123,7 +123,7 @@ ChatTurnRequest
 
 ### 4.4 Electron Desktop (`desktop/`)
 
-The Electron shell manages the window, tray, and desktop updater, spawns the local loopback Go host (`NewDesktop` with an ephemeral token), and renders the same embedded Web UI without a login screen.
+The Electron shell manages the window, tray, and desktop updater, spawns the local loopback Go host (`NewDesktop` with an ephemeral token), and loads the embedded renderer. Electron adds the token to local API and WebSocket requests. The CLI bridge uses a separate local token.
 
 ---
 

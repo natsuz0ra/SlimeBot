@@ -66,6 +66,7 @@ function setTheme(theme: Theme, options?: { persist?: boolean; animate?: boolean
   }
   isDark.value = theme === 'dark'
   applyTheme(theme)
+  void window.slimebotDesktop?.setTitleBarTheme(theme).catch(() => {})
   if (options?.persist) {
     localStorage.setItem(STORAGE_KEY, theme)
   }

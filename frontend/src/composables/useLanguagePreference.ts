@@ -1,7 +1,6 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { settingAPI } from '@/api/settings'
-import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
 import {
   createLanguagePreferenceController,
@@ -24,7 +23,6 @@ function writeLocalLanguage(language: LanguageCode) {
 export function useLanguagePreference() {
   const { t, locale } = useI18n()
   const toast = useToast()
-  const authStore = useAuthStore()
 
   const languageOptions: Array<{ value: LanguageCode; labelKey: 'chinese' | 'english' }> = [
     { value: 'zh-CN', labelKey: 'chinese' },
@@ -38,15 +36,6 @@ export function useLanguagePreference() {
     })),
   )
 
-  function ensureAuthHydrated() {
-    if (!authStore.initialized) authStore.hydrate()
-  }
-
-  function canUseRemote() {
-    ensureAuthHydrated()
-    return !!authStore.isAuthenticated
-  }
-
   const controller = createLanguagePreferenceController({
     state: sharedLanguageState,
     getLocale: () => locale.value as string,
@@ -55,7 +44,7 @@ export function useLanguagePreference() {
     },
     readLocalLanguage,
     writeLocalLanguage,
-    canUseRemote,
+    canUseRemote: () => Boolean(window.slimebotDesktop),
     fetchRemoteLanguage: async () => {
       const settings = await settingAPI.get()
       return settings.language

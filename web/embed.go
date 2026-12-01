@@ -1,6 +1,15 @@
+//go:build !slimebot_cli
+
 package web
 
-import "embed"
+import (
+	"embed"
+	"io/fs"
+)
 
 //go:embed all:dist
-var DistFS embed.FS
+var distFS embed.FS
+
+func DesktopAssets() (fs.FS, error) {
+	return fs.Sub(distFS, "dist")
+}

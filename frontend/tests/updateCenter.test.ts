@@ -160,7 +160,7 @@ test('about settings tab keeps only static about content', () => {
 test('home and settings surfaces render unread update notice dots', () => {
   const homeSource = readFileSync(resolve(import.meta.dirname, '../src/pages/HomePage.vue'), 'utf8')
   const sidebarSource = readFileSync(resolve(import.meta.dirname, '../src/components/home/HomeSidebar.vue'), 'utf8')
-  const dialogsSource = readFileSync(resolve(import.meta.dirname, '../src/components/home/HomeDialogs.vue'), 'utf8')
+  const modalSource = readFileSync(resolve(import.meta.dirname, '../src/components/home/SettingsModal.vue'), 'utf8')
   const settingsSource = readFileSync(resolve(import.meta.dirname, '../src/components/settings/SettingsPanel.vue'), 'utf8')
 
   assert.match(homeSource, /useUpdateNotice\(\)/)
@@ -169,8 +169,8 @@ test('home and settings surfaces render unread update notice dots', () => {
   assert.match(homeSource, /:mark-update-notice-read="markUpdateNoticeRead"/)
   assert.match(sidebarSource, /hasUpdateNotice:\s*boolean/)
   assert.match(sidebarSource, /v-if="hasUpdateNotice"[\s\S]*update-notice-dot/)
-  assert.match(dialogsSource, /hasUpdateNotice:\s*boolean/)
-  assert.match(dialogsSource, /markUpdateNoticeRead:\s*\(\) => void/)
+  assert.match(modalSource, /hasUpdateNotice:\s*boolean/)
+  assert.match(modalSource, /markUpdateNoticeRead:\s*\(\) => void/)
   assert.match(settingsSource, /hasUpdateNotice:\s*boolean/)
   assert.match(settingsSource, /markUpdateNoticeRead:\s*\(\) => void/)
   assert.match(settingsSource, /SettingsUpdateTab/)

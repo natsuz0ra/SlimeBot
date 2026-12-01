@@ -24,6 +24,7 @@ const props = withDefaults(
     closeOnEsc?: boolean
     compact?: boolean
     largeTitle?: boolean
+    variant?: 'glass' | 'settings'
   }>(),
   {
     confirmText: undefined,
@@ -143,17 +144,19 @@ onUnmounted(() => {
       <div
         v-if="visible"
         class="fixed inset-0 z-[200] flex items-center justify-center p-4"
-        style="background: var(--overlay-backdrop)"
+        :class="variant ? 'dialog-glass-backdrop' : 'dialog-backdrop'"
+        :style="variant === 'settings' ? { zIndex: 100 } : undefined"
         @pointerdown="onMaskPointerDown"
         @click="onMaskClick"
       >
         <div
           ref="panelRef"
           class="dialog-panel relative flex flex-col overflow-hidden rounded-xl"
+          :class="{ 'dialog-glass-panel': variant, 'dialog-settings-panel': variant === 'settings' }"
           :style="{ width: '100%', maxWidth: width, maxHeight: '90vh' }"
           role="dialog"
           aria-modal="true"
-          data-modal-layer="200"
+          :data-modal-layer="variant === 'settings' ? 100 : 200"
           tabindex="-1"
           :aria-labelledby="title ? titleId : undefined"
           @click.stop
@@ -178,7 +181,7 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <div class="flex-1 overflow-y-auto" :class="compact ? 'px-4 py-3' : 'px-5 py-4'">
+          <div class="flex-1 min-h-0" :class="variant === 'settings' ? 'overflow-hidden' : ['overflow-y-auto', compact ? 'px-4 py-3' : 'px-5 py-4']">
             <slot />
           </div>
 
@@ -220,6 +223,17 @@ onUnmounted(() => {
   border: 1px solid var(--border-default);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.24);
 }
+
+.dialog-backdrop { background: var(--overlay-backdrop); }
+.dialog-glass-backdrop { background: var(--glass-scrim); backdrop-filter: blur(6px); }
+.dialog-panel.dialog-glass-panel {
+  background: var(--glass-modal);
+  backdrop-filter: var(--glass-blur-l3);
+  border-color: var(--border-default);
+  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
+}
+.dialog-settings-panel { height: min(680px, calc(100dvh - 64px)); }
+.dialog-settings-panel .dialog-header { height: 44px; flex-shrink: 0; }
 
 .dialog-title {
   color: var(--text-primary);
@@ -267,7 +281,11 @@ onUnmounted(() => {
 }
 .dialog-fade-enter-from .dialog-panel,
 .dialog-fade-leave-to .dialog-panel {
-  transform: scale(0.95) translateY(-8px);
+  transform: translateY(8px) scale(.97);
   opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog-fade-enter-active, .dialog-fade-leave-active,
+  .dialog-fade-enter-active .dialog-panel, .dialog-fade-leave-active .dialog-panel { transition: none; }
 }
 </style>

@@ -124,14 +124,10 @@ New-Item -ItemType Directory -Force -Path $homeDir | Out-Null
 $configPath = Join-Path $homeDir "config.cfg"
 if (-not (Test-Path $configPath)) {
   Set-Content -Path $configPath -Encoding ASCII -Value @"
-SERVER_PORT=6247
-FRONTEND_PORT=7391
 DB_PATH=~/.slimebot/storage/data.db
 SKILLS_ROOT=~/.slimebot/skills
 CHAT_UPLOAD_ROOT=~/.slimebot/storage/chat_uploads
 WEB_SEARCH_API_KEY=YOUR_TAVILY_API_KEY
-JWT_SECRET=CHANGE_ME_TO_A_RANDOM_SECRET
-JWT_EXPIRE=21600
 "@
 }
 
@@ -143,4 +139,3 @@ if ($pathWasConfigured) {
 } elseif (-not (Get-Command slimebot -ErrorAction SilentlyContinue)) {
   Write-Host "If your shell cannot find slimebot, add this directory to PATH: $shimDir"
 }
-Write-Host "Before starting the web service, set JWT_SECRET in $configPath"

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { CHAT_CONTEXT_KEY } from '@/composables/chat/useChatContext'
 import type { ToolCallItem } from '@/api/chat'
 import { buildFileToolDisplays } from '@/utils/fileToolDisplay'
 
@@ -7,6 +9,8 @@ const props = defineProps<{
   item: ToolCallItem
 }>()
 
+const { t } = useI18n()
+const openDiff = inject(CHAT_CONTEXT_KEY, undefined)?.openWorkspaceDiff
 const displays = computed(() => buildFileToolDisplays(props.item))
 const errorText = computed(() => props.item.status === 'error' || props.item.status === 'rejected' ? (props.item.error || props.item.output || '') : '')
 
@@ -54,6 +58,8 @@ function marker(kind: string) {
           <div class="file-tool-action">{{ summaryText(display) }}</div>
           <div v-if="display.filePath" class="file-tool-path">{{ display.filePath }}</div>
         </div>
+        <button v-if="openDiff && item.status === 'completed' && display.toolName !== 'file_read' && display.filePath"
+          type="button" class="file-review-link" @click="openDiff(display.filePath)">{{ t('desktopDiff') }}</button>
       </div>
 
       <div v-if="showDiff(display)" class="file-tool-diff sb-scrollbar" role="list">
@@ -82,6 +88,8 @@ function marker(kind: string) {
 </template>
 
 <style scoped>
+.file-review-link { margin-left: auto; flex-shrink: 0; color: var(--sb-brand); font-size: 12px; }
+.file-review-link:hover { text-decoration: underline; }
 .file-tool-list {
   display: flex;
   flex-direction: column;

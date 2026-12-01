@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, X, type LucideIcon } from 'lucide-vue-next'
+import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
 import CodeMirror from 'vue-codemirror6'
 
 import AppDialog from '@/components/ui/AppDialog.vue'
@@ -22,7 +22,6 @@ import SettingsPlatformTab from '@/components/settings/SettingsPlatformTab.vue'
 import PlatformConfigDialog from '@/components/settings/PlatformConfigDialog.vue'
 import SettingsUpdateTab from '@/components/settings/SettingsUpdateTab.vue'
 import SettingsAboutTab from '@/components/settings/SettingsAboutTab.vue'
-import AccountEditDialog from '@/components/settings/AccountEditDialog.vue'
 import { llmAPI } from '@/api/llm'
 import { mcpAPI } from '@/api/mcp'
 import { settingAPI } from '@/api/settings'
@@ -40,13 +39,9 @@ import { useSettingsConfirmDialog } from '@/composables/settings/useSettingsConf
 import { useSettingsWebSearch } from '@/composables/settings/useSettingsWebSearch'
 import { useLanguagePreference, type LanguageCode } from '@/composables/useLanguagePreference'
 import { createWebSandboxModeOptions, toWebSandboxMode } from '@/utils/sandboxSettings'
-import { useAuthStore } from '@/stores/auth'
-import { useChatStore } from '@/stores/chat'
-import { useRouter } from 'vue-router'
 import type { UpdateCheckResult } from '@/types/update'
 
 const emit = defineEmits<{
-  close: []
   llmChanged: []
   openSession: [sessionId: string]
   budgetSaved: []
@@ -61,9 +56,6 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const toast = useToast()
-const authStore = useAuthStore()
-const chatStore = useChatStore()
-const router = useRouter()
 const { language, languageSelectOptions, savingLanguage, loadLanguage, changeLanguage } = useLanguagePreference()
 
 const settingsTabs: { key: SettingsTabKey; labelKey: string; icon: LucideIcon }[] = [
@@ -119,7 +111,6 @@ watch(proxyUrl, () => {
   proxyTestError.value = ''
 })
 const skillsFileInputRef = ref<HTMLInputElement | null>(null)
-const accountDialogVisible = ref(false)
 const messagePlatformDefaultModel = ref('')
 watch(llmList, (models) => {
   if (messagePlatformDefaultModel.value && !models.some((model) => model.id === messagePlatformDefaultModel.value)) {
@@ -440,21 +431,6 @@ function deleteMemoryEntry(target: MemoryTarget, index: number) {
   })
 }
 
-function openAccountDialog() {
-  accountDialogVisible.value = true
-}
-
-function logout() {
-  chatStore.disconnectSocket({ silentConnectionNotice: true })
-  chatStore.resetToNewSession()
-  authStore.clearAuth()
-  void router.replace('/login')
-}
-
-function onAccountUpdated() {
-  accountDialogVisible.value = false
-}
-
 function deleteLLM(id: string) {
   confirmDeleteDescription.value = 'confirmDeleteItem'
   openConfirmDialog(async () => {
@@ -530,28 +506,14 @@ watch(tab, (nextTab) => {
 
 <template>
   <div class="h-full flex flex-col overflow-hidden settings-root">
-    <div class="flex items-center justify-between px-5 h-13 flex-shrink-0 settings-header">
-      <div class="flex items-center gap-2.5">
-        <SlidersHorizontal :size="19" :stroke-width="1.75" class="sb-text-secondary shrink-0" aria-hidden="true" />
-        <span class="settings-title">{{ t('settings') }}</span>
-      </div>
-      <button
-        type="button"
-        class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer settings-close-btn"
-        :aria-label="t('close')"
-        @click="emit('close')"
-      >
-        <X :size="16" :stroke-width="1.75" aria-hidden="true" />
-      </button>
-    </div>
-
     <div class="flex flex-1 overflow-hidden settings-body">
       <aside class="w-44 flex-shrink-0 p-2.5 flex flex-col gap-1 overflow-y-auto settings-sidebar">
         <button
-          v-for="item in settingsTabs"
+          v-for="(item, index) in settingsTabs"
+          :style="{ '--reveal-index': index }"
           :key="item.key"
           type="button"
-          class="relative w-full text-left px-3.5 h-9 rounded-xl transition-all duration-150 cursor-pointer settings-tab flex items-center gap-2"
+          class="relative w-full text-left px-3.5 h-9 rounded-xl transition-all duration-150 cursor-pointer settings-tab motion-cascade flex items-center gap-2"
           :class="tab === item.key ? 'settings-tab-active' : 'settings-tab-inactive'"
           @click="tab = item.key"
         >
@@ -568,7 +530,7 @@ watch(tab, (nextTab) => {
 
       <section
         ref="settingsContent"
-        class="flex-1 min-w-0 overflow-y-auto px-5 py-5 relative settings-content"
+        class="flex-1 min-w-0 overflow-y-auto px-5 py-5 relative settings-content motion-cascade"
         :aria-labelledby="tabTitleId"
       >
         <h2 :id="tabTitleId" class="settings-page-title">{{ tabTitle }}</h2>
@@ -591,9 +553,7 @@ watch(tab, (nextTab) => {
           :testing-proxy="testingProxy"
           :proxy-test-result="proxyTestResult"
           :proxy-test-error="proxyTestError"
-          @open-account="openAccountDialog"
           @open-web-search="openWebSearchDialog"
-          @logout="logout"
           @language-change="onLanguageChange"
           @sandbox-mode-change="onSandboxModeChange"
           @sandbox-network-change="onSandboxNetworkChange"
@@ -843,11 +803,6 @@ watch(tab, (nextTab) => {
       </div>
     </div>
   </AppDialog>
-
-  <AccountEditDialog
-    v-model:visible="accountDialogVisible"
-    @success="onAccountUpdated"
-  />
 
   <AppDialog
     v-model:visible="webSearchDialogVisible"

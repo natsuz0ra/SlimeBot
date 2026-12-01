@@ -50,7 +50,7 @@ test('mobile user message actions are visible without hover', () => {
   assert.match(itemSource, /@media\s*\(hover:\s*none\),\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.user-message-actions--hidden\s*\{[\s\S]*?opacity:\s*0;[\s\S]*?pointer-events:\s*none;/)
 })
 
-test('settings typography and narrow tabs use semantic styles', () => {
+test('desktop settings use a two-column layout with a scrollable settings pane', () => {
   const panelSource = readFileSync(resolve(projectRoot, 'src/components/settings/SettingsPanel.vue'), 'utf8')
   const basicSource = readFileSync(resolve(projectRoot, 'src/components/settings/SettingsBasicTab.vue'), 'utf8')
   const llmSource = readFileSync(resolve(projectRoot, 'src/components/settings/SettingsLLMTab.vue'), 'utf8')
@@ -66,8 +66,9 @@ test('settings typography and narrow tabs use semantic styles', () => {
   assert.match(settingsStyles, /\.settings-item-sub\s*\{[\s\S]*?font-size:\s*13px;/)
   assert.match(settingsStyles, /\.settings-action-text\s*\{[\s\S]*?font-size:\s*12px;/)
   assert.match(llmSource, /\.llm-protocol-badge\s*\{[\s\S]*?font-size:\s*11px;/)
-  assert.match(settingsStyles, /@media\s*\(max-width:\s*720px\)\s*\{[\s\S]*?\.settings-body\s*\{[\s\S]*?flex-direction:\s*column;/)
-  assert.match(settingsStyles, /@media\s*\(max-width:\s*720px\)\s*\{[\s\S]*?\.settings-sidebar\s*\{[\s\S]*?overflow-x:\s*auto;/)
+  assert.match(panelSource, /class="flex flex-1 overflow-hidden settings-body"/)
+  assert.match(panelSource, /class="[^"]*overflow-y-auto[^"]*settings-sidebar"/)
+  assert.match(panelSource, /class="[^"]*min-w-0[^"]*overflow-y-auto[^"]*settings-content[^"]*"/)
 })
 
 test('Agent Team block is semantic, responsive, and disables active motion when requested', () => {

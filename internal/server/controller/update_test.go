@@ -43,7 +43,7 @@ func TestGetUpdateCheckReturnsResult(t *testing.T) {
 		ReleaseURL:      "https://example.test/release",
 		PublishedAt:     time.Date(2026, 5, 17, 1, 2, 3, 0, time.UTC),
 	}}
-	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	controller.SetUpdateService(stub)
 
 	req := httptest.NewRequest(http.MethodGet, "/update/check?force=1", nil)
@@ -72,7 +72,7 @@ func TestGetUpdateJobReturnsStatus(t *testing.T) {
 		Target:  "v1.26.2",
 		Message: "Downloading",
 	}}
-	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	controller.SetUpdateService(stub)
 
 	req := httptest.NewRequest(http.MethodGet, "/update/job", nil)
@@ -98,7 +98,7 @@ func TestApplyUpdateStartsJob(t *testing.T) {
 		Target:  "v1.26.2",
 		Message: "Update helper started",
 	}}
-	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	controller.SetUpdateService(stub)
 	body := bytes.NewBufferString(`{"targetVersion":"v1.26.2"}`)
 

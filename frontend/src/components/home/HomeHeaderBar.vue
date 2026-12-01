@@ -56,7 +56,7 @@ function onClearPrivacyClick() {
 </script>
 
 <template>
-  <header class="header-bar relative z-30 flex items-center h-12 flex-shrink-0 px-3 gap-2" @keydown.esc="dismissTopMenu">
+  <header class="header-bar desktop-drag relative z-30 flex items-center h-10 flex-shrink-0 px-3 gap-2" @keydown.esc="dismissTopMenu">
     <button
       type="button"
       class="sb-text-muted w-8 h-8 flex shrink-0 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
@@ -119,7 +119,7 @@ function onClearPrivacyClick() {
     <Transition name="top-menu-pop">
       <div
         v-if="topMenuVisible && canManageCurrentSession"
-        class="absolute top-[46px] left-1/2 -translate-x-1/2 w-max min-w-40 max-w-[calc(100vw-2rem)] rounded-lg py-1 overflow-hidden z-[85] top-menu-glass"
+        class="absolute top-[39px] left-1/2 -translate-x-1/2 w-max min-w-40 max-w-[calc(100vw-2rem)] rounded-lg py-1 overflow-hidden z-[85] top-menu-glass"
         @click.stop
       >
         <button

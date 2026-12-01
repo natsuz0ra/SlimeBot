@@ -66,7 +66,7 @@ func (h *HTTPController) WorkspaceGitDiff(c WebContext) {
 		return
 	}
 	if root, ok := h.workspaceDirectory(c); ok {
-		data, err := workspace.Diff(c.Request().Context(), root, c.Query("path"), staged)
+		data, err := workspace.Diff(c.Request().Context(), root, c.Query("path"), staged, c.Query("oldPath"))
 		workspaceResult(c, data, err)
 	}
 }

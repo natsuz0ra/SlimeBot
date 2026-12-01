@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
+  platform: process.platform,
+  setTitleBarTheme: theme => ipcRenderer.invoke('desktop:set-titlebar-theme', theme),
+  openPath: directory => ipcRenderer.invoke('desktop:open-path', directory),
+  openInEditor: directory => ipcRenderer.invoke('desktop:open-in-editor', directory),
   updateCheck: () => ipcRenderer.invoke('desktop:update-check'),
   updateJob: () => ipcRenderer.invoke('desktop:update-job'),
   updateApply: () => ipcRenderer.invoke('desktop:update-apply'),

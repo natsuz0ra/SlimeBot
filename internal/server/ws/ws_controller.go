@@ -89,7 +89,7 @@ func (a *activeChatCanceler) Cancel() bool {
 	return true
 }
 
-func NewController(chatService *chatsvc.ChatService, planService *plansvc.PlanService, allowedOrigins ...string) *Controller {
+func NewController(chatService *chatsvc.ChatService, planService *plansvc.PlanService) *Controller {
 	w := &Controller{
 		chatService: chatService,
 		planService: planService,
@@ -105,15 +105,7 @@ func NewController(chatService *chatsvc.ChatService, planService *plansvc.PlanSe
 				if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 					return false
 				}
-				if parsed.Host == r.Host {
-					return true
-				}
-				for _, allowed := range allowedOrigins {
-					if origin == allowed {
-						return true
-					}
-				}
-				return false
+				return parsed.Host == r.Host
 			},
 		},
 	}

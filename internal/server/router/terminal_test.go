@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"slimebot/internal/auth"
-	"slimebot/internal/config"
 	"slimebot/internal/server/controller"
 	"slimebot/internal/server/ws"
 	settingssvc "slimebot/internal/services/settings"
@@ -37,19 +35,12 @@ func TestTerminalRoutesAuthenticateAndCheckWebSocketOrigin(t *testing.T) {
 		manager.CloseAll(ctx)
 	})
 	policy := &terminalTestSettings{enabled: true}
-	tokens, err := auth.NewTokenManager("test-terminal-secret", 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := tokens.Generate("test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	const token = "test-terminal-secret"
 	httpController := &controller.HTTPController{}
 	httpController.SetTerminalService(manager, policy)
 	wsController := ws.NewController(nil, nil)
 	wsController.SetTerminalService(manager, policy.Terminal)
-	server := httptest.NewServer(New(config.Config{}, tokens, httpController, wsController, nil, RouterConfig{Headless: true}))
+	server := httptest.NewServer(New(httpController, wsController, nil, RouterConfig{Headless: true, CLIToken: token}))
 	defer server.Close()
 
 	resp, err := http.Get(server.URL + "/api/terminal/status")
@@ -65,7 +56,7 @@ func TestTerminalRoutesAuthenticateAndCheckWebSocketOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-CLI-Token", token)
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -79,8 +70,8 @@ func TestTerminalRoutesAuthenticateAndCheckWebSocketOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws/terminal?terminalId=" + info.ID + "&token=" + token
-	refused, wrongOrigin, err := websocket.DefaultDialer.Dial(url, http.Header{"Origin": {"https://other.example"}})
+	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws/terminal?terminalId=" + info.ID
+	refused, wrongOrigin, err := websocket.DefaultDialer.Dial(url, http.Header{"Origin": {"https://other.example"}, "X-CLI-Token": {token}})
 	if refused != nil {
 		_ = refused.Close()
 	}
@@ -90,7 +81,7 @@ func TestTerminalRoutesAuthenticateAndCheckWebSocketOrigin(t *testing.T) {
 	if err == nil || wrongOrigin == nil || wrongOrigin.StatusCode != http.StatusForbidden {
 		t.Fatalf("untrusted origin returned %v", err)
 	}
-	conn, _, err := websocket.DefaultDialer.Dial(url, http.Header{"Origin": {server.URL}})
+	conn, _, err := websocket.DefaultDialer.Dial(url, http.Header{"Origin": {server.URL}, "X-CLI-Token": {token}})
 	if err != nil {
 		t.Fatal(err)
 	}

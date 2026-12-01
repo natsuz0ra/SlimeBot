@@ -4,6 +4,7 @@ const { spawn } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
 const path = require('node:path')
 const { existsSync, mkdirSync } = require('node:fs')
+const { realpath, stat } = require('node:fs/promises')
 
 if (!app.isPackaged && process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR) {
   mkdirSync(process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR, { recursive: true })
@@ -16,6 +17,8 @@ let tray
 let backend
 let backendToken = ''
 let backendOrigin = ''
+let rendererOrigin = ''
+let devServer
 let quitting = false
 let quitPending = false
 let stoppingBackend = false
@@ -47,12 +50,11 @@ function backendExecutable() {
 }
 
 function startBackend() {
+  stoppingBackend = false
   return new Promise((resolve, reject) => {
     const token = randomBytes(32).toString('hex')
     const backendEnv = { ...process.env }
-    for (const key of ['SERVER_PORT', 'FRONTEND_ORIGIN', 'JWT_SECRET']) {
-      delete backendEnv[key]
-    }
+    delete backendEnv.JWT_SECRET
     const child = spawn(backendExecutable(), ['desktop-host'], {
       cwd: app.getPath('home'),
       env: backendEnv,
@@ -135,7 +137,7 @@ async function recover(error) {
   })
   if (result.response !== 0) return requestQuit(true)
   try {
-    const origin = await startBackend()
+    const origin = await startRenderer()
     if (window) {
       await window.loadURL(origin)
       showWindow()
@@ -155,11 +157,14 @@ function showWindow() {
 }
 
 function makeWindow(origin) {
+  const dark = nativeTheme.shouldUseDarkColors
   window = new BrowserWindow({
     width: 1280, height: 850, minWidth: 900, minHeight: 620,
     title: 'SlimeBot',
     icon: path.join(__dirname, 'resources', 'icon.png'),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#141416' : '#ffffff',
+    backgroundColor: windowBackground(dark),
+    ...(process.platform === 'win32' && { titleBarStyle: 'hidden', titleBarOverlay: titleBarOverlay(dark) }),
+    ...(process.platform === 'darwin' && { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 12, y: 12 } }),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -176,13 +181,62 @@ function makeWindow(origin) {
     }
   })
   window.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(`${backendOrigin}/`)) event.preventDefault()
+    if (!url.startsWith(`${rendererOrigin}/`)) event.preventDefault()
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
   })
   void window.loadURL(origin)
+}
+
+function windowBackground(dark) {
+  return dark ? '#0f0f11' : '#f5f5f7'
+}
+
+function titleBarOverlay(dark) {
+  return { color: '#00000000', symbolColor: dark ? '#e4e4e7' : '#111827', height: 40 }
+}
+
+async function startRenderer() {
+  const origin = await startBackend()
+  if (!app.isPackaged && process.argv.includes('--vite')) {
+    try {
+      await devServer?.close()
+      const { startDevServer } = await import('../frontend/desktop-dev.mjs')
+      devServer = await startDevServer(origin)
+      rendererOrigin = devServer.resolvedUrls.local[0].replace(/\/$/, '')
+      return rendererOrigin
+    } catch (error) {
+      await stopBackend()
+      throw error
+    }
+  }
+  rendererOrigin = origin
+  return rendererOrigin
+}
+
+async function checkedDirectory(value) {
+  if (typeof value !== 'string' || !path.isAbsolute(value)) throw new Error('Expected an absolute directory')
+  const directory = await realpath(value)
+  if (!(await stat(directory)).isDirectory()) throw new Error('Expected an existing directory')
+  return directory
+}
+
+async function openInEditor(directory) {
+  const windowsRoots = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'), process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+  const executable = process.platform === 'win32'
+    ? windowsRoots.filter(Boolean).map(root => path.join(root, 'Microsoft VS Code', 'Code.exe')).find(existsSync) || 'Code.exe'
+    : 'code'
+  const launch = (command, args, detached = false) => new Promise(resolve => {
+    const child = spawn(command, args, { detached, stdio: 'ignore', windowsHide: true })
+    child.once('error', () => resolve(false))
+    if (detached) child.once('spawn', () => { child.unref(); resolve(true) })
+    else child.once('exit', code => resolve(code === 0))
+  })
+  if (await launch(executable, [directory], process.platform === 'win32')) return
+  if (process.platform === 'darwin' && await launch('/usr/bin/open', ['-b', 'com.microsoft.VSCode', directory])) return
+  throw new Error(label('无法启动 VS Code', 'Could not launch VS Code'))
 }
 
 function makeTray() {
@@ -216,10 +270,27 @@ async function requestQuit(force = false) {
   }
   quitting = true
   await stopBackend()
+  await devServer?.close()
   app.quit()
 }
 
 function registerSecurity() {
+  ipcMain.handle('desktop:set-titlebar-theme', (event, theme) => {
+    verifySender(event)
+    if (theme !== 'dark' && theme !== 'light') throw new Error('Invalid desktop theme')
+    const dark = theme === 'dark'
+    window.setBackgroundColor(windowBackground(dark))
+    if (process.platform === 'win32') window.setTitleBarOverlay(titleBarOverlay(dark))
+  })
+  ipcMain.handle('desktop:open-path', async (event, value) => {
+    verifySender(event)
+    const error = await shell.openPath(await checkedDirectory(value))
+    if (error) throw new Error(error)
+  })
+  ipcMain.handle('desktop:open-in-editor', async (event, value) => {
+    verifySender(event)
+    await openInEditor(await checkedDirectory(value))
+  })
   ipcMain.handle('desktop:notify', (event, payload) => {
     verifySender(event)
     if (!Notification.isSupported() || window?.isFocused()) return false
@@ -238,8 +309,9 @@ function registerSecurity() {
   const webSession = session.defaultSession
   webSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   webSession.webRequest.onBeforeSendHeaders((details, callback) => {
-    if (backendOrigin && backendToken &&
-      (details.url.startsWith(`${backendOrigin}/api/`) || details.url.startsWith(backendOrigin.replace('http:', 'ws:') + '/ws/'))) {
+    const contents = window && !window.isDestroyed() ? window.webContents : undefined
+    if (backendOrigin && backendToken && contents && details.webContentsId === contents.id &&
+      (details.url.startsWith(`${rendererOrigin}/api/`) || details.url.startsWith(rendererOrigin.replace('http:', 'ws:') + '/ws/'))) {
       details.requestHeaders.Authorization = `Bearer ${backendToken}`
     }
     callback({ requestHeaders: details.requestHeaders })
@@ -331,7 +403,8 @@ async function checkPreviewUpdate() {
 }
 
 function verifySender(event) {
-  if (!window || event.sender !== window.webContents || !event.senderFrame.url.startsWith(`${backendOrigin}/`)) {
+  if (!window || !backendOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
+    !event.senderFrame.url.startsWith(`${rendererOrigin}/`)) {
     throw new Error('Untrusted desktop request')
   }
 }
@@ -363,7 +436,7 @@ if (!app.requestSingleInstanceLock()) {
       { role: 'editMenu' },
     ]))
     try {
-      const origin = await startBackend()
+      const origin = await startRenderer()
       makeWindow(origin)
     } catch (error) {
       await recover(error)

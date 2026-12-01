@@ -42,7 +42,7 @@ watch(() => props.active, async () => {
 </template>
 
 <style scoped>
-.slash-menu { position: absolute; z-index: 45; bottom: calc(100% + 6px); left: 0; right: 0; max-width: 460px; border: 1px solid var(--menu-border); border-radius: 10px; background: var(--menu-bg); box-shadow: var(--menu-shadow); overflow: hidden; }
+.slash-menu { position: absolute; z-index: 45; bottom: calc(100% + 6px); left: 0; right: 0; max-width: 460px; border: 1px solid var(--menu-border); border-radius: 10px; background: var(--glass-popover); backdrop-filter: var(--glass-blur-l3); box-shadow: var(--glass-rim-strong), var(--glass-shadow); overflow: hidden; }
 .slash-options { max-height: min(280px, 38dvh); overflow-y: auto; padding: 6px; }
 .slash-group { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .slash-options button { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 8px; border-radius: 6px; color: var(--text-primary); text-align: left; cursor: pointer; }

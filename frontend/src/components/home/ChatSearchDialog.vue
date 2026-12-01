@@ -92,7 +92,7 @@ function moveResult(direction: number) {
 </script>
 
 <template>
-  <AppDialog :visible="visible" :title="t('chatSearch')" width="680px" hide-footer @cancel="emit('close')">
+  <AppDialog :visible="visible" :title="t('chatSearch')" width="680px" variant="glass" hide-footer @cancel="emit('close')">
     <div class="chat-search" @keydown.down.prevent="moveResult(1)" @keydown.up.prevent="moveResult(-1)">
       <div class="search-field">
         <Search :size="18" :stroke-width="1.75" aria-hidden="true" />

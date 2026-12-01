@@ -8,21 +8,18 @@ import (
 	"strings"
 	"time"
 
-	"slimebot/internal/auth"
-	"slimebot/internal/config"
 	"slimebot/internal/server/controller"
 	"slimebot/internal/server/middleware"
 	"slimebot/internal/server/ws"
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
-	"github.com/go-chi/cors"
 	"github.com/go-chi/httprate"
 )
 
 // RouterConfig holds optional router-level settings.
 type RouterConfig struct {
-	// CLIToken, if set, enables localhost CLI token bypass auth.
+	// CLIToken authenticates the CLI bridge on loopback.
 	CLIToken string
 	// Headless, if true, skips SPA static file routes.
 	Headless bool
@@ -31,21 +28,8 @@ type RouterConfig struct {
 }
 
 // New builds the HTTP router with REST and WebSocket routes.
-func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *controller.HTTPController, wsController *ws.Controller, staticFS fs.FS, routerCfg ...RouterConfig) http.Handler {
-	var rc RouterConfig
-	if len(routerCfg) > 0 {
-		rc = routerCfg[0]
-	}
+func New(httpController *controller.HTTPController, wsController *ws.Controller, staticFS fs.FS, rc RouterConfig) http.Handler {
 	r := chi.NewRouter()
-	if strings.TrimSpace(cfg.Frontend) != "" {
-		r.Use(cors.Handler(cors.Options{
-			AllowedOrigins:   []string{cfg.Frontend},
-			AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-			AllowedHeaders:   []string{"Content-Type", "Authorization"},
-			ExposedHeaders:   []string{"Content-Disposition"},
-			AllowCredentials: true,
-		}))
-	}
 	r.Use(chimiddleware.Compress(5))
 
 	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -56,9 +40,6 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 	// REST API
 	r.Route("/api", func(api chi.Router) {
 		api.Use(httprate.LimitByIP(400, time.Minute))
-		if rc.DesktopToken == "" {
-			api.With(httprate.LimitByIP(30, time.Minute)).Post("/login", adapt(httpController.Login))
-		}
 		api.Route("/webhooks/platforms", func(webhooks chi.Router) {
 			webhooks.Use(httprate.LimitByIP(120, time.Minute))
 			handler := platformWebhookHandler(httpController.ServePlatformWebhook)
@@ -66,12 +47,8 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 			webhooks.Post("/{platform}", handler)
 		})
 
-		authmw := middleware.RequireJWT(tokenManager, rc.CLIToken, rc.DesktopToken)
+		authmw := middleware.RequireLocalToken(rc.CLIToken, rc.DesktopToken)
 		api.With(authmw).Route("/", func(api chi.Router) {
-			if rc.DesktopToken == "" {
-				api.Put("/account", adapt(httpController.UpdateAccount))
-			}
-
 			api.Get("/sessions/search", adapt(httpController.SearchChats))
 			api.Get("/sessions", adapt(httpController.ListSessions))
 			api.Post("/sessions", adapt(httpController.CreateSession))
@@ -184,7 +161,7 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 	})
 
 	// WebSocket
-	wsAuthmw := middleware.RequireJWT(tokenManager, rc.CLIToken, rc.DesktopToken)
+	wsAuthmw := middleware.RequireLocalToken(rc.CLIToken, rc.DesktopToken)
 	r.With(wsAuthmw).Get("/ws/terminal", wsController.Terminal)
 	r.With(wsAuthmw).Get("/ws/chat", func(w http.ResponseWriter, req *http.Request) {
 		wsController.Chat(w, req)

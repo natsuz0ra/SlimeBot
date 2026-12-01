@@ -17,7 +17,7 @@ env:
 
 jobs:
   release:
-    name: Build and publish Release
+    name: Build CLI / ACP and publish Release
     runs-on: ubuntu-latest
 
     steps:
@@ -47,19 +47,15 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: |
-            package-lock.json
-            frontend/package-lock.json
             cli/package-lock.json
             cli/packages/ink/package-lock.json
 
       - name: Install dependencies
         run: |
-          npm ci
-          npm ci --prefix frontend
           npm ci --prefix cli/packages/ink
           npm ci --prefix cli
 
-      - name: Build release packages
+      - name: Build CLI and ACP packages
         env:
           VERSION: ${{ env.RELEASE_VERSION }}
         shell: bash

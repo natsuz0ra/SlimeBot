@@ -1,5 +1,4 @@
 import { apiClient } from '@/api/client'
-import { getAuthToken } from '@/utils/authStorage'
 
 export interface TerminalOptions {
   chatSessionId?: string
@@ -49,10 +48,8 @@ export function connectTerminal(id: string, handlers: {
   onReconnect: (attempt: number) => void
 }) {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const base = import.meta.env.VITE_WS_URL || `${protocol}//${location.host}`
   const query = new URLSearchParams({ terminalId: id })
-  if (!window.slimebotDesktop) query.set('token', getAuthToken())
-  const url = `${base}/ws/terminal?${query}`
+  const url = `${protocol}//${location.host}/ws/terminal?${query}`
   let ws: WebSocket | undefined
   let stopped = false
   let attempt = 0

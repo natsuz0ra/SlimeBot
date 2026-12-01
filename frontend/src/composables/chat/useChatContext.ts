@@ -2,7 +2,14 @@ import { inject, provide, type ComputedRef, type InjectionKey } from 'vue'
 import type { ToolCallItem } from '@/api/chat'
 import type { ReplyTimelineEntry } from '@/types/chat'
 
+export interface ToolCallLocation {
+  messageId: string
+  toolCallId: string
+}
+
 export interface ChatMessageContext {
+  openWorkspaceDiff?: (path: string) => void
+  openAgentDetails?: (id?: string, tool?: ToolCallLocation) => void
   sendToTerminal?: (code: string, language: string) => void
   waiting: ComputedRef<boolean>
   planGenerating: ComputedRef<boolean>

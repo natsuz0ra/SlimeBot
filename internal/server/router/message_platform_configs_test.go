@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"slimebot/internal/auth"
-	"slimebot/internal/config"
 	"slimebot/internal/server/controller"
 	"slimebot/internal/server/ws"
 
@@ -17,21 +15,14 @@ import (
 )
 
 func TestPlatformRoutesAuthAndRateLimits(t *testing.T) {
-	tokens, err := auth.NewTokenManager("platform-route-test", 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwt, err := tokens.Generate("tester")
-	if err != nil {
-		t.Fatal(err)
-	}
-	router := New(config.Config{}, tokens, &controller.HTTPController{}, &ws.Controller{}, nil, RouterConfig{Headless: true})
+	const cliToken = "platform-route-test"
+	router := New(&controller.HTTPController{}, &ws.Controller{}, nil, RouterConfig{Headless: true, CLIToken: cliToken})
 	call := func(method, path, token string) int {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(method, path, nil)
+		req := localRequest(method, path, nil)
 		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("X-CLI-Token", token)
 		}
 		router.ServeHTTP(rec, req)
 		return rec.Code
@@ -46,10 +37,10 @@ func TestPlatformRoutesAuthAndRateLimits(t *testing.T) {
 			t.Fatalf("unauthenticated %s = %d", route.path, code)
 		}
 	}
-	if code := call(http.MethodGet, "/api/message-platform-configs/catalog", jwt); code != http.StatusOK {
+	if code := call(http.MethodGet, "/api/message-platform-configs/catalog", cliToken); code != http.StatusOK {
 		t.Fatalf("authenticated catalog = %d", code)
 	}
-	if code := call(http.MethodGet, "/api/message-platform-configs/weixin/qr-poll", jwt); code != http.StatusBadRequest {
+	if code := call(http.MethodGet, "/api/message-platform-configs/weixin/qr-poll", cliToken); code != http.StatusBadRequest {
 		t.Fatalf("authenticated QR poll without a QR code = %d", code)
 	}
 	for i := range 120 {
@@ -97,7 +88,7 @@ func TestWebhookBodyLimit(t *testing.T) {
 	}{
 		{limit, false, 202, 1}, {limit + 1, false, 413, 1}, {limit + 1, true, 413, 2},
 	} {
-		req := httptest.NewRequest(http.MethodPost, "/webhook", strings.NewReader(strings.Repeat(" ", test.size)))
+		req := localRequest(http.MethodPost, "/webhook", strings.NewReader(strings.Repeat(" ", test.size)))
 		if test.chunked {
 			req.ContentLength = -1
 		}

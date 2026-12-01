@@ -190,6 +190,7 @@ onUnmounted(() => {
 
           <ToolCallInline
             v-else-if="row.entry.kind === 'tool_start' && ctx.getReplyToolItem(item.id, row.entry.toolCallId)"
+            :message-id="item.id"
             :item="ctx.getReplyToolItem(item.id, row.entry.toolCallId)!"
             :nested-tools="ctx.getSubagentChildTools(item.id, row.entry.toolCallId)"
             @approve="ctx.approveToolCall($event, true)"

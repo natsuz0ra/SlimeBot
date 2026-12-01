@@ -99,11 +99,11 @@ function toggleGroup(path: string) {
 </script>
 
 <template>
-  <aside class="sidebar-panel absolute inset-y-0 left-0 w-64 flex flex-col z-30">
-    <div class="sidebar-header flex items-center justify-between px-3.5 h-12">
+  <aside class="sidebar-panel relative flex flex-col z-30">
+    <div class="sidebar-header desktop-drag flex shrink-0 items-center justify-between px-3 h-10">
       <div class="flex items-center gap-2 min-w-0">
-        <AppLogo :size="24" />
-        <span class="sb-text-primary text-[15px] font-semibold brand-tech-font truncate">SlimeBot</span>
+        <AppLogo :size="21" />
+        <span class="sb-text-primary text-[15px] font-semibold brand-tech-font sidebar-brand-name truncate">SlimeBot</span>
       </div>
 
       <div class="flex items-center gap-1 flex-shrink-0">
@@ -128,7 +128,7 @@ function toggleGroup(path: string) {
       </div>
     </div>
 
-    <nav class="sidebar-primary-nav" :aria-label="t('scheduleNavigation')">
+    <nav class="sidebar-primary-nav motion-cascade" :aria-label="t('scheduleNavigation')">
       <button type="button" class="sidebar-task-link" :class="{ active: tasksActive }" :aria-current="tasksActive ? 'page' : undefined" @click="emit('openTasks')">
         <CalendarClock :size="19" :stroke-width="1.75" aria-hidden="true" />
         <span>{{ t('scheduleSettings') }}</span>
@@ -138,7 +138,7 @@ function toggleGroup(path: string) {
       <div v-if="directoryOptions.length > 2 || directoryFilter !== 'all'" class="mx-1 mb-2">
         <AppSelect v-model="directoryFilter" :options="directoryOptions" size="xs" :aria-label="t('sessionAllDirectories')" />
       </div>
-      <section v-if="sidebarGroups.pinnedSessions.length" class="mb-1 border-b border-[var(--border-subtle)] pb-1">
+      <section v-if="sidebarGroups.pinnedSessions.length" class="motion-cascade mb-1 border-b border-[var(--border-subtle)] pb-1">
         <button
           type="button" class="workspace-group flex h-9 w-full items-center gap-1.5 rounded-lg px-2 text-left text-sm font-semibold cursor-pointer"
           :aria-expanded="!pinnedCollapsed" @click="pinnedCollapsed = !pinnedCollapsed"
@@ -147,14 +147,16 @@ function toggleGroup(path: string) {
           <Pin :size="14" :stroke-width="1.75" aria-hidden="true" />
           {{ t('sessionPinned') }} <span class="sb-text-muted ml-1 text-xs">{{ sidebarGroups.pinnedSessions.length }}</span>
         </button>
-        <div v-if="!pinnedCollapsed" class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
+        <div class="desktop-accordion" :data-collapsed="pinnedCollapsed" :inert="pinnedCollapsed">
+          <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
           <SidebarSessionRow
             v-for="item in sidebarGroups.pinnedSessions" :key="item.id" :item="item" :active="item.id === currentSessionId"
             @pick="emit('pickSession', item.id)" @menu="emit('toggleSessionMenu', item.id, $event)"
           />
+          </div>
         </div>
       </section>
-      <section v-if="directoryFilter === 'all'" class="mb-1 px-0.5">
+      <section v-if="directoryFilter === 'all'" class="motion-cascade mb-1 px-0.5">
         <button
           type="button"
           class="workspace-group flex h-9 w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-semibold cursor-pointer"
@@ -166,7 +168,8 @@ function toggleGroup(path: string) {
           <TruncationTooltip inherit-group :text="t('messagePlatformSession')" wrapper-class="min-w-0 flex-1" content-class="text-sm font-semibold" />
           <span class="platform-badge rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-none">IM</span>
         </button>
-        <div v-if="!platformCollapsed" class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
+        <div class="desktop-accordion" :data-collapsed="platformCollapsed" :inert="platformCollapsed">
+          <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
           <div
             v-for="item in platformSessions"
             :key="item.id"
@@ -184,10 +187,11 @@ function toggleGroup(path: string) {
               <TruncationTooltip inherit-group :text="platformSessionName(item.id, t)" wrapper-class="min-w-0 flex-1" content-class="text-sm" />
             </button>
           </div>
+          </div>
         </div>
       </section>
 
-      <section v-for="group in sidebarGroups.directoryGroups" :key="group.path || 'unclassified'" class="mb-1">
+      <section v-for="(group, index) in sidebarGroups.directoryGroups" :style="{ '--reveal-index': index + 2 }" :key="group.path || 'unclassified'" class="motion-cascade mb-1">
         <div class="group flex items-center gap-1 px-0.5 min-w-0">
           <button
             type="button"
@@ -209,7 +213,8 @@ function toggleGroup(path: string) {
             @click="emit('createSession', group.path)"
           ><Plus :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
         </div>
-        <div v-if="isGroupExpanded(group.path)" class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
+        <div class="desktop-accordion" :data-collapsed="!isGroupExpanded(group.path)" :inert="!isGroupExpanded(group.path)">
+          <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
           <SidebarSessionRow
             v-for="item in visibleSessions(group)" :key="item.id" :item="item" :active="item.id === currentSessionId"
             @pick="emit('pickSession', item.id)" @menu="emit('toggleSessionMenu', item.id, $event)"
@@ -227,6 +232,7 @@ function toggleGroup(path: string) {
               class="workspace-session-more flex h-8 w-full items-center rounded-lg px-2 text-left text-xs cursor-pointer"
               @click="showFewerSessions(group.path)"
             >{{ t('workspaceShowLess') }}</button>
+          </div>
           </div>
         </div>
       </section>

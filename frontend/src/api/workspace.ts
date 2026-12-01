@@ -16,12 +16,20 @@ export interface WorkspaceFile {
   truncated: boolean
 }
 
+export interface WorkspaceGitLineStats {
+  added: number
+  deleted: number
+  binary?: boolean
+}
+
 export interface WorkspaceGitChange {
   path: string
   oldPath?: string
   staged?: string
   unstaged?: string
   untracked?: boolean
+  stagedStats?: WorkspaceGitLineStats
+  unstagedStats?: WorkspaceGitLineStats
 }
 
 export interface WorkspaceGitStatus {
@@ -47,8 +55,8 @@ const endpoint = (sessionId: string, method: string) =>
 export const workspaceAPI = {
   status: async (id: string, signal: AbortSignal) =>
     (await apiClient.get<WorkspaceGitStatus>(endpoint(id, 'git-status'), { signal })).data,
-  diff: async (id: string, path: string, staged: boolean, signal: AbortSignal) =>
-    (await apiClient.get<WorkspaceGitDiff>(endpoint(id, 'git-diff'), { params: { path, staged }, signal })).data,
+  diff: async (id: string, path: string, staged: boolean, signal: AbortSignal, oldPath?: string) =>
+    (await apiClient.get<WorkspaceGitDiff>(endpoint(id, 'git-diff'), { params: { path, staged, oldPath }, signal })).data,
   tree: async (id: string, path: string, showHidden: boolean, signal: AbortSignal) =>
     (await apiClient.get<WorkspaceTreeEntry[]>(endpoint(id, 'tree'), { params: { path, showHidden }, signal })).data,
   file: async (id: string, path: string, signal: AbortSignal) =>

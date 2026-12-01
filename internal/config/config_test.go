@@ -11,7 +11,6 @@ import (
 
 func TestLoadDefaultRuntimePaths(t *testing.T) {
 	t.Setenv("DB_PATH", "")
-	t.Setenv("SERVER_PORT", "")
 	t.Setenv("SKILLS_ROOT", "")
 	t.Setenv("CHAT_UPLOAD_ROOT", "")
 	t.Setenv("EMBEDDING_MODEL_PATH", "")
@@ -31,9 +30,6 @@ func TestLoadDefaultRuntimePaths(t *testing.T) {
 	}
 	if cfg.ChatUploadRoot != filepath.Join(home, "storage", "chat_uploads") {
 		t.Fatalf("unexpected CHAT_UPLOAD_ROOT default: %s", cfg.ChatUploadRoot)
-	}
-	if cfg.ServerPort != "6247" {
-		t.Fatalf("unexpected SERVER_PORT default: %s", cfg.ServerPort)
 	}
 	if cfg.ContextHistoryRounds != 20 {
 		t.Fatalf("unexpected CONTEXT_HISTORY_ROUNDS default: %d", cfg.ContextHistoryRounds)
@@ -75,30 +71,26 @@ func TestLoadParsesHermesSkillRoots(t *testing.T) {
 
 func TestLoadValidatedUsesDefaultsForMissingAndEmptyValues(t *testing.T) {
 	clearValidatedEnv(t)
-	t.Setenv("JWT_EXPIRE", "")
 	t.Setenv("CONTEXT_HISTORY_ROUNDS", "")
 	t.Setenv("DEFAULT_CONTEXT_SIZE", "")
-	t.Setenv("SERVER_PORT", "  ")
 	cfg, err := LoadValidated()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ServerPort != "6247" || cfg.JWTExpireMinutes != 15*24*60 || cfg.ContextHistoryRounds != 20 || cfg.DefaultContextSize != 1_000_000 {
+	if cfg.ContextHistoryRounds != 20 || cfg.DefaultContextSize != 1_000_000 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
 
 func TestLoadValidatedAcceptsAndNormalizesExplicitValues(t *testing.T) {
 	clearValidatedEnv(t)
-	t.Setenv("SERVER_PORT", " 6400 ")
-	t.Setenv("JWT_EXPIRE", "60")
 	t.Setenv("CONTEXT_HISTORY_ROUNDS", "30")
 	t.Setenv("DEFAULT_CONTEXT_SIZE", "2048")
 	cfg, err := LoadValidated()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ServerPort != "6400" || cfg.JWTExpireMinutes != 60 || cfg.ContextHistoryRounds != 30 || cfg.DefaultContextSize != 2048 {
+	if cfg.ContextHistoryRounds != 30 || cfg.DefaultContextSize != 2048 {
 		t.Fatalf("explicit values were not preserved: %+v", cfg)
 	}
 }
@@ -108,17 +100,10 @@ func TestLoadValidatedRejectsExplicitInvalidValues(t *testing.T) {
 		key   string
 		value string
 	}{
-		{key: "JWT_EXPIRE", value: "abc"},
-		{key: "JWT_EXPIRE", value: "0"},
-		{key: "JWT_EXPIRE", value: "-1"},
 		{key: "CONTEXT_HISTORY_ROUNDS", value: "abc"},
 		{key: "CONTEXT_HISTORY_ROUNDS", value: "0"},
 		{key: "DEFAULT_CONTEXT_SIZE", value: "abc"},
 		{key: "DEFAULT_CONTEXT_SIZE", value: "0"},
-		{key: "SERVER_PORT", value: "abc"},
-		{key: "SERVER_PORT", value: "0"},
-		{key: "SERVER_PORT", value: "65536"},
-		{key: "SERVER_PORT", value: "-1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
@@ -133,18 +118,17 @@ func TestLoadValidatedRejectsExplicitInvalidValues(t *testing.T) {
 
 func TestLoadRetainsLegacyIntegerFallback(t *testing.T) {
 	clearValidatedEnv(t)
-	t.Setenv("JWT_EXPIRE", "abc")
 	t.Setenv("CONTEXT_HISTORY_ROUNDS", "abc")
 	t.Setenv("DEFAULT_CONTEXT_SIZE", "abc")
 	cfg := Load()
-	if cfg.JWTExpireMinutes != 15*24*60 || cfg.ContextHistoryRounds != 20 || cfg.DefaultContextSize != 1_000_000 {
+	if cfg.ContextHistoryRounds != 20 || cfg.DefaultContextSize != 1_000_000 {
 		t.Fatalf("legacy defaults changed: %+v", cfg)
 	}
 }
 
 func clearValidatedEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"SERVER_PORT", "JWT_EXPIRE", "CONTEXT_HISTORY_ROUNDS", "DEFAULT_CONTEXT_SIZE"} {
+	for _, key := range []string{"CONTEXT_HISTORY_ROUNDS", "DEFAULT_CONTEXT_SIZE"} {
 		t.Setenv(key, "")
 	}
 }

@@ -164,7 +164,6 @@ export function useHomeSessionActions(options: {
     await store.selectSession(id)
     await nextTick()
     scrollState.scrollMessagesToBottom(true)
-    if (window.matchMedia('(max-width: 767px)').matches) uiState.drawerOpen.value = false
   }
 
   async function pickSearchResult(hit: ChatSearchHit) {
@@ -173,7 +172,6 @@ export function useHomeSessionActions(options: {
     await nextTick()
     if (hit.messageId) await scrollState.scrollToMessage(hit.messageId)
     else scrollState.scrollMessagesToBottom(true)
-    if (window.matchMedia('(max-width: 767px)').matches) uiState.drawerOpen.value = false
   }
 
   async function createSession(workingDirectory?: string) {
@@ -181,7 +179,6 @@ export function useHomeSessionActions(options: {
     store.resetToNewSession(workingDirectory)
     scrollState.autoStickToBottom.value = true
     scrollState.queueScrollMessagesToBottom(true)
-    if (window.matchMedia('(max-width: 767px)').matches) uiState.drawerOpen.value = false
     void router.push('/chat/new_chat')
   }
 

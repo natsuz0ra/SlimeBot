@@ -16,7 +16,7 @@ usage() {
 Usage: ./uninstall.sh [--yes] [--purge] [--keep-data] [--help]
        curl -fsSL https://github.com/natsuz0ra/SlimeBot/releases/latest/download/uninstall.sh | sh
 
-Uninstalls SlimeBot service, installed files, and command shims.
+Removes the SlimeBot CLI installation and command shims.
 
 Options:
   --yes        Run non-interactively and keep user data.
@@ -65,27 +65,6 @@ if [ "$PURGE" -eq 1 ] && [ "$KEEP_DATA" -eq 1 ]; then
   exit 2
 fi
 
-slimebot_bin=""
-if [ -x "$INSTALL_DIR/bin/slimebot" ]; then
-  slimebot_bin="$INSTALL_DIR/bin/slimebot"
-elif command -v slimebot >/dev/null 2>&1; then
-  slimebot_bin="$(command -v slimebot)"
-fi
-
-run_service_action() {
-  action="$1"
-  if [ -z "$slimebot_bin" ]; then
-    echo "Skipping service $action: slimebot command not found"
-    return 0
-  fi
-  if "$slimebot_bin" service "$action"; then
-    echo "Service $action completed"
-    return 0
-  fi
-  echo "Service $action failed or was not needed; continuing"
-  return 0
-}
-
 remove_slimebot_path_block() {
   file="$1"
   [ -f "$file" ] || return 0
@@ -108,9 +87,6 @@ remove_shell_path_config() {
   remove_slimebot_path_block "$HOME/.bashrc"
   remove_slimebot_path_block "$HOME/.profile"
 }
-
-run_service_action stop
-run_service_action uninstall
 
 rm -f "$SHIM_DIR/slimebot" "$SHIM_DIR/slimebot-cli"
 rm -rf "$INSTALL_DIR"

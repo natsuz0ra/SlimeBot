@@ -108,6 +108,7 @@ func TestGitWorkspaceStatusAndDiffInSubdirectory(t *testing.T) {
 	writeWorkspaceFile(t, root, "project/a file.txt", []byte("before\n"))
 	writeWorkspaceFile(t, root, "project/delete.txt", []byte("old\n"))
 	writeWorkspaceFile(t, root, "other/outside.txt", []byte("other\n"))
+	writeWorkspaceFile(t, root, "project/original.txt", []byte("same content\n"))
 	git("add", ".")
 	git("commit", "-m", "base")
 	writeWorkspaceFile(t, root, "project/a file.txt", []byte("staged\n"))
@@ -123,6 +124,20 @@ func TestGitWorkspaceStatusAndDiffInSubdirectory(t *testing.T) {
 	status, err := Status(ctx, sub)
 	if err != nil || status.Branch != "main" || len(status.Changes) != 4 || status.Changes[0].Path != "a file.txt" || status.Changes[0].Staged != "M" || status.Changes[0].Unstaged != "M" {
 		t.Fatalf("status = %+v, %v", status, err)
+	}
+	wantStats := map[string]GitLineStats{
+		"a file.txt": {Added: 1, Deleted: 1},
+		"delete.txt": {Deleted: 1},
+		"new.txt":    {Added: 1},
+		"binary.bin": {Binary: true},
+	}
+	for _, change := range status.Changes {
+		if got := change.UnstagedStats; got == nil || *got != wantStats[change.Path] {
+			t.Errorf("unstaged %q = %+v, want %+v", change.Path, got, wantStats[change.Path])
+		}
+	}
+	if got := status.Changes[0].StagedStats; got == nil || *got != wantStats["a file.txt"] {
+		t.Errorf("staged stats = %+v", got)
 	}
 	for _, tt := range []struct {
 		path   string
@@ -143,6 +158,12 @@ func TestGitWorkspaceStatusAndDiffInSubdirectory(t *testing.T) {
 	if err != nil || !diff.Binary || diff.Diff != "" {
 		t.Fatalf("binary diff = %+v, %v", diff, err)
 	}
+	git("mv", "project/original.txt", "project/renamed.txt")
+	rename, err := Diff(ctx, sub, "renamed.txt", true, "original.txt")
+	if err != nil || !strings.Contains(rename.Diff, "rename from original.txt") || !strings.Contains(rename.Diff, "rename to renamed.txt") {
+		t.Errorf("rename diff = %+v, %v", rename, err)
+	}
+
 }
 
 func TestStatusLimitsChangesAndParsesRenames(t *testing.T) {

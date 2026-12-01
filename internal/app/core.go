@@ -19,7 +19,6 @@ import (
 	"slimebot/internal/runtime/workspace"
 	agentssvc "slimebot/internal/services/agents"
 	antsvc "slimebot/internal/services/anthropic"
-	authsvc "slimebot/internal/services/auth"
 	chatsvc "slimebot/internal/services/chat"
 	configsvc "slimebot/internal/services/config"
 	geminisvc "slimebot/internal/services/gemini"
@@ -44,7 +43,6 @@ type Core struct {
 	Config       config.Config
 	Repo         *repositories.Repository
 
-	AuthService      *authsvc.AuthService
 	ChatService      *chatsvc.ChatService
 	MemoryService    *memorysvc.Service
 	ScheduleService  *schedulesvc.Service
@@ -75,10 +73,6 @@ type Core struct {
 
 // NewCore wires services shared by the server and headless entry points.
 func NewCore(cfg config.Config) (*Core, error) {
-	return newCore(cfg, false)
-}
-
-func newCore(cfg config.Config, desktop bool) (*Core, error) {
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), os.ModePerm); err != nil {
 		return nil, err
 	}
@@ -115,13 +109,6 @@ func newCore(cfg config.Config, desktop bool) (*Core, error) {
 	if err := teamService.RecoverInterrupted(context.Background()); err != nil {
 		return nil, err
 	}
-	authService := authsvc.NewAuthService(repo)
-	if !desktop {
-		if err := authService.EnsureDefaultAdmin(); err != nil {
-			return nil, err
-		}
-	}
-
 	openaiClient := oaisvc.NewOpenAIClient()
 	anthropicClient := antsvc.NewAnthropicClient()
 	privacyService := privacysvc.NewService(repo, filepath.Join(filepath.Dir(cfg.DBPath), "privacy"))
@@ -194,7 +181,6 @@ func newCore(cfg config.Config, desktop bool) (*Core, error) {
 		Config:           cfg,
 		Repo:             repo,
 		runtimeOwner:     owner,
-		AuthService:      authService,
 		ChatService:      chatService,
 		MemoryService:    memoryService,
 		ScheduleService:  scheduleService,

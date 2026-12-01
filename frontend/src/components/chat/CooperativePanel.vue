@@ -11,14 +11,16 @@ import { cooperativeStatus, cooperativeReport, cooperativeError, latestAgentTurn
 import { settingAPI } from '@/api/settings'
 import { renderMarkdown } from '@/utils/markdown'
 
-const props = defineProps<{ sessionId?: string; header?: boolean }>()
-const emit = defineEmits<{ settled: [sessionId: string]; opened: [] }>()
+const props = defineProps<{ sessionId?: string; header?: boolean; inline?: boolean; activePane?: boolean; focusedAgent?: { id: string } }>()
+const emit = defineEmits<{ settled: [sessionId: string]; opened: []
+  summary: [value: { agents: { id: string; title: string; status: string; activity: string }[]; active: number; approvals: number }] }>()
 const { locale } = useI18n()
 const english = computed(() => locale.value.startsWith('en'))
 const text = (zh: string, en: string) => english.value ? en : zh
 const empty = (): CooperativeSnapshot => ({ agents: [], turns: [], tasks: [], artifacts: [], approvals: [], events: [] })
 const snapshot = ref(empty())
 const visible = ref(false)
+const displayed = computed(() => props.inline ? props.activePane : visible.value)
 const tab = ref<'agents' | 'tasks' | 'artifacts'>('agents')
 const fullTurns = ref<import('@/api/cooperative').CooperativeTurn[]>([])
 const selected = ref('')
@@ -64,6 +66,7 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let request: AbortController | undefined
 let generation = 0
 let trigger: HTMLElement | undefined
+let pendingAgent = ''
 
 async function refresh(epoch = generation, wait = false) {
   if (!props.sessionId) return
@@ -78,22 +81,54 @@ async function refresh(epoch = generation, wait = false) {
     const previousRequest = budget.value?.id
     snapshot.value = { ...empty(), ...data, agents: data.agents || [], turns: data.turns || [], tasks: data.tasks || [], artifacts: data.artifacts || [], approvals: data.approvals || [], events: [...eventMap.values()].sort((a, b) => a.seq - b.seq).slice(-128) }
     if (!rootRunning.value && budget.value && (wasRunning || previousRequest !== budget.value.id)) emit('settled', props.sessionId)
-    if (!snapshot.value.agents.some(a => a.id === selected.value)) selected.value = snapshot.value.agents[0]?.id || ''
-  } catch (e) { if (epoch === generation && !controller.signal.aborted && visible.value) error.value = cooperativeError(e, english.value) }
+    if (pendingAgent && snapshot.value.agents.some(a => a.id === pendingAgent)) {
+      selectAgent(pendingAgent)
+    } else if (!snapshot.value.agents.some(a => a.id === selected.value)) {
+      selected.value = snapshot.value.agents[0]?.id || ''
+    }
+  } catch (e) { if (epoch === generation && !controller.signal.aborted && displayed.value) error.value = cooperativeError(e, english.value) }
 }
 async function poll(epoch: number) {
-  await refresh(epoch, visible.value || active.value > 0 || Boolean(rootRunning.value))
-  if (epoch === generation) { clearTimeout(timer); timer = setTimeout(() => void poll(epoch), active.value || visible.value || rootRunning.value ? 250 : 5000) }
+  await refresh(epoch, displayed.value || active.value > 0 || Boolean(rootRunning.value))
+  if (epoch === generation) { clearTimeout(timer); timer = setTimeout(() => void poll(epoch), active.value || displayed.value || rootRunning.value ? 250 : 5000) }
 }
 watch(() => props.sessionId, () => {
   document.removeEventListener('keydown', onKey)
   busy.value = false; message.value = ''; taskTitle.value = ''; taskDescription.value = ''; creatingTask.value = false; validationCommands.value = {}
-  generation++; cursor = 0; clearTimeout(timer); request?.abort(); snapshot.value = empty(); fullTurns.value = []; selected.value = ''; error.value = ''; diff.value = ''; visible.value = false
+  generation++; cursor = 0; pendingAgent = ''; clearTimeout(timer); request?.abort(); snapshot.value = empty(); fullTurns.value = []; selected.value = ''; error.value = ''; diff.value = ''; visible.value = false
   if (props.sessionId) void poll(generation)
 }, { immediate: true })
 onUnmounted(() => { generation++; clearTimeout(timer); request?.abort(); document.removeEventListener('keydown', onKey) })
 watch(selected, () => { message.value = '' })
-async function open(event: MouseEvent) { trigger = event.currentTarget as HTMLElement; visible.value = true; emit('opened'); document.addEventListener('keydown', onKey); await nextTick(); panel.value?.querySelector<HTMLButtonElement>('button')?.focus(); void refresh(); try { maxDepth.value = (await settingAPI.get()).subagentMaxDepth ?? 2 } catch { /* current delegation still works with saved defaults */ } }
+function selectAgent(id: string) {
+  pendingAgent = ''
+  selected.value = id
+}
+watch(() => props.focusedAgent, request => {
+  const id = request?.id
+  pendingAgent = id || ''
+  if (!id) return
+  if (snapshot.value.agents.some(agent => agent.id === id)) selectAgent(id)
+  tab.value = 'agents'
+})
+watch(() => props.activePane, active => {
+  if (!active) return
+  clearTimeout(timer)
+  void poll(generation)
+  void loadMaxDepth()
+})
+watch([snapshot, active, approvals], () => {
+  const running = (id: string) => Number(['running', 'waiting', 'stopping'].includes(agentState(id)))
+  const agents = [...snapshot.value.agents]
+    .sort((a, b) => running(b.id) - running(a.id) || Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, 3)
+    .map(item => ({ id: item.id, title: item.title, status: agentState(item.id), activity: activity(item.id) || item.task }))
+  emit('summary', { agents, active: active.value, approvals: approvals.value.length })
+}, { immediate: true })
+async function loadMaxDepth() {
+  try { maxDepth.value = (await settingAPI.get()).subagentMaxDepth ?? 2 } catch { /* Use the current default. */ }
+}
+async function open(event: MouseEvent) { trigger = event.currentTarget as HTMLElement; visible.value = true; emit('opened'); document.addEventListener('keydown', onKey); await nextTick(); panel.value?.querySelector<HTMLButtonElement>('button')?.focus(); void refresh(); void loadMaxDepth() }
 function close() { if (!visible.value) return; visible.value = false; document.removeEventListener('keydown', onKey); trigger?.focus() }
 defineExpose({ close })
 function onKey(event: KeyboardEvent) {
@@ -153,7 +188,7 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
 </script>
 
 <template>
-  <template v-if="sessionId">
+  <template v-if="sessionId && !inline">
     <button
       v-if="header"
       type="button"
@@ -183,20 +218,20 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
       </button>
     </div>
   </template>
-  <Teleport to="body">
-    <div v-if="visible" class="coop-overlay" @click.self="close">
-      <section ref="panel" class="coop-panel" role="dialog" aria-modal="true" data-modal-layer="300" :aria-label="text('协作工作区', 'Collaboration workspace')">
+  <Teleport to="body" :disabled="inline">
+    <div v-if="displayed && sessionId" :class="inline ? 'coop-inline motion-cascade' : 'coop-overlay'" @click.self="close">
+      <section ref="panel" class="coop-panel" :role="inline ? 'region' : 'dialog'" :aria-modal="inline ? undefined : true" data-modal-layer="300" :aria-label="text('协作工作区', 'Collaboration workspace')">
         <header class="coop-header">
           <div class="coop-heading">
             <span class="coop-brand"><MdiIcon :path="mdiAccountGroupOutline" :size="25" /></span>
-            <div><h2>{{ text('协作工作区', 'Collaboration workspace') }}</h2><p>{{ text('任务有序推进，成果随时可见', 'Follow the work. Review the results.') }}</p></div>
+            <div><h2>{{ text('协作工作区', 'Collaboration workspace') }}</h2><p v-if="!inline">{{ text('任务有序推进，成果随时可见', 'Follow the work. Review the results.') }}</p></div>
           </div>
           <div class="coop-header-actions">
             <button v-if="rootRunning" type="button" class="coop-stop" :disabled="busy" @click="act(() => cooperativeAPI.stop(sessionId!))"><MdiIcon :path="mdiStopCircleOutline" :size="16" />{{ text('停止全部', 'Stop all') }}</button>
-            <button type="button" class="coop-icon-button" :aria-label="text('关闭', 'Close')" @click="close"><MdiIcon :path="mdiClose" :size="21" /></button>
+            <button v-if="!inline" type="button" class="coop-icon-button" :aria-label="text('关闭', 'Close')" @click="close"><MdiIcon :path="mdiClose" :size="21" /></button>
           </div>
         </header>
-        <div class="coop-overview">
+        <div v-if="!inline" class="coop-overview">
           <div><span class="coop-overview-label"><i class="coop-dot" :class="{ live: active > 0 }" />{{ text('正在协作', 'Active agents') }}</span><strong>{{ active }}<small>/ {{ snapshot.agents.length }}</small></strong></div>
           <div><span class="coop-overview-label">{{ text('任务完成', 'Tasks completed') }}</span><strong>{{ completedTasks }}<small>/ {{ snapshot.tasks.length }}</small></strong></div>
           <div><span class="coop-overview-label">{{ text('交付成果', 'Artifacts') }}</span><strong>{{ snapshot.artifacts.length }}<small>{{ text('份', 'total') }}</small></strong></div>
@@ -477,4 +512,22 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
   .coop-error { margin: 12px 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .coop-panel { animation: none; } .coop-panel button, .coop-trigger { transition: none; } }
+
+.coop-inline { flex: 1; min-height: 0; display: flex; }
+.coop-inline .coop-panel { width: 100%; height: 100%; border: 0; box-shadow: none; background: transparent; animation: none; }
+.coop-inline .coop-header { padding: 8px 10px; }
+.coop-inline .coop-header h2 { font-size: 13px; }
+.coop-inline .coop-brand { display: none; }
+.coop-inline .coop-tabs { padding: 0 8px 6px; }
+.coop-inline .coop-tabs button { padding: 3px 5px; min-height: 26px; }
+.coop-inline .coop-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.coop-inline .coop-agent-list { max-height: 145px; border-right: 0; border-bottom: 1px solid var(--border-subtle); padding: 6px 9px; }
+.coop-inline .coop-agent-list button { padding: 5px 7px; flex-direction: row; align-items: center; }
+.coop-inline .coop-agent-list .coop-avatar, .coop-inline .coop-agent-list .coop-activity { display: none; }
+.coop-inline .coop-agent-meta { margin-left: auto; padding-left: 0; }
+.coop-inline .coop-agent-detail, .coop-inline .coop-collection { padding: 10px; }
+.coop-inline .coop-footer { padding: 8px 10px; flex-wrap: wrap; }
+.coop-inline .coop-approvals { padding-inline: 8px; max-height: 28%; overflow: auto; }
+.coop-inline .coop-approval { flex-wrap: wrap; }
+.coop-inline .coop-board { grid-template-columns: minmax(0, 1fr); }
 </style>

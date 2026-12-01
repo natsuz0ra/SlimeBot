@@ -15,6 +15,8 @@ module.exports = {
     },
     { from: 'build/vendor', to: 'bin/vendor' },
     { from: '../THIRD_PARTY_NOTICES.md', to: 'THIRD_PARTY_NOTICES.md' },
+    { from: '../frontend/node_modules/@fontsource-variable/geist/LICENSE', to: 'licenses/Geist.txt' },
+    { from: '../frontend/node_modules/@fontsource-variable/jetbrains-mono/LICENSE', to: 'licenses/JetBrains-Mono.txt' },
   ],
   asar: true,
   mac: {

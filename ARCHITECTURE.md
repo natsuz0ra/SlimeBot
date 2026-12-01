@@ -4,7 +4,7 @@
 
 # SlimeBot 架构说明
 
-SlimeBot 采用**分层单体 + 单二进制部署 + 多端共享后端**架构：Go 后端同时承载核心 Agent 编排、工具沙盒、持久化与外部集成；Web UI（Vue 3，构建后经 `go:embed` 内嵌）、桌面端（Electron）、终端 CLI（React + Ink，驱动 Go Headless 进程）、Telegram 以及外部 ACP 客户端共用同一套应用服务与数据存储。
+SlimeBot 提供 Electron 桌面应用、React + Ink 终端 CLI，以及通过标准输入输出通信的 ACP Agent。各入口共用 Go 应用服务、工具沙盒和 SQLite 存储。
 
 ---
 
@@ -13,7 +13,7 @@ SlimeBot 采用**分层单体 + 单二进制部署 + 多端共享后端**架构�
 ```text
                     +-------------------------------------------------------+
                     |                  Client Surfaces                      |
-                    |  Vue 3 Web  |  Electron  |  Ink CLI  |  Telegram/ACP  |
+                    |    Electron + Vue 3     |  Ink CLI  |  Telegram/ACP  |
                     +------+-----------+------------+------------+----------+
                            | REST / WS | Loopback   | Loopback   | Bot / JSON-RPC
                            v           v            v            v
@@ -52,7 +52,7 @@ SlimeBot 采用**分层单体 + 单二进制部署 + 多端共享后端**架构�
 1. **严格单向依赖**：`internal/domain` 不依赖任何内部包；`internal/repositories` 与 `internal/tools` 对 `internal/services/*` 零依赖，工具层通过消费方小接口接入记忆、定时任务与技能能力。
 2. **显式手工装配**：`internal/app` 作为唯一的 Composition Root，通过 `ChatServiceDeps` 一次性显式构造依赖，构造失败自动回滚已分配资源，退出时按“停止接收 → 等待 Scheduler/后台任务落库 → 关闭终端与外部连接 → 关闭数据库与运行时锁”顺序清理。
 3. **协议单一来源**：Go 结构体定义出站 WebSocket 事件，零依赖的 `shared/chat-protocol/` 承载 TypeScript 事件联合类型、共享解码器、历史时间线投影器与三端共享 golden fixtures。
-4. **纯状态归约 + 副作用壳**：Web 前端与 Ink CLI 均将流式事件归约与副作用（Socket、HTTP、Toast、终端控制）解耦，保证实时流式结果与刷新后的历史重放一致。
+4. **纯状态归约 + 副作用壳**：桌面渲染层和 Ink CLI 均将流式事件归约与副作用（Socket、HTTP、Toast、终端控制）解耦，保证实时流式结果与刷新后的历史重放一致。
 
 ---
 
@@ -88,7 +88,7 @@ ChatTurnRequest
 
 | 层级 | 目录 | 核心职责 |
 | --- | --- | --- |
-| 入口与引导 | `cmd/server`、`cmd/cli`、`internal/app` | 启动模式（Server / Desktop / CLI Headless / ACP Agent）、配置校验（`config.LoadValidated`）、显式装配（`Core` / `App`）与优雅关停 |
+| 入口与引导 | `cmd/server`、`cmd/cli`、`internal/app` | 启动模式（Desktop Host / CLI Headless / ACP Agent）、配置校验（`config.LoadValidated`）、显式装配（`Core` / `App`）与优雅关停 |
 | 传输与适配 | `internal/server/router`、`controller`、`ws`、`apierrors` | Chi REST 路由、统一错误码映射与内部错误脱敏（`apierrors.MapError`）、单 writer WebSocket 循环与审批 Broker |
 | 平台与协议桥 | `internal/platforms/telegram`、`internal/acp/{agent,client}`、`internal/mcp` | Telegram Bot 轮询与审批、双向 ACP（作为 Agent 对外提供服务 + 作为 Client 调度外部 Agent）、MCP 工具接入 |
 | 对话与 Agent | `internal/services/chat`、`context`、`llm`、`openai`、`anthropic` | 回合编排、工具分派、子代理统一执行端口（`SubagentExecutor`）、上下文预算与压缩、显式 Provider 解析与阶段超时流式 HTTP |
@@ -110,10 +110,10 @@ ChatTurnRequest
 - `timeline.ts`：统一 `TOOL_CALL` / `THINKING` / `PLAN_START` / `PLAN_END` 标记解析与历史时间线投影（`projectChatHistory`），以有序数组保留多段子代理思考。
 - `fixtures/`：`ws-events.golden.json`、`timeline.golden.json`、`turn-consistency.json`，由 Go、Vue、CLI 三端测试共同校验，防止协议与时间线漂移。
 
-### 4.2 Vue 3 Web 前端（`frontend/src/`）
+### 4.2 Vue 3 桌面渲染层（`frontend/src/`）
 
 - **纯归约 + 副作用分离**：`stores/chatSessionReducer.ts` 集中维护消息、回复批次、工具、思考、计划与审批状态不变量；`stores/chatSessionRuntime.ts` 负责按会话隔离的 WebSocket 生命周期、API 请求与通知副作用。
-- **构建产物**：`vue-tsc -b && vite build` 输出至 `web/dist/`，编译 Go 服务端时通过 `web/embed.go` 内嵌进单二进制。
+- **构建产物**：`vue-tsc -b && vite build` 输出至 `web/dist/`，桌面宿主通过 `web/embed.go` 内嵌资源。CLI 和 ACP 发布包使用 `slimebot_cli` 构建标签，跳过桌面资源。
 
 ### 4.3 React + Ink CLI（`cli/src/`）
 
@@ -123,7 +123,7 @@ ChatTurnRequest
 
 ### 4.4 Electron 桌面端（`desktop/`）
 
-Electron 主进程负责窗口、系统托盘与更新桥接，启动本地回环 Go Host（`NewDesktop` + 一次性随机 Token），复用内嵌的同一套 Web 前端，无登录弹窗。
+Electron 主进程管理窗口、托盘和更新。启动时通过标准输入把随机令牌传给本地 Go 宿主，并为渲染层的 HTTP 和 WebSocket 请求注入令牌。CLI 本地桥接使用独立令牌。
 
 ---
 

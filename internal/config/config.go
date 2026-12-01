@@ -11,21 +11,16 @@ import (
 )
 
 const (
-	defaultJWTExpireMinutes     = 15 * 24 * 60
 	defaultContextHistoryRounds = 20
 	defaultContextSize          = 1_000_000
 )
 
 type Config struct {
-	ServerPort        string
 	DBPath            string
-	Frontend          string
 	SkillsRoot        string
 	HermesSkillsRoots []string
 
-	ChatUploadRoot   string
-	JWTSecret        string
-	JWTExpireMinutes int
+	ChatUploadRoot string
 
 	ContextHistoryRounds int
 	DefaultContextSize   int
@@ -53,25 +48,17 @@ func LoadValidated() (Config, error) {
 
 func load(strict bool) (Config, error) {
 	home := runtime.SlimeBotHomeDir()
-	serverPort := strings.TrimSpace(getEnv("SERVER_PORT", "6247"))
-	if serverPort == "" {
-		serverPort = "6247"
-	}
 	cfg := Config{
-		ServerPort:        serverPort,
 		DBPath:            getPathEnv("DB_PATH", filepath.Join(home, "storage", "data.db")),
-		Frontend:          getEnv("FRONTEND_ORIGIN", ""),
 		SkillsRoot:        getPathEnv("SKILLS_ROOT", filepath.Join(home, "skills")),
 		HermesSkillsRoots: getPathListEnv("HERMES_SKILLS_ROOTS"),
 		ChatUploadRoot:    getPathEnv("CHAT_UPLOAD_ROOT", filepath.Join(home, "storage", "chat_uploads")),
-		JWTSecret:         getEnv("JWT_SECRET", ""),
 	}
 	for _, item := range []struct {
 		key      string
 		fallback int
 		target   *int
 	}{
-		{key: "JWT_EXPIRE", fallback: defaultJWTExpireMinutes, target: &cfg.JWTExpireMinutes},
 		{key: "CONTEXT_HISTORY_ROUNDS", fallback: defaultContextHistoryRounds, target: &cfg.ContextHistoryRounds},
 		{key: "DEFAULT_CONTEXT_SIZE", fallback: defaultContextSize, target: &cfg.DefaultContextSize},
 	} {
@@ -89,15 +76,10 @@ func load(strict bool) (Config, error) {
 }
 
 func validate(cfg Config) error {
-	port, err := strconv.Atoi(cfg.ServerPort)
-	if err != nil || port < 1 || port > 65535 {
-		return fmt.Errorf("SERVER_PORT must be an integer between 1 and 65535, got %q", cfg.ServerPort)
-	}
 	for _, item := range []struct {
 		key   string
 		value int
 	}{
-		{key: "JWT_EXPIRE", value: cfg.JWTExpireMinutes},
 		{key: "CONTEXT_HISTORY_ROUNDS", value: cfg.ContextHistoryRounds},
 		{key: "DEFAULT_CONTEXT_SIZE", value: cfg.DefaultContextSize},
 	} {

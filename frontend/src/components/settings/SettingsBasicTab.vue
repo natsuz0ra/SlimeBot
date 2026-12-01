@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useTheme } from '@/composables/useTheme'
 import LanguageSwitcher from '@/components/ui/LanguageSwitcher.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
@@ -31,9 +32,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  openAccount: []
   openWebSearch: []
-  logout: []
   languageChange: [value: LanguageCode]
   sandboxModeChange: [value: SandboxMode]
   sandboxNetworkChange: [value: boolean]
@@ -43,7 +42,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const isDesktop = Boolean(window.slimebotDesktop)
+const { isDark, toggleTheme } = useTheme()
 const terminal = useTerminalStore()
 const toast = useToast()
 const terminalSettings = ref<TerminalStatus>()
@@ -73,11 +72,9 @@ onMounted(() => { void loadTerminal().catch(() => toast.error(t('terminalError')
 
 <template>
   <div>
-    <div v-if="!isDesktop" class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl mb-2">
-      <span class="settings-field-label">{{ t('accountEdit') }}</span>
-      <button type="button" class="px-3 py-1.5 rounded-lg cursor-pointer account-edit-btn settings-action-text" @click="emit('openAccount')">
-        {{ t('accountEditAction') }}
-      </button>
+    <div class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl mb-2">
+      <span class="settings-field-label">{{ t('desktopDarkMode') }}</span>
+      <button type="button" class="desktop-theme-switch" role="switch" :aria-checked="isDark" :aria-label="t('desktopDarkMode')" @click="toggleTheme" />
     </div>
     <div class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl">
       <span class="settings-field-label">{{ t('language') }}</span>
@@ -196,17 +193,18 @@ onMounted(() => { void loadTerminal().catch(() => toast.error(t('terminalError')
           class="px-3 py-1.5 rounded-lg cursor-pointer account-edit-btn settings-action-text"
           @click="emit('openWebSearch')"
         >
-          {{ t('accountEditAction') }}
+          {{ t('settingsEditAction') }}
         </button>
       </div>
     </div>
-    <button v-if="!isDesktop" type="button" class="settings-card w-full mt-2 px-4 py-3.5 rounded-xl text-left cursor-pointer logout-btn settings-field-label" @click="emit('logout')">
-      {{ t('logout') }}
-    </button>
   </div>
 </template>
 
 <style scoped>
+.desktop-theme-switch { position: relative; width: 34px; height: 19px; border-radius: 12px; background: var(--border-strong); transition: background 150ms ease; }
+.desktop-theme-switch[aria-checked="true"] { background: var(--color-primary); }
+.desktop-theme-switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0003; transition: transform 170ms var(--ease-out-expo); }
+.desktop-theme-switch[aria-checked="true"]::after { transform: translateX(15px); }
 .proxy-status { padding: 4px 9px; border-radius: 999px; color: var(--text-secondary); background: var(--bg-subtle); font-size: 11px; font-weight: 600; }
 .proxy-status-on { color: var(--sb-brand); background: var(--primary-alpha-12); }
 .proxy-help { color: var(--text-secondary); }

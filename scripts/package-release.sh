@@ -184,7 +184,6 @@ copy_ripgrep_vendor() {
 
 cd "${ROOT_DIR}"
 
-npm --prefix frontend run build
 npm --prefix cli run build
 
 if [[ ! -f cli/cli.cjs ]]; then
@@ -217,7 +216,7 @@ for target in "${TARGETS[@]}"; do
 
   mkdir -p "${bin_dir}" "${package_dir}/cli"
 
-  env GOOS="${goos}" GOARCH="${goarch}" CGO_ENABLED=0 go build \
+  env GOOS="${goos}" GOARCH="${goarch}" CGO_ENABLED=0 go build -tags slimebot_cli \
     -trimpath \
     -ldflags "-s -w -X slimebot/internal/version.Version=${VERSION} -X slimebot/internal/version.Commit=${COMMIT} -X slimebot/internal/version.Date=${BUILD_DATE}" \
     -o "${bin_dir}/slimebot${exe_suffix}" ./cmd/server

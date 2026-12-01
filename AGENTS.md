@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-SlimeBot is a single repository with four main surfaces: Go backend, Vue web frontend, React + Ink CLI, and Electron desktop.
+SlimeBot ships an Electron desktop app, a React + Ink CLI, and an ACP agent. The desktop app uses a Vue renderer, and all three entry points share the Go backend.
 
 Top-level navigation:
 
@@ -11,10 +11,10 @@ Top-level navigation:
 ├─ .github/
 │  └─ workflows/             # GitHub Actions CI/release workflows
 ├─ cmd/                      # Go entrypoints
-│  ├─ server/                # HTTP/WebSocket server bootstrap
+│  ├─ server/                # Desktop host, CLI, ACP, update, and version entrypoint
 │  └─ cli/                   # Headless CLI bridge bootstrap
 ├─ internal/                 # Backend application code
-├─ frontend/                 # Vue 3 web app
+├─ frontend/                 # Vue 3 desktop renderer
 ├─ cli/                      # React + Ink terminal app
 ├─ desktop/                  # Electron window, tray, updater, and installers
 ├─ shared/
@@ -22,7 +22,7 @@ Top-level navigation:
 ├─ prompts/                  # Embedded prompts and templates
 ├─ scripts/                  # Release packaging and install scripts
 ├─ third_party/              # Third-party runtime binaries copied into release packages
-├─ web/                      # Built frontend assets served by backend
+├─ web/                      # Embedded renderer assets for the desktop host
 └─ assets/                   # README screenshots and images
 ```
 
@@ -39,7 +39,7 @@ internal/
 │  └─ client/                # External ACP agent process pool, sessions, and permission bridge
 ├─ app/                      # App composition/wiring
 ├─ apperrors/                # Shared application errors
-├─ auth/                     # Auth primitives
+├─ auth/                     # Loopback authentication and random CLI tokens
 ├─ config/                   # Runtime configuration
 ├─ constants/                # Shared constants
 ├─ domain/                   # Domain models, provider-neutral LLM value types, and shared service/tool DTOs
@@ -85,7 +85,6 @@ internal/
 │  └─ ws/                    # WebSocket handlers
 ├─ services/
 │  ├─ anthropic/             # Anthropic provider integration
-│  ├─ auth/                  # Auth service logic
 │  ├─ chat/                  # Chat orchestration, tool dispatch, subagent execution, and active-turn steering
 │  ├─ context/               # Model transcript projection, per-request budgets, pruning, and atomic checkpoints
 │  ├─ config/                # Configuration, LLM provider presets, and model discovery
@@ -111,7 +110,7 @@ internal/
 └─ version/                  # Build/version metadata
 ```
 
-Frontend assets in `frontend/public/provider-icons/` contain the bundled provider logos copied into the web build.
+Frontend assets in `frontend/public/provider-icons/` contain the bundled provider logos copied into the desktop renderer.
 
 Frontend structure (`frontend/src`):
 
@@ -121,14 +120,13 @@ frontend/src/
 ├─ components/
 │  ├─ chat/                  # Chat-specific UI components
 │  ├─ home/                  # Home page, scheduled task workspace, and run detail components
-│  ├─ login/                 # Login/auth components
 │  ├─ settings/              # Settings UI components
 │  └─ ui/                    # Shared base UI components
 ├─ composables/
 │  ├─ chat/                  # Chat composables
 │  ├─ home/                  # Home composables
 │  └─ settings/              # Settings composables
-├─ pages/                    # Route pages/views
+├─ pages/                    # Desktop route views
 ├─ stores/                   # Pinia stores and pure chat session event reduction
 ├─ styles/                   # Global styles/themes
 ├─ types/                    # Frontend shared types
@@ -172,7 +170,7 @@ Quick index (feature -> first place to inspect):
 - Read-only workspace browser: `internal/services/workspace/`, `internal/server/controller/workspace.go`, `frontend/src/components/chat/WorkspaceDrawer.vue`
 - ACP agent mode (`slimebot acp`): `internal/acp/agent/`, `internal/app/acp.go`, stdout reserved for JSON-RPC (logs redirected to stderr in `cmd/server/main.go`)
 - External ACP agents: `internal/acp/client/`, `internal/services/chat/acp.go`, `internal/services/config/acp_config.go`, `internal/repositories/repo_acp_configs.go`, `internal/server/controller/acp_configs.go`, `internal/command/command.go`
-- Web ACP settings and external engine picker: `frontend/src/components/settings/SettingsACPTab.vue`, `frontend/src/api/acp.ts`, `frontend/src/utils/acp.ts`, `frontend/src/composables/home/useHomeModelSelector.ts`
+- Desktop ACP settings and external engine picker: `frontend/src/components/settings/SettingsACPTab.vue`, `frontend/src/api/acp.ts`, `frontend/src/utils/acp.ts`, `frontend/src/composables/home/useHomeModelSelector.ts`
 - Sandbox policy and command isolation: `internal/sandbox/`
 - LLM abstraction/provider wiring: `internal/services/llm/` (compatibility aliases and HTTP authentication), `internal/domain/llm_types.go` (provider-neutral values), `internal/services/openai/`, `internal/services/anthropic/`, `internal/services/gemini/`
 - Model reasoning capabilities and wire parameters: `internal/services/llm/catalog/`, `internal/services/llm/effort.go`, `internal/services/llm/thinking_plan.go`, `internal/services/llm/refusal_cache.go`
@@ -180,9 +178,9 @@ Quick index (feature -> first place to inspect):
 - Turn tool execution: `internal/services/chat/tool_dispatcher.go`, `internal/services/chat/special_tool_handlers.go`, `internal/tools/runtime_context.go` (per-turn dependencies, tool batches, approvals, and special handlers)
 - Nested subagent execution: `internal/services/chat/agent_run_subagent.go` (shared executor contract and team lifecycle for cooperative and direct execution)
 - Active-turn steering: `internal/services/chat/steering.go`, `internal/services/chat/agent.go`, `AGENT-FLOW.md`
-- Web conversation history navigation: `frontend/src/components/chat/ChatHistoryNav.vue`, `frontend/src/composables/home/useHomeScroll.ts`
+- Desktop conversation history navigation: `frontend/src/components/chat/ChatHistoryNav.vue`, `frontend/src/composables/home/useHomeScroll.ts`
 - Conversation pinning and export: `internal/repositories/repo_sessions.go`, `internal/services/session/export.go`, `internal/server/controller/session_export.go`, `frontend/src/components/chat/SessionExportDialog.vue`
-- Web slash commands for workbench actions and enabled skills: `frontend/src/components/chat/SlashCommandMenu.vue`, `frontend/src/utils/slashCommands.ts`
+- Desktop slash commands for workbench actions and enabled skills: `frontend/src/components/chat/SlashCommandMenu.vue`, `frontend/src/utils/slashCommands.ts`
 - Background command completion, persistence and manual recovery: `internal/tools/process.go`, `internal/tools/exec.go`, `internal/services/chat/background_tasks.go`, `internal/services/chat/background_recovery.go`, `AGENT-FLOW.md`
 - Context compaction: `internal/services/context/`, `internal/repositories/repo_context.go`, `internal/services/chat/context_bridge.go` (raw model steps are separate from UI messages; usage reads never call models; `SLIMEBOT_CONTEXT_COMPACTION=off` bypasses checkpoints while keeping pruning/budget guards)
 - Sensitive data masking, encrypted mapping retention and local model lifecycle: `internal/services/privacy/`, `internal/server/controller/privacy.go`, `internal/server/controller/session_privacy.go`
@@ -194,16 +192,16 @@ Quick index (feature -> first place to inspect):
 - Unified task center: `internal/app/task_center.go`, `internal/server/controller/task_center.go`, `frontend/src/api/taskCenter.ts` (background commands, subagents and scheduled runs in the `/tasks` overview)
 - Token usage summaries and output budgets: `internal/services/usage/`, `internal/services/llm/request_observer.go`, `internal/repositories/repo_usage.go`, `frontend/src/components/settings/SettingsUsageTab.vue`
 - Persistent subagents and collaboration: `internal/services/subagent/`, `internal/runtime/agent/`, `internal/runtime/workspace/`, `internal/services/chat/cooperative.go`, `internal/server/controller/cooperative.go` (hidden sessions, durable inbox, budgets, isolated worker artifacts, validation and recoverable integration)
-- Web collaboration workspace: `frontend/src/components/chat/CooperativePanel.vue`, `frontend/src/api/cooperative.ts` (agents, shared task board, artifacts and pending approvals; available in chat and scheduled run details)
+- Desktop collaboration workspace: `frontend/src/components/chat/CooperativePanel.vue`, `frontend/src/api/cooperative.ts` (agents, shared task board, artifacts and pending approvals; available in chat and scheduled run details)
 - CLI collaboration: `cli/src/components/CooperativeView.tsx`, `/agents` routing in `cli/src/controllers/commands.ts` and `cli/src/app.tsx`
 - Legacy Agent Team compatibility: `internal/services/team/`, `internal/services/chat/team_runtime.go`
 - Tool implementations: `internal/tools/`
 - Update checking/apply flow: `internal/updater/`, `internal/server/controller/update.go`
 - Build/version metadata: `internal/version/`
-- Web settings page UI: `frontend/src/components/settings/`, `frontend/src/composables/settings/`, `frontend/src/pages/`
-- Web memory settings: `frontend/src/components/settings/SettingsMemoryTab.vue`, `frontend/src/api/memory.ts`
-- Web privacy settings and previews: `frontend/src/components/settings/SettingsPrivacyTab.vue`, `frontend/src/api/privacy.ts`
-- Web update center: `frontend/src/components/settings/SettingsAboutTab.vue`, `frontend/src/api/update.ts`
+- Desktop settings page UI: `frontend/src/components/settings/`, `frontend/src/composables/settings/`, `frontend/src/pages/`
+- Desktop memory settings: `frontend/src/components/settings/SettingsMemoryTab.vue`, `frontend/src/api/memory.ts`
+- Desktop privacy settings and previews: `frontend/src/components/settings/SettingsPrivacyTab.vue`, `frontend/src/api/privacy.ts`
+- Desktop update center: `frontend/src/components/settings/SettingsAboutTab.vue`, `frontend/src/api/update.ts`
 - Vue live chat event reduction: `frontend/src/stores/chatSessionReducer.ts` (pure state transitions), `frontend/src/stores/chatSessionRuntime.ts` (Vue/WebSocket/API side effects)
 - CLI interaction flow: `cmd/cli/`, `cli/src/controllers/`, `cli/src/components/`, `cli/src/ws/`; feature reducers in `cli/src/reducers/` composed by `cli/src/reducer.ts`
 - CLI memory command: `/memory` routing in `cli/src/controllers/commands.ts`, API in `cli/src/api/client.ts`
@@ -213,7 +211,8 @@ Quick index (feature -> first place to inspect):
 - Prompt templates: `prompts/`
 - Release/install packaging: `scripts/`
 - GitHub Release automation: `.github/workflows/release.yml`
-- Desktop host entry: `internal/app/desktop.go`, `cmd/server/main.go`
+- Desktop host and loopback token middleware: `internal/app/desktop.go`, `cmd/server/main.go`, `internal/server/middleware/auth_local.go`
+- Desktop title bar, settings modal, and inspector: `desktop/main.cjs`, `frontend/src/components/home/HomeHeaderBar.vue`, `frontend/src/components/home/SettingsModal.vue`, `frontend/src/components/home/WorkspaceInspector.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
 - Desktop packaging and release: `desktop/`, `.github/workflows/release.yml`
 - Bundled ripgrep binaries for release packages: `third_party/ripgrep/`
 
@@ -234,10 +233,10 @@ Any repository structure changes must update this file in the same PR.
 
 ## Build, Test, and Development Commands
 
-- `make deps`: install root and frontend npm dependencies.
-- `npm run dev`: run the Go server and Vite dev server together.
-- `npm run build` or `make build`: build the frontend into `web/dist` and compile the `slimebot` server binary.
-- `make package`: build cross-platform Release archives under `dist/`.
+- `make deps`: install renderer, Electron, and CLI npm dependencies.
+- `npm run dev`: start Electron with its loopback Go host and a Vite renderer with hot reload.
+- `npm run build` or `make build`: build the frontend into `web/dist` and compile the `slimebot` executable with the desktop renderer.
+- `make package`: build CLI and ACP archives under `dist/` using the `slimebot_cli` tag.
 - `npm run cli`: build the Ink CLI and run the Go CLI entrypoint.
 - `make test` or `go test ./...`: run backend tests.
 - `npm --prefix frontend test`: run frontend Node tests.
@@ -264,7 +263,7 @@ Recent history uses concise messages like `update: 更新版本号`, `update: �
 
 Use release branch names in the `dev/x.y.z` format, matching existing branches such as `dev/1.24.0`, `dev/1.25.0`, and `dev/1.26.0`. For patch releases, continue the same pattern, for example `dev/1.26.1`. Use other prefixes only when the branch is not a release/version branch and the purpose is clear.
 
-Pull requests should include a clear summary, test commands run, linked issues when available, and screenshots or short recordings for visible Web/CLI UI changes.
+Pull requests should include a clear summary, test commands run, linked issues when available, and screenshots or short recordings for visible Desktop/CLI UI changes.
 
 ## Release Publishing Notes
 
@@ -305,4 +304,4 @@ GitHub Release notes should use the current bilingual format:
 
 ## Security & Configuration Tips
 
-Runtime data defaults to `~/.slimebot`. Do not commit `config.cfg`, legacy `.env`, SQLite data, uploads, API keys, JWT secrets, or local `.slimebot` directories. Server mode requires `JWT_SECRET`; CLI headless mode can generate one automatically.
+Runtime data defaults to `~/.slimebot`. Keep `config.cfg`, legacy `.env`, SQLite data, uploads, credentials, and local `.slimebot` directories out of commits. Desktop and CLI hosts listen on ephemeral loopback ports with per-process tokens.

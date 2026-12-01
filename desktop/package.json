@@ -6,7 +6,7 @@
   "scripts": {
     "icons": "node scripts/icons.cjs",
     "build:backend": "node scripts/build-backend.cjs",
-    "dev": "npm run build:backend && electron .",
+    "dev": "npm run build:backend && electron . --vite",
     "package:mac": "npm run icons && SLIMEBOT_DESKTOP_UNIVERSAL=1 npm run build:backend && electron-builder --config electron-builder.config.cjs --mac --universal --publish never",
     "package:win": "node scripts/prepare-installer.cjs && npm run icons && npm run build:backend && electron-builder --config electron-builder.config.cjs --win --x64 --publish never"
   },

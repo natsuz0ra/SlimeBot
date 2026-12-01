@@ -88,7 +88,7 @@ func newACPController(t *testing.T) (*HTTPController, *acpControllerStore) {
 		defer cancel()
 		manager.Close(ctx)
 	})
-	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	controller.SetACPServices(configsvc.NewACPConfigService(store), manager, nil)
 	return controller, store
 }

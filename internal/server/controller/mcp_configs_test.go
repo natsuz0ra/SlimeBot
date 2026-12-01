@@ -40,7 +40,7 @@ func (s *mcpConfigServiceStub) GetTools(context.Context, string) (*configsvc.MCP
 }
 
 func TestGetMCPConfigToolsReturnsToolList(t *testing.T) {
-	controller := NewHTTPController(nil, nil, nil, nil, &mcpConfigServiceStub{tools: &configsvc.MCPToolListResponse{
+	controller := NewHTTPController(nil, nil, nil, &mcpConfigServiceStub{tools: &configsvc.MCPToolListResponse{
 		ConfigID:  "mcp-1",
 		Name:      "github",
 		IsEnabled: true,
@@ -53,7 +53,7 @@ func TestGetMCPConfigToolsReturnsToolList(t *testing.T) {
 			ParameterCount:     1,
 			RequiredParameters: []string{"query"},
 		}},
-	}}, nil, nil, nil, nil, nil, nil)
+	}}, nil, nil, nil, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/mcp-configs/mcp-1/tools", nil)
 	resp := httptest.NewRecorder()

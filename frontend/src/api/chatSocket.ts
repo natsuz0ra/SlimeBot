@@ -1,4 +1,3 @@
-import { getAuthToken } from '../utils/authStorage'
 import { decodeChatWSEvent, describeChatWSDiagnostic } from '../../../shared/chat-protocol/events.js'
 import { dispatchChatWSEvent, type ChatEventHandlers } from '../../../shared/chat-protocol/dispatch.js'
 
@@ -141,18 +140,8 @@ export class ChatSocket {
   }
 
   private openSocket() {
-    const token = getAuthToken()
-    if (!token && !window.slimebotDesktop) {
-      this.emitStatus('disconnected', 'missing auth token')
-      this.handlers?.onSocketError?.('missing auth token')
-      return
-    }
-
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const wsBase = import.meta.env.VITE_WS_URL || `${protocol}//${location.host}`
-    const url = window.slimebotDesktop
-      ? `${wsBase}/ws/chat`
-      : `${wsBase}/ws/chat?${new URLSearchParams({ token }).toString()}`
+    const url = `${protocol}//${location.host}/ws/chat`
     this.emitStatus('reconnecting')
     this.ws = new WebSocket(url)
 

@@ -45,7 +45,7 @@ func TestGetMemoryReturnsSnapshot(t *testing.T) {
 			Enabled:    true,
 		},
 	}}
-	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	controller.SetMemoryService(stub)
 
 	req := httptest.NewRequest(http.MethodGet, "/memory", nil)
@@ -66,7 +66,7 @@ func TestGetMemoryReturnsSnapshot(t *testing.T) {
 
 func TestDeleteMemoryTargetAndEntry(t *testing.T) {
 	stub := &memoryServiceStub{}
-	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	controller.SetMemoryService(stub)
 
 	req := httptest.NewRequest(http.MethodDelete, "/memory/user", nil)

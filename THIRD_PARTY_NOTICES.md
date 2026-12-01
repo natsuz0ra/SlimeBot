@@ -90,3 +90,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Desktop fonts
+
+Geist and JetBrains Mono are distributed under the SIL Open Font License 1.1. Their copyright and license texts ship with the desktop app in `licenses/Geist.txt` and `licenses/JetBrains-Mono.txt`. [Geist](https://github.com/vercel/geist-font) · [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)

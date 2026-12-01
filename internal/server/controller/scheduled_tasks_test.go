@@ -16,7 +16,7 @@ import (
 )
 
 func TestRunHistoryValidatesQuery(t *testing.T) {
-	h := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	h := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	h.SetScheduleService(schedule.NewService(schedule.NewMemoryStore(), nil, schedule.Options{}))
 	for _, query := range []string{"status=unknown", "limit=0", "limit=-1", "limit=x", "offset=-1", "offset=1.5"} {
 		w := httptest.NewRecorder()
@@ -39,7 +39,7 @@ func TestTaskWorkspaceCreatesWithoutChatAndReadsExecution(t *testing.T) {
 	db := repositories.NewSQLiteDBTest(t, "task_workspace_api")
 	repo := repositories.New(db)
 	service := schedule.NewService(repo, nil, schedule.Options{})
-	h := NewHTTPController(nil, sessionsvc.NewSessionService(repo), nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	h := NewHTTPController(sessionsvc.NewSessionService(repo), nil, nil, nil, nil, nil, nil, nil, nil)
 	h.SetScheduleService(service)
 	router := chi.NewRouter()
 	router.Post("/tasks", func(w http.ResponseWriter, r *http.Request) { h.CreateScheduledTask(NewChiContext(w, r)) })

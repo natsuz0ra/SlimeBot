@@ -7,7 +7,6 @@ import (
 	"time"
 
 	acpclient "slimebot/internal/acp/client"
-	"slimebot/internal/auth"
 	"slimebot/internal/domain"
 	"slimebot/internal/platforms"
 	agentssvc "slimebot/internal/services/agents"
@@ -22,12 +21,6 @@ import (
 	"slimebot/internal/services/terminal"
 	"slimebot/internal/updater"
 )
-
-type authService interface {
-	VerifyLogin(ctx context.Context, username, password string) (bool, error)
-	MustChangePassword(ctx context.Context) (bool, error)
-	UpdateAccount(ctx context.Context, username, oldPassword, newPassword string) error
-}
 
 type sessionService interface {
 	Get(ctx context.Context, id string) (*domain.Session, error)
@@ -125,7 +118,6 @@ type HTTPController struct {
 	settings         settingsService
 	memory           memoryService
 	agents           agentsInstructionsService
-	auth             authService
 	sessions         sessionService
 	llmConfigs       llmConfigService
 	mcpConfigs       mcpConfigService
@@ -142,7 +134,6 @@ type HTTPController struct {
 	taskCenter       taskCenterService
 	usage            usageService
 	checkpoints      fileCheckpointService
-	tokenManager     *auth.TokenManager
 }
 
 func (h *HTTPController) SetPlatformManager(manager *platforms.Manager) {
@@ -151,7 +142,6 @@ func (h *HTTPController) SetPlatformManager(manager *platforms.Manager) {
 
 // NewHTTPController constructs the HTTP controller with injected services.
 func NewHTTPController(
-	authService authService,
 	sessionsService sessionService,
 	settingsService settingsService,
 	llmConfigsService llmConfigService,
@@ -161,20 +151,17 @@ func NewHTTPController(
 	skillPackage skillPackageService,
 	skillRuntime skillRuntimeService,
 	chatUploads chatUploadService,
-	tokenManager *auth.TokenManager,
 ) *HTTPController {
 	return &HTTPController{
 		skillPackage: skillPackage,
 		skillRuntime: skillRuntime,
 		chatUploads:  chatUploads,
 		settings:     settingsService,
-		auth:         authService,
 		sessions:     sessionsService,
 		llmConfigs:   llmConfigsService,
 		mcpConfigs:   mcpConfigsService,
 		platforms:    platformsService,
 		plans:        plansService,
-		tokenManager: tokenManager,
 	}
 }
 

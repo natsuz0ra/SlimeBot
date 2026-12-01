@@ -18,12 +18,20 @@ const gitTimeout = 3 * time.Second
 var ErrGitTimeout = errors.New("workspace Git operation timed out")
 var ErrNotRepository = errors.New("workspace is not a Git repository")
 
+type GitLineStats struct {
+	Added   int  `json:"added"`
+	Deleted int  `json:"deleted"`
+	Binary  bool `json:"binary,omitempty"`
+}
+
 type GitChange struct {
-	Path      string `json:"path"`
-	OldPath   string `json:"oldPath,omitempty"`
-	Staged    string `json:"staged,omitempty"`
-	Unstaged  string `json:"unstaged,omitempty"`
-	Untracked bool   `json:"untracked,omitempty"`
+	Path          string        `json:"path"`
+	OldPath       string        `json:"oldPath,omitempty"`
+	Staged        string        `json:"staged,omitempty"`
+	Unstaged      string        `json:"unstaged,omitempty"`
+	Untracked     bool          `json:"untracked,omitempty"`
+	StagedStats   *GitLineStats `json:"stagedStats,omitempty"`
+	UnstagedStats *GitLineStats `json:"unstagedStats,omitempty"`
 }
 
 type GitStatus struct {
@@ -116,7 +124,81 @@ func Status(ctx context.Context, directory string) (GitStatus, error) {
 	}
 	result = parseStatus(raw, strings.TrimSuffix(prefix, "\n"))
 	result.Truncated = result.Truncated || truncated
+	if len(result.Changes) > 0 {
+		populateLineStats(ctx, root, result.Changes)
+	}
 	return result, nil
+}
+
+func populateLineStats(ctx context.Context, root string, changes []GitChange) {
+	for _, staged := range []bool{true, false} {
+		args := []string{"diff", "--numstat", "-z", "--relative", "--no-ext-diff", "--no-textconv", "--find-renames"}
+		if staged {
+			args = append(args, "--cached")
+		}
+		raw, _, err := runGit(ctx, root, 4<<20, append(args, "--", ".")...)
+		if err != nil {
+			continue
+		}
+		stats := parseLineStats(raw)
+		for i := range changes {
+			change := &changes[i]
+			if staged && change.Staged != "" {
+				change.StagedStats = stats[change.Path]
+			} else if !staged && change.Unstaged != "" {
+				change.UnstagedStats = stats[change.Path]
+			}
+		}
+	}
+	for i := range changes {
+		if ctx.Err() != nil {
+			return
+		}
+		change := &changes[i]
+		if !change.Untracked {
+			continue
+		}
+		file, err := ReadFile(root, change.Path)
+		if err != nil || file.Truncated {
+			continue
+		}
+		lines := strings.Count(file.Content, "\n")
+		if file.Content != "" && !strings.HasSuffix(file.Content, "\n") {
+			lines++
+		}
+		change.UnstagedStats = &GitLineStats{Added: lines, Binary: file.Binary}
+	}
+}
+
+// In NUL-delimited numstat, a rename carries an empty path followed by
+// separate old and new paths. A record without a terminator is incomplete.
+func parseLineStats(raw string) map[string]*GitLineStats {
+	records := strings.Split(raw, "\x00")
+	stats := make(map[string]*GitLineStats)
+	for i := 0; i < len(records)-1; i++ {
+		fields := strings.SplitN(records[i], "\t", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		path := fields[2]
+		if path == "" {
+			if i+2 >= len(records)-1 {
+				break
+			}
+			path = records[i+2]
+			i += 2
+		}
+		if fields[0] == "-" && fields[1] == "-" {
+			stats[path] = &GitLineStats{Binary: true}
+			continue
+		}
+		added, addedErr := strconv.Atoi(fields[0])
+		deleted, deletedErr := strconv.Atoi(fields[1])
+		if addedErr == nil && deletedErr == nil {
+			stats[path] = &GitLineStats{Added: added, Deleted: deleted}
+		}
+	}
+	return stats
 }
 
 func parseStatus(raw, prefix string) GitStatus {
@@ -189,7 +271,7 @@ func parseStatus(raw, prefix string) GitStatus {
 	return result
 }
 
-func Diff(ctx context.Context, directory, path string, staged bool) (GitDiff, error) {
+func Diff(ctx context.Context, directory, path string, staged bool, previousPath ...string) (GitDiff, error) {
 	root, err := canonicalRoot(directory)
 	if err != nil {
 		return GitDiff{}, err
@@ -204,11 +286,23 @@ func Diff(ctx context.Context, directory, path string, staged bool) (GitDiff, er
 	result := GitDiff{Path: path}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	args := []string{"diff", "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"}
+	args := []string{"diff", "--relative", "--no-ext-diff", "--no-textconv", "--no-color"}
+	paths := []string{path}
+	if len(previousPath) > 0 && previousPath[0] != "" {
+		original := previousPath[0]
+		if _, err := resolveSafePath(root, original, true); err != nil {
+			return GitDiff{}, err
+		}
+		paths = append(paths, filepath.ToSlash(filepath.Clean(original)))
+		args = append(args, "--find-renames")
+	} else {
+		args = append(args, "--no-renames")
+	}
 	if staged {
 		args = append(args, "--cached")
 	}
-	raw, truncated, err := runGit(ctx, root, MaxPreviewBytes, append(args, "--", path)...)
+	args = append(append(args, "--"), paths...)
+	raw, truncated, err := runGit(ctx, root, MaxPreviewBytes, args...)
 	if errors.Is(err, ErrNotRepository) {
 		return result, nil
 	}

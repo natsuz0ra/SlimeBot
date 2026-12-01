@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"slimebot/internal/auth"
-	"slimebot/internal/config"
 	"slimebot/internal/domain"
 	"slimebot/internal/repositories"
 	"slimebot/internal/server/controller"
@@ -50,21 +48,14 @@ func TestSessionWorkbenchRoutes(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	tokens, err := auth.NewTokenManager("session-workbench-test", 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := tokens.Generate("tester")
-	if err != nil {
-		t.Fatal(err)
-	}
+	const token = "session-workbench-test"
 	h := &controller.HTTPController{}
 	h.SetSessionWorkbenchService(sessions)
-	handler := New(config.Config{}, tokens, h, ws.NewController(nil, nil), nil, RouterConfig{Headless: true})
+	handler := New(h, ws.NewController(nil, nil), nil, RouterConfig{Headless: true, CLIToken: token})
 	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(method, "/api"+path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+token)
+		req := localRequest(method, "/api"+path, strings.NewReader(body))
+		req.Header.Set("X-CLI-Token", token)
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, req)
 		if res.Code != status {

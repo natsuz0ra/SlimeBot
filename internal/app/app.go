@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"io/fs"
+	"errors"
 	"net"
 	"net/http"
 	"sync"
@@ -58,18 +58,16 @@ type App struct {
 	startCancel     context.CancelFunc
 }
 
-// New builds repositories, services, controller, and background components needed to run the app.
-func New(cfg config.Config) (*App, error) {
-	return newApp(cfg, "")
-}
-
-// NewDesktop runs the full server with an ephemeral local token and no password account.
+// NewDesktop starts the desktop application with a local bearer token.
 func NewDesktop(cfg config.Config, desktopToken string) (*App, error) {
-	return newApp(cfg, desktopToken)
-}
-
-func newApp(cfg config.Config, desktopToken string) (*App, error) {
-	core, err := newCore(cfg, desktopToken != "")
+	if desktopToken == "" {
+		return nil, errors.New("desktop token is required")
+	}
+	subDist, err := web.DesktopAssets()
+	if err != nil {
+		return nil, err
+	}
+	core, err := NewCore(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -79,37 +77,22 @@ func newApp(cfg config.Config, desktopToken string) (*App, error) {
 			core.Close(context.Background())
 		}
 	}()
-	tokenManager, err := auth.NewTokenManager(cfg.JWTSecret, cfg.JWTExpireMinutes)
-	if err != nil {
-		return nil, err
-	}
-
 	platformManager, err := wirePlatformManager(core)
 	if err != nil {
 		return nil, err
 	}
 
-	subDist, err := fs.Sub(web.DistFS, "dist")
-	if err != nil {
-		return nil, err
-	}
-	httpController := wireHTTPController(core, tokenManager)
+	httpController := wireHTTPController(core)
 	httpController.SetPlatformManager(platformManager)
-	wsController := ws.NewController(core.ChatService, core.PlanService, cfg.Frontend)
-	engine := router.New(cfg, tokenManager, httpController, wsController, subDist,
+	wsController := ws.NewController(core.ChatService, core.PlanService)
+	engine := router.New(httpController, wsController, subDist,
 		router.RouterConfig{DesktopToken: desktopToken})
 	terminals := wireTerminal(httpController, wsController, core)
-
-	addr := ":" + cfg.ServerPort
-	if desktopToken != "" {
-		addr = "127.0.0.1:0"
-	}
-	logging.Info("server_listening", "addr", addr)
 
 	app := &App{
 		terminalManager: terminals,
 		httpServer: &http.Server{
-			Addr:              addr,
+			Addr:              "127.0.0.1:0",
 			Handler:           engine,
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       30 * time.Second,
@@ -144,21 +127,16 @@ func NewHeadless(cfg config.Config) (*App, error) {
 		}
 	}()
 
-	tokenManager, err := auth.NewTokenManager(cfg.JWTSecret, cfg.JWTExpireMinutes)
-	if err != nil {
-		return nil, err
-	}
-
 	cliToken := auth.GenerateCLIToken()
 
-	httpController := wireHTTPController(core, tokenManager)
+	httpController := wireHTTPController(core)
 	platformManager, err := wirePlatformManager(core)
 	if err != nil {
 		return nil, err
 	}
 	httpController.SetPlatformManager(platformManager)
 	wsController := ws.NewController(core.ChatService, core.PlanService)
-	engine := router.New(cfg, tokenManager, httpController, wsController, nil,
+	engine := router.New(httpController, wsController, nil,
 		router.RouterConfig{
 			CLIToken: cliToken,
 			Headless: true,
@@ -199,19 +177,6 @@ func (a *App) Addr() string {
 		return ""
 	}
 	return a.listener.Addr().String()
-}
-
-// Run starts platform workers and the HTTP server, then cleans up resources on exit.
-func (a *App) Run(ctx context.Context) error {
-	a.startPlatforms(ctx)
-	if a.scheduleRunner != nil {
-		a.scheduleRunner.Start(ctx)
-	}
-	err := a.startHTTPServer(ctx)
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	a.cleanup(shutdownCtx)
-	return err
 }
 
 // Start starts the HTTP server without blocking; use Addr() for the listen address after return.
@@ -262,37 +227,6 @@ func (a *App) setStartCancel(cancel context.CancelFunc) {
 	a.startCancelMu.Lock()
 	defer a.startCancelMu.Unlock()
 	a.startCancel = cancel
-}
-
-// startHTTPServer runs the HTTP server until the context is cancelled or the server errors.
-func (a *App) startHTTPServer(ctx context.Context) error {
-	ln, err := net.Listen("tcp", a.httpServer.Addr)
-	if err != nil {
-		return err
-	}
-	a.listener = ln
-	logging.Info("server_listening", "addr", ln.Addr().String())
-
-	errCh := make(chan error, 1)
-	go func() {
-		if err := a.httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
-			errCh <- err
-			return
-		}
-		errCh <- nil
-	}()
-
-	select {
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := a.httpServer.Shutdown(shutdownCtx); err != nil {
-			return err
-		}
-		return <-errCh
-	case err := <-errCh:
-		return err
-	}
 }
 
 // cleanup closes memory, MCP, and other background resources to avoid lingering handles on exit.
@@ -370,9 +304,8 @@ func wirePlatformManager(core *Core) (*platforms.Manager, error) {
 	return manager, nil
 }
 
-func wireHTTPController(core *Core, tokenManager *auth.TokenManager) *controller.HTTPController {
+func wireHTTPController(core *Core) *controller.HTTPController {
 	httpController := controller.NewHTTPController(
-		core.AuthService,
 		core.SessionService,
 		core.SettingsService,
 		core.LLMConfigService,
@@ -382,7 +315,6 @@ func wireHTTPController(core *Core, tokenManager *auth.TokenManager) *controller
 		core.SkillPackage,
 		core.SkillRuntime,
 		core.ChatUpload,
-		tokenManager,
 	)
 	httpController.SetChatContextUsageService(core.ChatService)
 	httpController.SetFileCheckpointService(core.ChatService)

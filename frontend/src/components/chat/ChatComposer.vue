@@ -384,7 +384,7 @@ onUnmounted(() => {
       {{ t('usageAdjustBudget') }}
     </button>
   </div>
-  <div class="input-container focus-ring rounded-xl">
+  <div class="input-container glass-card focus-ring rounded-xl">
     <SlashCommandMenu
       v-if="slashMatches.length" :id="slashMenuId" :commands="slashMatches" :active="slashIndex"
       @highlight="slashIndex = $event" @select="selectSlashCommand"
@@ -958,9 +958,10 @@ onUnmounted(() => {
 
 .composer-settings-panel {
   width: 224px;
-  background: var(--menu-bg);
-  border: 1px solid var(--menu-border);
-  box-shadow: var(--menu-shadow);
+  background: var(--glass-popover);
+  backdrop-filter: var(--glass-blur-l3);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
 }
 
 .composer-menu-body {

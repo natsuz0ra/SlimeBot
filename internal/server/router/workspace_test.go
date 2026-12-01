@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"slimebot/internal/auth"
-	"slimebot/internal/config"
 	"slimebot/internal/repositories"
 	"slimebot/internal/server/controller"
 	"slimebot/internal/server/ws"
@@ -32,29 +30,22 @@ func TestWorkspaceRoutesUseOnlyPersistedSessionDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens, err := auth.NewTokenManager("workspace-route-test", 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := tokens.Generate("tester")
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := controller.NewHTTPController(nil, sessions, nil, nil, nil, nil, nil, nil, nil, nil, tokens)
-	router := New(config.Config{}, tokens, h, ws.NewController(nil, nil), nil, RouterConfig{Headless: true})
+	const token = "workspace-route-test"
+	h := controller.NewHTTPController(sessions, nil, nil, nil, nil, nil, nil, nil, nil)
+	router := New(h, ws.NewController(nil, nil), nil, RouterConfig{Headless: true, CLIToken: token})
 	base := "/api/sessions/" + session.ID + "/workspace/"
-	req := httptest.NewRequest(http.MethodGet, base+"file?path=file.txt", nil)
+	req := localRequest(http.MethodGet, base+"file?path=file.txt", nil)
 	q := req.URL.Query()
 	q.Set("cwd", other)
 	req.URL.RawQuery = q.Encode()
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-CLI-Token", token)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "inside") || strings.Contains(w.Body.String(), "outside") {
 		t.Fatalf("root override was accepted: %d %s", w.Code, w.Body)
 	}
-	req = httptest.NewRequest(http.MethodGet, base+"file?path=%2e%2e%2ffile.txt", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	req = localRequest(http.MethodGet, base+"file?path=%2e%2e%2ffile.txt", nil)
+	req.Header.Set("X-CLI-Token", token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {

@@ -1,9 +1,9 @@
-const { app, BrowserWindow, Tray, Menu, dialog, ipcMain, nativeImage, nativeTheme, shell, session, Notification } = require('electron')
+const { app, BrowserWindow, Tray, Menu, dialog, ipcMain, nativeImage, nativeTheme, shell, session, screen, clipboard, Notification } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const { spawn } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
 const path = require('node:path')
-const { existsSync, mkdirSync } = require('node:fs')
+const { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs')
 const { realpath, stat } = require('node:fs/promises')
 
 if (!app.isPackaged && process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR) {
@@ -26,6 +26,96 @@ let updateInfo = null
 let updateAvailable = false
 let updateError = ''
 let job = emptyJob()
+
+const VALID_CLOSE_BEHAVIORS = new Set(['ask', 'tray', 'quit'])
+const DEFAULT_WINDOW_BOUNDS = { width: 1280, height: 850, maximized: false }
+const MIN_WINDOW_WIDTH = 900
+const MIN_WINDOW_HEIGHT = 620
+let saveWindowBoundsTimer = null
+
+function preferencesPath() {
+  return path.join(app.getPath('userData'), 'desktop-preferences.json')
+}
+
+function readPreferences() {
+  try {
+    return JSON.parse(readFileSync(preferencesPath(), 'utf8')) || {}
+  } catch {
+    return {}
+  }
+}
+
+function writePreferences(patch) {
+  const next = { ...readPreferences(), ...patch }
+  mkdirSync(app.getPath('userData'), { recursive: true })
+  writeFileSync(preferencesPath(), JSON.stringify(next, null, 2))
+  return next
+}
+
+function readCloseBehavior() {
+  const raw = readPreferences()
+  return VALID_CLOSE_BEHAVIORS.has(raw?.closeBehavior) ? raw.closeBehavior : 'ask'
+}
+
+function writeCloseBehavior(value) {
+  if (!VALID_CLOSE_BEHAVIORS.has(value)) throw new Error('Invalid close behavior')
+  writePreferences({ closeBehavior: value })
+  return value
+}
+
+function isRectVisibleOnAnyDisplay(rect) {
+  const displays = screen.getAllDisplays()
+  if (!displays.length) return true
+  return displays.some(({ workArea }) => {
+    const overlapX = Math.min(rect.x + rect.width, workArea.x + workArea.width) - Math.max(rect.x, workArea.x)
+    const overlapY = Math.min(rect.y + rect.height, workArea.y + workArea.height) - Math.max(rect.y, workArea.y)
+    return overlapX >= 80 && overlapY >= 80
+  })
+}
+
+function readWindowBounds() {
+  const saved = readPreferences()?.windowBounds
+  if (!saved || typeof saved !== 'object') return { ...DEFAULT_WINDOW_BOUNDS }
+  const width = Number.isFinite(saved.width) ? Math.max(MIN_WINDOW_WIDTH, Math.round(saved.width)) : DEFAULT_WINDOW_BOUNDS.width
+  const height = Number.isFinite(saved.height) ? Math.max(MIN_WINDOW_HEIGHT, Math.round(saved.height)) : DEFAULT_WINDOW_BOUNDS.height
+  const maximized = Boolean(saved.maximized)
+  if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+    const rect = { x: Math.round(saved.x), y: Math.round(saved.y), width, height }
+    if (isRectVisibleOnAnyDisplay(rect)) {
+      return { ...rect, maximized }
+    }
+  }
+  return { width, height, maximized }
+}
+
+function persistWindowBoundsNow() {
+  if (saveWindowBoundsTimer) {
+    clearTimeout(saveWindowBoundsTimer)
+    saveWindowBoundsTimer = null
+  }
+  if (!window || window.isDestroyed() || window.isMinimized()) return
+  const maximized = window.isMaximized()
+  const bounds = window.getNormalBounds()
+  if (!bounds || bounds.width < MIN_WINDOW_WIDTH || bounds.height < MIN_WINDOW_HEIGHT) return
+  try {
+    writePreferences({
+      windowBounds: {
+        x: Math.round(bounds.x),
+        y: Math.round(bounds.y),
+        width: Math.round(bounds.width),
+        height: Math.round(bounds.height),
+        maximized,
+      },
+    })
+  } catch {
+    // Ignore transient preference write failures.
+  }
+}
+
+function schedulePersistWindowBounds() {
+  if (saveWindowBoundsTimer) clearTimeout(saveWindowBoundsTimer)
+  saveWindowBoundsTimer = setTimeout(persistWindowBoundsNow, 250)
+}
 
 let chinese = false
 const label = (zh, en) => chinese ? zh : en
@@ -158,8 +248,13 @@ function showWindow() {
 
 function makeWindow(origin) {
   const dark = nativeTheme.shouldUseDarkColors
+  const savedBounds = readWindowBounds()
   window = new BrowserWindow({
-    width: 1280, height: 850, minWidth: 900, minHeight: 620,
+    width: savedBounds.width,
+    height: savedBounds.height,
+    ...(typeof savedBounds.x === 'number' && typeof savedBounds.y === 'number' ? { x: savedBounds.x, y: savedBounds.y } : {}),
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
     title: 'SlimeBot',
     icon: path.join(__dirname, 'resources', 'icon.png'),
     backgroundColor: windowBackground(dark),
@@ -173,12 +268,33 @@ function makeWindow(origin) {
       sandbox: true,
     },
   })
-  window.once('ready-to-show', showWindow)
+  window.once('ready-to-show', () => {
+    if (savedBounds.maximized) window.maximize()
+    showWindow()
+  })
+  window.on('resize', schedulePersistWindowBounds)
+  window.on('move', schedulePersistWindowBounds)
+  window.on('maximize', schedulePersistWindowBounds)
+  window.on('unmaximize', schedulePersistWindowBounds)
   window.on('close', event => {
-    if (!quitting) {
-      event.preventDefault()
+    persistWindowBoundsNow()
+    if (quitting) return
+    event.preventDefault()
+    const behavior = readCloseBehavior()
+    if (behavior === 'tray') {
       window.hide()
+      return
     }
+    if (behavior === 'quit') {
+      void requestQuit(true)
+      return
+    }
+    if (!window.webContents || window.webContents.isDestroyed() || window.webContents.isLoadingMainFrame()) {
+      void requestQuit(true)
+      return
+    }
+    showWindow()
+    window.webContents.send('desktop:close-requested')
   })
   window.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith(`${rendererOrigin}/`)) event.preventDefault()
@@ -239,16 +355,29 @@ async function openInEditor(directory) {
   throw new Error(label('无法启动 VS Code', 'Could not launch VS Code'))
 }
 
+function trayMenuIcon(kind) {
+  const dark = nativeTheme.shouldUseDarkColors
+  const suffix = process.platform === 'darwin' ? 'dark' : (dark ? 'light' : 'dark')
+  const icon = nativeImage.createFromPath(path.join(__dirname, 'resources', `tray-${kind}-${suffix}.png`)).resize({ width: 14, height: 14 })
+  if (process.platform === 'darwin') icon.setTemplateImage(true)
+  return icon
+}
+
+function updateTrayMenu() {
+  if (!tray) return
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: label('打开', 'Open'), icon: trayMenuIcon('open'), click: showWindow },
+    { label: label('退出', 'Quit'), icon: trayMenuIcon('quit'), click: () => { void requestQuit(true) } },
+  ]))
+}
+
 function makeTray() {
   const trayImage = nativeImage.createFromPath(path.join(__dirname, 'resources', process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png'))
   if (process.platform === 'darwin') trayImage.setTemplateImage(true)
   tray = new Tray(trayImage)
   tray.setToolTip('SlimeBot')
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: label('打开 SlimeBot', 'Open SlimeBot'), click: showWindow },
-    { type: 'separator' },
-    { label: label('退出 SlimeBot', 'Quit SlimeBot'), click: () => { void requestQuit() } },
-  ]))
+  updateTrayMenu()
+  nativeTheme.on('updated', updateTrayMenu)
   tray.on('click', showWindow)
 }
 
@@ -306,8 +435,38 @@ function registerSecurity() {
     const result = await dialog.showOpenDialog(window, options)
     return result.canceled ? '' : result.filePaths[0] || ''
   })
+  ipcMain.handle('desktop:get-close-behavior', event => {
+    verifySender(event)
+    return readCloseBehavior()
+  })
+  ipcMain.handle('desktop:set-close-behavior', (event, value) => {
+    verifySender(event)
+    return writeCloseBehavior(value)
+  })
+  ipcMain.handle('desktop:respond-close', (event, payload) => {
+    verifySender(event)
+    const action = payload?.action
+    if (action !== 'tray' && action !== 'quit') throw new Error('Invalid close action')
+    if (payload?.remember) writeCloseBehavior(action)
+    if (action === 'tray') window?.hide()
+    else void requestQuit(true)
+  })
+  ipcMain.handle('desktop:write-clipboard', (event, text) => {
+    verifySender(event)
+    clipboard.writeText(String(text ?? ''))
+  })
   const webSession = session.defaultSession
-  webSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  webSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const trusted = Boolean(
+      window && !window.isDestroyed() && contents === window.webContents && rendererOrigin &&
+      (details?.requestingUrl?.startsWith(`${rendererOrigin}/`) || contents.getURL().startsWith(`${rendererOrigin}/`)),
+    )
+    if (trusted && (permission === 'clipboard-sanitized-write' || permission === 'clipboard-write')) {
+      callback(true)
+      return
+    }
+    callback(false)
+  })
   webSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const contents = window && !window.isDestroyed() ? window.webContents : undefined
     if (backendOrigin && backendToken && contents && details.webContentsId === contents.id &&
@@ -402,6 +561,48 @@ async function checkPreviewUpdate() {
   }
 }
 
+function installMacCLIInPath() {
+  if (process.platform !== 'darwin') return
+  const target = backendExecutable()
+  if (!existsSync(target)) {
+    void dialog.showMessageBox({
+      type: 'error',
+      title: 'SlimeBot',
+      message: label('未找到 slimebot 命令行程序', 'slimebot CLI binary was not found'),
+      detail: target,
+    })
+    return
+  }
+  const candidates = ['/usr/local/bin', path.join(app.getPath('home'), '.local', 'bin')]
+  for (const dir of candidates) {
+    try {
+      mkdirSync(dir, { recursive: true })
+      const linkPath = path.join(dir, 'slimebot')
+      try { unlinkSync(linkPath) } catch { /* ignore if missing */ }
+      symlinkSync(target, linkPath)
+      const inPath = (process.env.PATH || '').split(':').includes(dir)
+      const hint = inPath
+        ? label(`现在可以直接在终端运行 slimebot。`, 'You can now run `slimebot` in your terminal.')
+        : label(`请确保 ${dir} 已加入你的 shell PATH。`, `Make sure ${dir} is included in your shell PATH.`)
+      void dialog.showMessageBox({
+        type: 'info',
+        title: 'SlimeBot',
+        message: label('slimebot 命令行工具已安装', 'slimebot CLI installed'),
+        detail: `${linkPath} → ${target}\n\n${hint}`,
+      })
+      return
+    } catch {
+      // Try next writable directory.
+    }
+  }
+  void dialog.showMessageBox({
+    type: 'error',
+    title: 'SlimeBot',
+    message: label('安装命令行工具失败', 'Failed to install CLI'),
+    detail: label(`无法创建符号链接，请手动将 ${path.dirname(target)} 加入 PATH。`, `Could not create symlink. Add ${path.dirname(target)} to your PATH manually.`),
+  })
+}
+
 function verifySender(event) {
   if (!window || !backendOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
     !event.senderFrame.url.startsWith(`${rendererOrigin}/`)) {
@@ -430,8 +631,11 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: 'SlimeBot', submenu: [
         { label: label('打开', 'Open'), click: showWindow },
+        ...(process.platform === 'darwin'
+          ? [{ label: label('安装命令行工具 (slimebot)', "Install 'slimebot' CLI in PATH"), click: installMacCLIInPath }]
+          : []),
         { type: 'separator' },
-        { label: label('退出', 'Quit'), accelerator: 'CommandOrControl+Q', click: () => { void requestQuit() } },
+        { label: label('退出', 'Quit'), accelerator: 'CommandOrControl+Q', click: () => { void requestQuit(true) } },
       ] },
       { role: 'editMenu' },
     ]))

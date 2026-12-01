@@ -108,7 +108,9 @@ jobs:
           cache-dependency-path: |
             frontend/package-lock.json
             desktop/package-lock.json
-      - run: npm ci --prefix frontend && npm ci --prefix desktop
+            cli/package-lock.json
+            cli/packages/ink/package-lock.json
+      - run: npm ci --prefix frontend && npm ci --prefix desktop && npm ci --prefix cli/packages/ink && npm ci --prefix cli
       - name: Build macOS Desktop
         shell: bash
         run: |
@@ -145,7 +147,9 @@ jobs:
           cache-dependency-path: |
             frontend/package-lock.json
             desktop/package-lock.json
-      - run: npm ci --prefix frontend && npm ci --prefix desktop
+            cli/package-lock.json
+            cli/packages/ink/package-lock.json
+      - run: npm ci --prefix frontend && npm ci --prefix desktop && npm ci --prefix cli/packages/ink && npm ci --prefix cli
         shell: pwsh
       - run: npm --prefix desktop run package:win
       - name: Upload Desktop assets

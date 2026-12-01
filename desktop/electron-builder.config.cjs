@@ -7,12 +7,17 @@ module.exports = {
   productName: 'SlimeBot',
   extraMetadata: { slimebotSigned: process.platform === 'win32' && Boolean(process.env.CSC_LINK) },
   directories: { output: 'dist' },
-  files: ['main.cjs', 'preload.cjs', 'package.json', 'resources/icon.png', 'resources/tray.png', 'resources/trayTemplate.png', 'resources/trayTemplate@2x.png'],
+  files: ['main.cjs', 'preload.cjs', 'package.json', 'resources/icon.png', 'resources/tray.png', 'resources/trayTemplate.png', 'resources/trayTemplate@2x.png', 'resources/tray-*.png'],
   extraResources: [
     {
       from: path.join('build', windows ? 'slimebot.exe' : 'slimebot'),
       to: path.join('bin', windows ? 'slimebot.exe' : 'slimebot'),
     },
+    {
+      from: path.join('build', windows ? 'slimebot-cli.cmd' : 'slimebot-cli'),
+      to: path.join('bin', windows ? 'slimebot-cli.cmd' : 'slimebot-cli'),
+    },
+    { from: 'build/cli', to: 'cli' },
     { from: 'build/vendor', to: 'bin/vendor' },
     { from: '../THIRD_PARTY_NOTICES.md', to: 'THIRD_PARTY_NOTICES.md' },
     { from: '../frontend/node_modules/@fontsource-variable/geist/LICENSE', to: 'licenses/Geist.txt' },

@@ -43,18 +43,23 @@ func Run() error {
 		return fmt.Errorf("cli/cli.cjs not found. Run 'npm run build:cli' first")
 	}
 
-	cmd := exec.Command(FindNode(), cliEntry,
+	nodeBin, useElectronAsNode := FindNodeRuntime()
+	cmd := exec.Command(nodeBin, cliEntry,
 		"--api-url", apiURL,
 		"--cli-token", cliToken,
 	)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = append(os.Environ(),
+	env := append(os.Environ(),
 		"SLIMEBOT_API_URL="+apiURL,
 		"SLIMEBOT_CLI_TOKEN="+cliToken,
 		"SLIMEBOT_VERSION="+buildversion.Info().Version,
 	)
+	if useElectronAsNode {
+		env = append(env, "ELECTRON_RUN_AS_NODE=1")
+	}
+	cmd.Env = env
 
 	if err := cmd.Run(); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -65,9 +70,20 @@ func Run() error {
 	return nil
 }
 
-func FindCLIEntry() string {
+func resolvedExecutablePath() string {
 	exe, err := os.Executable()
 	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		return resolved
+	}
+	return exe
+}
+
+func FindCLIEntry() string {
+	exe := resolvedExecutablePath()
+	if exe == "" {
 		return ""
 	}
 	base := filepath.Dir(exe)
@@ -90,9 +106,29 @@ func FindCLIEntry() string {
 	return ""
 }
 
-func FindNode() string {
+func findBundledElectronBinary(exePath, goos string) string {
+	if exePath == "" {
+		return ""
+	}
+	base := filepath.Dir(exePath)
+	var candidate string
+	switch goos {
+	case "windows":
+		candidate = filepath.Join(base, "..", "..", "SlimeBot.exe")
+	case "darwin":
+		candidate = filepath.Join(base, "..", "..", "MacOS", "SlimeBot")
+	default:
+		return ""
+	}
+	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+		return candidate
+	}
+	return ""
+}
+
+func FindNodeRuntime() (string, bool) {
 	if nodePath := os.Getenv("NODE_PATH"); nodePath != "" {
-		return nodePath
+		return nodePath, false
 	}
 
 	name := "node"
@@ -101,7 +137,7 @@ func FindNode() string {
 	}
 
 	if p, err := exec.LookPath(name); err == nil {
-		return p
+		return p, false
 	}
 
 	if runtime.GOOS == "windows" {
@@ -114,10 +150,19 @@ func FindNode() string {
 		}
 		for _, p := range paths {
 			if _, err := os.Stat(p); err == nil {
-				return p
+				return p, false
 			}
 		}
 	}
 
-	return name
+	if electronBin := findBundledElectronBinary(resolvedExecutablePath(), runtime.GOOS); electronBin != "" {
+		return electronBin, true
+	}
+
+	return name, false
+}
+
+func FindNode() string {
+	nodeBin, _ := FindNodeRuntime()
+	return nodeBin
 }

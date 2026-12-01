@@ -4,6 +4,8 @@ import { sessionAPI, type ChatSearchHit, type MessageAttachmentItem, type Messag
 import { isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import { i18n } from '@/i18n'
 import { createClientId } from '@/utils/uuid'
+import { isImageFile } from '@/utils/chatAttachments'
+import { reconcilePersistedUserMessages } from '@/utils/messageEditing'
 import { markToolApprovalDecision } from '@/utils/toolApprovals'
 import { acpAgentIdFromEngine } from '@/utils/acp'
 import { createChatSessionRuntime } from './chatSessionRuntime'
@@ -88,8 +90,38 @@ export const useChatStore = defineStore('chat', () => {
   function completeSession(id: string) {
     if (isSessionVisible(id)) unreadSessionIds.value.delete(id)
     else unreadSessionIds.value.add(id)
+    void refreshHistoryNav(id)
     if (currentSessionId.value !== id && !sessionRuntimes.get(id)?.backgroundTaskCount.value) {
       sessionRuntimes.get(id)?.closeSocket()
+    }
+  }
+
+  async function refreshHistoryNav(id: string) {
+    if (!id) return
+    const runtime = sessionRuntimes.get(id)
+    if (!runtime) return
+    if (typeof sessionAPI.historyNav === 'function') {
+      try {
+        const items = await sessionAPI.historyNav(id)
+        if (sessionRuntimes.get(id) !== runtime) return
+        runtime.historyNavItems.value = items
+        reconcilePersistedUserMessages(runtime.messages.value, items, runtime.failedUserMessageIds.value)
+        return
+      } catch {
+        // Fall through to lightweight recent-messages reconciliation if history-nav is unavailable.
+      }
+    }
+    const hasOptimisticUser = runtime.messages.value.some(
+      (msg) => msg.role === 'user' && typeof msg.seq !== 'number' && !runtime.failedUserMessageIds.value.has(msg.id),
+    )
+    if (!hasOptimisticUser || typeof sessionAPI.history !== 'function') return
+    try {
+      const payload = await sessionAPI.history(id, { limit: 6 })
+      if (sessionRuntimes.get(id) !== runtime) return
+      const persistedUsers = (payload.messages || []).filter((msg) => msg.role === 'user')
+      reconcilePersistedUserMessages(runtime.messages.value, persistedUsers, runtime.failedUserMessageIds.value)
+    } catch {
+      // Non-fatal.
     }
   }
 
@@ -129,6 +161,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   const messages = bindRuntimeRef((runtime) => runtime.messages)
+  const historyNavItems = bindRuntimeRef((runtime) => runtime.historyNavItems)
   const waiting = bindRuntimeRef((runtime) => runtime.waiting)
   const streamingStarted = bindRuntimeRef((runtime) => runtime.streamingStarted)
   const hasMoreHistory = bindRuntimeRef((runtime) => runtime.hasMoreHistory)
@@ -277,6 +310,7 @@ export const useChatStore = defineStore('chat', () => {
       searchSelection.value = sessionMetadata.get(id)
       connectSocket()
       markSessionRead(id)
+      void refreshHistoryNav(id)
       return
     }
     try {
@@ -324,6 +358,7 @@ export const useChatStore = defineStore('chat', () => {
       rebuildReplyBatchesFromHistory(id, history)
       connectSocket()
       markSessionRead(id)
+      void refreshHistoryNav(id)
       if (newer) {
         appendUniqueMessages(materializeMessages(newer.messages))
         mergeReplyBatchesFromHistory(id, newer, 'append')
@@ -385,6 +420,7 @@ export const useChatStore = defineStore('chat', () => {
       hasNewerHistory.value = history.hasMore
       appendUniqueMessages(materializeMessages(history.messages))
       mergeReplyBatchesFromHistory(sessionId, history, 'append')
+      void refreshHistoryNav(sessionId)
       return history.messages.length > 0
     } finally {
       if (generation === historyGeneration) loadingNewerMessages.value = false
@@ -404,16 +440,23 @@ export const useChatStore = defineStore('chat', () => {
     if (metadata) metadata.acpAgentId = agentId || undefined
   }
 
-  function toMessageAttachments(items: UploadedAttachmentItem[]): MessageAttachmentItem[] {
-    return items.map((item) => ({
-      id: item.id,
-      name: item.name,
-      ext: item.ext,
-      sizeBytes: item.sizeBytes,
-      mimeType: item.mimeType,
-      category: item.category,
-      iconType: item.iconType,
-    }))
+  function toMessageAttachments(items: UploadedAttachmentItem[], sourceFiles: File[] = []): MessageAttachmentItem[] {
+    return items.map((item, idx) => {
+      const source = sourceFiles[idx]
+      const previewUrl = source && isImageFile(source) && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(source)
+        : undefined
+      return {
+        id: item.id,
+        name: item.name,
+        ext: item.ext,
+        sizeBytes: item.sizeBytes,
+        mimeType: item.mimeType,
+        category: item.category,
+        iconType: item.iconType,
+        ...(previewUrl ? { previewUrl } : {}),
+      }
+    })
   }
 
   async function sendMessage(content: string, modelId: string, files: File[] = [], thinkingLevel: string = 'off', subagentModelId: string = '') {
@@ -457,7 +500,7 @@ export const useChatStore = defineStore('chat', () => {
       }
       runtime.messages.value.push({
         id: createClientId(), sessionId, role: 'user', content: trimmed,
-        attachments: toMessageAttachments(uploaded), createdAt: new Date().toISOString(),
+        attachments: toMessageAttachments(uploaded, files), createdAt: new Date().toISOString(),
       })
       setSessionACPBinding(sessionId, acpAgentId)
       return true
@@ -624,6 +667,7 @@ export const useChatStore = defineStore('chat', () => {
     setSessionPageSize,
     currentSessionId,
     messages,
+    historyNavItems,
     waiting,
     streamingStarted,
     hasMoreHistory,

@@ -15,7 +15,7 @@ const props = withDefaults(defineProps<{
 })
 
 const { t } = useI18n()
-const { handleMarkdownClick, sendToTerminal } = useMarkdownCodeCopy()
+const { handleMarkdownClick, handleMarkdownError, sendToTerminal } = useMarkdownCodeCopy()
 const hasBody = computed(() => props.content.trim().length > 0)
 const expanded = ref(false)
 
@@ -69,6 +69,7 @@ function toggleExpand() {
         class="plan-block-body bubble-markdown"
         v-html="renderMarkdown(content, { codeCopyButton: true, terminalLabel: sendToTerminal ? t('terminalStage') : undefined })"
         @click="handleMarkdownClick"
+        @error.capture="handleMarkdownError"
       />
     </Transition>
   </section>

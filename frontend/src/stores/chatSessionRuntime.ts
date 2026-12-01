@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { ChatSocket, type BackgroundTaskData, type ConnectionStatus, type ContextUsageData, type RuntimeTodoItem, type TodoUpdateData } from '@/api/chatSocket'
 import { sessionAPI } from '@/api/chat'
 import { isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
-import type { MessageItem, SessionHistoryPayload } from '@/api/chat'
+import type { HistoryNavItem, MessageItem, SessionHistoryPayload } from '@/api/chat'
 import { i18n } from '@/i18n'
 import { buildReplyBatchesFromHistory, type AssistantReplyBatch } from '@/utils/replyBatchBuilder'
 import { describeChatWSDiagnostic } from '../../../shared/chat-protocol/events.js'
@@ -32,6 +32,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const hasNewerHistory = ref(false)
   let connectionRequested = false
   const messages = ref<MessageItem[]>([])
+  const historyNavItems = ref<HistoryNavItem[]>([])
   const backgroundTasks = ref<Record<string, BackgroundTaskData>>({})
   const backgroundTaskCount = computed(() => Object.keys(backgroundTasks.value).length)
   const backgroundTurnBatches = new Map<string, string>()
@@ -463,7 +464,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   return {
     sessionId: currentSessionId, ws, connectSocket, closeSocket,
-    messages, activeTurnId, backgroundTaskCount, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
+    messages, historyNavItems, activeTurnId, backgroundTaskCount, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
     resetSessionRuntimeState, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,
   }

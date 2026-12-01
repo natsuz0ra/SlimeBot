@@ -22,6 +22,8 @@ import AssistantMessageBody from '@/components/chat/AssistantMessageBody.vue'
 import { formatSize } from '@/utils/format'
 import { useChatContext } from '@/composables/chat/useChatContext'
 import { useToast } from '@/composables/useToast'
+import { openImageLightbox } from '@/composables/useImageLightbox'
+import { copyTextToClipboard } from '@/utils/clipboard'
 
 const props = defineProps<{
   item: MessageItem
@@ -176,10 +178,10 @@ function attachmentIcon(iconType?: string, category?: string) {
 }
 
 async function copyMessage() {
-  try {
-    await navigator.clipboard.writeText(props.item.content)
+  const copied = await copyTextToClipboard(props.item.content)
+  if (copied) {
     toast.success(t('messageCopySuccess'))
-  } catch {
+  } else {
     toast.error(t('messageCopyFailed'))
   }
 }
@@ -282,24 +284,38 @@ function handleEditKeydown(event: KeyboardEvent) {
               class="user-attachments-row"
               :class="item.content === '' && !isEditing ? 'user-attachments-row--solo' : ''"
             >
-              <div
+              <template
                 v-for="(file, idx) in item.attachments"
                 :key="`${file.name}-${idx}`"
-                class="user-attachment-card"
               >
-                <div class="group/tip flex min-w-0 items-center gap-2 mb-1">
-                  <MdiIcon class="flex-shrink-0" :path="attachmentIcon(file.iconType, file.category)" :size="16" />
-                  <TruncationTooltip
-                    inherit-group
-                    :text="file.name"
-                    wrapper-class="min-w-0 flex-1"
-                    content-class="user-attachment-name text-xs font-medium"
-                  />
+                <button
+                  v-if="file.previewUrl"
+                  type="button"
+                  class="user-attachment-image-btn"
+                  :title="file.name"
+                  :aria-label="file.name"
+                  @click="openImageLightbox({ src: file.previewUrl, alt: file.name })"
+                >
+                  <img :src="file.previewUrl" :alt="file.name" class="user-attachment-image" loading="lazy" />
+                </button>
+                <div
+                  v-else
+                  class="user-attachment-card"
+                >
+                  <div class="group/tip flex min-w-0 items-center gap-2 mb-1">
+                    <MdiIcon class="flex-shrink-0" :path="attachmentIcon(file.iconType, file.category)" :size="16" />
+                    <TruncationTooltip
+                      inherit-group
+                      :text="file.name"
+                      wrapper-class="min-w-0 flex-1"
+                      content-class="user-attachment-name text-xs font-medium"
+                    />
+                  </div>
+                  <div class="text-[11px] opacity-80">
+                    {{ file.ext }} · {{ formatSize(file.sizeBytes) }}
+                  </div>
                 </div>
-                <div class="text-[11px] opacity-80">
-                  {{ file.ext }} · {{ formatSize(file.sizeBytes) }}
-                </div>
-              </div>
+              </template>
             </div>
             <div v-if="isEditing" class="message-edit-box">
               <textarea

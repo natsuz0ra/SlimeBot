@@ -8,6 +8,7 @@ import CheckpointDiff from '@/components/chat/CheckpointDiff.vue'
 import { formatSize } from '@/utils/format'
 import { selectWorkspaceChange } from '@/utils/workspaceInspector'
 import { useToast } from '@/composables/useToast'
+import { copyTextToClipboard } from '@/utils/clipboard'
 
 const props = defineProps<{
   sessionId: string; directory: string; status?: WorkspaceGitStatus; statusLoading: boolean
@@ -179,10 +180,8 @@ watch([() => props.tab, () => props.status, () => props.requestedPath], ([tab, s
 onBeforeUnmount(() => { clearFiles(); clearPreview() })
 
 async function copyPath(path: string) {
-  try {
-    await navigator.clipboard.writeText(path)
-    toast.success(t('messageCopySuccess'))
-  } catch { toast.error(t('messageCopyFailed')) }
+  if (await copyTextToClipboard(path)) toast.success(t('messageCopySuccess'))
+  else toast.error(t('messageCopyFailed'))
 }
 
 </script>

@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { mdiAccountGroupOutline, mdiChevronRight, mdiClose, mdiStopCircleOutline, mdiSourceBranch, mdiSendOutline, mdiAlertCircleOutline, mdiClipboardCheckOutline, mdiFileDocumentOutline, mdiPlus, mdiCogOutline, mdiArrowRight, mdiRobotOutline, mdiClockOutline } from '@mdi/js'
+import { mdiAccountGroupOutline, mdiChevronRight, mdiClose, mdiStopCircleOutline, mdiSourceBranch, mdiSendOutline, mdiAlertCircleOutline, mdiClipboardCheckOutline, mdiFileDocumentOutline, mdiPlus, mdiArrowRight, mdiRobotOutline, mdiClockOutline } from '@mdi/js'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import { ownsModalKeyboard, modalFocusableElements } from '@/utils/dialogFocus'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import { Users } from 'lucide-vue-next'
 import { cooperativeAPI, type CooperativeSnapshot } from '@/api/cooperative'
-import { cooperativeStatus, cooperativeReport, cooperativeError, latestAgentTurns, orderedAgentTree } from '@/utils/cooperative'
-import { settingAPI } from '@/api/settings'
-import { renderMarkdown } from '@/utils/markdown'
+import { cooperativeStatus, cooperativeError, latestAgentTurns, orderedAgentTree } from '@/utils/cooperative'
+import SubagentChatTimeline from '@/components/chat/SubagentChatTimeline.vue'
 
 const props = defineProps<{ sessionId?: string; header?: boolean; inline?: boolean; activePane?: boolean; focusedAgent?: { id: string } }>()
 const emit = defineEmits<{ settled: [sessionId: string]; opened: []
@@ -22,7 +21,6 @@ const snapshot = ref(empty())
 const visible = ref(false)
 const displayed = computed(() => props.inline ? props.activePane : visible.value)
 const tab = ref<'agents' | 'tasks' | 'artifacts'>('agents')
-const fullTurns = ref<import('@/api/cooperative').CooperativeTurn[]>([])
 const selected = ref('')
 const message = ref('')
 const delivery = ref('steer')
@@ -34,7 +32,6 @@ const creatingTask = ref(false)
 const panel = ref<HTMLElement>()
 const taskTitle = ref('')
 const taskDescription = ref('')
-const maxDepth = ref(2)
 const validationCommands = ref<Record<string, string>>({})
 const rootRunning = computed(() => snapshot.value.roots?.some(r => ['running', 'waiting'].includes(r.status)))
 const budget = computed(() => snapshot.value.roots?.[0])
@@ -46,12 +43,19 @@ const groups = computed(() => [
 const profileLabel = (profile: string) => ({ researcher: text('研究', 'Research'), reviewer: text('审查', 'Review'), worker: text('执行', 'Worker') })[profile] || profile
 function dependencies(raw: string): string[] { try { return JSON.parse(raw) } catch { return [] } }
 let cursor = 0
-const latest = computed(() => latestAgentTurns([...fullTurns.value, ...snapshot.value.turns]))
+const latest = computed(() => latestAgentTurns(snapshot.value.turns))
 const tree = computed(() => orderedAgentTree(snapshot.value.agents, props.sessionId || ''))
 const active = computed(() => [...latest.value.values()].filter(t => ['running', 'waiting', 'stopping'].includes(t.status)).length)
 const agent = computed(() => snapshot.value.agents.find(a => a.id === selected.value))
 const turn = computed(() => latest.value.get(selected.value))
-const history = computed(() => [...new Map([...snapshot.value.turns, ...fullTurns.value].map(t => [t.id, t])).values()].filter(t => t.agentId === selected.value).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)))
+const agentRefreshSignal = computed(() => {
+  const id = selected.value
+  if (!id) return ''
+  const t = turn.value
+  const agentEvents = snapshot.value.events.filter(e => e.agentId === id)
+  const lastSeq = agentEvents.length ? agentEvents[agentEvents.length - 1]!.seq : 0
+  return `${t?.id || ''}:${t?.revision || 0}:${t?.status || ''}:${lastSeq}`
+})
 const completedTasks = computed(() => snapshot.value.tasks.filter(t => t.status === 'completed').length)
 const tabs = computed(() => [
   { id: 'agents' as const, label: text('代理', 'Agents'), icon: mdiAccountGroupOutline, count: snapshot.value.agents.length },
@@ -95,7 +99,7 @@ async function poll(epoch: number) {
 watch(() => props.sessionId, () => {
   document.removeEventListener('keydown', onKey)
   busy.value = false; message.value = ''; taskTitle.value = ''; taskDescription.value = ''; creatingTask.value = false; validationCommands.value = {}
-  generation++; cursor = 0; pendingAgent = ''; clearTimeout(timer); request?.abort(); snapshot.value = empty(); fullTurns.value = []; selected.value = ''; error.value = ''; diff.value = ''; visible.value = false
+  generation++; cursor = 0; pendingAgent = ''; clearTimeout(timer); request?.abort(); snapshot.value = empty(); selected.value = ''; error.value = ''; diff.value = ''; visible.value = false
   if (props.sessionId) void poll(generation)
 }, { immediate: true })
 onUnmounted(() => { generation++; clearTimeout(timer); request?.abort(); document.removeEventListener('keydown', onKey) })
@@ -115,7 +119,6 @@ watch(() => props.activePane, active => {
   if (!active) return
   clearTimeout(timer)
   void poll(generation)
-  void loadMaxDepth()
 })
 watch([snapshot, active, approvals], () => {
   const running = (id: string) => Number(['running', 'waiting', 'stopping'].includes(agentState(id)))
@@ -125,10 +128,7 @@ watch([snapshot, active, approvals], () => {
     .map(item => ({ id: item.id, title: item.title, status: agentState(item.id), activity: activity(item.id) || item.task }))
   emit('summary', { agents, active: active.value, approvals: approvals.value.length })
 }, { immediate: true })
-async function loadMaxDepth() {
-  try { maxDepth.value = (await settingAPI.get()).subagentMaxDepth ?? 2 } catch { /* Use the current default. */ }
-}
-async function open(event: MouseEvent) { trigger = event.currentTarget as HTMLElement; visible.value = true; emit('opened'); document.addEventListener('keydown', onKey); await nextTick(); panel.value?.querySelector<HTMLButtonElement>('button')?.focus(); void refresh(); void loadMaxDepth() }
+async function open(event: MouseEvent) { trigger = event.currentTarget as HTMLElement; visible.value = true; emit('opened'); document.addEventListener('keydown', onKey); await nextTick(); panel.value?.querySelector<HTMLButtonElement>('button')?.focus(); void refresh() }
 function close() { if (!visible.value) return; visible.value = false; document.removeEventListener('keydown', onKey); trigger?.focus() }
 defineExpose({ close })
 function onKey(event: KeyboardEvent) {
@@ -165,13 +165,6 @@ async function send() {
   if (!selected.value || !message.value.trim()) return
   const body = message.value, id = selected.value, epoch = generation
   await act(async () => { await cooperativeAPI.action(id, { action: 'message', message: body, delivery: delivery.value, clientMessageId: crypto.randomUUID() }); if (epoch === generation && selected.value === id && message.value === body) message.value = '' })
-}
-async function loadAgentHistory() {
-  const id = selected.value, epoch = generation
-  await act(async () => {
-    const turns = await cooperativeAPI.turns(id)
-    if (epoch === generation) fullTurns.value = [...fullTurns.value.filter(t => t.agentId !== id), ...turns]
-  })
 }
 async function inspectArtifact(id: string) {
   const epoch = generation, session = props.sessionId!
@@ -221,14 +214,14 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
   <Teleport to="body" :disabled="inline">
     <div v-if="displayed && sessionId" :class="inline ? 'coop-inline motion-cascade' : 'coop-overlay'" @click.self="close">
       <section ref="panel" class="coop-panel" :role="inline ? 'region' : 'dialog'" :aria-modal="inline ? undefined : true" data-modal-layer="300" :aria-label="text('协作工作区', 'Collaboration workspace')">
-        <header class="coop-header">
+        <header v-if="!inline" class="coop-header">
           <div class="coop-heading">
             <span class="coop-brand"><MdiIcon :path="mdiAccountGroupOutline" :size="25" /></span>
-            <div><h2>{{ text('协作工作区', 'Collaboration workspace') }}</h2><p v-if="!inline">{{ text('任务有序推进，成果随时可见', 'Follow the work. Review the results.') }}</p></div>
+            <div><h2>{{ text('协作工作区', 'Collaboration workspace') }}</h2><p>{{ text('任务有序推进，成果随时可见', 'Follow the work. Review the results.') }}</p></div>
           </div>
           <div class="coop-header-actions">
             <button v-if="rootRunning" type="button" class="coop-stop" :disabled="busy" @click="act(() => cooperativeAPI.stop(sessionId!))"><MdiIcon :path="mdiStopCircleOutline" :size="16" />{{ text('停止全部', 'Stop all') }}</button>
-            <button v-if="!inline" type="button" class="coop-icon-button" :aria-label="text('关闭', 'Close')" @click="close"><MdiIcon :path="mdiClose" :size="21" /></button>
+            <button type="button" class="coop-icon-button" :aria-label="text('关闭', 'Close')" @click="close"><MdiIcon :path="mdiClose" :size="21" /></button>
           </div>
         </header>
         <div v-if="!inline" class="coop-overview">
@@ -236,11 +229,16 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
           <div><span class="coop-overview-label">{{ text('任务完成', 'Tasks completed') }}</span><strong>{{ completedTasks }}<small>/ {{ snapshot.tasks.length }}</small></strong></div>
           <div><span class="coop-overview-label">{{ text('交付成果', 'Artifacts') }}</span><strong>{{ snapshot.artifacts.length }}<small>{{ text('份', 'total') }}</small></strong></div>
         </div>
-        <nav class="coop-tabs" :aria-label="text('协作视图', 'Collaboration views')">
-          <button v-for="item in tabs" :key="item.id" type="button" :class="{ selected: tab === item.id }" :aria-current="tab === item.id ? 'page' : undefined" @click="tab = item.id; diff = ''">
-            <MdiIcon :path="item.icon" :size="17" /><span>{{ item.label }}</span><span class="coop-tab-count">{{ item.count }}</span>
+        <div class="coop-subbar">
+          <nav class="coop-tabs" :aria-label="text('协作视图', 'Collaboration views')">
+            <button v-for="item in tabs" :key="item.id" type="button" :class="{ selected: tab === item.id }" :aria-current="tab === item.id ? 'page' : undefined" @click="tab = item.id; diff = ''">
+              <MdiIcon v-if="!inline" :path="item.icon" :size="17" /><span>{{ item.label }}</span><span v-if="item.count" class="coop-tab-count">{{ item.count }}</span>
+            </button>
+          </nav>
+          <button v-if="inline && rootRunning" type="button" class="coop-stop coop-stop--compact" :disabled="busy" @click="act(() => cooperativeAPI.stop(sessionId!))">
+            <MdiIcon :path="mdiStopCircleOutline" :size="14" />{{ text('停止', 'Stop') }}
           </button>
-        </nav>
+        </div>
         <p v-if="error" class="coop-error" role="alert">{{ error }}</p>
         <div v-if="approvals.length" class="coop-approvals">
           <div v-for="approval in approvals" :key="approval.id" class="coop-approval">
@@ -252,7 +250,22 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
         <template v-if="tab === 'agents'">
           <div v-if="!tree.length" class="coop-empty"><span class="coop-empty-icon"><MdiIcon :path="mdiAccountGroupOutline" :size="30" /></span><h3>{{ text('让任务一起向前', 'Work together') }}</h3><p>{{ text('代理开始协作后，进度、报告和追问都会出现在这里。', 'Agent progress, reports and follow-ups appear here when work is delegated.') }}</p></div>
           <div v-else class="coop-body">
-            <nav class="coop-agent-list" :aria-label="text('代理列表', 'Agents')">
+            <nav v-if="inline" class="coop-agent-pills sb-scrollbar" :aria-label="text('代理列表', 'Agents')">
+              <button
+                v-for="item in tree"
+                :key="item.id"
+                type="button"
+                class="coop-agent-pill"
+                :class="{ selected: selected === item.id }"
+                :aria-current="selected === item.id ? 'true' : undefined"
+                :title="`${item.title} · ${cooperativeStatus(agentState(item.id), english)}`"
+                @click="selected = item.id; diff = ''; message = ''"
+              >
+                <i class="coop-pill-dot" :data-status="agentState(item.id)" />
+                <span class="coop-pill-title">{{ item.title }}</span>
+              </button>
+            </nav>
+            <nav v-else class="coop-agent-list" :aria-label="text('代理列表', 'Agents')">
               <p class="coop-list-caption">{{ text('协作成员', 'Team members') }}</p>
               <button v-for="item in tree" :key="item.id" :class="{ selected: selected === item.id }" :aria-current="selected === item.id ? 'true' : undefined" @click="selected = item.id; diff = ''; message = ''">
                 <span class="coop-agent-row" :style="{ paddingLeft: `${Math.max(0, item.depth - 1) * 10}px` }">
@@ -264,18 +277,46 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
               </button>
             </nav>
             <div v-if="agent" class="coop-agent-detail">
-              <div class="coop-detail-title"><div><span class="coop-eyebrow">{{ text('代理报告', 'Agent report') }}</span><h3>{{ agent.title }}</h3></div><button v-if="turn && ['running', 'waiting'].includes(turn.status)" class="coop-icon-button" :disabled="busy" :aria-label="text('中断当前轮', 'Interrupt turn')" @click="act(() => cooperativeAPI.action(agent!.id, { action: 'interrupt', scope: 'turn' }))"><MdiIcon :path="mdiStopCircleOutline" :size="20" /></button></div>
-              <div class="coop-badges"><span>{{ profileLabel(agent.profile) }}</span><span>{{ agent.contextMode === 'fork' ? text('继承上下文', 'Forked context') : text('独立上下文', 'Isolated context') }}</span><span class="coop-status" :data-status="turn?.status"><i class="coop-dot" />{{ cooperativeStatus(turn?.status || 'pending', english) }}</span></div>
-              <details class="coop-task-details coop-scope"><summary>{{ text('任务与工作范围', 'Task and scope') }}</summary><p>{{ agent.task }}</p><code>{{ agent.workspace }}</code></details>
-              <div v-if="turn?.error" class="coop-error">{{ turn.error }}</div>
-              <article v-if="turn?.answer" class="coop-report markdown-body" v-html="renderMarkdown(cooperativeReport(turn.answer))" />
-              <div v-else class="coop-report-pending"><MdiIcon :path="mdiClockOutline" :size="24" /><p>{{ activity(agent.id) || text('等待代理提交报告', 'Waiting for the agent report') }}</p></div>
-              <details v-if="history.length > 1" class="coop-task-details"><summary>{{ text('历史轮次', 'Earlier turns') }} · {{ history.length - 1 }}</summary><div v-for="past in history.slice(1)" :key="past.id" class="coop-history"><span class="coop-status" :data-status="past.status">{{ cooperativeStatus(past.status, english) }}</span><p>{{ past.answer || past.error }}</p></div></details>
-              <button class="coop-history-button" :disabled="busy" @click="loadAgentHistory"><MdiIcon :path="mdiClockOutline" :size="15" />{{ text('加载完整报告与历史', 'Load full reports and history') }}</button>
+              <div class="coop-agent-meta-bar">
+                <div class="coop-agent-meta-left">
+                  <strong class="coop-agent-meta-title">{{ agent.title }}</strong>
+                  <span class="coop-meta-chip">{{ profileLabel(agent.profile) }}</span>
+                  <span class="coop-status" :data-status="turn?.status"><i class="coop-dot" />{{ cooperativeStatus(turn?.status || 'pending', english) }}</span>
+                </div>
+                <button
+                  v-if="turn && ['running', 'waiting'].includes(turn.status)"
+                  type="button"
+                  class="coop-icon-button"
+                  :disabled="busy"
+                  :aria-label="text('中断当前轮', 'Interrupt turn')"
+                  :title="text('中断当前轮', 'Interrupt turn')"
+                  @click="act(() => cooperativeAPI.action(agent!.id, { action: 'interrupt', scope: 'turn' }))"
+                >
+                  <MdiIcon :path="mdiStopCircleOutline" :size="17" />
+                </button>
+              </div>
+              <div class="coop-agent-conversation sb-scrollbar">
+                <SubagentChatTimeline
+                  :agent-id="agent.id"
+                  :status="turn?.status"
+                  :activity="activity(agent.id)"
+                  :fallback-task="agent.task"
+                  :fallback-answer="turn?.answer"
+                  :fallback-error="turn?.error"
+                  :refresh-signal="agentRefreshSignal"
+                />
+              </div>
               <form v-if="agent.mode === 'continuable'" class="coop-followup" @submit.prevent="send">
-                <label for="cooperative-message">{{ text('继续协作', 'Continue working') }}</label>
-                <textarea id="cooperative-message" v-model="message" rows="3" :placeholder="text('补充要求，或向此代理继续追问…', 'Add details or ask this agent a follow-up…')" :disabled="busy" />
-                <div class="coop-composer-actions"><select v-model="delivery" :aria-label="text('投递方式', 'Delivery')"><option value="steer">{{ text('补充当前任务', 'Steer current work') }}</option><option value="queue">{{ text('加入下一轮', 'Queue next turn') }}</option></select><button class="coop-primary" type="submit" :disabled="busy || !message.trim()"><MdiIcon :path="mdiSendOutline" :size="16" />{{ text('发送', 'Send') }}</button></div>
+                <textarea id="cooperative-message" v-model="message" rows="2" :placeholder="text('补充要求，或向此代理继续追问…', 'Add details or ask this agent a follow-up…')" :disabled="busy" />
+                <div class="coop-composer-actions">
+                  <select v-model="delivery" :aria-label="text('投递方式', 'Delivery')">
+                    <option value="steer">{{ text('补充当前任务', 'Steer current work') }}</option>
+                    <option value="queue">{{ text('加入下一轮', 'Queue next turn') }}</option>
+                  </select>
+                  <button class="coop-primary" type="submit" :disabled="busy || !message.trim()">
+                    <MdiIcon :path="mdiSendOutline" :size="14" />{{ text('发送', 'Send') }}
+                  </button>
+                </div>
               </form>
             </div>
           </div>
@@ -313,10 +354,6 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
             <pre v-if="diff && inspectedArtifact === artifact.id" class="coop-diff">{{ diff }}</pre>
           </article>
         </div>
-        <footer class="coop-footer">
-          <details class="coop-settings"><summary><MdiIcon :path="mdiCogOutline" :size="16" />{{ text('协作偏好', 'Preferences') }}</summary><label>{{ text('最大委派深度', 'Maximum delegation depth') }}<select v-model="maxDepth" :disabled="busy" @change="act(() => settingAPI.update({ subagentMaxDepth: maxDepth }))"><option v-for="n in [0,1,2,3,4]" :key="n" :value="n">{{ n === 0 ? text('关闭', 'Off') : n }}</option></select></label></details>
-          <span v-if="budget" class="coop-usage">{{ text('本次用量', 'Request usage') }}<strong>{{ budget.consumed.toLocaleString() }}</strong><span>/ {{ budget.budget.toLocaleString() }} tokens</span></span>
-        </footer>
       </section>
     </div>
   </Teleport>
@@ -515,19 +552,37 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
 
 .coop-inline { flex: 1; min-height: 0; display: flex; }
 .coop-inline .coop-panel { width: 100%; height: 100%; border: 0; box-shadow: none; background: transparent; animation: none; }
-.coop-inline .coop-header { padding: 8px 10px; }
-.coop-inline .coop-header h2 { font-size: 13px; }
-.coop-inline .coop-brand { display: none; }
-.coop-inline .coop-tabs { padding: 0 8px 6px; }
-.coop-inline .coop-tabs button { padding: 3px 5px; min-height: 26px; }
-.coop-inline .coop-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-.coop-inline .coop-agent-list { max-height: 145px; border-right: 0; border-bottom: 1px solid var(--border-subtle); padding: 6px 9px; }
-.coop-inline .coop-agent-list button { padding: 5px 7px; flex-direction: row; align-items: center; }
-.coop-inline .coop-agent-list .coop-avatar, .coop-inline .coop-agent-list .coop-activity { display: none; }
-.coop-inline .coop-agent-meta { margin-left: auto; padding-left: 0; }
-.coop-inline .coop-agent-detail, .coop-inline .coop-collection { padding: 10px; }
-.coop-inline .coop-footer { padding: 8px 10px; flex-wrap: wrap; }
-.coop-inline .coop-approvals { padding-inline: 8px; max-height: 28%; overflow: auto; }
+.coop-subbar { display: flex; align-items: center; gap: 6px; padding: 0 28px 12px; border-bottom: 1px solid var(--card-border); flex-shrink: 0; }
+.coop-subbar .coop-tabs { flex: 1; padding: 0; border-bottom: 0; }
+.coop-stop--compact { min-height: 24px !important; padding: 2px 8px !important; font-size: 11px !important; border-radius: 6px !important; }
+.coop-agent-pills { display: flex; align-items: center; gap: 6px; padding: 8px 10px; overflow-x: auto; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; scrollbar-width: none; }
+.coop-agent-pills::-webkit-scrollbar { display: none; }
+.coop-panel .coop-agent-pill { flex: 0 0 auto; max-width: 176px; min-height: 28px; padding: 3px 9px; border-radius: 999px; border: 1px solid transparent; background: var(--bg-subtle); color: var(--text-secondary); font-size: 12px; font-weight: 500; gap: 6px; }
+.coop-panel .coop-agent-pill:hover { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-subtle); }
+.coop-panel .coop-agent-pill.selected { background: var(--bg-main); color: var(--text-primary); border-color: var(--border-default); box-shadow: 0 1px 2px rgba(0, 0, 0, .05); }
+.coop-pill-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coop-pill-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--text-muted); }
+.coop-pill-dot[data-status="succeeded"], .coop-pill-dot[data-status="completed"] { background: var(--tool-success-dot); }
+.coop-pill-dot[data-status="running"], .coop-pill-dot[data-status="in_progress"] { background: var(--sb-brand); }
+.coop-pill-dot[data-status="failed"] { background: var(--color-danger); }
+.coop-pill-dot[data-status="waiting"] { background: var(--tool-pending-dot); }
+.coop-agent-detail { display: flex; flex-direction: column; padding: 0; overflow: hidden; min-width: 0; min-height: 0; }
+.coop-agent-meta-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px 8px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
+.coop-agent-meta-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.coop-agent-meta-title { font-size: 13px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.coop-meta-chip { font-size: 11px; color: var(--text-muted); padding: 1px 6px; border-radius: 5px; background: var(--bg-subtle); }
+.coop-agent-conversation { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 14px 18px; }
+.coop-agent-detail .coop-followup { margin: 0; padding: 10px 12px; border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: var(--bg-main); flex-shrink: 0; }
+.coop-agent-detail .coop-followup:focus-within { box-shadow: none; }
+.coop-agent-detail .coop-composer-actions { margin-top: 8px; }
+.coop-agent-detail .coop-composer-actions button { min-height: 28px; padding: 4px 10px; font-size: 12px; }
+.coop-inline .coop-subbar { padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); }
+.coop-inline .coop-tabs { gap: 4px; }
+.coop-inline .coop-tabs button { flex: 0 0 auto; min-height: 24px; padding: 2px 8px; font-size: 12px; border-radius: 6px; }
+.coop-inline .coop-tabs button.selected { background: var(--bg-subtle); color: var(--text-primary); border-color: transparent; font-weight: 600; }
+.coop-inline .coop-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.coop-inline .coop-collection { padding: 10px; }
+.coop-inline .coop-approvals { padding: 8px 10px 0; max-height: 28%; overflow: auto; }
 .coop-inline .coop-approval { flex-wrap: wrap; }
 .coop-inline .coop-board { grid-template-columns: minmax(0, 1fr); }
 </style>

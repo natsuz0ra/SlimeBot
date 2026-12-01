@@ -133,7 +133,7 @@ export function useHomeToolDetail(options: {
   function shouldShowReplyCollapseBar(messageId: string) {
     const batch = findReplyBatchByMessageId(messageId)
     if (!batch) return false
-    return hasCollapsibleReplyContent(batch.timeline, batch.toolCalls)
+    return batch.teamRuns.length > 0 || hasCollapsibleReplyContent(batch.timeline, batch.toolCalls)
   }
 
   function isEmptyPlaceholder(messageId: string) {

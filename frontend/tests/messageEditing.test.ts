@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 
 import type { MessageItem } from '../src/api/chat'
 import type { AssistantReplyBatch } from '../src/utils/replyBatchBuilder'
-import { applyEditedUserMessage, findLatestEditableUserMessageId } from '../src/utils/messageEditing'
+import { applyEditedUserMessage, findLatestEditableUserMessageId, reconcilePersistedUserMessages } from '../src/utils/messageEditing'
 import { createEmptyChatRuntimeState, reduceChatRuntimeEvent, type ChatRuntimeReducerDeps } from '../src/stores/chatSessionReducer'
 
 function message(id: string, role: MessageItem['role'], seq?: number): MessageItem {
@@ -94,4 +94,29 @@ test('message edit textarea uses Enter to send and Shift Enter to keep newline',
   assert.match(messageItemSource, /function handleEditKeydown\(event: KeyboardEvent\)/)
   assert.match(messageItemSource, /event\.key !== 'Enter' \|\| event\.shiftKey/)
   assert.match(messageItemSource, /@keydown="handleEditKeydown"/)
+})
+
+test('reconcilePersistedUserMessages hydrates optimistic user message id and seq immediately', () => {
+  const messages = [
+    message('u1', 'user', 1),
+    message('a1', 'assistant', 2),
+    { ...message('client-temp-1', 'user'), content: 'follow-up question' },
+    message('a2', 'assistant'),
+  ]
+
+  assert.equal(findLatestEditableUserMessageId(messages, false, new Set()), '')
+
+  const changed = reconcilePersistedUserMessages(
+    messages,
+    [
+      { id: 'u1', seq: 1, content: 'u1' },
+      { id: 'server-u2', seq: 3, content: 'follow-up question', createdAt: '2026-12-01T00:00:05Z' },
+    ],
+    new Set(),
+  )
+
+  assert.equal(changed, true)
+  assert.equal(messages[2]?.id, 'server-u2')
+  assert.equal(messages[2]?.seq, 3)
+  assert.equal(findLatestEditableUserMessageId(messages, false, new Set()), 'server-u2')
 })

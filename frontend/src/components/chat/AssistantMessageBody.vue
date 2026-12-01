@@ -11,6 +11,7 @@ import { renderMarkdown } from '@/utils/markdown'
 import type { MessageItem } from '@/api/chat'
 import { useChatContext } from '@/composables/chat/useChatContext'
 import { getCollapsedReplyTimeline } from '@/utils/replyBatchBuilder'
+import { embedAgentTeamsInTimeline, findAgentTeamPendingTool } from '@/utils/agentTeam'
 import { buildLightweightToolTimelineRows } from '@/utils/toolDisplay'
 import { useChatStore } from '@/stores/chat'
 import { useMarkdownCodeCopy } from '@/composables/chat/useMarkdownCodeCopy'
@@ -22,7 +23,7 @@ const props = defineProps<{
 const ctx = useChatContext()
 const store = useChatStore()
 const { t } = useI18n()
-const { handleMarkdownClick, sendToTerminal } = useMarkdownCodeCopy()
+const { handleMarkdownClick, handleMarkdownError, sendToTerminal } = useMarkdownCodeCopy()
 const elapsedTick = ref(0)
 let elapsedTimer: ReturnType<typeof setInterval> | undefined
 
@@ -31,11 +32,18 @@ const showCollapseBar = computed(() => ctx.shouldShowReplyCollapseBar(props.item
 const isExpanded = computed(() => isStreaming.value || !ctx.isReplyToolCollapsed(props.item.id))
 const replyBatch = computed(() => store.replyBatches.find((batch) => batch.assistantMessageId === props.item.id))
 const agentTeams = computed(() => replyBatch.value?.teamRuns ?? [])
-const teamMemberToolIds = computed(() => new Set(agentTeams.value.flatMap((team) => team.members.map((member) => member.toolCallId))))
-const fullTimeline = computed(() => ctx.getReplyTimeline(props.item.id).filter((entry) => (
-  (entry.kind !== 'tool_start' && entry.kind !== 'tool_result') || !teamMemberToolIds.value.has(entry.toolCallId)
-)))
-const collapsedEntryIds = computed(() => new Set(getCollapsedReplyTimeline(fullTimeline.value).map((entry) => entry.id)))
+const fullTimeline = computed(() => embedAgentTeamsInTimeline(ctx.getReplyTimeline(props.item.id), agentTeams.value))
+const collapsedEntryIds = computed(() => {
+  const baseTimeline = fullTimeline.value.filter((entry) => entry.kind !== 'agent_team')
+  const keptIds = new Set(getCollapsedReplyTimeline(baseTimeline).map((entry) => entry.id))
+  const tools = replyBatch.value?.toolCalls ?? []
+  for (const entry of fullTimeline.value) {
+    if (entry.kind === 'agent_team' && entry.team.members.some((member) => findAgentTeamPendingTool(member, tools))) {
+      keptIds.add(entry.id)
+    }
+  }
+  return keptIds
+})
 const renderedTimeline = computed(() => (
   isExpanded.value
     ? fullTimeline.value
@@ -132,15 +140,6 @@ onUnmounted(() => {
       </svg>
     </button>
 
-    <AgentTeamBlock
-      v-for="team in agentTeams"
-      :key="team.id"
-      :team="team"
-      :tool-calls="replyBatch?.toolCalls ?? []"
-      @approve="ctx.approveToolCall($event, true)"
-      @reject="ctx.approveToolCall($event, false)"
-    />
-
     <TransitionGroup
       v-if="renderedTimeline.length > 0"
       name="reply-segment"
@@ -163,6 +162,14 @@ onUnmounted(() => {
             :running-override="isStreaming && row.trailing"
           />
 
+          <AgentTeamBlock
+            v-else-if="row.entry.kind === 'agent_team'"
+            :team="row.entry.team"
+            :tool-calls="replyBatch?.toolCalls ?? []"
+            @approve="ctx.approveToolCall($event, true)"
+            @reject="ctx.approveToolCall($event, false)"
+          />
+
           <ThinkingBlock
             v-else-if="row.entry.kind === 'thinking'"
             :content="row.entry.content"
@@ -173,8 +180,9 @@ onUnmounted(() => {
           <div
             v-else-if="row.entry.kind === 'text'"
             class="bubble-markdown sb-text-primary"
-            v-html="renderMarkdown(row.entry.content, { codeCopyButton: true, terminalLabel: sendToTerminal ? t('terminalStage') : undefined })"
+            v-html="renderMarkdown(row.entry.content, { codeCopyButton: true, terminalLabel: sendToTerminal ? t('terminalStage') : undefined, sessionId: item.sessionId })"
             @click="handleMarkdownClick"
+            @error.capture="handleMarkdownError"
           />
 
           <div v-else-if="row.entry.kind === 'notice'" class="assistant-context-notice">
@@ -351,6 +359,7 @@ onUnmounted(() => {
 
 .assistant-reply-segment--thinking,
 .assistant-reply-segment--tool_start,
+.assistant-reply-segment--agent_team,
 .assistant-reply-segment--notice,
 .assistant-reply-segment--plan {
   max-width: 100%;

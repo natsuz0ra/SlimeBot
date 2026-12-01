@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { MessageItem } from '@/api/chat'
+import type { HistoryNavItem, MessageItem } from '@/api/chat'
+
+type HistoryNavEntry = Pick<MessageItem, 'id' | 'content' | 'attachments'> | HistoryNavItem
 
 const props = defineProps<{
-  messages: MessageItem[]
+  messages: HistoryNavEntry[]
   activeId: string | null
 }>()
 const emit = defineEmits<{ jump: [id: string] }>()
@@ -52,7 +54,7 @@ const focusedMarker = ref<PreviewMarker | null>(null)
 const previewMarker = computed(() => hoveredMarker.value ?? focusedMarker.value)
 const preview = computed(() => props.messages.find(message => message.id === previewMarker.value?.id))
 
-function summary(message: MessageItem) {
+function summary(message: HistoryNavEntry) {
   const text = message.content.trim().replace(/\s+/g, ' ')
   return text.slice(0, 180) || message.attachments?.map(file => file.name).join(', ').slice(0, 180) || t('chatHistoryMessage')
 }

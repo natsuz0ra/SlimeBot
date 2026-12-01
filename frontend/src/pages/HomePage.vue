@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, toRef, watch } from 'v
 import { useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { apiClient } from '@/api/client'
-import { CalendarClock, Download, List, PanelBottom, PanelLeft, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2 } from 'lucide-vue-next'
+import { CalendarClock, Download, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2 } from 'lucide-vue-next'
 
 import QuestionAnswerDrawer from '@/components/chat/QuestionAnswerDrawer.vue'
 import TodoPanel from '@/components/chat/TodoPanel.vue'
@@ -29,6 +29,7 @@ import { provideChatContext, type ToolCallLocation } from '@/composables/chat/us
 import { useHomeChatPage } from '@/composables/home/useHomeChatPage'
 import { useHomeShortcuts } from '@/composables/home/useHomeShortcuts'
 import { useHomeTransitions } from '@/composables/home/useHomeTransitions'
+import { useResizablePanel } from '@/composables/home/useResizablePanel'
 import { useUpdateNotice } from '@/composables/useUpdateNotice'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
@@ -37,7 +38,8 @@ import { extractTerminalCommand, canStageTerminalCommand } from '@/utils/termina
 import { acpAPI } from '@/api/acp'
 import { messagePlatformAPI } from '@/api/messagePlatform'
 import { skillsAPI } from '@/api/skills'
-import { sessionAPI, type SessionItem } from '@/api/chat'
+import { updateAPI } from '@/api/update'
+import { sessionAPI, type HistoryNavItem, type SessionItem } from '@/api/chat'
 import { checkpointAPI } from '@/api/checkpoints'
 import { inspectionState, resolveWorkspacePath, type InspectorAction, type InspectorTab } from '@/utils/workspaceInspector'
 import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
@@ -110,9 +112,55 @@ async function resetACPSession() {
     resettingACPSession.value = false
   }
 }
-const railVisible = ref(true)
-const inspectorTab = ref<InspectorTab | null>(null)
-const inspectorWide = ref(false)
+const RAIL_VISIBLE_STORAGE_KEY = 'slimebot:layout:rail-visible'
+const INSPECTOR_TAB_STORAGE_KEY = 'slimebot:layout:inspector-tab'
+const INSPECTOR_WIDE_STORAGE_KEY = 'slimebot:layout:inspector-wide'
+
+function readLayoutBoolean(key: string, fallback: boolean) {
+  if (typeof localStorage === 'undefined') return fallback
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw === 'true') return true
+    if (raw === 'false') return false
+  } catch { /* ignore */ }
+  return fallback
+}
+
+function readLayoutInspectorTab(): InspectorTab | null {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(INSPECTOR_TAB_STORAGE_KEY)
+    if (raw === 'diff' || raw === 'agents' || raw === 'files') return raw
+  } catch { /* ignore */ }
+  return null
+}
+
+function writeLayoutItem(key: string, value: string | null) {
+  if (typeof localStorage === 'undefined') return
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  } catch { /* ignore */ }
+}
+
+const railVisible = ref(readLayoutBoolean(RAIL_VISIBLE_STORAGE_KEY, true))
+const {
+  width: utilityRailWidth,
+  resizing: utilityRailResizing,
+  startResize: startUtilityRailResize,
+  resetWidth: resetUtilityRailWidth,
+} = useResizablePanel({
+  storageKey: 'slimebot:rail-width',
+  defaultWidth: 206,
+  minWidth: 180,
+  maxWidth: () => (typeof window === 'undefined' ? 360 : Math.min(360, Math.round(window.innerWidth * 0.35))),
+  edge: 'left',
+})
+const inspectorTab = ref<InspectorTab | null>(readLayoutInspectorTab())
+const inspectorWide = ref(inspectorTab.value !== null && readLayoutBoolean(INSPECTOR_WIDE_STORAGE_KEY, false))
+watch(railVisible, (value) => writeLayoutItem(RAIL_VISIBLE_STORAGE_KEY, String(value)))
+watch(inspectorTab, (value) => writeLayoutItem(INSPECTOR_TAB_STORAGE_KEY, value === 'diff' || value === 'agents' || value === 'files' ? value : null))
+watch(inspectorWide, (value) => writeLayoutItem(INSPECTOR_WIDE_STORAGE_KEY, String(value)))
 const inspectorButton = ref<HTMLButtonElement>()
 const focusedAgent = ref<{ id: string }>()
 const selectedTool = ref<ToolCallLocation>()
@@ -424,6 +472,23 @@ async function pickSearchResult(hit: Parameters<typeof sessions.pickSearchResult
   await sessions.pickSearchResult(hit)
   await router.push(`/chat/${encodeURIComponent(hit.sessionId)}`)
 }
+async function jumpToUnloadedHistoryItem(item: HistoryNavItem) {
+  const sessionId = store.currentSessionId
+  if (!sessionId) return
+  try {
+    await sessions.pickSearchResult({
+      sessionId,
+      sessionName: sessions.currentSession?.name || '',
+      messageId: item.id,
+      role: 'user',
+      snippet: item.content,
+      createdAt: item.createdAt,
+      seq: item.seq,
+    })
+  } catch {
+    toast.error(t('chatSearchOpenFailed'))
+  }
+}
 function openSettings(initialTab: SettingsTabKey = 'basic') {
   settingsInitialTab.value = initialTab
   ui.settingsVisible = true
@@ -505,11 +570,26 @@ function onWindowDrop(event: DragEvent) {
 }
 const { isDark, toggleTheme } = useTheme()
 const {
+  checkResult: updateCheckResult,
+  latestVersion: updateLatestVersion,
+  hasUpdateAvailable,
   hasUnreadUpdate,
   checkForUpdate,
   setUpdateCheckResult,
   markUpdateNoticeRead,
 } = useUpdateNotice()
+async function triggerQuickUpdate() {
+  openSettings('update')
+  if (!updateCheckResult.value?.updateAvailable || !updateCheckResult.value.canApply) return
+  try {
+    const job = await updateAPI.job()
+    if (job.phase === 'idle' || job.phase === 'failed' || job.phase === 'ready') {
+      await updateAPI.apply(updateCheckResult.value.latest)
+    }
+  } catch (err: unknown) {
+    toast.error(err instanceof Error ? err.message : t('updateApplyFailed'))
+  }
+}
 const {
   playChatContentSwitch,
   chatContentSwitchDirection,
@@ -693,11 +773,15 @@ onUnmounted(() => {
           :tasks-active="isTasksWorkspace"
           :is-dark="isDark"
           :has-update-notice="hasUnreadUpdate"
+          :update-available="hasUpdateAvailable"
+          :update-latest-version="updateLatestVersion"
           :set-sidebar-list-ref="sessions.setSidebarListRef"
           @create-session="sessions.createSession"
           @pick-session="pickChat"
           @toggle-session-menu="ui.toggleSessionMenu"
+          @toggle-sidebar="toggleLeftSidebar"
           @toggle-theme="toggleTheme"
+          @quick-update="triggerQuickUpdate"
           @open-settings="openSettings('basic')"
           @open-search="searchVisible = true"
           @open-tasks="openTasks"
@@ -706,7 +790,16 @@ onUnmounted(() => {
 
       <main class="relative z-0 flex-1 flex flex-col min-w-0">
         <header v-if="isTasksWorkspace" class="header-bar desktop-drag flex items-center gap-2.5 h-10 shrink-0 px-3">
-          <button type="button" class="sb-text-muted w-8 h-8 flex items-center justify-center rounded-lg cursor-pointer" :aria-label="t('scheduleToggleSidebar')" @click="ui.toggleSidebar"><PanelLeft :size="16" :stroke-width="1.75" aria-hidden="true" /></button>
+          <button
+            v-if="!layout.sidebar"
+            type="button"
+            class="sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+            :aria-label="t('scheduleToggleSidebar')"
+            :title="t('scheduleToggleSidebar')"
+            @click="ui.toggleSidebar"
+          >
+            <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
+          </button>
           <CalendarClock :size="17" :stroke-width="1.75" class="sb-text-muted" aria-hidden="true" />
           <span class="sb-text-primary text-sm font-semibold">{{ t('scheduleSettings') }}</span>
         </header>
@@ -718,6 +811,7 @@ onUnmounted(() => {
           :current-session="sessions.currentSession"
           :can-manage-current-session="sessions.canManageCurrentSession"
           :top-menu-visible="ui.topMenuVisible"
+          :sidebar-open="layout.sidebar"
           :network-status-text="network.networkStatusText"
           :connection-status="store.connectionStatus"
           :acp-agent-name="acpAgentName"
@@ -744,7 +838,11 @@ onUnmounted(() => {
               @click="inspectorTab ? closeInspector() : openInspector('launcher')"><PanelRight :size="16" aria-hidden="true" /></button>
           </template>
         </HomeHeaderBar>
-        <div class="desktop-body">
+        <div
+          class="desktop-body"
+          :class="{ 'desktop-body--has-rail': layout.rail }"
+          :style="{ '--utility-rail-width': `${utilityRailWidth}px` }"
+        >
           <div class="desktop-chat-column">
         <div
           v-show="!(terminal.isOpen && terminal.isMaximized)"
@@ -771,7 +869,7 @@ onUnmounted(() => {
           </Transition>
           <!-- ───── Empty session: welcome + composer ───── -->
           <template v-if="ui.isEmptySession">
-          <div class="flex-1 flex flex-col items-center justify-center px-4 pb-8">
+          <div class="welcome-stage flex-1 flex flex-col items-center justify-center px-4 pb-8">
             <!-- Loading -->
             <div v-if="ui.loading" class="sb-text-muted flex items-center gap-2 text-sm mb-8">
               <svg class="loading-spinner-accent animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
@@ -810,7 +908,7 @@ onUnmounted(() => {
                   :is-streaming="store.waiting"
                   :background-task-count="store.backgroundTaskCount"
                   :pending-files="composer.pendingFiles"
-                  :context-usage="models.externalEngine ? null : store.contextUsage"
+                  :context-usage="null"
                 :context-compacting="store.contextCompacting"
                   :placeholder="t('inputPlaceholder')"
                   :working-directory="store.currentWorkingDirectory"
@@ -847,6 +945,7 @@ onUnmounted(() => {
           <div class="chat-content-scroll relative flex min-h-0 flex-1 flex-col overflow-hidden">
             <ChatMessageList
               :messages="store.messages"
+              :history-nav-items="store.historyNavItems"
               :focused-message-id="store.focusedMessageId"
               :has-newer-history="store.hasNewerHistory"
               :loading-newer-messages="store.loadingNewerMessages"
@@ -856,6 +955,7 @@ onUnmounted(() => {
               @scroll-to-bottom="scroll.scrollToBottomByButton"
               @load-newer="store.currentSessionId && store.loadNewMessagesForSession(store.currentSessionId)"
               @jump-to-message="scroll.jumpToMessage"
+              @jump-to-history-item="jumpToUnloadedHistoryItem"
             />
           </div>
 
@@ -881,7 +981,7 @@ onUnmounted(() => {
                 :is-streaming="store.waiting"
                 :background-task-count="store.backgroundTaskCount"
                 :pending-files="composer.pendingFiles"
-                :context-usage="models.externalEngine ? null : store.contextUsage"
+                :context-usage="models.externalEngine || store.messages.length === 0 ? null : store.contextUsage"
                 :context-compacting="store.contextCompacting"
                 :placeholder="t('inputPlaceholder')"
                 :working-directory="store.currentWorkingDirectory"
@@ -933,15 +1033,16 @@ onUnmounted(() => {
             <WorkspaceUtilityRail v-if="layout.rail"
               :directory="workspaceDirectory" :existing-session="Boolean(store.currentSessionId)" :git="gitStatus" :git-failed="gitFailed"
               :checkpoint-count="checkpointCount" :can-checkpoint="Boolean(checkpointSession)"
-              :agents="agentSummary.agents" :active-agents="agentSummary.active"
+              :agents="agentSummary.agents" :active-agents="agentSummary.active" :resizing="utilityRailResizing"
               @folder="openDesktopDirectory()" @change-directory="changeWorkspaceDirectory"
               @editor="openDesktopDirectory(true)" @launcher="openInspector('launcher')"
               @diff="openInspector('diff')" @checkpoints="openCheckpoints" @agents="openInspector('agents', $event)"
+              @resize-start="startUtilityRailResize($event)" @resize-reset="resetUtilityRailWidth"
             />
           </Transition>
           <WorkspaceInspector :tab="inspectorTab" :wide="inspectorWide" :changes="gitStatus?.changes.length"
             :truncated="gitStatus?.truncated" :active-agents="agentSummary.active" :pending-approvals="agentSummary.approvals"
-            :can-checkpoint="Boolean(checkpointSession)" @select="openInspector" @widen="inspectorWide = !inspectorWide" @close="closeInspector()">
+            :can-checkpoint="Boolean(checkpointSession)" @select="openInspector" @widen="inspectorWide = !inspectorWide" @custom-resize="inspectorWide = false" @close="closeInspector()">
             <template #workspace>
               <WorkspaceDrawer v-if="store.currentSessionId && workspaceDirectory"
                 :session-id="store.currentSessionId" :directory="workspaceDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { renderMarkdown } from '../src/utils/markdown'
+import { renderMarkdown, resolveMarkdownImageSrc } from '../src/utils/markdown'
 
 const projectRoot = resolve(import.meta.dirname, '..')
 
@@ -61,4 +61,30 @@ test('terminal controls are limited to shell fences and escape their label', () 
   const source = renderMarkdown('\x60\x60\x60ts\nconst x = 1\n\x60\x60\x60', options)
   assert.match(shell, /markdown-code-terminal-btn" data-code-lang="bash" title="&quot;Send&quot;"/)
   assert.doesNotMatch(source, /markdown-code-terminal-btn/)
+})
+
+test('markdown links omit underline and images render with safe sources and lightbox hooks', () => {
+  const markdownStyles = readFileSync(resolve(projectRoot, 'src/styles/markdown.css'), 'utf8')
+  assert.match(markdownStyles, /\.bubble-markdown a\s*\{[^}]*text-decoration:\s*none;/)
+  assert.match(markdownStyles, /\.bubble-markdown \.markdown-image-frame/)
+  assert.match(markdownStyles, /\.bubble-markdown \.markdown-image\s*\{/)
+
+  const remoteHtml = renderMarkdown('![Weather chart](https://example.com/chart.png)')
+  assert.match(remoteHtml, /class="markdown-image-frame"/)
+  assert.match(remoteHtml, /src="https:\/\/example\.com\/chart\.png"/)
+  assert.match(remoteHtml, /class="markdown-image-caption">Weather chart<\/span>/)
+
+  const localHtml = renderMarkdown('![Diagram](assets/arch.png)', { sessionId: 'sess-1' })
+  assert.match(localHtml, /src="\/api\/sessions\/sess-1\/workspace\/image\?path=assets%2Farch\.png"/)
+
+  const winHtml = renderMarkdown('![Win](C:\\temp\\shot.png)', { sessionId: 'sess-1' })
+  assert.match(winHtml, /src="\/api\/sessions\/sess-1\/workspace\/image\?path=C%3A%2Ftemp%2Fshot\.png"/)
+
+  const mediaHtml = renderMarkdown('MEDIA:./out/graph.webp', { sessionId: 'sess-1' })
+  assert.match(mediaHtml, /src="\/api\/sessions\/sess-1\/workspace\/image\?path=\.%2Fout%2Fgraph\.webp"/)
+
+  const dataPng = 'data:image/png;base64,iVBORw0KGgo='
+  assert.equal(resolveMarkdownImageSrc(dataPng)?.src, dataPng)
+  assert.equal(resolveMarkdownImageSrc('javascript:alert(1)', 'sess-1'), null)
+  assert.equal(resolveMarkdownImageSrc('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', 'sess-1'), null)
 })

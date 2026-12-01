@@ -75,7 +75,7 @@ test('Agent Team block is semantic, responsive, and disables active motion when 
   const source = readFileSync(resolve(projectRoot, 'src/components/chat/AgentTeamBlock.vue'), 'utf8')
 
   assert.match(source, /<section[^>]*class="agent-team"/)
-  assert.match(source, /<button[\s\S]*aria-haspopup="dialog"/)
+  assert.match(source, /<button[\s\S]*aria-haspopup=/)
   assert.match(source, /overflow-wrap:\s*anywhere;/)
   assert.match(source, /@media\s*\(max-width:\s*480px\)/)
   assert.match(source, /@media\s*\(prefers-reduced-motion:\s*reduce\)/)

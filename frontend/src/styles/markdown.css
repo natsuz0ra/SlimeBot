@@ -202,16 +202,76 @@
 }
 .bubble-markdown a {
   color: var(--sb-brand);
-  text-decoration: underline;
-  text-decoration-color: var(--primary-alpha-38);
-  text-underline-offset: 2px;
+  text-decoration: none;
   word-break: break-all;
+  transition: color 150ms ease, opacity 150ms ease;
 }
 .bubble-markdown a:hover {
-  text-decoration-color: var(--sb-brand);
+  color: var(--color-primary-hover, var(--sb-brand));
+  opacity: 0.82;
+  text-decoration: none;
 }
 .dark .bubble-markdown a {
   color: var(--sb-brand-soft);
+}
+.dark .bubble-markdown a:hover {
+  color: var(--sb-brand-soft);
+  opacity: 0.82;
+}
+.bubble-markdown .markdown-image-frame {
+  display: inline-flex;
+  flex-direction: column;
+  max-width: 100%;
+  margin: 6px 0;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  overflow: hidden;
+  vertical-align: middle;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.bubble-markdown .markdown-image-frame:not(.markdown-image-frame--error):hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+.dark .bubble-markdown .markdown-image-frame:not(.markdown-image-frame--error):hover {
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
+}
+.bubble-markdown .markdown-image {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.bubble-markdown .markdown-image-caption {
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.bubble-markdown .markdown-image-frame--error .markdown-image,
+.bubble-markdown .markdown-image-frame--error .markdown-image-caption {
+  display: none;
+}
+.bubble-markdown .markdown-image-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.bubble-markdown .markdown-image-fallback--inline {
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
 }
 .bubble-markdown > :first-child { margin-top: 0; }
 .bubble-markdown > :last-child { margin-bottom: 0; }

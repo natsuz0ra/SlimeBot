@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppToast from '@/components/ui/AppToast.vue'
+import DesktopCloseDialog from '@/components/home/DesktopCloseDialog.vue'
+import ImageLightbox from '@/components/chat/ImageLightbox.vue'
 import { useTheme } from '@/composables/useTheme'
 import { useLanguagePreference } from '@/composables/useLanguagePreference'
 
@@ -9,6 +11,13 @@ const { init } = useTheme()
 const { loadLanguage } = useLanguagePreference()
 const route = useRoute()
 const skipFadeForChatSwitch = ref(false)
+const closeDialogVisible = ref(false)
+let disposeCloseListener: (() => void) | undefined
+
+async function handleCloseConfirm(payload: { action: 'tray' | 'quit'; remember: boolean }) {
+  closeDialogVisible.value = false
+  await window.slimebotDesktop?.respondClose?.(payload)
+}
 
 function normalizePath(pathLike: string | undefined) {
   if (!pathLike) return ''
@@ -42,6 +51,13 @@ watch(
 onMounted(() => {
   init()
   void loadLanguage({ allowRemote: true })
+  disposeCloseListener = window.slimebotDesktop?.onCloseRequested?.(() => {
+    closeDialogVisible.value = true
+  })
+})
+
+onUnmounted(() => {
+  disposeCloseListener?.()
 })
 </script>
 
@@ -51,6 +67,8 @@ onMounted(() => {
       <component :is="Component" :key="resolveRouteComponentKey(currentRoute.fullPath)" />
     </Transition>
   </router-view>
+  <DesktopCloseDialog v-model:visible="closeDialogVisible" @confirm="handleCloseConfirm" />
+  <ImageLightbox />
   <AppToast />
 </template>
 

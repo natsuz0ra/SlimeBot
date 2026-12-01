@@ -40,6 +40,14 @@ export interface MessageItem {
   createdAt: string
 }
 
+export interface HistoryNavItem {
+  id: string
+  content: string
+  seq: number
+  attachments?: MessageAttachmentItem[]
+  createdAt: string
+}
+
 export interface MessageAttachmentItem {
   id?: string
   name: string
@@ -48,6 +56,7 @@ export interface MessageAttachmentItem {
   mimeType: string
   category?: string
   iconType: string
+  previewUrl?: string
 }
 
 export interface UploadedAttachmentItem extends MessageAttachmentItem {
@@ -249,6 +258,10 @@ export const sessionAPI = {
         params: query,
       })
     ).data,
+  historyNav: async (id: string) =>
+    (
+      await apiClient.get<{ items: HistoryNavItem[] }>(`/api/sessions/${encodeURIComponent(id)}/history-nav`)
+    ).data.items ?? [],
   contextUsage: async (id: string, modelId: string) =>
     (
       await apiClient.get<ContextUsageData>(`/api/sessions/${id}/context-usage`, {

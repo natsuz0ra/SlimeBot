@@ -5,12 +5,18 @@ import test from 'node:test'
 
 const projectRoot = resolve(import.meta.dirname, '..')
 
-test('Team 摘要使用 dialog 入口且不再内嵌完整工具树', () => {
+test('Team 摘要优先切到右侧子代理栏并保留弹窗回退', () => {
   const source = readFileSync(resolve(projectRoot, 'src/components/chat/AgentTeamBlock.vue'), 'utf8')
+  const bodySource = readFileSync(resolve(projectRoot, 'src/components/chat/AssistantMessageBody.vue'), 'utf8')
 
-  assert.match(source, /aria-haspopup="dialog"/)
+  assert.match(source, /openAgentDetails/)
+  assert.match(source, /openDetails/)
   assert.match(source, /AgentTeamDetailDialog/)
+  assert.match(source, /\.agent-team\s*\{[^}]*width:\s*100%;/)
   assert.doesNotMatch(source, /<ToolCallInline/)
+  assert.doesNotMatch(source, /agent-team-detail-hint/)
+  assert.match(bodySource, /embedAgentTeamsInTimeline/)
+  assert.match(bodySource, /v-else-if="row\.entry\.kind === 'agent_team'"/)
 })
 
 test('Team 详情弹窗只在待审批时复用工具审批组件', () => {

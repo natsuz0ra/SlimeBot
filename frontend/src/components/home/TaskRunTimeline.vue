@@ -6,9 +6,11 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { scheduleAPI, type TaskRunStatus } from '@/api/schedule'
 import type { SessionHistoryPayload } from '@/api/chat'
 import { renderMarkdown } from '@/utils/markdown'
+import { useMarkdownCodeCopy } from '@/composables/chat/useMarkdownCodeCopy'
 
 const props = defineProps<{ runId: string; runStatus: TaskRunStatus }>()
 const { t } = useI18n()
+const { handleMarkdownClick, handleMarkdownError } = useMarkdownCodeCopy()
 const expanded = ref(false)
 const history = ref<SessionHistoryPayload | null>(null)
 const loading = ref(false)
@@ -67,7 +69,13 @@ onUnmounted(() => request?.abort())
             <template v-if="tool.output || tool.error"><h5>{{ t('scheduleToolOutput') }}</h5><pre>{{ tool.error || tool.output }}</pre></template>
           </details>
         </div>
-        <div v-if="message.content" class="bubble-markdown" v-html="renderMarkdown(message.content)" />
+        <div
+          v-if="message.content"
+          class="bubble-markdown"
+          v-html="renderMarkdown(message.content, { sessionId: message.sessionId })"
+          @click="handleMarkdownClick"
+          @error.capture="handleMarkdownError"
+        />
       </article>
       <div v-if="loading" class="run-timeline-loading" role="status"><LoadingSpinner size-class="w-4 h-4" />{{ t('scheduleLoading') }}</div>
       <p v-else-if="history && !history.messages.length">{{ t(runStatus === 'running' ? 'scheduleRunningHint' : 'scheduleNoSteps') }}</p>

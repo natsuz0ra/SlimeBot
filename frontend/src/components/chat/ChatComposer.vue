@@ -73,6 +73,19 @@ const fileInputRef = ref<HTMLInputElement | null>(null)
 const { t } = useI18n()
 const toast = useToast()
 const budgetProgress = computed(() => getOutputBudgetProgress(props.contextUsage))
+const showStopAction = computed(() => props.isStreaming && props.sendDisabled)
+const primaryActionDisabled = computed(() => (showStopAction.value ? props.stopDisabled : props.sendDisabled))
+const primaryActionLabel = computed(() => {
+  if (showStopAction.value) return t('shortcutStopStream')
+  return props.isStreaming ? t('steerSend') : t('send')
+})
+function onPrimaryAction() {
+  if (showStopAction.value) {
+    emit('stop')
+    return
+  }
+  emit('send')
+}
 const imagePreviewMap = new Map<File, string>()
 const previewUrls = ref<Map<File, string>>(new Map())
 const slashMenuId = useId()
@@ -502,25 +515,15 @@ onUnmounted(() => {
         </div>
         <button v-if="backgroundTaskCount" type="button" class="text-xs px-2 py-1 rounded-lg attach-btn" :title="t('backgroundStopHint')" @click="emit('stopBackground')">{{ t('backgroundStop', { count: backgroundTaskCount }) }}</button>
         <button
-          v-if="isStreaming"
           type="button"
+          :title="showStopAction || isStreaming ? primaryActionLabel : undefined"
+          :aria-label="primaryActionLabel"
           class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
-          :class="stopDisabled ? 'send-btn-disabled' : 'stop-btn'"
-          :disabled="stopDisabled"
-          @click="emit('stop')"
+          :class="primaryActionDisabled ? 'send-btn-disabled' : (showStopAction ? 'stop-btn' : 'send-btn btn-primary')"
+          :disabled="primaryActionDisabled"
+          @click="onPrimaryAction"
         >
-          <MdiIcon :path="mdiStop" :size="15" />
-        </button>
-        <button
-          type="button"
-          :title="isStreaming ? t('steerSend') : undefined"
-          :aria-label="isStreaming ? t('steerSend') : t('send')"
-          class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
-          :class="sendDisabled ? 'send-btn-disabled' : 'send-btn btn-primary'"
-          :disabled="sendDisabled"
-          @click="emit('send')"
-        >
-          <MdiIcon :path="mdiSend" :size="15" />
+          <MdiIcon :path="showStopAction ? mdiStop : mdiSend" :size="15" />
         </button>
       </div>
     </div>

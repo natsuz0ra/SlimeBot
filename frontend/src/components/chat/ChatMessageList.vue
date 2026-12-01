@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, ref, watch } from 'vue'
-import type { MessageItem } from '@/api/chat'
+import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
 
 const props = defineProps<{
   messages: MessageItem[]
+  historyNavItems?: HistoryNavItem[]
   focusedMessageId?: string
   hasNewerHistory?: boolean
   loadingNewerMessages?: boolean
@@ -20,11 +21,19 @@ const emit = defineEmits<{
   scrollToBottom: []
   loadNewer: []
   jumpToMessage: [target: HTMLElement]
+  jumpToHistoryItem: [item: HistoryNavItem]
 }>()
 
 const scroller = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
-const history = computed(() => props.messages.filter(message => message.role === 'user'))
+const loadedUserMessages = computed(() => props.messages.filter(message => message.role === 'user'))
+const history = computed<Array<HistoryNavItem | MessageItem>>(() => {
+  const nav = props.historyNavItems
+  if (!nav || nav.length === 0) return loadedUserMessages.value
+  const seen = new Set(nav.map(item => item.id))
+  const extra = loadedUserMessages.value.filter(message => !seen.has(message.id))
+  return extra.length ? [...nav, ...extra] : nav
+})
 const activeId = ref<string | null>(null)
 let anchors: HTMLElement[] = []
 
@@ -57,10 +66,15 @@ function updateActiveMessage() {
 
 function jumpToMessage(id: string) {
   const target = anchors.find(anchor => anchor.dataset.historyMessage === id)
-  if (target) emit('jumpToMessage', target)
+  if (target) {
+    emit('jumpToMessage', target)
+    return
+  }
+  const navItem = props.historyNavItems?.find(item => item.id === id)
+  if (navItem) emit('jumpToHistoryItem', navItem)
 }
 
-watch([scroller, content, history], ([el, body], _, onCleanup) => {
+watch([scroller, content, loadedUserMessages], ([el, body], _, onCleanup) => {
   anchors = body ? Array.from(body.querySelectorAll<HTMLElement>('[data-history-message]')) : []
   updateActiveMessage()
   if (!el || !body || !anchors.length) return
@@ -107,7 +121,7 @@ watch([scroller, content, history], ([el, body], _, onCleanup) => {
   <ChatHistoryNav v-if="history.length > 1" :messages="history" :active-id="activeId" @jump="jumpToMessage" />
 
   <Transition name="scroll-bottom-fade">
-    <div v-if="showScrollToBottom" class="pointer-events-none absolute right-6 bottom-3 z-20">
+    <div v-if="showScrollToBottom" class="scroll-bottom-anchor pointer-events-none absolute right-6 bottom-3 z-20">
       <button
         type="button"
         class="scroll-bottom-btn pointer-events-auto w-10 h-10 rounded-full inline-flex items-center justify-center cursor-pointer"

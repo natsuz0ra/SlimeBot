@@ -5,18 +5,30 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 )
 
-const MaxPreviewBytes = 512 << 10
+const (
+	MaxPreviewBytes = 512 << 10
+	MaxImageBytes   = 20 << 20
+)
 
 var (
-	ErrInvalidPath = errors.New("path is outside the workspace or inaccessible")
-	ErrNotFile     = errors.New("path is not a regular file")
+	ErrInvalidPath      = errors.New("path is outside the workspace or inaccessible")
+	ErrNotFile          = errors.New("path is not a regular file")
+	ErrUnsupportedImage = errors.New("file is not a supported raster image")
+	ErrImageTooLarge    = errors.New("image file exceeds size limit")
 )
+
+type ImageData struct {
+	Data        []byte
+	ContentType string
+	Name        string
+}
 
 type TreeEntry struct {
 	Name        string `json:"name"`
@@ -201,6 +213,131 @@ func ReadFile(directory, relative string) (FilePreview, error) {
 		result.Language = fileLanguage(relative)
 	}
 	return result, nil
+}
+
+func isAllowedRasterImageExt(ext string) bool {
+	switch strings.ToLower(strings.TrimPrefix(ext, ".")) {
+	case "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico":
+		return true
+	default:
+		return false
+	}
+}
+
+func detectRasterImageMIME(data []byte, ext string) (string, bool) {
+	if len(data) >= 12 && bytes.Equal(data[0:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")) {
+		return "image/webp", true
+	}
+	if len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp")) {
+		brand := string(data[8:12])
+		if brand == "avif" || brand == "avis" || brand == "mif1" || brand == "msf1" {
+			return "image/avif", true
+		}
+	}
+	if len(data) >= 4 && bytes.Equal(data[0:4], []byte{0x00, 0x00, 0x01, 0x00}) {
+		return "image/x-icon", true
+	}
+	detected := http.DetectContentType(data)
+	switch detected {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon":
+		return detected, true
+	}
+	// Accept AVIF files whose brand appears later in the ftyp box when extension is .avif.
+	if strings.EqualFold(filepath.Ext(ext), ".avif") && len(data) >= 16 && bytes.Equal(data[4:8], []byte("ftyp")) && bytes.Contains(data[:min(len(data), 64)], []byte("avif")) {
+		return "image/avif", true
+	}
+	return "", false
+}
+
+// ReadImageFile reads a local raster image from either a workspace-relative path
+// (confined inside directory) or an absolute local file path. Only verified raster
+// image formats up to MaxImageBytes are returned.
+func ReadImageFile(directory, targetPath string) (ImageData, error) {
+	trimmed := strings.TrimSpace(targetPath)
+	if trimmed == "" || strings.ContainsRune(trimmed, '\x00') {
+		return ImageData{}, ErrInvalidPath
+	}
+
+	var f *os.File
+	var name string
+	if filepath.IsAbs(trimmed) {
+		if !isAllowedRasterImageExt(filepath.Ext(trimmed)) {
+			return ImageData{}, ErrUnsupportedImage
+		}
+		resolved, err := filepath.EvalSymlinks(trimmed)
+		if err != nil {
+			return ImageData{}, err
+		}
+		if !isAllowedRasterImageExt(filepath.Ext(resolved)) {
+			return ImageData{}, ErrUnsupportedImage
+		}
+		opened, err := os.Open(resolved)
+		if err != nil {
+			return ImageData{}, err
+		}
+		f = opened
+		name = filepath.Base(resolved)
+	} else {
+		if strings.TrimSpace(directory) == "" {
+			return ImageData{}, ErrInvalidPath
+		}
+		rel := strings.TrimPrefix(filepath.ToSlash(trimmed), "./")
+		if !isAllowedRasterImageExt(filepath.Ext(rel)) {
+			return ImageData{}, ErrUnsupportedImage
+		}
+		root, err := canonicalRoot(directory)
+		if err != nil {
+			return ImageData{}, err
+		}
+		safe, err := resolveSafePath(root, rel, false)
+		if err != nil {
+			return ImageData{}, err
+		}
+		if !isAllowedRasterImageExt(filepath.Ext(safe)) {
+			return ImageData{}, ErrUnsupportedImage
+		}
+		rootFS, err := os.OpenRoot(root)
+		if err != nil {
+			return ImageData{}, err
+		}
+		defer rootFS.Close()
+		opened, err := openReadOnly(rootFS, safe)
+		if err != nil {
+			return ImageData{}, err
+		}
+		f = opened
+		name = filepath.Base(safe)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return ImageData{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return ImageData{}, ErrNotFile
+	}
+	if info.Size() > MaxImageBytes {
+		return ImageData{}, ErrImageTooLarge
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, MaxImageBytes+1))
+	if err != nil {
+		return ImageData{}, fmt.Errorf("read workspace image: %w", err)
+	}
+	if int64(len(data)) > MaxImageBytes {
+		return ImageData{}, ErrImageTooLarge
+	}
+
+	contentType, ok := detectRasterImageMIME(data, name)
+	if !ok {
+		return ImageData{}, ErrUnsupportedImage
+	}
+	return ImageData{
+		Data:        data,
+		ContentType: contentType,
+		Name:        name,
+	}, nil
 }
 
 func fileLanguage(path string) string {

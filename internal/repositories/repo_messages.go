@@ -148,6 +148,21 @@ func (r *Repository) ListAllSessionMessages(ctx context.Context, sessionID strin
 	return messages, nil
 }
 
+func (r *Repository) ListSessionUserMessages(ctx context.Context, sessionID string) ([]domain.Message, error) {
+	var messages []domain.Message
+	err := r.dbWithContext(ctx).
+		Select("id, session_id, role, content, attachments_json, seq, created_at").
+		Where("session_id = ? AND role = ?", sessionID, "user").
+		Order("created_at asc, seq asc").
+		Find(&messages).
+		Error
+	if err != nil {
+		return nil, err
+	}
+	normalizeMessages(messages)
+	return messages, nil
+}
+
 func (r *Repository) AddMessageWithInput(ctx context.Context, input domain.AddMessageInput) (*domain.Message, error) {
 	var message *domain.Message
 	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {

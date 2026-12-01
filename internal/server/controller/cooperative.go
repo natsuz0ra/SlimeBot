@@ -255,6 +255,15 @@ func (h *HTTPController) GetAgentTurns(c WebContext) {
 	c.JSON(http.StatusOK, t)
 }
 
+func (h *HTTPController) GetAgentMessages(c WebContext) {
+	d, err := h.cooperative.Store.GetAgent(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		jsonError(c, http.StatusNotFound, "Agent not found")
+		return
+	}
+	h.listSessionMessages(c, d.SessionID, 50)
+}
+
 func (h *HTTPController) StopCooperative(c WebContext) {
 	h.cooperative.Runtime.StopRoot(c.Param("id"))
 	c.JSON(http.StatusAccepted, map[string]string{"status": "stopping"})

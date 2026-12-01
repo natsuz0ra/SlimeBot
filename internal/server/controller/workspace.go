@@ -88,3 +88,29 @@ func (h *HTTPController) WorkspaceFile(c WebContext) {
 		workspaceResult(c, data, err)
 	}
 }
+
+func (h *HTTPController) WorkspaceImage(c WebContext) {
+	session, err := h.sessions.Get(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		jsonInternalError(c, err)
+		return
+	}
+	img, err := workspace.ReadImageFile(session.WorkingDirectory, c.Query("path"))
+	if err != nil {
+		switch {
+		case errors.Is(err, workspace.ErrImageTooLarge):
+			jsonError(c, http.StatusRequestEntityTooLarge, err.Error())
+		case errors.Is(err, workspace.ErrUnsupportedImage):
+			jsonError(c, http.StatusUnsupportedMediaType, err.Error())
+		default:
+			workspaceResult(c, nil, err)
+		}
+		return
+	}
+	w := c.Writer()
+	w.Header().Set("Content-Type", img.ContentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=60")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(img.Data)
+}

@@ -178,3 +178,40 @@ func TestStatusLimitsChangesAndParsesRenames(t *testing.T) {
 		t.Fatalf("invalid parsed status %+v", status.Changes[:min(2, len(status.Changes))])
 	}
 }
+
+func TestReadImageFileSupportsRelativeAndAbsoluteAndRejectsUnsafeFiles(t *testing.T) {
+	root := t.TempDir()
+	// Minimal valid 1x1 PNG header/bytes recognized by http.DetectContentType.
+	pngBytes := []byte{
+		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+		0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+	}
+	writeWorkspaceFile(t, root, "assets/plot.png", pngBytes)
+	writeWorkspaceFile(t, root, "assets/fake.png", []byte("not really a png"))
+	writeWorkspaceFile(t, root, "assets/icon.svg", []byte("<svg></svg>"))
+	writeWorkspaceFile(t, root, "secret.txt", []byte("secret"))
+
+	relImg, err := ReadImageFile(root, "./assets/plot.png")
+	if err != nil || relImg.ContentType != "image/png" || len(relImg.Data) != len(pngBytes) {
+		t.Fatalf("relative png = %+v, %v", relImg, err)
+	}
+
+	absPath := filepath.Join(root, "assets", "plot.png")
+	absImg, err := ReadImageFile("", absPath)
+	if err != nil || absImg.ContentType != "image/png" {
+		t.Fatalf("absolute png = %+v, %v", absImg, err)
+	}
+
+	if _, err := ReadImageFile(root, "../outside.png"); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("expected ErrInvalidPath for traversal, got %v", err)
+	}
+	if _, err := ReadImageFile(root, "assets/fake.png"); !errors.Is(err, ErrUnsupportedImage) {
+		t.Fatalf("expected ErrUnsupportedImage for spoofed png, got %v", err)
+	}
+	if _, err := ReadImageFile(root, "assets/icon.svg"); !errors.Is(err, ErrUnsupportedImage) {
+		t.Fatalf("expected ErrUnsupportedImage for svg, got %v", err)
+	}
+	if _, err := ReadImageFile(root, "secret.txt"); !errors.Is(err, ErrUnsupportedImage) {
+		t.Fatalf("expected ErrUnsupportedImage for txt, got %v", err)
+	}
+}

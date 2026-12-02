@@ -3,13 +3,16 @@ package wecom
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -23,6 +26,7 @@ import (
 func TestBotSubscriptionHeartbeatAndReply(t *testing.T) {
 	var connections atomic.Int32
 	probeClosed, exchanged, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	stopping := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempt := connections.Add(1)
 		if attempt > 2 {
@@ -65,7 +69,15 @@ func TestBotSubscriptionHeartbeatAndReply(t *testing.T) {
 		for {
 			var p packet
 			if err := conn.ReadJSON(&p); err != nil {
-				if closeErr, ok := err.(*websocket.CloseError); !signaled || !ok || (closeErr.Code != websocket.CloseAbnormalClosure && closeErr.Code != websocket.CloseNormalClosure) {
+				select {
+				case <-stopping:
+					// Closing the adapter with an unread ACK can reset TCP instead of sending EOF.
+					const wsaConnectionReset = syscall.Errno(10054)
+					reset := errors.Is(err, syscall.ECONNRESET) || runtime.GOOS == "windows" && errors.Is(err, wsaConnectionReset)
+					if !reset && !websocket.IsCloseError(err, websocket.CloseAbnormalClosure, websocket.CloseNormalClosure) {
+						t.Errorf("read during Stop: %v", err)
+					}
+				default:
 					t.Errorf("read before Stop: %v", err)
 				}
 				return
@@ -110,6 +122,7 @@ func TestBotSubscriptionHeartbeatAndReply(t *testing.T) {
 	platformtest.Await(t, probeClosed)
 	platformtest.Start(t, a)
 	platformtest.Await(t, exchanged)
+	close(stopping)
 	platformtest.Stop(t, a)
 	platformtest.Await(t, stopped)
 }

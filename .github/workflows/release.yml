@@ -145,7 +145,8 @@ jobs:
             cli/package-lock.json
       - run: npm ci --prefix frontend && npm ci --prefix desktop && npm ci --prefix cli
         shell: pwsh
-      - run: npm --prefix desktop run package:win
+      # npm ci already downloaded the pinned Windows x64 Electron distribution.
+      - run: npm --prefix desktop run package:win -- --config.electronDist=node_modules/electron/dist
       - name: Upload Desktop assets
         env:
           GH_TOKEN: ${{ github.token }}

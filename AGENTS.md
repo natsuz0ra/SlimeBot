@@ -180,6 +180,7 @@ Quick index (feature -> first place to inspect):
 - Turn tool execution: `internal/services/chat/tool_dispatcher.go`, `internal/services/chat/special_tool_handlers.go`, `internal/tools/runtime_context.go` (per-turn dependencies, tool batches, approvals, and special handlers)
 - Nested subagent execution: `internal/services/chat/agent_run_subagent.go` (shared executor contract and team lifecycle for cooperative and direct execution)
 - Active-turn steering: `internal/services/chat/steering.go`, `internal/services/chat/agent.go`, `AGENT-FLOW.md`
+- Composer next-prompt suggestions: `internal/services/chat/prompt_suggestion.go`, `frontend/src/utils/promptSuggestion.ts`, `frontend/src/components/chat/ChatComposer.vue`
 - Desktop assistant reply grouping and todo progress: `frontend/src/utils/replyActivity.ts`, `frontend/src/components/chat/AssistantMessageBody.vue`, `frontend/src/components/chat/TodoPanel.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
 - Desktop conversation history navigation: `frontend/src/components/chat/ChatHistoryNav.vue`, `frontend/src/composables/home/useHomeScroll.ts`
 - Conversation pinning and export: `internal/repositories/repo_sessions.go`, `internal/services/session/export.go`, `internal/server/controller/session_export.go`, `frontend/src/components/chat/SessionExportDialog.vue`
@@ -205,7 +206,7 @@ Quick index (feature -> first place to inspect):
 - Desktop settings page UI: `frontend/src/components/settings/`, `frontend/src/composables/settings/`, `frontend/src/pages/`
 - Desktop memory settings: `frontend/src/components/settings/SettingsMemoryTab.vue`, `frontend/src/api/memory.ts`
 - Desktop privacy settings and previews: `frontend/src/components/settings/SettingsPrivacyTab.vue`, `frontend/src/api/privacy.ts`
-- Desktop update center: `frontend/src/components/settings/SettingsAboutTab.vue`, `frontend/src/api/update.ts`
+- Desktop update center and about tab: `frontend/src/components/settings/SettingsUpdateTab.vue`, `frontend/src/components/settings/SettingsAboutTab.vue`, `frontend/src/api/update.ts`
 - Vue live chat event reduction: `frontend/src/stores/chatSessionReducer.ts` (pure state transitions), `frontend/src/stores/chatSessionRuntime.ts` (Vue/WebSocket/API side effects)
 - CLI interaction flow: `cmd/cli/`, `cli/src/controllers/`, `cli/src/components/`, `cli/src/ws/`; feature reducers in `cli/src/reducers/` composed by `cli/src/reducer.ts`
 - CLI memory command: `/memory` routing in `cli/src/controllers/commands.ts`, API in `cli/src/api/client.ts`

@@ -65,6 +65,8 @@ func TestChatWSEventsMatchGolden(t *testing.T) {
 	events["message_edited"] = buildMessageEditedPayload(sid, "message-1", "edited", started)
 	callbacks.OnTitleGenerated(sid, "Review")
 	capture("session_title", nil)
+	callbacks.OnPromptSuggestion(sid, "Commit these changes in logical batches")
+	capture("prompt_suggestion", nil)
 
 	meta := chatsvc.AgentEventMeta{
 		ParentToolCallID: "parent-1", SubagentRunID: "run-1", TeamRunID: "team-1", MemberRunID: "member-1",
@@ -129,7 +131,6 @@ func TestChatWSEventsMatchGolden(t *testing.T) {
 		IsCompacted: true, CompactedAt: started.Format(time.RFC3339Nano), InputBudget: 80, OutputReserve: 20,
 		CompactionBeforeTokens: 90, CompactionAfterTokens: 42, CompactionReason: "budget", CompactionDurationMs: 20,
 		Layers: []chatsvc.ContextLayerUsage{{Layer: "recent", Tokens: 42}}, Source: "provider-reported", State: "ready",
-		OutputBudgetTokens: 20, OutputBudgetUsed: 12,
 	}
 	capture("context_usage", callbacks.OnContextUsage(usage))
 	capture("context_usage_zero_fields", callbacks.OnContextUsage(chatsvc.ContextUsage{

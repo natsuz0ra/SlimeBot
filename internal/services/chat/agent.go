@@ -488,8 +488,13 @@ func (a *AgentService) RunAgentLoop(
 
 	appendChanges := func(changes []SteeringMessage) error {
 		for _, change := range changes {
-			if err := contextRun.Append(ctx, llmsvc.ChatMessage{Role: "user", Content: change.Content}); err != nil {
+			if err := contextRun.AppendSteering(ctx, change.MessageID, change.messageSeq, change.Content); err != nil {
 				return err
+			}
+			if change.MessageID != "" && callbacks.OnSteeringApplied != nil {
+				if err := callbacks.OnSteeringApplied(change); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

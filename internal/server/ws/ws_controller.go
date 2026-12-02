@@ -636,6 +636,9 @@ func (w *Controller) buildCallbacks(
 			}
 			return emit(&wsOutChunk{wsSessionEvent{"chunk", sessionID}, chunk})
 		},
+		OnSteeringApplied: func(change chatsvc.SteeringMessage) error {
+			return emit(wsSteerAccepted{wsSessionEvent{"steer_applied", sessionID}, change})
+		},
 		OnContextUsage: func(usage chatsvc.ContextUsage) error {
 			return emit(buildContextUsagePayload(sessionID, usage))
 		},
@@ -736,6 +739,9 @@ func (w *Controller) buildCallbacks(
 		},
 		OnTitleGenerated: func(titleSessionID, title string) {
 			enqueue(wsSessionTitle{wsSessionEvent{"session_title", titleSessionID}, title})
+		},
+		OnPromptSuggestion: func(suggestionSessionID, suggestion string) {
+			enqueue(wsPromptSuggestion{wsSessionEvent{"prompt_suggestion", suggestionSessionID}, suggestion})
 		},
 	}
 }

@@ -9,6 +9,7 @@ type AddMessageInput struct {
 	Content           string
 	IsInterrupted     bool
 	IsStopPlaceholder bool
+	IsSteering        bool
 	Attachments       []MessageAttachment
 	TokenUsage        *TokenUsage
 	CreatedAt         time.Time

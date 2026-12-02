@@ -158,6 +158,22 @@ func (r *Run) Close() {
 	r.closed = true
 }
 func (r *Run) Append(ctx context.Context, messages ...llm.ChatMessage) error {
+	return r.appendAt(ctx, r.messageSeq, messages)
+}
+
+// AppendSteering anchors all subsequent model steps at the new user message.
+// The source ID prevents a later history load from importing the input twice.
+func (r *Run) AppendSteering(ctx context.Context, id string, seq int64, content string) error {
+	message := llm.ChatMessage{Role: "user", Content: content, SourceKind: "direct_user", SourceMessageID: id}
+	seq = max(r.messageSeq, seq)
+	if err := r.appendAt(ctx, seq, []llm.ChatMessage{message}); err != nil {
+		return err
+	}
+	r.messageSeq = seq
+	return nil
+}
+
+func (r *Run) appendAt(ctx context.Context, seq int64, messages []llm.ChatMessage) error {
 	if len(messages) == 0 {
 		return nil
 	}
@@ -167,7 +183,7 @@ func (r *Run) Append(ctx context.Context, messages ...llm.ChatMessage) error {
 		defer cancel()
 	}
 	if r.service.store != nil {
-		es, rev, err := r.service.store.AppendContextEntries(ctx, r.scope, r.request, r.routeHash, r.messageSeq, r.snapshot.Head.HistoryRevision, messages)
+		es, rev, err := r.service.store.AppendContextEntries(ctx, r.scope, r.request, r.routeHash, seq, r.snapshot.Head.HistoryRevision, messages)
 		if err != nil {
 			return err
 		}

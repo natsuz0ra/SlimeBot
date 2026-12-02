@@ -86,6 +86,11 @@
     "sessionId": "session-1",
     "title": "Review"
   },
+  "prompt_suggestion": {
+    "type": "prompt_suggestion",
+    "sessionId": "session-1",
+    "suggestion": "Commit these changes in logical batches"
+  },
   "thinking_start": {
     "type": "thinking_start",
     "sessionId": "session-1",
@@ -312,9 +317,7 @@
       }
     ],
     "source": "provider-reported",
-    "state": "ready",
-    "outputBudgetTokens": 20,
-    "outputBudgetUsed": 12
+    "state": "ready"
   },
   "context_usage_zero_fields": {
     "type": "context_usage",
@@ -335,9 +338,7 @@
     "compactionFailure": "",
     "layers": null,
     "source": "",
-    "state": "",
-    "outputBudgetTokens": 0,
-    "outputBudgetUsed": 0
+    "state": ""
   },
   "context_compacted": {
     "type": "context_compacted",
@@ -364,8 +365,6 @@
       ],
       "source": "provider-reported",
       "state": "ready",
-      "outputBudgetTokens": 20,
-      "outputBudgetUsed": 12,
       "sessionId": "session-1"
     }
   },

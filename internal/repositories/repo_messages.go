@@ -203,8 +203,12 @@ func addMessage(tx *gorm.DB, input domain.AddMessageInput) (*domain.Message, err
 	if err := tx.Create(message).Error; err != nil {
 		return message, err
 	}
-	if err := bumpContextHistory(tx, input.SessionID); err != nil {
-		return message, err
+	// Acknowledged steering is UI history until the active run appends it to
+	// the model context. An interrupted run imports any remaining input later.
+	if !input.IsSteering {
+		if err := bumpContextHistory(tx, input.SessionID); err != nil {
+			return message, err
+		}
 	}
 	err := tx.Model(&domain.Session{}).Where("id = ?", input.SessionID).Update("updated_at", time.Now()).Error
 	return message, err

@@ -39,6 +39,7 @@ func (s *EventSink) adapt(cb AgentCallbacks) AgentCallbacks {
 	cb.OnTurnStarted = notifyEvent(s, cb.OnTurnStarted)
 	cb.OnPrivacy = notifyEvent(s, cb.OnPrivacy)
 	cb.OnChunk = notifyEvent(s, cb.OnChunk)
+	cb.OnSteeringApplied = notifyEvent(s, cb.OnSteeringApplied)
 	cb.OnContextUsage = notifyEvent(s, cb.OnContextUsage)
 	cb.OnContextCompacted = notifyEvent(s, cb.OnContextCompacted)
 	cb.OnToolCallStart = notifyEvent(s, cb.OnToolCallStart)

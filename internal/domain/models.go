@@ -244,7 +244,7 @@ type ChatSearchHit struct {
 	Seq              int64     `json:"seq,omitempty"`
 }
 
-var contentMarkerRegex = regexp.MustCompile(`\n?<!-- (?:TOOL_CALL:.+?|THINKING:.+?|PLAN_START|PLAN_END) -->\n?`)
+var contentMarkerRegex = regexp.MustCompile(`\n?<!-- (?:TOOL_CALL:.+?|THINKING:.+?|STEERING:.+?|PLAN_START|PLAN_END) -->\n?`)
 
 // StripContentMarkers removes internal timeline markers from message text.
 func StripContentMarkers(input string) string {

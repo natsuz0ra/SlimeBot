@@ -123,7 +123,7 @@ func (r *Repository) AppendContextEntries(ctx context.Context, scope, request, r
 			if err != nil {
 				return err
 			}
-			e := domain.ContextEntry{ScopeID: scope, RequestID: request, MessageSeq: messageSeq, Fidelity: "exact", Payload: string(b), ToolCallID: m.ToolCallID, SourceKind: contextSourceKind(m, false), SourceRouteHash: routeHash}
+			e := domain.ContextEntry{ScopeID: scope, RequestID: request, MessageSeq: messageSeq, Fidelity: "exact", Payload: string(b), ToolCallID: m.ToolCallID, SourceKind: contextSourceKind(m, false), SourceRouteHash: routeHash, SourceMessageID: m.SourceMessageID}
 			if err := tx.Create(&e).Error; err != nil {
 				return err
 			}
@@ -146,7 +146,8 @@ func (r *Repository) AppendContextEntries(ctx context.Context, scope, request, r
 }
 
 func (r *Repository) BindContextRequest(ctx context.Context, scope, request, messageID string) error {
-	return r.dbWithContext(ctx).Where("scope_id = ? AND request_id = ?", scope, request).Model(&domain.ContextEntry{}).Update("source_message_id", messageID).Error
+	return r.dbWithContext(ctx).Where("scope_id = ? AND request_id = ? AND (source_message_id = '' OR source_message_id IS NULL)", scope, request).
+		Model(&domain.ContextEntry{}).Update("source_message_id", messageID).Error
 }
 
 func (r *Repository) CreateContextAttempt(ctx context.Context, c *domain.ContextCheckpoint) error {

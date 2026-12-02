@@ -4,9 +4,10 @@ export type ContentSegment =
   | { type: 'text'; content: string }
   | { type: 'tool_call_marker'; content: ''; toolCallId: string }
   | { type: 'thinking_marker'; content: ''; thinkingId: string }
+  | { type: 'steering_marker'; content: ''; messageId: string }
   | { type: 'plan_start' | 'plan_end'; content: '' }
 
-const markerPattern = /\n?<!-- (TOOL_CALL:(.+?)|THINKING:(.+?)|PLAN_START|PLAN_END) -->\n?/g
+const markerPattern = /\n?<!-- (TOOL_CALL:(.+?)|THINKING:(.+?)|STEERING:(.+?)|PLAN_START|PLAN_END) -->\n?/g
 
 export function stripContentMarkers(content: string): string {
   return content.replace(markerPattern, '')
@@ -23,6 +24,8 @@ export function parseContentMarkers(content: string): ContentSegment[] {
       segments.push({ type: 'tool_call_marker', content: '', toolCallId: match[2] })
     } else if (match[3]) {
       segments.push({ type: 'thinking_marker', content: '', thinkingId: match[3] })
+    } else if (match[4]) {
+      segments.push({ type: 'steering_marker', content: '', messageId: match[4] })
     } else {
       segments.push({ type: match[1] === 'PLAN_START' ? 'plan_start' : 'plan_end', content: '' })
     }
@@ -83,6 +86,7 @@ type ProjectedEntry<T extends HistoryTool> =
   | { kind: 'text'; id: string; content: string }
   | { kind: 'plan'; id: string; content: string }
   | { kind: 'thinking'; id: string; thinking: ProjectedThinking }
+  | { kind: 'steering'; id: string; messageId: string }
   | { kind: 'tool'; id: string; tool: ProjectedTool<T> }
 
 function compareStart(left: { startedAt?: string | number }, right: { startedAt?: string | number }): number {
@@ -135,6 +139,7 @@ export function projectChatHistory<T extends HistoryTool>(
   const hasMarkers = segments.some(segment => segment.type !== 'text')
   const timeline: ProjectedEntry<T>[] = []
   const marked: ProjectedEntry<T>[] = []
+  const seenSteering = new Set<string>()
   const planParts: string[] = []
   let inPlan = false
   let textIndex = 0
@@ -175,6 +180,12 @@ export function projectChatHistory<T extends HistoryTool>(
         }
         break
       }
+      case 'steering_marker':
+        if (seenSteering.has(segment.messageId)) break
+        seenSteering.add(segment.messageId)
+        flushPlan()
+        marked.push({ kind: 'steering', id: 'steering:' + segment.messageId, messageId: segment.messageId })
+        break
     }
   }
   flushPlan()

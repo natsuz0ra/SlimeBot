@@ -13,6 +13,7 @@ import (
 	"slimebot/internal/domain"
 	"slimebot/internal/logging"
 	sandboxpolicy "slimebot/internal/sandbox"
+	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
 	usagesvc "slimebot/internal/services/usage"
 )
@@ -20,12 +21,13 @@ import (
 const (
 	toolCallMarkerFmt   = "\n<!-- TOOL_CALL:%s -->\n"
 	thinkingMarkerFmt   = "\n<!-- THINKING:%s -->\n"
+	steeringMarkerFmt   = "\n<!-- STEERING:%s -->\n"
 	planStartMarker     = "\n<!-- PLAN_START -->\n"
 	planEndMarker       = "\n<!-- PLAN_END -->\n"
 	turnFinalizeTimeout = 10 * time.Second
 )
 
-// StripContentMarkers removes TOOL_CALL/PLAN markers from text for real-time display.
+// StripContentMarkers removes internal timeline markers from display text.
 func StripContentMarkers(input string) string {
 	return domain.StripContentMarkers(input)
 }
@@ -51,6 +53,7 @@ type chatTurnState struct {
 	userMessageID     string
 	modelUser         llmsvc.ChatMessage
 	contextRequestID  string
+	contextRun        *contextsvc.Run
 	session           *domain.Session
 	modelConfig       llmsvc.ModelRuntimeConfig
 	contextMessages   []llmsvc.ChatMessage
@@ -156,6 +159,7 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 		return nil, err
 	}
 	defer endTurn()
+	s.cancelPromptSuggestion(sessionID)
 	session, err := s.store.GetSessionByID(ctx, sessionID)
 	if errors.Is(err, apperrors.ErrNotFound) {
 		return nil, fmt.Errorf("Session not found: %s.", sessionID)
@@ -180,6 +184,14 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 		_ = events.OnMessageEdited(req.EditMessageID, state.userContent, state.userCreatedAt)
 	}
 	if localContext {
+		if req.PlanMode {
+			state.contextMessages = append(state.contextMessages, llmsvc.ChatMessage{Role: "system", Content: planModeSystemMessage})
+		}
+		state.contextRun, err = s.beginContextRun(ctx, sessionID, requestID, state)
+		if err != nil {
+			return nil, err
+		}
+		defer state.contextRun.Close()
 		ctx.Value(turnInboxKey{}).(*turnInbox).open()
 	}
 	if events.OnTurnStarted != nil {
@@ -194,10 +206,6 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	if localContext && req.EditMessageID == "" {
 		s.maybeGenerateTitleAsync(state.session, state.modelConfig, state.userContent, events.TitlePrefix, events.OnTitleGenerated)
 	}
-	if localContext && req.PlanMode {
-		state.contextMessages = append(state.contextMessages, llmsvc.ChatMessage{Role: "system", Content: planModeSystemMessage})
-	}
-
 	// Keep the root live until its assistant message is persisted.
 	var interrupted bool
 	failed := true
@@ -206,10 +214,6 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	}
 	result, err := s.executeChatTurn(ctx, turn)
 	if err != nil {
-		if localContext && errors.Is(err, usagesvc.ErrSessionOutputTokenBudgetExceeded) && events.OnContextUsage != nil {
-			s.attachOutputBudget(ctx, sessionID, &state.contextUsage)
-			_ = events.OnContextUsage(state.contextUsage)
-		}
 		return nil, err
 	}
 	stream, err := s.finalizeChatTurn(ctx, turn, result)
@@ -288,6 +292,15 @@ func (s *ChatService) executeChatTurn(ctx context.Context, turn *chatTurn) (*cha
 				req.Preamble = ""
 			}
 			return events.OnToolCallStart(req)
+		}
+		return nil
+	}
+	callbacks.OnSteeringApplied = func(change SteeringMessage) error {
+		streamMu.Lock()
+		accumulator.answerBuilder.WriteString(fmt.Sprintf(steeringMarkerFmt, change.MessageID))
+		streamMu.Unlock()
+		if events.OnSteeringApplied != nil {
+			return events.OnSteeringApplied(change)
 		}
 		return nil
 	}
@@ -493,9 +506,11 @@ func (s *ChatService) finalizeChatTurn(ctx context.Context, turn *chatTurn, resu
 		if capabilities.idleCompaction {
 			s.maybeTriggerIdleCompaction(sessionID, state.modelConfig, state.contextUsage)
 		}
+		if capabilities.localContext && result.executionErr == nil && turn.events.OnPromptSuggestion != nil {
+			s.maybeGeneratePromptSuggestionAsync(ctx, sessionID, state.modelConfig, state.userContent, result.answer, turn.events.OnPromptSuggestion)
+		}
 	}
 	if capabilities.localContext && turn.events.OnContextUsage != nil {
-		s.attachOutputBudget(ctx, sessionID, &state.contextUsage)
 		_ = turn.events.OnContextUsage(state.contextUsage)
 	}
 	return streamResult, nil

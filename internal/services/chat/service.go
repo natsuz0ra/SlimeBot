@@ -30,38 +30,38 @@ type agentsInstructionsReader interface {
 
 // ChatService orchestrates the chat flow: context, agent, uploads, and per-session skills.
 type ChatService struct {
-	acp                acpTurnClient
-	backgroundOnce     sync.Once
-	background         *backgroundRuntime
-	turnInboxes        sync.Map // session ID -> active turn inbox
-	store              domain.ChatStore
-	settingsStore      domain.SettingsStore
-	providerFactory    *llmsvc.Factory
-	contexts           *contextsvc.Service
-	agent              *AgentService
-	memory             *memorysvc.Service
-	schedule           *schedulesvc.Service
-	skillRuntime       *skillsvc.SkillRuntimeService
-	skillLearning      *skillsvc.LearningService
-	planService        *plansvc.PlanService
-	teamService        *teamsvc.Service
-	usage              *usagesvc.Service
-	cooperative        *subagentsvc.Service
-	checkpoints        *workspace.CheckpointManager
-	uploads            *ChatUploadService
-	titleGen           *titleGenerator
-	turnsMu            sync.Mutex
-	turns              map[string]bool
-	idleCompactions    map[string]idleCompactionRequest
-	idleCompactionRuns map[string]*idleCompactionRun
-	skillsMu           sync.Mutex
-	skillsBySess       map[string]map[string]struct{}
-	skillTouchedAt     map[string]time.Time
-	promptMu           sync.RWMutex
-	systemPrompt       string
-	stablePrompt       string
-	stableCatalog      string
-	stableAgents       string
+	acp                 acpTurnClient
+	backgroundOnce      sync.Once
+	background          *backgroundRuntime
+	turnInboxes         sync.Map // session ID -> active turn inbox
+	store               domain.ChatStore
+	settingsStore       domain.SettingsStore
+	providerFactory     *llmsvc.Factory
+	contexts            *contextsvc.Service
+	agent               *AgentService
+	memory              *memorysvc.Service
+	schedule            *schedulesvc.Service
+	skillRuntime        *skillsvc.SkillRuntimeService
+	skillLearning       *skillsvc.LearningService
+	planService         *plansvc.PlanService
+	teamService         *teamsvc.Service
+	cooperative         *subagentsvc.Service
+	checkpoints         *workspace.CheckpointManager
+	uploads             *ChatUploadService
+	titleGen            *titleGenerator
+	promptSuggestionGen *promptSuggestionGenerator
+	turnsMu             sync.Mutex
+	turns               map[string]bool
+	idleCompactions     map[string]idleCompactionRequest
+	idleCompactionRuns  map[string]*idleCompactionRun
+	skillsMu            sync.Mutex
+	skillsBySess        map[string]map[string]struct{}
+	skillTouchedAt      map[string]time.Time
+	promptMu            sync.RWMutex
+	systemPrompt        string
+	stablePrompt        string
+	stableCatalog       string
+	stableAgents        string
 
 	runContext RunContext
 	agents     agentsInstructionsReader
@@ -133,7 +133,6 @@ func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 		skillLearning:        deps.SkillLearning,
 		memory:               deps.Memory,
 		schedule:             deps.Schedule,
-		usage:                deps.Usage,
 		teamService:          deps.TeamService,
 		planService:          deps.PlanService,
 		checkpoints:          deps.FileCheckpoints,
@@ -141,6 +140,7 @@ func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 		acp:                  deps.ACPClient,
 		agents:               deps.AgentsInstructions,
 		titleGen:             newTitleGenerator(deps.ProviderFactory, deps.Store),
+		promptSuggestionGen:  newPromptSuggestionGenerator(deps.ProviderFactory),
 		skillsBySess:         make(map[string]map[string]struct{}),
 		turns:                make(map[string]bool),
 		skillTouchedAt:       make(map[string]time.Time),
@@ -192,13 +192,6 @@ func (s *ChatService) SetMemoryService(service *memorysvc.Service) {
 	s.memory = service
 	if s.agent != nil {
 		s.agent.SetMemoryService(service)
-	}
-}
-
-func (s *ChatService) SetUsageService(service *usagesvc.Service) {
-	s.usage = service
-	if service != nil {
-		s.providerFactory.SetRequestObserver(service.ObserveRequest)
 	}
 }
 

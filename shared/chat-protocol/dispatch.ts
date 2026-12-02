@@ -27,12 +27,14 @@ export type ChatEventHandlers = {
   onBackgroundTask?: (task: BackgroundTaskData, sessionId?: string) => void
   onBackgroundTasks?: (tasks: BackgroundTaskData[], sessionId?: string) => void
   onSteering?: (data: SteeringData, sessionId?: string) => void
+  onSteeringApplied?: (data: SteeringData, sessionId?: string) => void
 
   onPrivacy?: (data: { masked: number; warned: number; blocked: boolean }, sessionId?: string) => void
   onSession?: (sessionId: string) => void
   onStart?: (sessionId?: string, meta?: ChatStartData) => void
   onChunk?: (chunk: string, sessionId?: string) => void
   onSessionTitle?: (title: string, sessionId?: string) => void
+  onPromptSuggestion?: (suggestion: string, sessionId?: string) => void
   onDone?: (sessionId?: string, answer?: string, meta?: ChatDoneData) => void
   onError?: (error: string, sessionId?: string) => void
   onMessageEdited?: (data: MessageEditedData, sessionId?: string) => void
@@ -183,8 +185,6 @@ export interface ContextUsageData {
   layers?: ContextLayerUsage[]
   source?: 'estimated' | 'provider-reported'
   state?: 'compacting' | 'ready' | 'cooldown'
-  outputBudgetTokens?: number
-  outputBudgetUsed?: number
 }
 
 type TeamRunStatus = 'running' | 'succeeded' | 'partial_failed' | 'failed' | 'canceled' | 'interrupted'
@@ -282,8 +282,6 @@ function normalizeContextUsage(source: ContextUsageWire, fallbackSessionId?: str
     ...(Array.isArray(source.layers) ? { layers: source.layers.map(({ layer, tokens }) => ({ layer, tokens: Math.max(0, Math.round(tokens)) })) } : {}),
     ...(source.source ? { source: source.source } : {}),
     ...(source.state ? { state: source.state } : {}),
-    ...(source.outputBudgetTokens !== undefined ? { outputBudgetTokens: Math.max(0, source.outputBudgetTokens) } : {}),
-    ...(source.outputBudgetUsed !== undefined ? { outputBudgetUsed: Math.max(0, source.outputBudgetUsed) } : {}),
   }
 }
 
@@ -331,6 +329,9 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
     case 'steer_accepted':
       handlers.onSteering?.({ ...data.change, submissionId: data.change.submissionId || '' }, sid)
       break
+    case 'steer_applied':
+      handlers.onSteeringApplied?.({ ...data.change, submissionId: data.change.submissionId || '' }, sid)
+      break
     case 'steer_rejected':
       handlers.onSteering?.({ submissionId: data.submissionId || '', error: data.error || 'Change rejected.', ...(data.content ? { content: data.content } : {}) }, sid)
       break
@@ -345,6 +346,9 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
       break
     case 'session_title':
       handlers.onSessionTitle?.(data.title, sid)
+      break
+    case 'prompt_suggestion':
+      handlers.onPromptSuggestion?.(data.suggestion, sid)
       break
     case 'message_edited':
       handlers.onMessageEdited?.({ messageId: data.messageId, content: data.content, createdAt: data.createdAt }, sid)

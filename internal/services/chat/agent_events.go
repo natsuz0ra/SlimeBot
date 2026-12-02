@@ -142,8 +142,6 @@ type ContextUsage struct {
 	Layers                 []ContextLayerUsage `json:"layers,omitempty"`
 	Source                 string              `json:"source,omitempty"`
 	State                  string              `json:"state,omitempty"`
-	OutputBudgetTokens     int64               `json:"outputBudgetTokens,omitempty"`
-	OutputBudgetUsed       int64               `json:"outputBudgetUsed,omitempty"`
 }
 
 // AgentCallbacks wires the agent loop to the outside world (streaming, approval, results).
@@ -152,6 +150,7 @@ type AgentCallbacks struct {
 	OnPrivacy              func(llmsvc.PrivacySummary) error
 	TitlePrefix            string
 	OnChunk                func(chunk string) error
+	OnSteeringApplied      func(change SteeringMessage) error
 	OnContextUsage         func(usage ContextUsage) error
 	OnContextCompacted     func(usage ContextUsage) error
 	OnMessageEdited        func(messageID, content string, createdAt time.Time) error
@@ -174,6 +173,7 @@ type AgentCallbacks struct {
 	OnPlanChunk            func(chunk string) error
 	OnPlanBody             func(planBody string) error
 	OnTitleGenerated       func(sessionID, title string)
+	OnPromptSuggestion     func(sessionID, suggestion string)
 	turnRecordingError     func() error
 }
 

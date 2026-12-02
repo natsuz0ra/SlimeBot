@@ -182,6 +182,18 @@ func (s *ChatService) ReserveWorkspaceMaintenance(ctx context.Context, directory
 	return s.checkpoints.Reserve(ctx, root, false)
 }
 
+func (s *ChatService) ReserveWorkspaceBranchSwitch(ctx context.Context, root string) (func(), error) {
+	release, err := s.ReserveWorkspaceMaintenance(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	if s.workspaceHasCommands(root) {
+		release()
+		return nil, workspace.ErrCheckpointBusy
+	}
+	return release, nil
+}
+
 func (s *ChatService) CheckDeleteFileCheckpoints(sessionID string) error {
 	if s.checkpoints == nil {
 		return nil

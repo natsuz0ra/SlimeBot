@@ -19,7 +19,7 @@ import (
 
 const approvalCommandMaxRunes = 160
 
-var finalMarkerRegex = regexp.MustCompile(`(?s)\n?<!-- (?:TOOL_CALL:.+?|THINKING:.+?|PLAN_START|PLAN_END) -->\n?`)
+var finalMarkerRegex = regexp.MustCompile(`(?s)\n?<!-- (?:TOOL_CALL:.+?|THINKING:.+?|STEERING:.+?|PLAN_START|PLAN_END) -->\n?`)
 
 // Dispatcher resolves the session and model for inbound platform turns.
 type Dispatcher struct {

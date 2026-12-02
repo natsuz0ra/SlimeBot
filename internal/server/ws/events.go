@@ -64,6 +64,11 @@ type wsSessionTitle struct {
 	Title string `json:"title"`
 }
 
+type wsPromptSuggestion struct {
+	wsSessionEvent
+	Suggestion string `json:"suggestion"`
+}
+
 type wsThinkingStart struct {
 	wsSessionEvent
 	chatsvc.AgentEventMeta
@@ -232,8 +237,6 @@ type wsContextUsage struct {
 	Layers                 []chatsvc.ContextLayerUsage `json:"layers"`
 	Source                 string                      `json:"source"`
 	State                  string                      `json:"state"`
-	OutputBudgetTokens     int64                       `json:"outputBudgetTokens"`
-	OutputBudgetUsed       int64                       `json:"outputBudgetUsed"`
 }
 
 type wsContextCompacted struct {
@@ -308,7 +311,6 @@ func buildContextUsagePayload(sessionID string, usage chatsvc.ContextUsage) wsCo
 		CompactionBeforeTokens: usage.CompactionBeforeTokens, CompactionAfterTokens: usage.CompactionAfterTokens,
 		CompactionReason: usage.CompactionReason, CompactionDurationMs: usage.CompactionDurationMs,
 		CompactionFailure: usage.CompactionFailure, Layers: usage.Layers, Source: usage.Source, State: usage.State,
-		OutputBudgetTokens: usage.OutputBudgetTokens, OutputBudgetUsed: usage.OutputBudgetUsed,
 	}
 }
 

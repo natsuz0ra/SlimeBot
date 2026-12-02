@@ -183,11 +183,22 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 		}
 		cooperative = &cooperativeLoop{service: s.cooperative, caller: caller, model: childModel, workspace: state.session.WorkingDirectory, plan: planMode}
 	}
-	contextRun, err := s.beginContextRun(ctx, sessionID, requestID, state)
-	if err != nil {
-		return nil, err
+	contextRun := state.contextRun
+	if contextRun == nil {
+		// Background continuations prepare their context inside the engine.
+		contextRun, err = s.beginContextRun(ctx, sessionID, requestID, state)
+		if err != nil {
+			return nil, err
+		}
+		defer contextRun.Close()
 	}
-	defer contextRun.Close()
+	if state.contextRequestID != "" {
+		runtimeState, err := s.contextRuntimeState(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		contextRun.SetRuntimeState(runtimeState)
+	}
 	contextRun.OnStatus = func(phase string) error {
 		usage := state.contextUsage
 		usage.State = phase
@@ -235,7 +246,6 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 				usage.Layers = upsertContextLayerUsage(usage.Layers, "tools", toolTokens)
 			}
 			usage = normalizeContextUsagePercentages(usage)
-			s.attachOutputBudget(ctx, sessionID, &usage)
 			state.contextUsage = usage
 			usageTracker.mu.Lock()
 			usageTracker.usage = usage

@@ -19,6 +19,7 @@ type fileCheckpointService interface {
 	CancelBackground(string)
 	ReserveSessionMaintenance(string) (func(), error)
 	ReserveWorkspaceMaintenance(context.Context, string) (func(), error)
+	ReserveWorkspaceBranchSwitch(context.Context, string) (func(), error)
 }
 
 func (h *HTTPController) SetFileCheckpointService(service fileCheckpointService) {

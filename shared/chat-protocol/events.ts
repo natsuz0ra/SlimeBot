@@ -72,7 +72,6 @@ const contextUsage = {
   compactionReason: optional(string), compactionDurationMs: optional(number), compactionFailure: optional(string),
   layers: optional(nullable(array(contextLayer))), source: optional(oneOf('', 'estimated', 'provider-reported')),
   state: optional(oneOf('', 'compacting', 'ready', 'cooldown')),
-  outputBudgetTokens: optional(number), outputBudgetUsed: optional(number),
 }
 const steeringChange = object({
   submissionId: optional(string), messageId: optional(string), turnId: optional(string), content: string, createdAt: optional(string),
@@ -92,6 +91,7 @@ const eventShapes = {
   error: { error: string },
   message_edited: { messageId: id, content: string, createdAt: optional(string) },
   session_title: { title: string },
+  prompt_suggestion: { suggestion: string },
   thinking_start: { ...agent, startedAt: optional(string) },
   thinking_chunk: { ...agent, content: string, startedAt: optional(string) },
   thinking_done: { ...agent, finishedAt: optional(string) },
@@ -124,6 +124,7 @@ const eventShapes = {
   background_task: { taskId: id, processId: optional(string), status: string },
   background_error: { error: string },
   steer_accepted: { change: steeringChange },
+  steer_applied: { change: steeringChange },
   steer_rejected: { submissionId: optional(string), content: optional(string), error: string },
   privacy: { masked: number, warned: number, blocked: boolean },
 } satisfies Record<string, Shape>

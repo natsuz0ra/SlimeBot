@@ -33,12 +33,12 @@ const summary = computed(() => {
   <section class="reply-tool-segment" :class="{ 'reply-tool-segment--expanded': expanded }">
     <button type="button" class="reply-tool-segment-summary" :id="`${id}-label`" :aria-controls="expanded ? id : undefined"
       :aria-expanded="expanded" :aria-disabled="needsApproval || undefined" @click="!needsApproval && emit('toggle')">
-      <component :is="counts.commands ? Terminal : Wrench" :size="15" aria-hidden="true" />
+      <component :is="counts.commands ? Terminal : Wrench" :size="13" aria-hidden="true" />
       <span class="reply-tool-segment-title" :title="summary">{{ summary }}</span>
       <span v-if="needsApproval" class="reply-tool-state reply-tool-state--approval">{{ t('toolWaitingApproval') }}</span>
-      <LoaderCircle v-else-if="pending" class="reply-tool-running" :size="14" :aria-label="t('toolCallExecuting')" />
-      <TriangleAlert v-else-if="hasFailure" class="reply-tool-failed" :size="14" :aria-label="t('replyToolIssues')" />
-      <ChevronRight class="reply-tool-segment-chevron" :size="15" aria-hidden="true" />
+      <LoaderCircle v-else-if="pending" class="reply-tool-running" :size="13" :aria-label="t('toolCallExecuting')" />
+      <TriangleAlert v-else-if="hasFailure" class="reply-tool-failed" :size="13" :aria-label="t('replyToolIssues')" />
+      <ChevronRight class="reply-tool-segment-chevron" :size="13" aria-hidden="true" />
     </button>
     <div v-if="expanded" :id="id" class="reply-tool-segment-scroll sb-scrollbar" data-reply-tool-scroll role="region" :aria-labelledby="`${id}-label`" tabindex="0">
       <ToolCallInline v-for="item in items" :key="item.toolCallId" :message-id="messageId" :item="item"
@@ -49,9 +49,9 @@ const summary = computed(() => {
 </template>
 
 <style scoped>
-.reply-tool-segment { min-width: 0; border-radius: 8px; color: var(--text-muted); }
+.reply-tool-segment { min-width: 0; border-radius: 6px; color: var(--text-muted); }
 .reply-tool-segment--expanded { background: var(--bg-subtle); }
-.reply-tool-segment-summary { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 5px 7px; border-radius: 7px; text-align: left; font-size: 12px; cursor: pointer; }
+.reply-tool-segment-summary { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; padding: 3px 6px; border-radius: 6px; text-align: left; font-size: 12px; line-height: 1.25; cursor: pointer; }
 .reply-tool-segment-summary:hover { color: var(--text-primary); background: var(--bg-hover); }
 .reply-tool-segment-summary[aria-disabled='true'] { cursor: default; }
 .reply-tool-segment-summary:focus-visible, .reply-tool-segment-scroll:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
@@ -63,7 +63,7 @@ const summary = computed(() => {
 .reply-tool-running { color: var(--sb-brand); animation: spin 1s linear infinite; }
 .reply-tool-segment-chevron { transition: transform 150ms ease; }
 .reply-tool-segment--expanded .reply-tool-segment-chevron { transform: rotate(90deg); }
-.reply-tool-segment-scroll { display: flex; flex-direction: column; gap: 6px; max-height: min(360px, 44dvh); overflow: auto; padding: 4px 6px 7px; scrollbar-gutter: stable; }
+.reply-tool-segment-scroll { display: flex; flex-direction: column; gap: 4px; max-height: min(360px, 44dvh); overflow: auto; padding: 3px 6px 6px; scrollbar-gutter: stable; }
 @media (prefers-reduced-motion: reduce) {
   .reply-tool-running { animation: none; }
   .reply-tool-segment-chevron { transition: none; }

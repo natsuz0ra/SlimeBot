@@ -220,7 +220,7 @@ const canToggle = computed(() => props.done && hasVisibleContent.value)
   overflow-wrap: anywhere;
   max-height: 240px;
   overflow-y: auto;
-  scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 
 .thinking-expand-enter-active {

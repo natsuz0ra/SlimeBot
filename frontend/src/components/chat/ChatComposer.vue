@@ -674,7 +674,7 @@ onUnmounted(() => {
               <span>{{ t('model') }}</span>
             </button>
             <template v-for="(opt, index) in modelSelectOptions" :key="opt.value">
-              <div v-if="opt.group && (index === 0 || modelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="14" />{{ opt.group }}</div>
+              <div v-if="opt.group && (index === 0 || modelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="17" /><span>{{ opt.group }}</span></div>
               <button
                 type="button"
                 class="composer-submenu-option"
@@ -682,7 +682,6 @@ onUnmounted(() => {
                 @click="onSelectModel(opt.value)"
               >
                 <span class="composer-option-label">{{ opt.label }}</span>
-                <ProviderIcon v-if="opt.icon || opt.providerProtocol" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
                 <span v-if="isACPEngine(opt.value)" class="composer-acp-pill">{{ t('acpEnginePill') }}</span>
                 <span v-if="opt.value === selectedModelId" class="composer-option-dot" aria-hidden="true" />
               </button>
@@ -698,7 +697,7 @@ onUnmounted(() => {
               <span>{{ t('subagentModelLabel') }}</span>
             </button>
             <template v-for="(opt, index) in subagentModelSelectOptions" :key="opt.value">
-              <div v-if="opt.group && (index === 0 || subagentModelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="14" />{{ opt.group }}</div>
+              <div v-if="opt.group && (index === 0 || subagentModelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="17" /><span>{{ opt.group }}</span></div>
               <button
                 type="button"
                 class="composer-submenu-option"
@@ -706,7 +705,6 @@ onUnmounted(() => {
                 @click="onSelectSubagentModel(opt.value)"
               >
                 <span class="composer-option-label">{{ opt.label }}</span>
-                <ProviderIcon v-if="opt.icon || opt.providerProtocol" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
                 <span v-if="opt.value === selectedSubagentModelId" class="composer-option-dot" aria-hidden="true" />
               </button>
             </template>
@@ -1207,14 +1205,13 @@ onUnmounted(() => {
 .composer-model-group {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 9px 12px 4px;
+  gap: 7px;
+  padding: 9px 12px 5px;
   border-top: 1px solid var(--menu-border);
-  color: var(--text-muted);
-  font-size: 9px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: .03em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -232,7 +232,7 @@ onUnmounted(() => {
 .assistant-reply-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   max-width: 100%;
 }
 
@@ -284,6 +284,17 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+.assistant-reply-segment--activity + .assistant-reply-segment--activity {
+  margin-top: 2px;
+}
+
+.assistant-reply-segment--activity + .assistant-reply-segment--text.assistant-reply-segment--activity,
+.assistant-reply-segment--text.assistant-reply-segment--activity + .assistant-reply-segment--activity,
+.assistant-reply-segment--activity + .assistant-reply-segment--plan,
+.assistant-reply-segment--plan + .assistant-reply-segment--activity {
+  margin-top: 6px;
+}
+
 .assistant-reply-segment:first-child,
 .assistant-reply-segment--first-visible {
   margin-top: 0;
@@ -297,10 +308,10 @@ onUnmounted(() => {
 .reply-collapse-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
-  min-height: 32px;
-  padding: 5px 7px;
+  min-height: 26px;
+  padding: 3px 6px;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-muted);
   cursor: pointer;
@@ -383,15 +394,32 @@ onUnmounted(() => {
 .assistant-reply-segment--activity .assistant-process-text {
   max-height: min(280px, 36dvh);
   overflow-y: auto;
+  scrollbar-gutter: stable;
   color: var(--text-secondary);
 }
 
 .assistant-reply-segment--activity :deep(.thinking-block) {
-  border-color: transparent;
+  border: 0;
+  border-radius: 6px;
   background: transparent;
 }
 
-.assistant-reply-segment--activity :deep(.thinking-summary) { padding-inline: 7px; }
+.assistant-reply-segment--activity :deep(.thinking-summary) {
+  min-height: 24px;
+  padding: 3px 6px;
+  gap: 6px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.assistant-reply-segment--activity :deep(.thinking-dot) {
+  margin-inline: 2.5px;
+}
+
+.assistant-reply-segment--activity :deep(.thinking-content) {
+  margin: 2px 8px 6px 10px;
+  padding: 4px 8px;
+}
 
 .assistant-reply-segment--steering:not(.reply-segment-enter-active):not(.reply-segment-leave-active),
 .assistant-reply-segment--steering .assistant-reply-segment-inner { overflow: visible; }

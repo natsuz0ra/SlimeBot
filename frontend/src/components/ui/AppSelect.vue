@@ -22,6 +22,7 @@ const props = withDefaults(defineProps<{
   size?: 'sm' | 'xs'
   block?: boolean
   ariaLabel?: string
+  hideOptionIcons?: boolean
 }>(), {
   disabled: false,
   placeholder: '',
@@ -209,7 +210,7 @@ onUnmounted(() => {
               @click="select(opt.value)"
             >
               <span class="min-w-0 flex-1">{{ opt.label }}</span>
-              <ProviderIcon v-if="opt.icon || opt.providerProtocol" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
+              <ProviderIcon v-if="!hideOptionIcons && (opt.icon || opt.providerProtocol)" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
               <span v-if="opt.value === modelValue" class="select-option-dot w-1.5 h-1.5 rounded-full flex-shrink-0" aria-hidden="true" />
             </button>
           </template>

@@ -167,7 +167,9 @@ func (a *adapter) card(id string, payload []byte) {
 		Context    struct {
 			OpenChatID string `json:"open_chat_id"`
 		}
-		Action struct{ Value struct{ Approval string } }
+		Action struct {
+			Value struct{ Approval, Thread string }
+		}
 	}
 	if json.Unmarshal(payload, &e) != nil {
 		return
@@ -182,7 +184,7 @@ func (a *adapter) card(id string, payload []byte) {
 	if id != "" {
 		id = "button:" + id
 	}
-	a.Approve(chat, sender, id, e.Action.Value.Approval)
+	a.ApproveInThread(chat, e.Action.Value.Thread, sender, id, e.Action.Value.Approval)
 }
 
 func (a *adapter) inbound(eventID string, e messageEvent) {
@@ -261,7 +263,7 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject string, meta map[string]string) error {
 	button := func(label, style, data string) any {
 		return map[string]any{"tag": "button", "text": map[string]string{"tag": "plain_text", "content": label},
-			"type": style, "value": map[string]string{"approval": data}}
+			"type": style, "value": map[string]string{"approval": data, "thread": meta["threadID"]}}
 	}
 	content := map[string]any{"elements": []any{
 		map[string]any{"tag": "div", "text": map[string]string{"tag": "plain_text", "content": text}},

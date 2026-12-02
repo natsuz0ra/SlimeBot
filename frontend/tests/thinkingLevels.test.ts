@@ -39,12 +39,12 @@ test('uses the model controls and labels in effort pickers', () => {
   assert.equal(fitThinkingLevel('max', model('toggle')), 'high')
   assert.equal(fitThinkingLevel('max', model('always')), 'off')
 
-  // Graded models expose the full Hermes canonical ladder and annotate clamped wire levels.
+  // Graded models expose the full canonical ladder with plain labels.
   const deepseek = model('levels', ['off', 'low', 'medium', 'high', 'max'])
   const deepseekOptions = buildThinkingOptions(deepseek, t)
   assert.deepEqual(deepseekOptions.map(option => option.value), THINKING_LEVEL_ORDER)
   assert.equal(deepseekOptions.find(option => option.value === 'medium')?.label, 'thinkingMedium')
-  assert.equal(deepseekOptions.find(option => option.value === 'xhigh')?.label, 'thinkingXHigh (thinkingMax)')
+  assert.equal(deepseekOptions.find(option => option.value === 'xhigh')?.label, 'thinkingXHigh')
   assert.equal(selectThinkingLevel('xhigh', deepseek), 'xhigh')
 
   const required = model('levels', ['low', 'medium', 'high', 'max'])

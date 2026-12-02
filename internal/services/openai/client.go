@@ -49,7 +49,7 @@ func (c *OpenAIClient) StreamChatWithTools(
 	if configErr != nil {
 		return nil, configErr
 	}
-	target := llmsvc.ResolveProviderEndpoint(modelConfig)
+	target := llmsvc.ResolveInferenceEndpoint(ctx, modelConfig)
 	model := modelConfig.Model
 	opts := []option.RequestOption{
 		option.WithBaseURL(target.BaseURL),
@@ -100,14 +100,14 @@ func (c *OpenAIClient) StreamChatWithTools(
 		}
 		var upstream *openai.Error
 		if sawStreamEvent || retries >= llmsvc.MaxThinkingRetries || !errors.As(err, &upstream) {
-			return nil, llmsvc.ClassifyContextError(err)
+			return nil, target.ClassifyError(err)
 		}
 		if (upstream.StatusCode == 400 || upstream.StatusCode == 422) && params.StreamOptions.IncludeUsage.Valid() && isStreamUsageUnsupported(upstream) {
 			params.StreamOptions = openai.ChatCompletionStreamOptionsParam{}
 			continue
 		}
 		if !cache.Learn(modelConfig, plan, upstream.StatusCode, upstream.RawJSON()) {
-			return nil, llmsvc.ClassifyContextError(err)
+			return nil, target.ClassifyError(err)
 		}
 	}
 }

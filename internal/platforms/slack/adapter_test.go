@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,7 @@ func TestSocketModeEnvelopeAndBlockKitApproval(t *testing.T) {
 				`{"type":"events_api","envelope_id":"env-1","payload":{"event_id":"e1","event":{"type":"message","user":"self","channel":"DA","channel_type":"im","text":"ignore self","ts":"123.01"}}}`,
 				`{"type":"events_api","envelope_id":"env-2","payload":{"event_id":"e2","event":{"type":"app_mention","user":"peer","channel":"channel","channel_type":"channel","text":"<@self> hello","ts":"123.02"}}}`,
 				fmt.Sprintf(`{"type":"interactive","envelope_id":"env-3","payload":{"type":"block_actions","user":{"id":"peer"},"container":{"channel_id":"channel"},"actions":[{"type":"button","action_id":"slimebot_reject","action_ts":"123.03","value":%q}]}}`, reject),
+				`{"type":"slash_commands","envelope_id":"env-4","payload":{"command":"/slimebot","text":"help","channel_id":"D01","user_id":"peer","trigger_id":"cmd-1"}}`,
 			} {
 				if !platformtest.WriteSocketJSON(t, conn, body) {
 					return
@@ -97,8 +99,20 @@ func TestSocketModeEnvelopeAndBlockKitApproval(t *testing.T) {
 	platformtest.Probe(t, a)
 	platformtest.Start(t, a)
 	platformtest.Await(t, acks)
-	if got := platformtest.Await(t, sends); got.Channel != "channel" || got.Text != "reply: hello" || got.Thread != "123.02" {
-		t.Fatalf("thread reply: %+v", got)
+	for range 2 {
+		got := platformtest.Await(t, sends)
+		switch got.Channel {
+		case "channel":
+			if got.Text != "reply: hello" || got.Thread != "123.02" {
+				t.Fatalf("thread reply: %+v", got)
+			}
+		case "D01":
+			if !strings.Contains(got.Text, "Available commands") || got.Thread != "" {
+				t.Fatalf("slash command reply: %+v", got)
+			}
+		default:
+			t.Fatalf("unexpected Slack reply: %+v", got)
+		}
 	}
 	platformtest.WaitApproval(t, broker, "slack", "tool", false)
 	if err := a.SendApprovalWithContext(t.Context(), "channel", "approval", approve, reject, map[string]string{"thread": "123.02"}); err != nil {

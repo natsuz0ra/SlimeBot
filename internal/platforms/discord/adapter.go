@@ -183,11 +183,15 @@ func (a *adapter) read(ctx context.Context, socket *platforms.Socket) {
 			switch f.Type {
 			case "READY":
 				var ready struct {
-					Session string `json:"session_id"`
-					Resume  string `json:"resume_gateway_url"`
+					Session     string `json:"session_id"`
+					Resume      string `json:"resume_gateway_url"`
+					Application struct{ ID string }
 				}
 				if json.Unmarshal(f.Data, &ready) == nil {
 					a.session, a.resumeURL = ready.Session, ready.Resume
+					if ready.Application.ID != "" {
+						a.Control(func(ctx context.Context) { a.registerCommands(ctx, ready.Application.ID) })
+					}
 				}
 			case "MESSAGE_CREATE":
 				var e message
@@ -252,31 +256,27 @@ func (a *adapter) inbound(e message) {
 }
 
 func (a *adapter) interaction(raw []byte) {
-	var e struct {
-		ID, Token string
-		Type      int
-		Channel   string `json:"channel_id"`
-		User      user
-		Member    struct{ User user }
-		Data      struct {
-			Component int    `json:"component_type"`
-			CustomID  string `json:"custom_id"`
-		}
-	}
-	if json.Unmarshal(raw, &e) != nil || e.Type != 3 || e.Data.Component != 2 || e.ID == "" || e.Token == "" ||
-		(!strings.HasPrefix(e.Data.CustomID, "ap:") && !strings.HasPrefix(e.Data.CustomID, "rj:")) {
+	var e interactionEvent
+	if json.Unmarshal(raw, &e) != nil || e.ID == "" || e.Token == "" {
 		return
 	}
-	sender := e.Member.User.ID
-	if sender == "" {
-		sender = e.User.ID
+	sender := e.Member.User
+	if sender.ID == "" {
+		sender = e.User
+	}
+	if e.Type == 2 && e.Data.Name == "slimebot" {
+		a.nativeCommand(e, sender)
+		return
+	}
+	if e.Type != 3 || e.Data.Component != 2 || !strings.HasPrefix(e.Data.CustomID, "ap:") && !strings.HasPrefix(e.Data.CustomID, "rj:") {
+		return
 	}
 	a.Control(func(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 		defer cancel()
 		endpoint := a.api + "/interactions/" + url.PathEscape(e.ID) + "/" + url.PathEscape(e.Token) + "/callback"
 		_ = platforms.PlatformJSON(ctx, a.client, http.MethodPost, endpoint, nil, map[string]int{"type": 6}, nil)
-		a.Approve(e.Channel, sender, "button:"+e.ID, e.Data.CustomID)
+		a.Approve(e.Channel, sender.ID, "button:"+e.ID, e.Data.CustomID)
 	})
 }
 

@@ -357,6 +357,12 @@ async function refreshPlatformConfigs() {
   }
 }
 
+function refreshPlatformSessions() {
+  if (configuredPlatforms.value.some(config => config.isEnabled)) {
+    void store.loadSessions(true).catch(() => {})
+  }
+}
+
 let settingsTrigger: HTMLElement | null = null
 watch(() => ui.settingsVisible, async visible => {
   if (visible) {
@@ -708,6 +714,7 @@ const { isMac, isDesktop } = useHomeShortcuts({
 
 onMounted(() => {
   window.addEventListener('focus', refreshWorkspace)
+  window.addEventListener('focus', refreshPlatformSessions)
   void refreshSlashSkills()
   void refreshPlatformConfigs()
   void terminal.refresh().catch(() => {})
@@ -720,6 +727,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('focus', refreshWorkspace)
+  window.removeEventListener('focus', refreshPlatformSessions)
   checkpointRequest?.abort()
   statusRequest?.abort()
   platformConfigsRequest?.abort()

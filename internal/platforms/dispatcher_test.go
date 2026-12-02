@@ -51,7 +51,8 @@ func TestDispatcherShortcutsAndContext(t *testing.T) {
 		{"/status", "Session: im-platform-session:irc"},
 	} {
 		message.Text = tc.command
-		if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil || !strings.Contains(sender.items[len(sender.items)-1], tc.reply) {
+		count := len(sender.items)
+		if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil || !strings.Contains(strings.Join(sender.items[count:], "\n"), tc.reply) {
 			t.Fatalf("shortcut %q, messages = %v, err = %v", tc.command, sender.items, err)
 		}
 	}

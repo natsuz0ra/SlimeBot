@@ -42,6 +42,8 @@ type PlatformFieldOption struct {
 
 var accessFields = []PlatformField{
 	{Key: "allowedUsers", Label: "允许的用户", Type: "textarea", Help: "使用逗号或换行分隔用户 ID。填写后严格按白名单放行。", Section: "access"},
+	{Key: "commandAdmins", Label: "指令管理员", Type: "textarea", Help: "使用逗号或换行分隔可管理群聊会话的用户 ID。", Section: "access"},
+	{Key: "allowedCommands", Label: "群聊成员可执行的指令", Type: "textarea", Help: "使用逗号或换行分隔指令名，例如 model, reasoning。", Section: "access"},
 	{Key: "allowAllUsers", Label: "允许所有用户", Type: "boolean", Default: true, Help: "白名单为空时生效。", Section: "access"},
 	{Key: "requireMention", Label: "群聊要求提及机器人", Type: "boolean", Default: true, Section: "access"},
 	{Key: "freeResponseChats", Label: "无需提及的群聊", Type: "textarea", Help: "使用逗号或换行分隔群聊 ID。", Section: "access"},
@@ -79,7 +81,7 @@ var platformCatalog = []PlatformSpec{
 		secretField("botToken", "Bot Token", true)),
 	platformSpec("slack", "Slack", "global", "websocket", "通过 Slack Socket Mode 接收工作区消息。", "https://api.slack.com/apis/socket-mode", true, 3800, "runes",
 		PlatformField{Key: "botToken", Label: "Bot Token", Type: "password", Required: true, Secret: true, Placeholder: "xoxb-…"},
-		PlatformField{Key: "appToken", Label: "App Token", Type: "password", Required: true, Secret: true, Placeholder: "xapp-…"}),
+		PlatformField{Key: "appToken", Label: "App Token", Type: "password", Required: true, Secret: true, Placeholder: "xapp-…", Help: "在 Slack 应用的 Slash Commands 中配置 /slimebot，可用 /slimebot help 查看指令。"}),
 	platformSpec("whatsapp_cloud", "WhatsApp Business (Cloud)", "global", "webhook", "接入 Meta Cloud API 消息和交互按钮。", "https://developers.facebook.com/docs/whatsapp/cloud-api/", true, 4000, "runes",
 		textField("phoneNumberId", "Phone Number ID", true), secretField("accessToken", "Access Token", true),
 		PlatformField{Key: "appSecret", Label: "App Secret", Type: "password", Secret: true, Help: "接收入站 Webhook 时必填，用于校验事件签名。"},

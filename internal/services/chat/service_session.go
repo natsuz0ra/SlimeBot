@@ -93,11 +93,11 @@ func (s *ChatService) ResolvePlatformModel(ctx context.Context) (string, error) 
 		return "", err
 	}
 	if len(allModels) == 0 {
-		return "", fmt.Errorf("No available model is configured.")
+		return "", fmt.Errorf("no available model is configured: %w", apperrors.ErrNotFound)
 	}
 	fallbackID := strings.TrimSpace(allModels[0].ID)
 	if fallbackID == "" {
-		return "", fmt.Errorf("No available model is configured.")
+		return "", fmt.Errorf("no available model is configured: %w", apperrors.ErrNotFound)
 	}
 	return fallbackID, nil
 }

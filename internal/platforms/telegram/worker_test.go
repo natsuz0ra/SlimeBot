@@ -49,7 +49,7 @@ func TestDispatchInboundAsync_NonBlocking(t *testing.T) {
 	}
 	block := make(chan struct{})
 	done := make(chan struct{})
-	w.dispatchInbound = func(_ context.Context, _ platforms.InboundMessage, _ platforms.OutboundSender) error {
+	w.dispatchInbound = func(_ context.Context, _ platforms.InboundMessage, _ platforms.OutboundSender, _ func(context.Context, *platforms.InboundMessage) error) error {
 		defer close(done)
 		<-block
 		return nil
@@ -57,7 +57,7 @@ func TestDispatchInboundAsync_NonBlocking(t *testing.T) {
 
 	sender := &mockWorkerSender{}
 	start := time.Now()
-	w.dispatchInboundAsync(context.Background(), platforms.InboundMessage{ChatID: "chat_1", Text: "hello"}, sender)
+	w.dispatchInboundAsync(context.Background(), platforms.InboundMessage{ChatID: "chat_1", Text: "hello"}, sender, nil)
 	if time.Since(start) > 100*time.Millisecond {
 		t.Fatal("dispatchInboundAsync should return quickly")
 	}
@@ -75,14 +75,14 @@ func TestDispatchInboundAsync_ConcurrencyGuard(t *testing.T) {
 		dispatchSlots: make(chan struct{}, 1),
 	}
 	block := make(chan struct{})
-	w.dispatchInbound = func(_ context.Context, _ platforms.InboundMessage, _ platforms.OutboundSender) error {
+	w.dispatchInbound = func(_ context.Context, _ platforms.InboundMessage, _ platforms.OutboundSender, _ func(context.Context, *platforms.InboundMessage) error) error {
 		<-block
 		return nil
 	}
 
 	sender := &mockWorkerSender{}
-	w.dispatchInboundAsync(context.Background(), platforms.InboundMessage{ChatID: "chat_busy", Text: "first"}, sender)
-	w.dispatchInboundAsync(context.Background(), platforms.InboundMessage{ChatID: "chat_busy", Text: "second"}, sender)
+	w.dispatchInboundAsync(context.Background(), platforms.InboundMessage{ChatID: "chat_busy", Text: "first"}, sender, nil)
+	w.dispatchInboundAsync(context.Background(), platforms.InboundMessage{ChatID: "chat_busy", Text: "second"}, sender, nil)
 	close(block)
 
 	time.Sleep(30 * time.Millisecond)
@@ -181,7 +181,7 @@ func TestProcessUpdates_UsesCaptionWhenTextEmpty(t *testing.T) {
 		dispatchSlots: make(chan struct{}, 1),
 		dedup:         platforms.NewDeduplicator(0, 0),
 	}
-	w.dispatchInbound = func(_ context.Context, inbound platforms.InboundMessage, _ platforms.OutboundSender) error {
+	w.dispatchInbound = func(_ context.Context, inbound platforms.InboundMessage, _ platforms.OutboundSender, _ func(context.Context, *platforms.InboundMessage) error) error {
 		dispatched <- inbound
 		return nil
 	}
@@ -216,7 +216,11 @@ func TestProcessUpdates_MediaMessageBuildsAttachmentIDs(t *testing.T) {
 		uploads:       &mockUploadService{},
 		dedup:         platforms.NewDeduplicator(0, 0),
 	}
-	w.dispatchInbound = func(_ context.Context, inbound platforms.InboundMessage, _ platforms.OutboundSender) error {
+	w.dispatchInbound = func(ctx context.Context, inbound platforms.InboundMessage, _ platforms.OutboundSender, prepare func(context.Context, *platforms.InboundMessage) error) error {
+		inbound.SessionID = "bound-session"
+		if err := prepare(ctx, &inbound); err != nil {
+			t.Error(err)
+		}
 		dispatched <- inbound
 		return nil
 	}
@@ -285,7 +289,7 @@ func TestTelegramWorkerAccessDedupAndContext(t *testing.T) {
 	w := &Worker{
 		policy: allowed, dedup: platforms.NewDeduplicator(0, 0), bot: user{ID: 99, Username: "SlimeBot"},
 		dispatchSlots: make(chan struct{}, 8),
-		dispatchInbound: func(_ context.Context, msg platforms.InboundMessage, _ platforms.OutboundSender) error {
+		dispatchInbound: func(_ context.Context, msg platforms.InboundMessage, _ platforms.OutboundSender, _ func(context.Context, *platforms.InboundMessage) error) error {
 			inbound <- msg
 			return nil
 		},
@@ -361,11 +365,11 @@ func TestTelegramApprovalReplyBypassesBusySlots(t *testing.T) {
 	w := &Worker{dispatchSlots: make(chan struct{}, 1)}
 	w.dispatchSlots <- struct{}{}
 	called := false
-	w.dispatchInbound = func(_ context.Context, msg platforms.InboundMessage, _ platforms.OutboundSender) error {
+	w.dispatchInbound = func(_ context.Context, msg platforms.InboundMessage, _ platforms.OutboundSender, _ func(context.Context, *platforms.InboundMessage) error) error {
 		called = msg.Text == "/approve"
 		return nil
 	}
-	w.dispatchInboundAsync(t.Context(), platforms.InboundMessage{ChatID: "group", Text: "/approve"}, &mockWorkerSender{})
+	w.dispatchInboundAsync(t.Context(), platforms.InboundMessage{ChatID: "group", Text: "/approve"}, &mockWorkerSender{}, nil)
 	if !called {
 		t.Fatal("approval reply was blocked by active turns")
 	}

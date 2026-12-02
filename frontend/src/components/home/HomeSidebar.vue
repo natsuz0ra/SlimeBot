@@ -225,7 +225,7 @@ function toggleGroup(path: string) {
             >
               <span v-if="item.id === currentSessionId" class="session-active-indicator absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full" />
               <PlatformIcon :platform="platformFromSessionId(item.id)" :size="16" class="mr-2" />
-              <TruncationTooltip inherit-group :text="platformSessionName(item.id, t)" wrapper-class="min-w-0 flex-1" content-class="text-sm" />
+              <TruncationTooltip inherit-group :text="platformSessionName(item.id, t, item.name)" wrapper-class="min-w-0 flex-1" content-class="text-sm" />
             </button>
           </div>
           </div>

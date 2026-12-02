@@ -62,6 +62,7 @@ const rows = computed(() => props.platforms.map(config => {
       <AppSelect
         :model-value="messagePlatformDefaultModel"
         :options="messagePlatformModelOptions"
+        hide-option-icons
         :disabled="llmRowsEmpty"
         @update:model-value="emit('update:messagePlatformDefaultModel', $event)"
       />

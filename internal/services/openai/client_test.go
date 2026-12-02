@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -13,6 +14,53 @@ import (
 
 	"github.com/openai/openai-go/v3"
 )
+
+type testOpenCodeTransport struct{ upstream *url.URL }
+
+func (transport testOpenCodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	forward := req.Clone(req.Context())
+	forward.URL.Scheme, forward.URL.Host = transport.upstream.Scheme, transport.upstream.Host
+	return http.DefaultTransport.RoundTrip(forward)
+}
+
+func TestOpenCodeSessionHeaderAcrossStreamingTurns(t *testing.T) {
+	captured := make(chan string, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/inference/go/openai/v1/chat/completions" || req.Header.Get("Authorization") != "Bearer test-key" || !strings.HasPrefix(req.UserAgent(), "SlimeBot/") {
+			t.Errorf("wrong OpenCode request: %s %v", req.URL.Path, req.Header)
+		}
+		if session := req.Header.Get("x-opencode-session"); session != "" {
+			captured <- session
+		} else {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"type":"MissingSessionID"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	upstream, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &OpenAIClient{Client: &http.Client{Transport: testOpenCodeTransport{upstream}}}
+	cfg := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI, BaseURL: "https://opencode.ai/inference/go/openai/v1", APIKey: "test-key", Model: "test", ContextSize: 8192}
+	messages := []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}
+	for i, session := range []string{"one", "one", "two"} {
+		ctx := llmsvc.WithPrivacyScope(t.Context(), session, fmt.Sprint(i), "chat")
+		if _, err := client.StreamChatWithTools(ctx, cfg, messages, nil, llmsvc.StreamCallbacks{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sessions []string
+	for len(captured) > 0 {
+		sessions = append(sessions, <-captured)
+	}
+	if len(sessions) != 3 || sessions[0] != sessions[1] || sessions[0] == sessions[2] {
+		t.Fatalf("unexpected routing across turns: %v", sessions)
+	}
+}
 
 func TestStreamingOutputBudgetAndFinishReason(t *testing.T) {
 	for _, finish := range []string{"stop", "length"} {

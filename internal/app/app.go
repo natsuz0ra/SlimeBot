@@ -266,7 +266,7 @@ func (a *App) startPlatforms(ctx context.Context) {
 }
 
 func wirePlatformManager(core *Core) (*platforms.Manager, error) {
-	dispatcher := platforms.NewDispatcher(core.ChatService, platforms.NewApprovalBroker())
+	dispatcher := platforms.NewSessionDispatcher(core.ChatService, platforms.NewApprovalBroker(), core.Repo, core.LLMConfigService, core.SkillRuntime)
 	manager := platforms.NewManager(core.Repo, platforms.AdapterDeps{Dispatcher: dispatcher, Uploads: core.ChatUpload})
 	factories := map[string]platforms.AdapterFactory{
 		constants.TelegramPlatformName: telegram.NewRuntimeAdapter,

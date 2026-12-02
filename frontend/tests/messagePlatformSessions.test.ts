@@ -37,3 +37,13 @@ test('platformSessionName translates known platform brands and preserves unknown
   assert.equal(platformSessionName('im-platform-session:googlechat', translate), 'i18n:platformGateway.name.google_chat')
   assert.equal(platformSessionName('im-platform-session:custom-bot', translate), 'custom-bot')
 })
+
+test('routed sessions keep their platform and user-facing title alongside legacy history', () => {
+  const id = 'im-platform-session:telegram:3d375e45-7623-435a-b12e-dc69d4801b61'
+  assert.equal(platformFromSessionId(id), 'telegram')
+  assert.equal(platformSessionName(id, 'Telegram', '项目讨论'), '项目讨论')
+  assert.deepEqual(listPlatformSessions([
+    { id, name: '项目讨论', updatedAt: '2026-11-30T10:00:00Z' },
+    { id: 'im-platform-session', name: 'Telegram', updatedAt: '' },
+  ]).map(item => item.id), [id, 'im-platform-session'])
+})

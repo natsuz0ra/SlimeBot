@@ -1,9 +1,16 @@
 package llm
 
 import (
-	"maps"
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
+
+	"slimebot/internal/version"
+
+	"github.com/google/uuid"
 )
 
 func IsAzureHost(host string) bool {
@@ -70,8 +77,57 @@ func ResolveProviderEndpoint(cfg ModelRuntimeConfig) ProviderEndpoint {
 			}
 		}
 	}
-	maps.Copy(target.Headers, cfg.Headers)
+	for name, value := range cfg.Headers {
+		target.Headers[http.CanonicalHeaderKey(name)] = value
+	}
 	return target
+}
+
+const openCodeSessionHeader = "X-Opencode-Session"
+
+// OpenCodeEndpoint returns the official gateway family for a configured base URL.
+func OpenCodeEndpoint(baseURL string) string {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "opencode.ai") {
+		return ""
+	}
+	path := strings.Trim(u.Path, "/") + "/"
+	switch {
+	case strings.HasPrefix(path, "inference/go/"), strings.HasPrefix(path, "zen/go/"):
+		return "go"
+	case strings.HasPrefix(path, "zen/"), strings.HasPrefix(path, "inference/"):
+		return "zen"
+	default:
+		return ""
+	}
+}
+
+// ResolveInferenceEndpoint adds routing information once per logical operation.
+// The same local conversation scope already follows main and auxiliary requests.
+func ResolveInferenceEndpoint(ctx context.Context, cfg ModelRuntimeConfig) ProviderEndpoint {
+	target := ResolveProviderEndpoint(cfg)
+	if OpenCodeEndpoint(target.BaseURL) == "" {
+		return target
+	}
+	if strings.TrimSpace(target.Headers[openCodeSessionHeader]) == "" {
+		if id := PrivacyScopeFromContext(ctx).SessionID; id != "" {
+			hash := sha256.Sum256([]byte("slimebot/opencode/" + id))
+			target.Headers[openCodeSessionHeader] = fmt.Sprintf("ses_%x", hash[:16])
+		} else {
+			target.Headers[openCodeSessionHeader] = "ses_" + uuid.NewString()
+		}
+	}
+	if target.Headers["User-Agent"] == "" {
+		target.Headers["User-Agent"] = "SlimeBot/" + version.Info().Version
+	}
+	return target
+}
+
+func (target ProviderEndpoint) ClassifyError(err error) error {
+	if err != nil && target.Headers[openCodeSessionHeader] != "" && OpenCodeEndpoint(target.BaseURL) != "" && strings.Contains(err.Error(), "MissingSessionID") {
+		return fmt.Errorf("OpenCode rejected the session header. Verify that the proxy forwards x-opencode-session: %w", err)
+	}
+	return ClassifyContextError(err)
 }
 
 func anthropicAPIKeyOnly(presetID, host string) bool {

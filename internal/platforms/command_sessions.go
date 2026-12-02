@@ -1,0 +1,114 @@
+package platforms
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"strings"
+
+	"slimebot/internal/apperrors"
+	"slimebot/internal/domain"
+	chatsvc "slimebot/internal/services/chat"
+)
+
+type platformModelCatalog interface {
+	List(context.Context) ([]domain.LLMConfig, error)
+	Get(context.Context, string) (*domain.LLMConfig, error)
+}
+
+type platformSkillCatalog interface {
+	BuildCatalogPrompt() (string, []domain.Skill, error)
+}
+
+func (message InboundMessage) conversationKey() string {
+	value := fmt.Sprintf("%q/%q/%q/%q", message.Platform, message.ConfigID, strings.TrimSpace(message.ChatID), strings.TrimSpace(message.ThreadID))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
+}
+
+func (message InboundMessage) approvalScope() (platform, chat string) {
+	if message.ConfigID == "" {
+		return message.Platform, strings.TrimSpace(message.ChatID)
+	}
+	key := message.conversationKey()
+	return message.Platform + ":" + key, key
+}
+
+func (d *Dispatcher) activePlatformSession(ctx context.Context, key string) (domain.PlatformSession, error) {
+	entry, err := d.sessions.ActivePlatformSession(ctx, key)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return entry, nil
+	}
+	return entry, err
+}
+
+func (d *Dispatcher) createPlatformSession(ctx context.Context, message InboundMessage, key, name string) (domain.PlatformSession, error) {
+	if name == "" {
+		title := message.SenderName
+		if message.IsGroup || title == "" {
+			title = message.ChatID
+		}
+		name = message.Platform + " · " + title
+		if message.ThreadID != "" {
+			name += " / " + message.ThreadID
+		}
+	}
+	runes := []rune(name)
+	return d.sessions.CreatePlatformSession(ctx, key, message.Platform, string(runes[:min(len(runes), 128)]))
+}
+
+func (d *Dispatcher) beginPlatformTurn(ctx context.Context, message InboundMessage) (context.Context, domain.PlatformSession, func(), error) {
+	if d.sessions == nil {
+		session, err := d.chat.EnsureMessagePlatformSession(ctx, message.Platform)
+		if err != nil {
+			return ctx, domain.PlatformSession{}, nil, err
+		}
+		return ctx, domain.PlatformSession{SessionID: session.ID}, func() {}, nil
+	}
+	key := message.conversationKey()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.running[key] != nil {
+		return ctx, domain.PlatformSession{}, nil, chatsvc.ErrTurnBusy
+	}
+	entry, err := d.activePlatformSession(ctx, key)
+	if err == nil && message.SessionID != "" && message.SessionID != entry.SessionID {
+		err = chatsvc.ErrStaleTurn
+	}
+	if err == nil && entry.SessionID == "" {
+		entry, err = d.createPlatformSession(ctx, message, key, "")
+	}
+	if err != nil {
+		return ctx, entry, nil, err
+	}
+	turnCtx, cancel := context.WithCancel(ctx)
+	d.running[key] = cancel
+	return turnCtx, entry, func() {
+		cancel()
+		d.mu.Lock()
+		delete(d.running, key)
+		d.mu.Unlock()
+	}, nil
+}
+
+func (d *Dispatcher) platformModel(ctx context.Context, entry domain.PlatformSession) (string, error) {
+	if entry.ModelID != "" {
+		_, err := d.models.Get(ctx, entry.ModelID)
+		if !errors.Is(err, apperrors.ErrNotFound) {
+			return entry.ModelID, err
+		}
+	}
+	return d.chat.ResolvePlatformModel(ctx)
+}
+
+func (d *Dispatcher) turnSettings(ctx context.Context, entry domain.PlatformSession) (model, thinking, approval string, err error) {
+	model, err = d.platformModel(ctx, entry)
+	if err != nil {
+		return
+	}
+	thinking, approval, err = d.chat.ResolvePlatformRuntimeSettings(ctx)
+	if entry.ThinkingLevel != "" {
+		thinking = entry.ThinkingLevel
+	}
+	return
+}

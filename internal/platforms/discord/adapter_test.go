@@ -149,3 +149,57 @@ func TestGatewayMessagesAndComponentApproval(t *testing.T) {
 		t.Errorf("unexpected extra messages: %d", len(sends))
 	}
 }
+
+func TestNativeCommandRegistrationAndReply(t *testing.T) {
+	steps := make(chan string, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var input struct {
+			Name    string
+			Type    int
+			Content string
+			Options []commandOption
+		}
+		if !platformtest.JSON(t, req, &input) {
+			return
+		}
+		switch req.Method + " " + req.URL.Path {
+		case "POST /applications/app/commands":
+			if input.Name != "slimebot" || len(input.Options) < 2 || input.Options[0].Name != "help" {
+				t.Errorf("application command = %+v", input)
+			}
+			steps <- "registered"
+		case "POST /interactions/event/token/callback":
+			if input.Type != 5 {
+				t.Errorf("ack type = %d", input.Type)
+			}
+			steps <- "acknowledged"
+		case "PATCH /webhooks/app/token/messages/@original":
+			if !strings.Contains(input.Content, "Available commands (2/2)") {
+				t.Errorf("command reply = %q", input.Content)
+			}
+			steps <- "replied"
+		default:
+			t.Errorf("unexpected Discord request: %s %s", req.Method, req.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	deps := platforms.AdapterDeps{Dispatcher: platforms.NewDispatcher(nil, platforms.NewApprovalBroker())}
+	rt, err := NewRuntimeAdapter(`{"botToken":"mock-bot"}`, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := rt.(*adapter)
+	a.api, a.client = server.URL, platformtest.Client(t, server)
+	if err := a.StartWorker(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	defer platformtest.Stop(t, a)
+	a.registerCommands(t.Context(), "app")
+	a.interaction([]byte(`{"id":"event","token":"token","type":2,"application_id":"app","channel_id":"topic","user":{"id":"user"},"data":{"name":"slimebot","options":[{"name":"help","options":[{"name":"argument","value":"2"}]}]}}`))
+	for _, want := range []string{"registered", "acknowledged", "replied"} {
+		if got := platformtest.Await(t, steps); got != want {
+			t.Fatalf("step = %s, want %s", got, want)
+		}
+	}
+}

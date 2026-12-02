@@ -45,7 +45,7 @@ internal/
 ├─ domain/                   # Domain models, provider-neutral LLM value types, and shared service/tool DTOs
 ├─ logging/                  # Logger setup and helpers
 ├─ mcp/                      # MCP protocol integration
-├─ platforms/                # Messaging platform catalog, runtime, access policies, and approvals
+├─ platforms/                # Messaging platform runtime, conversation routing, slash commands, and approvals
 │  ├─ bluebubbles/            # BlueBubbles iMessage callbacks and chat replies
 │  ├─ dingtalk/              # DingTalk Stream Mode and session webhook replies
 │  ├─ discord/               # Discord Gateway, REST, attachments, and approval buttons
@@ -164,6 +164,7 @@ Quick index (feature -> first place to inspect):
 - HTTP route definitions: `internal/server/router/`
 - HTTP controller behavior: `internal/server/controller/`
 - Messaging platform gateway and configuration: `internal/platforms/catalog.go`, `internal/platforms/manager.go`, `internal/platforms/adapter_runtime.go`, `internal/platforms/adapter_transport.go`, `internal/app/app.go` (`wirePlatformManager`), `internal/server/controller/message_platform_configs.go`
+- Messaging platform commands and conversation history: `internal/platforms/commands.go`, `internal/platforms/command_sessions.go`, `internal/repositories/repo_platform_sessions.go`, `frontend/src/utils/messagePlatformSessions.ts`
 - WebSocket server flow: `internal/server/ws/`
 - Shared chat wire contract and history timeline: `internal/server/ws/events.go`, `shared/chat-protocol/` (Vue and CLI decoding, projection, and cross-surface golden fixtures)
 - Integrated terminal: `internal/services/terminal/`, `internal/server/controller/terminal.go`, `internal/server/ws/terminal.go`, `frontend/src/components/chat/TerminalDrawer.vue`

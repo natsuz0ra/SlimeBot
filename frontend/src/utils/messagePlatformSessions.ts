@@ -9,17 +9,22 @@ export function platformFromSessionId(id: string | undefined): string | undefine
   if (id === MESSAGE_PLATFORM_SESSION_ID) return 'telegram'
   if (!id?.startsWith(PREFIX)) return undefined
   try {
-    return decodeURIComponent(id.slice(PREFIX.length)) || undefined
+    return decodeURIComponent(id.slice(PREFIX.length).split(':', 1)[0]!) || undefined
   } catch {
     return undefined
   }
+}
+
+export function isRoutedPlatformSessionId(id: string): boolean {
+  return id.startsWith(PREFIX) && id.includes(':', PREFIX.length)
 }
 
 export function isMessagePlatformSessionId(id: string | undefined): boolean {
   return platformFromSessionId(id) !== undefined
 }
 
-export function platformSessionName(id: string, translateOrTelegramLabel: ((key: string) => string) | string): string {
+export function platformSessionName(id: string, translateOrTelegramLabel: ((key: string) => string) | string, sessionName?: string): string {
+  if (isRoutedPlatformSessionId(id) && sessionName) return sessionName
   const platform = platformFromSessionId(id)
   if (!platform) return id
   if (typeof translateOrTelegramLabel === 'string') {

@@ -43,6 +43,7 @@ func AllModels() []any {
 		&domain.MCPConfig{},
 		&domain.ACPConfig{},
 		&domain.MessagePlatformConfig{},
+		&domain.PlatformSession{},
 		&domain.ScheduledTask{},
 		&domain.ScheduledTaskRun{},
 		&domain.BackgroundTask{},

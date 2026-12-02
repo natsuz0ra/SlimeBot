@@ -16,7 +16,6 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"slimebot/internal/constants"
 	chatsvc "slimebot/internal/services/chat"
 )
 
@@ -464,7 +463,7 @@ func (a *AdapterRuntime) DownloadMedia(ctx context.Context, client *http.Client,
 		metadata = append(metadata, InboundAttachment{ProviderFileID: media.ID, Source: media.Source, Name: name, MimeType: mimeType, SizeBytes: int64(len(data))})
 	}
 	if len(files) != 0 {
-		registered, err := a.Deps.Uploads.RegisterLocalFiles(constants.MessagePlatformSessionIDFor(a.name), files)
+		registered, err := a.Deps.Uploads.RegisterLocalFiles(message.SessionID, files)
 		if err != nil {
 			return PublicConnectionError("Unable to register message platform attachments.")
 		}

@@ -90,7 +90,7 @@ func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRun
 		}
 		segments[i] = url.PathEscape(segment)
 	}
-	target := llm.ResolveProviderEndpoint(cfg)
+	target := llm.ResolveInferenceEndpoint(ctx, cfg)
 	endpoint := target.BaseURL + "/models/" + strings.Join(segments, "/") + ":streamGenerateContent?alt=sse"
 	cache := &llm.ThinkingRefusals
 	for retries := 0; ; retries++ {
@@ -125,7 +125,7 @@ func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRun
 			return nil, err
 		}
 		if retries >= llm.MaxThinkingRetries || !cache.Learn(cfg, plan, resp.StatusCode, string(payload)) {
-			return nil, llm.ClassifyContextError(fmt.Errorf("Gemini HTTP %d: %s", resp.StatusCode, payload))
+			return nil, target.ClassifyError(fmt.Errorf("Gemini HTTP %d: %s", resp.StatusCode, payload))
 		}
 	}
 }

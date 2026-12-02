@@ -87,7 +87,11 @@ type modelDiscovery struct {
 }
 
 func discoverRemoteModels(ctx context.Context, cfg llm.ModelRuntimeConfig) ([]DiscoveredModel, error) {
-	target := llm.ResolveProviderEndpoint(cfg)
+	if llm.OpenCodeEndpoint(cfg.BaseURL) == "go" {
+		cfg.BaseURL = "https://opencode.ai/inference/go/v1"
+		cfg.Provider = llm.ProviderOpenAI
+	}
+	target := llm.ResolveInferenceEndpoint(ctx, cfg)
 	baseURL := target.BaseURL
 	d := modelDiscovery{
 		client: &http.Client{

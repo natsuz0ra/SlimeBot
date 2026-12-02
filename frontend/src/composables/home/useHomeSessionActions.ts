@@ -56,7 +56,7 @@ export function useHomeSessionActions(options: {
     if (isMessagePlatformSession.value) {
       return {
         id: store.currentSessionId!,
-        name: platformSessionName(store.currentSessionId!, t),
+        name: platformSessionName(store.currentSessionId!, t, current?.name || store.searchSelection?.name),
         updatedAt: current?.updatedAt ?? '',
       }
     }

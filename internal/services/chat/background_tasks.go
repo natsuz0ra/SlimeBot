@@ -604,6 +604,13 @@ func (s *ChatService) CancelBackground(sessionID string) {
 	}
 }
 
+func (s *ChatService) StopPlatformWork(sessionID string) {
+	if s.cooperative != nil {
+		s.cooperative.Runtime.StopRoot(sessionID)
+	}
+	s.CancelBackground(sessionID)
+}
+
 func (s *ChatService) CloseBackground(ctx context.Context) {
 	b := s.backgrounds()
 	b.mu.Lock()

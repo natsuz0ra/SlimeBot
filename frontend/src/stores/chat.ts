@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import { sessionAPI, type ChatSearchHit, type MessageAttachmentItem, type MessageItem, type SessionItem, type UploadedAttachmentItem } from '@/api/chat'
-import { isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
+import { isMessagePlatformSessionId, isRoutedPlatformSessionId } from '@/utils/messagePlatformSessions'
 import { i18n } from '@/i18n'
 import { createClientId } from '@/utils/uuid'
 import { isImageFile } from '@/utils/chatAttachments'
@@ -205,9 +205,10 @@ export const useChatStore = defineStore('chat', () => {
     sessionPageSize.value = Math.min(Math.max(size, 10), MAX_SESSION_PAGE_SIZE)
   }
 
-  async function loadSessions() {
+  async function loadSessions(keepLoadedWindow = false) {
+    const limit = keepLoadedWindow ? Math.max(sessionPageSize.value, sessions.value.length) : sessionPageSize.value
     hasMoreSessions.value = false
-    const res = await sessionAPI.list({ limit: sessionPageSize.value, offset: 0 })
+    const res = await sessionAPI.list({ limit, offset: 0 })
     sessions.value = res.sessions
     hasMoreSessions.value = res.hasMore
   }
@@ -314,7 +315,7 @@ export const useChatStore = defineStore('chat', () => {
       return
     }
     try {
-      const selected = isMessagePlatformSessionId(id) ? undefined : await sessionAPI.get(id)
+      const selected = !isMessagePlatformSessionId(id) || isRoutedPlatformSessionId(id) ? await sessionAPI.get(id) : undefined
       const history = await sessionAPI.history(id, target?.messageId ? {
         limit: HISTORY_PAGE_SIZE, before: target.createdAt, beforeSeq: target.seq! + 1,
       } : { limit: HISTORY_PAGE_SIZE })

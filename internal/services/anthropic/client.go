@@ -38,7 +38,7 @@ func (c *AnthropicClient) StreamChatWithTools(
 	if configErr != nil {
 		return nil, configErr
 	}
-	target := llmsvc.ResolveProviderEndpoint(modelConfig)
+	target := llmsvc.ResolveInferenceEndpoint(ctx, modelConfig)
 	model := modelConfig.Model
 	opts := []option.RequestOption{
 		option.WithBaseURL(strings.TrimSuffix(target.BaseURL, "/v1")),
@@ -74,7 +74,7 @@ func (c *AnthropicClient) StreamChatWithTools(
 		var upstream *anthropic.Error
 		if sawStreamEvent || retries >= llmsvc.MaxThinkingRetries || !errors.As(err, &upstream) ||
 			!cache.Learn(modelConfig, plan, upstream.StatusCode, upstream.RawJSON()) {
-			return nil, llmsvc.ClassifyContextError(err)
+			return nil, target.ClassifyError(err)
 		}
 	}
 }

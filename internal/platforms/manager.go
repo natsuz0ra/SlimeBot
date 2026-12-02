@@ -110,7 +110,7 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			predecessor := m.tails[platform]
 			m.runners[platform], m.tails[platform] = runner, runner
 			m.statuses[platform] = PlatformStatus{Platform: platform, State: PlatformConnecting}
-			go m.run(ctx, platform, cfg.AuthConfigJSON, runner, predecessor, factory)
+			go m.run(ctx, platform, cfg.ID, cfg.AuthConfigJSON, runner, predecessor, factory)
 		}
 	}
 	for platform := range m.statuses {
@@ -138,7 +138,7 @@ func (m *Manager) retireLocked(platform string) {
 	}
 }
 
-func (m *Manager) run(ctx context.Context, platform, raw string, runner, predecessor *managedRunner, factory AdapterFactory) {
+func (m *Manager) run(ctx context.Context, platform, configID, raw string, runner, predecessor *managedRunner, factory AdapterFactory) {
 	defer func() {
 		m.mu.Lock()
 		if ctx.Err() != nil && m.runners[platform] == runner {
@@ -167,6 +167,7 @@ func (m *Manager) run(ctx context.Context, platform, raw string, runner, predece
 		attempt, cancel := context.WithCancel(ctx)
 		m.setRunnerState(platform, runner, PlatformConnecting, "")
 		deps := m.deps
+		deps.ConfigID = configID
 		deps.ReportConnection = func(err error) {
 			m.reportConnection(attempt, platform, runner, err)
 		}

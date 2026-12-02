@@ -1,18 +1,17 @@
 package domain
 
-import (
-	llmsvc "slimebot/internal/services/llm"
-	"time"
-)
+import "time"
 
 type AddMessageInput struct {
 	SessionID         string
+	RequestID         string
 	Role              string
 	Content           string
 	IsInterrupted     bool
 	IsStopPlaceholder bool
+	IsSteering        bool
 	Attachments       []MessageAttachment
-	TokenUsage        *llmsvc.TokenUsage
+	TokenUsage        *TokenUsage
 	CreatedAt         time.Time
 }
 

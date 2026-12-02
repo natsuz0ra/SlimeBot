@@ -1,8 +1,11 @@
 import { computed, ref } from 'vue'
-import { llmAPI } from '@/api/llm'
-import type { LLMConfig } from '@/types/settings'
 import { useI18n } from 'vue-i18n'
+import { llmAPI } from '@/api/llm'
+import { acpAPI, type ACPConfig } from '@/api/acp'
+import type { LLMConfig } from '@/types/settings'
+import { buildThinkingOptions, fixedThinkingLabel, normalizeThinkingLevel, selectThinkingLevel } from '@/utils/thinkingLevels'
 import { groupedModelOptions } from '@/utils/modelSelectOptions'
+import { acpAgentIdFromEngine, chooseEngine, composeEngineOptions, isACPEngine, resolveSessionSwitchEngine } from '@/utils/acp'
 
 const MODEL_STORAGE_KEY = 'slimebot:selectedModelId'
 const THINKING_STORAGE_KEY = 'slimebot:thinkingLevel'
@@ -11,21 +14,37 @@ const SUBAGENT_MODEL_STORAGE_KEY = 'slimebot:subagentModelId'
 export function useHomeModelSelector() {
   const { t } = useI18n()
   const modelOptions = ref<LLMConfig[]>([])
+  const acpAgents = ref<ACPConfig[]>([])
+  const boundAgentId = ref<string>()
   const selectedModelId = ref('')
-  const thinkingLevel = ref(localStorage.getItem(THINKING_STORAGE_KEY) || 'off')
+  const lastLocalModelId = ref('')
+  const preferredThinkingLevel = ref(normalizeThinkingLevel(localStorage.getItem(THINKING_STORAGE_KEY) ?? '') ?? 'off')
   const subagentModelId = ref(localStorage.getItem(SUBAGENT_MODEL_STORAGE_KEY) || '')
 
   const modelSelectOptions = computed(() => groupedModelOptions(modelOptions.value))
-  const hasModel = computed(() => modelOptions.value.length > 0)
-  const thinkingSelectOptions = computed(() => [
-    { value: 'off', label: t('thinkingOff') as string },
-    { value: 'low', label: t('thinkingLow') as string },
-    { value: 'medium', label: t('thinkingMedium') as string },
-    { value: 'high', label: t('thinkingHigh') as string },
-    { value: 'max', label: t('thinkingMax') as string },
-  ])
+  const engineSelectOptions = computed(() => composeEngineOptions(
+    modelSelectOptions.value,
+    acpAgents.value,
+    t('acpLocalGroup') as string,
+    t('acpModelGroup') as string,
+  ))
+  const engineCount = computed(() => engineSelectOptions.value.length)
+  const hasModel = computed(() => engineCount.value > 0)
+  const enabledACPAgents = computed(() => acpAgents.value.filter(agent => agent.isEnabled))
+  const selectedACPConfig = computed(() => {
+    const agentId = acpAgentIdFromEngine(selectedModelId.value)
+    return agentId ? acpAgents.value.find(agent => agent.id === agentId) : undefined
+  })
+  const externalEngine = computed(() => isACPEngine(selectedModelId.value))
+  const thinkingCapability = computed(() => modelOptions.value.find(model => model.id === selectedModelId.value)?.thinking)
+  const thinkingLevel = computed(() => selectThinkingLevel(preferredThinkingLevel.value, thinkingCapability.value))
+  const thinkingSelectOptions = computed(() => buildThinkingOptions(thinkingCapability.value, t))
+  const thinkingStatus = computed(() => fixedThinkingLabel(thinkingCapability.value, t))
 
   function syncModelToLocal(modelId: string) {
+    if (modelId && !isACPEngine(modelId)) {
+      lastLocalModelId.value = modelId
+    }
     if (!modelId) {
       localStorage.removeItem(MODEL_STORAGE_KEY)
       return
@@ -33,33 +52,34 @@ export function useHomeModelSelector() {
     localStorage.setItem(MODEL_STORAGE_KEY, modelId)
   }
 
-  function resolveInitialModelId(items: LLMConfig[]) {
-    const first = items[0]
-    if (!first) return ''
-    const remembered = localStorage.getItem(MODEL_STORAGE_KEY)
-    const matched = remembered ? items.find((item) => item.id === remembered) : undefined
-    return matched?.id || first.id
+  async function loadACPConfigs() {
+    try {
+      acpAgents.value = await acpAPI.list()
+    } catch {
+      // Keep the previous list so a transient settings failure does not drop the picker.
+    }
+  }
+
+  function isSelectableEngine(value: string | null | undefined) {
+    return !!value && engineSelectOptions.value.some(option => option.value === value)
   }
 
   async function refreshModelOptions(useRemembered = false) {
-    const latestModels = await llmAPI.list()
+    const latestModels = await llmAPI.list().catch(() => modelOptions.value)
+    await loadACPConfigs()
     modelOptions.value = latestModels
-
-    let nextModelId = ''
-    if (latestModels.length > 0) {
-      const hasCurrent = selectedModelId.value && latestModels.some((item) => item.id === selectedModelId.value)
-      if (hasCurrent) {
-        nextModelId = selectedModelId.value
-      } else if (useRemembered) {
-        nextModelId = resolveInitialModelId(latestModels)
-      } else {
-        const firstModel = latestModels[0]
-        nextModelId = firstModel ? firstModel.id : ''
-      }
-    }
-
-    selectedModelId.value = nextModelId
-    syncModelToLocal(nextModelId)
+    const remembered = localStorage.getItem(MODEL_STORAGE_KEY)
+    const bound = boundAgentId.value && enabledACPAgents.value.some(agent => agent.id === boundAgentId.value)
+      ? boundAgentId.value
+      : undefined
+    const next = chooseEngine(
+      engineSelectOptions.value,
+      isSelectableEngine(selectedModelId.value) ? selectedModelId.value : undefined,
+      bound,
+      useRemembered && isSelectableEngine(remembered) ? remembered : null,
+    )
+    selectedModelId.value = next
+    syncModelToLocal(next)
   }
 
   async function onModelChange(modelId: string) {
@@ -67,9 +87,25 @@ export function useHomeModelSelector() {
     syncModelToLocal(modelId)
   }
 
+  function applySessionAgent(agentId?: string, existingSession = false) {
+    boundAgentId.value = agentId
+    const next = resolveSessionSwitchEngine(
+      modelSelectOptions.value,
+      enabledACPAgents.value,
+      selectedModelId.value,
+      agentId,
+      existingSession,
+      lastLocalModelId.value,
+    )
+    if (next) {
+      selectedModelId.value = next
+      syncModelToLocal(next)
+    }
+  }
+
   function onThinkingLevelChange(level: string) {
-    thinkingLevel.value = level
-    localStorage.setItem(THINKING_STORAGE_KEY, level)
+    preferredThinkingLevel.value = selectThinkingLevel(level, thinkingCapability.value)
+    localStorage.setItem(THINKING_STORAGE_KEY, preferredThinkingLevel.value)
   }
 
   const subagentModelSelectOptions = computed(() => [
@@ -88,13 +124,22 @@ export function useHomeModelSelector() {
 
   return {
     modelOptions,
+    acpAgents,
+    enabledACPAgents,
+    selectedACPConfig,
+    externalEngine,
     selectedModelId,
     modelSelectOptions,
+    engineSelectOptions,
+    engineCount,
     hasModel,
     refreshModelOptions,
+    loadACPConfigs,
     onModelChange,
+    applySessionAgent,
     thinkingLevel,
     thinkingSelectOptions,
+    thinkingStatus,
     onThinkingLevelChange,
     subagentModelId,
     subagentModelSelectOptions,

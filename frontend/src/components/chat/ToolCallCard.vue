@@ -374,9 +374,10 @@ function toggleSubagentTimeline() {
 
 <style>
 .tool-card {
-  background: var(--bg-subtle);
+  background: var(--glass-card);
+  backdrop-filter: var(--glass-blur-l2);
   border: 1px solid var(--tool-card-border);
-  box-shadow: none;
+  box-shadow: var(--glass-rim);
   padding: 9px 12px;
   overflow: visible;
   transition: border-color 150ms ease, background-color 150ms ease;

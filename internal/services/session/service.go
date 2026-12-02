@@ -315,6 +315,47 @@ func (s *SessionService) GetMessageHistory(ctx context.Context, sessionID string
 	}, nil
 }
 
+type HistoryNavItem struct {
+	ID          string                     `json:"id"`
+	Content     string                     `json:"content"`
+	Seq         int64                      `json:"seq"`
+	Attachments []domain.MessageAttachment `json:"attachments,omitempty"`
+	CreatedAt   time.Time                  `json:"createdAt"`
+}
+
+func summarizeHistoryNavContent(raw string) string {
+	collapsed := strings.Join(strings.Fields(raw), " ")
+	runes := []rune(collapsed)
+	if len(runes) > 240 {
+		return string(runes[:240])
+	}
+	return collapsed
+}
+
+func (s *SessionService) GetHistoryNav(ctx context.Context, sessionID string) ([]HistoryNavItem, error) {
+	lister, ok := s.store.(interface {
+		ListSessionUserMessages(ctx context.Context, sessionID string) ([]domain.Message, error)
+	})
+	if !ok {
+		return []HistoryNavItem{}, nil
+	}
+	messages, err := lister.ListSessionUserMessages(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]HistoryNavItem, 0, len(messages))
+	for _, msg := range messages {
+		items = append(items, HistoryNavItem{
+			ID:          msg.ID,
+			Content:     summarizeHistoryNavContent(msg.Content),
+			Seq:         msg.Seq,
+			Attachments: msg.Attachments,
+			CreatedAt:   msg.CreatedAt,
+		})
+	}
+	return items, nil
+}
+
 func fetchWindow[T any](items []T, limit int) (trimmed []T, hasMore bool) {
 	if len(items) > limit {
 		return items[:limit], true

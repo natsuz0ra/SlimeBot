@@ -10,6 +10,8 @@ import type {
   SessionHistoryPayload,
   LLMConfig,
   LLMProvider,
+  LLMProviderInput,
+  ProviderPresetCatalog,
   DiscoveredModel,
   MCPConfig,
   MCPToolListResponse,
@@ -85,6 +87,12 @@ export class APIClient {
       method: "POST",
       body: JSON.stringify({ name: name || "New Chat", workingDirectory }),
     });
+  }
+
+  searchWorkspaceFiles(id: string, workingDirectory: string, q: string, signal: AbortSignal): Promise<string[]> {
+    const params = new URLSearchParams(id ? { q } : { workingDirectory, q });
+    const endpoint = id ? `/api/sessions/${encodeURIComponent(id)}/workspace/files` : "/api/working-directory/files";
+    return this.request(`${endpoint}?${params}`, { signal });
   }
 
   deleteSession(id: string): Promise<void> {
@@ -260,15 +268,19 @@ export class APIClient {
     return this.request(`/api/llm-configs/${id}`, { method: "DELETE" }).then(() => {});
   }
 
+  listLLMProviderPresets(): Promise<ProviderPresetCatalog> {
+    return this.request("/api/llm-providers/presets");
+  }
+
   listLLMProviders(): Promise<LLMProvider[]> {
     return this.request("/api/llm-providers");
   }
 
-  createLLMProvider(data: { name: string; protocol: string; baseUrl: string; apiKey: string }): Promise<LLMProvider> {
+  createLLMProvider(data: LLMProviderInput): Promise<LLMProvider> {
     return this.request("/api/llm-providers", { method: "POST", body: JSON.stringify(data) });
   }
 
-  updateLLMProvider(id: string, data: { name: string; protocol: string; baseUrl: string; apiKey: string; clearApiKey?: boolean }): Promise<void> {
+  updateLLMProvider(id: string, data: LLMProviderInput): Promise<void> {
     return this.request(`/api/llm-providers/${id}`, { method: "PUT", body: JSON.stringify(data) }).then(() => {});
   }
 

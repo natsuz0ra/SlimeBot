@@ -10,6 +10,9 @@ export interface SessionItem {
   name: string
   updatedAt: string
   workingDirectory?: string
+  isPinned?: boolean
+  pinnedAt?: string
+  acpAgentId?: string
 }
 
 export interface ChatSearchHit {
@@ -33,6 +36,15 @@ export interface MessageItem {
   seq?: number
   isInterrupted?: boolean
   isStopPlaceholder?: boolean
+  steeringTurnId?: string
+  attachments?: MessageAttachmentItem[]
+  createdAt: string
+}
+
+export interface HistoryNavItem {
+  id: string
+  content: string
+  seq: number
   attachments?: MessageAttachmentItem[]
   createdAt: string
 }
@@ -45,6 +57,7 @@ export interface MessageAttachmentItem {
   mimeType: string
   category?: string
   iconType: string
+  previewUrl?: string
 }
 
 export interface UploadedAttachmentItem extends MessageAttachmentItem {
@@ -229,6 +242,7 @@ export interface SubagentThinkingItem {
 }
 
 export const sessionAPI = {
+  pin: async (id: string, pinned: boolean) => (await apiClient.patch<SessionItem>(`/api/sessions/${encodeURIComponent(id)}/pin`, { pinned })).data,
   get: async (id: string) => (await apiClient.get<SessionItem>(`/api/sessions/${id}`)).data,
   search: async (q: string, scope: ChatSearchScope, offset = 0, signal?: AbortSignal) =>
     (await apiClient.get<ChatSearchResponse>('/api/sessions/search', { params: { q, scope, limit: 30, offset }, signal })).data,
@@ -245,6 +259,10 @@ export const sessionAPI = {
         params: query,
       })
     ).data,
+  historyNav: async (id: string) =>
+    (
+      await apiClient.get<{ items: HistoryNavItem[] }>(`/api/sessions/${encodeURIComponent(id)}/history-nav`)
+    ).data.items ?? [],
   contextUsage: async (id: string, modelId: string) =>
     (
       await apiClient.get<ContextUsageData>(`/api/sessions/${id}/context-usage`, {

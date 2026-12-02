@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - 'dev/**'
+
+permissions:
+  contents: read
+
+jobs:
+  backend-and-frontend:
+    name: Go and desktop renderer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      # Frontend and CLI tests read the same fixtures from shared/chat-protocol.
+      - run: npm --prefix frontend test
+      # The local desktop host embeds the renderer from web/dist.
+      - run: npm --prefix frontend run build
+      - run: node --check desktop/main.cjs && node --check desktop/preload.cjs
+      - name: Install ripgrep for Go integration tests
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - run: go vet ./...
+      - run: go test -race ./internal/server/ws/...
+      - run: go test ./...
+
+  cli:
+    name: CLI and ACP
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # Ink is a linked dependency and shares the CLI's React installation.
+      - run: npm ci --prefix cli
+      - run: npm --prefix cli run build
+      - run: npm --prefix cli test
+      - run: go build -tags slimebot_cli -o /tmp/slimebot ./cmd/server
+      - run: /tmp/slimebot version

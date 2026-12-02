@@ -2,6 +2,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from
 import { useRoute, useRouter } from 'vue-router'
 import { sessionAPI, type ChatSearchHit } from '@/api/chat'
 import { isMessagePlatformSessionId, platformSessionName } from '@/utils/messagePlatformSessions'
+import { isACPEngine } from '@/utils/acp'
 import { useToast } from '@/composables/useToast'
 import { useChatStore } from '@/stores/chat'
 
@@ -55,7 +56,7 @@ export function useHomeSessionActions(options: {
     if (isMessagePlatformSession.value) {
       return {
         id: store.currentSessionId!,
-        name: platformSessionName(store.currentSessionId!, t('telegram')),
+        name: platformSessionName(store.currentSessionId!, t),
         updatedAt: current?.updatedAt ?? '',
       }
     }
@@ -163,7 +164,6 @@ export function useHomeSessionActions(options: {
     await store.selectSession(id)
     await nextTick()
     scrollState.scrollMessagesToBottom(true)
-    if (window.matchMedia('(max-width: 767px)').matches) uiState.drawerOpen.value = false
   }
 
   async function pickSearchResult(hit: ChatSearchHit) {
@@ -172,7 +172,6 @@ export function useHomeSessionActions(options: {
     await nextTick()
     if (hit.messageId) await scrollState.scrollToMessage(hit.messageId)
     else scrollState.scrollMessagesToBottom(true)
-    if (window.matchMedia('(max-width: 767px)').matches) uiState.drawerOpen.value = false
   }
 
   async function createSession(workingDirectory?: string) {
@@ -180,7 +179,6 @@ export function useHomeSessionActions(options: {
     store.resetToNewSession(workingDirectory)
     scrollState.autoStickToBottom.value = true
     scrollState.queueScrollMessagesToBottom(true)
-    if (window.matchMedia('(max-width: 767px)').matches) uiState.drawerOpen.value = false
     void router.push('/chat/new_chat')
   }
 
@@ -269,6 +267,10 @@ export function useHomeSessionActions(options: {
     [() => store.currentSessionId, () => modelState.selectedModelId.value],
     ([sessionId, modelId]) => {
       if (!sessionId || !modelId || isMessagePlatformSessionId(sessionId)) return
+      if (isACPEngine(modelId)) {
+        store.clearContextUsage()
+        return
+      }
       void store.refreshContextUsage(modelId)
     },
     { immediate: true },

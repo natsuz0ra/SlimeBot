@@ -12,7 +12,7 @@ function Show-Usage {
 Usage: .\uninstall.ps1 [-Yes] [-Purge] [-KeepData] [-Help]
        irm https://github.com/natsuz0ra/SlimeBot/releases/latest/download/uninstall.ps1 | iex
 
-Uninstalls SlimeBot service, installed files, and command shims.
+Removes the SlimeBot CLI installation and command shims.
 
 Options:
   -Yes       Run non-interactively and keep user data.
@@ -88,39 +88,6 @@ function Remove-UserPathEntry {
 
   $env:Path = Remove-PathEntry $env:Path $Directory
 }
-
-$slimebotPath = Join-Path $installDir "bin\slimebot.exe"
-if (-not (Test-Path $slimebotPath)) {
-  $command = Get-Command slimebot -ErrorAction SilentlyContinue
-  if ($command) {
-    $slimebotPath = $command.Source
-  } else {
-    $slimebotPath = $null
-  }
-}
-
-function Invoke-ServiceAction {
-  param([string]$Action)
-
-  if (-not $slimebotPath) {
-    Write-Host "Skipping service $Action`: slimebot command not found"
-    return
-  }
-
-  try {
-    & $slimebotPath service $Action
-    if ($LASTEXITCODE -eq 0) {
-      Write-Host "Service $Action completed"
-    } else {
-      Write-Host "Service $Action failed or was not needed; continuing"
-    }
-  } catch {
-    Write-Host "Service $Action failed or was not needed; continuing"
-  }
-}
-
-Invoke-ServiceAction "stop"
-Invoke-ServiceAction "uninstall"
 
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $shimDir "slimebot.cmd"), (Join-Path $shimDir "slimebot-cli.cmd")
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $installDir

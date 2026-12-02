@@ -1,0 +1,251 @@
+package gemini
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"slimebot/internal/services/llm"
+)
+
+type GeminiClient struct {
+	client *http.Client
+}
+
+func NewGeminiClient() *GeminiClient {
+	return &GeminiClient{client: llm.NewStreamingHTTPClient()}
+}
+
+type request struct {
+	Contents          []content        `json:"contents"`
+	SystemInstruction *content         `json:"systemInstruction,omitempty"`
+	Tools             []tool           `json:"tools,omitempty"`
+	GenerationConfig  generationConfig `json:"generationConfig"`
+}
+
+type generationConfig struct {
+	MaxOutputTokens int             `json:"maxOutputTokens"`
+	ThinkingConfig  *thinkingConfig `json:"thinkingConfig,omitempty"`
+}
+
+type thinkingConfig struct {
+	IncludeThoughts *bool  `json:"includeThoughts,omitempty"`
+	ThinkingBudget  *int   `json:"thinkingBudget,omitempty"`
+	ThinkingLevel   string `json:"thinkingLevel,omitempty"`
+}
+
+type upstreamError struct {
+	Message string `json:"message"`
+}
+
+type response struct {
+	Candidates []struct {
+		Content      content `json:"content"`
+		FinishReason string  `json:"finishReason"`
+	} `json:"candidates"`
+	Usage *struct {
+		Prompt     int `json:"promptTokenCount"`
+		Candidates int `json:"candidatesTokenCount"`
+		Thoughts   int `json:"thoughtsTokenCount"`
+		Cached     int `json:"cachedContentTokenCount"`
+		Total      int `json:"totalTokenCount"`
+	} `json:"usageMetadata"`
+	PromptFeedback struct {
+		BlockReason string `json:"blockReason"`
+	} `json:"promptFeedback"`
+	Error *upstreamError `json:"error"`
+}
+
+func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntimeConfig, messages []llm.ChatMessage, defs []llm.ToolDef, callbacks llm.StreamCallbacks) (*llm.StreamResult, error) {
+	cfg.Provider = llm.ProviderGemini
+	cfg, err := llm.ResolveRequestConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	system, contents, lastCallNumber, err := buildContents(messages)
+	if err != nil {
+		return nil, err
+	}
+	if len(contents) == 0 {
+		return nil, fmt.Errorf("Gemini request messages are empty")
+	}
+	body := request{
+		Contents: contents, Tools: buildTools(defs),
+		GenerationConfig: generationConfig{MaxOutputTokens: cfg.MaxOutputTokens},
+	}
+	if len(system.Parts) > 0 {
+		body.SystemInstruction = &system
+	}
+	segments := strings.Split(strings.TrimPrefix(cfg.Model, "models/"), "/")
+	for i, segment := range segments {
+		if segment == "" || segment == "." || segment == ".." {
+			return nil, fmt.Errorf("invalid Gemini model path %q", cfg.Model)
+		}
+		segments[i] = url.PathEscape(segment)
+	}
+	target := llm.ResolveProviderEndpoint(cfg)
+	endpoint := target.BaseURL + "/models/" + strings.Join(segments, "/") + ":streamGenerateContent?alt=sse"
+	cache := &llm.ThinkingRefusals
+	for retries := 0; ; retries++ {
+		plan := llm.ResolveThinkingPlan(cfg, cache)
+		body.GenerationConfig.ThinkingConfig = nil
+		if plan.GeminiLevel != "" || plan.GeminiBudget != nil {
+			body.GenerationConfig.ThinkingConfig = &thinkingConfig{IncludeThoughts: plan.IncludeThoughts, ThinkingBudget: plan.GeminiBudget, ThinkingLevel: plan.GeminiLevel}
+		}
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("encode Gemini request: %w", err)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		for name, value := range target.Headers {
+			req.Header.Set(name, value)
+		}
+		resp, err := c.client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			defer resp.Body.Close()
+			return readStream(resp.Body, lastCallNumber, callbacks)
+		}
+		payload, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if retries >= llm.MaxThinkingRetries || !cache.Learn(cfg, plan, resp.StatusCode, string(payload)) {
+			return nil, llm.ClassifyContextError(fmt.Errorf("Gemini HTTP %d: %s", resp.StatusCode, payload))
+		}
+	}
+}
+
+type streamState struct {
+	text, thoughts strings.Builder
+	calls          []llm.ToolCallInfo
+	callNumber     int
+	usage          *llm.TokenUsage
+	finish         string
+	sawCandidate   bool
+}
+
+func readStream(r io.Reader, lastCallNumber int, callbacks llm.StreamCallbacks) (*llm.StreamResult, error) {
+	state := streamState{callNumber: lastCallNumber}
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 32<<10), 8<<20)
+	var data bytes.Buffer
+	done := false
+	consume := func() error {
+		if data.Len() == 0 {
+			return nil
+		}
+		event := bytes.TrimSpace(data.Bytes())
+		if bytes.Equal(event, []byte("[DONE]")) {
+			done = true
+			data.Reset()
+			return nil
+		}
+		var frame response
+		if err := json.Unmarshal(event, &frame); err != nil {
+			return fmt.Errorf("decode Gemini stream: %w", err)
+		}
+		data.Reset()
+		return state.apply(frame, callbacks)
+	}
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			if err := consume(); err != nil {
+				return nil, err
+			}
+			if done {
+				break
+			}
+		} else if value, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			if data.Len()+len(value) >= 8<<20 {
+				return nil, fmt.Errorf("Gemini stream event exceeds size limit")
+			}
+			data.Write(bytes.TrimPrefix(value, []byte(" ")))
+			data.WriteByte('\n')
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	if err := consume(); err != nil {
+		return nil, err
+	}
+	if !state.sawCandidate {
+		return nil, fmt.Errorf("Gemini stream returned no candidate")
+	}
+	result := &llm.StreamResult{
+		FinishReason: state.finish, TokenUsage: state.usage, ToolCalls: state.calls,
+		AssistantMessage: llm.ChatMessage{Role: "assistant", Content: state.text.String(), ReasoningContent: state.thoughts.String(), ToolCalls: state.calls},
+	}
+	if len(state.calls) > 0 {
+		result.Type = llm.StreamResultToolCalls
+	}
+	return result, nil
+}
+
+func (s *streamState) apply(frame response, callbacks llm.StreamCallbacks) error {
+	if frame.Error != nil {
+		return llm.ClassifyContextError(fmt.Errorf("Gemini stream error: %s", frame.Error.Message))
+	}
+	if frame.PromptFeedback.BlockReason != "" {
+		return fmt.Errorf("Gemini blocked the prompt: %s", frame.PromptFeedback.BlockReason)
+	}
+	if u := frame.Usage; u != nil {
+		s.usage = &llm.TokenUsage{InputTokens: u.Prompt, OutputTokens: u.Candidates + u.Thoughts, CacheReadInputTokens: u.Cached, TotalTokens: u.Total}
+	}
+	if len(frame.Candidates) == 0 {
+		return nil
+	}
+	candidate := frame.Candidates[0]
+	if candidate.FinishReason != "" {
+		switch candidate.FinishReason {
+		case "MAX_TOKENS":
+			s.finish = "length"
+		default:
+			s.finish = strings.ToLower(candidate.FinishReason)
+		}
+	}
+	s.sawCandidate = s.sawCandidate || len(candidate.Content.Parts) > 0 || candidate.FinishReason != ""
+	for _, p := range candidate.Content.Parts {
+		if call := p.FunctionCall; call != nil {
+			s.callNumber++
+			args := "{}"
+			if len(call.Args) > 0 {
+				args = string(call.Args)
+			}
+			s.calls = append(s.calls, llm.ToolCallInfo{
+				ID: "call_" + strconv.Itoa(s.callNumber), Name: call.Name, Arguments: args,
+				ProviderCallID: call.ID, ThoughtSignature: p.ThoughtSignature,
+			})
+		}
+		if p.Text == "" {
+			continue
+		}
+		target, callback := &s.text, callbacks.OnChunk
+		if p.Thought {
+			target, callback = &s.thoughts, callbacks.OnThinkingChunk
+		}
+		target.WriteString(p.Text)
+		if callback != nil {
+			if err := callback(p.Text); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

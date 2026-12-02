@@ -4,8 +4,10 @@ import type { ToolCallItem } from '../src/api/chat'
 import { dispatchChatSocketMessage } from '../src/api/chatSocket'
 import {
   buildAgentTeamResultPreview,
+  countAgentTeamMemberStatuses,
   countAgentTeamMemberTools,
   createAgentTeamState,
+  embedAgentTeamsInTimeline,
   findAgentTeamPendingTool,
   formatAgentTeamDuration,
   getAgentTeamStatusLabel,
@@ -160,4 +162,39 @@ test('socket 分派 queued Team 成员事件', () => {
     onTeamMemberQueued(data) { events.push(`${data.id}:${data.teamRunId}:${data.status}`) },
   })
   assert.deepEqual(events, ['member-1:team-1:queued'])
+})
+
+test('countAgentTeamMemberStatuses tallies succeeded, failed, running, and stopped members', () => {
+  const counts = countAgentTeamMemberStatuses([
+    member('m1', '2026-07-29T00:00:01Z', { status: 'succeeded' }),
+    member('m2', '2026-07-29T00:00:02Z', { status: 'failed' }),
+    member('m3', '2026-07-29T00:00:03Z', { status: 'succeeded' }),
+    member('m4', '2026-07-29T00:00:04Z', { status: 'running' }),
+    member('m5', '2026-07-29T00:00:05Z', { status: 'canceled' }),
+  ])
+  assert.deepEqual(counts, { total: 5, succeeded: 2, failed: 1, running: 1, stopped: 1 })
+})
+
+test('embedAgentTeamsInTimeline replaces member tool entries at the team chronological position', () => {
+  const teamRun = team({
+    id: 'team-weather',
+    status: 'partial_failed',
+    members: [
+      member('m1', '2026-07-29T00:00:01Z', { toolCallId: 'tc-1', status: 'succeeded' }),
+      member('m2', '2026-07-29T00:00:02Z', { toolCallId: 'tc-2', status: 'failed' }),
+    ],
+  })
+  const rawTimeline = [
+    { id: 'think-1', kind: 'thinking', content: 'plan' },
+    { id: 's-1', kind: 'tool_start', toolCallId: 'tc-1' },
+    { id: 's-2', kind: 'tool_start', toolCallId: 'tc-2' },
+    { id: 'r-1', kind: 'tool_result', toolCallId: 'tc-1' },
+    { id: 'r-2', kind: 'tool_result', toolCallId: 'tc-2' },
+    { id: 'text-1', kind: 'text', content: 'Done' },
+  ]
+  const embedded = embedAgentTeamsInTimeline(rawTimeline, [teamRun])
+  assert.deepEqual(
+    embedded.map((entry) => entry.kind),
+    ['thinking', 'agent_team', 'text'],
+  )
 })

@@ -6,6 +6,7 @@ import type { ToolCallItem } from '../src/api/chat'
 import { getToolCallLabel } from '../src/composables/chat/useToolCallDisplay'
 import {
   buildLightweightToolGroupSummary,
+  buildLightweightToolRows,
   buildLightweightToolTimelineRows,
   buildLightweightToolDisplay,
   buildToolCallSummary,
@@ -85,6 +86,14 @@ test('buildLightweightToolDisplay hides web_extract failure body', () => {
   assert.equal(display?.error, 'web_extract request failed (status 500).')
   assert.equal(JSON.stringify(display).includes('secret response body'), false)
   assert.equal(JSON.stringify(display).includes('<html>'), false)
+})
+
+test('nested lightweight tools awaiting approval keep an actionable row', () => {
+  const before = tool({ toolCallId: 'before', toolName: 'grep', command: 'search', status: 'completed' })
+  const pending = tool({ toolCallId: 'pending', toolName: 'grep', command: 'search' })
+  const rows = buildLightweightToolRows([before, pending].map(item => ({ id: item.toolCallId, tool: item })), item => item.tool)
+  assert.deepEqual(rows.map(row => row.kind), ['lightweight_tool_group', 'item'])
+  assert.equal(rows[1]!.kind === 'item' && rows[1]!.item.tool, pending)
 })
 
 test('buildLightweightToolTimelineRows merges consecutive lightweight tools only', () => {
@@ -525,10 +534,12 @@ test('LightweightToolGroup left-aligns expanded items and uses status icons', ()
   assert.doesNotMatch(source, /grid-column: 2 \/ 4;/)
 })
 
-test('AssistantMessageBody passes streaming tail state to lightweight tool groups', () => {
-  const source = readFileSync(resolve(import.meta.dirname, '../src/components/chat/AssistantMessageBody.vue'), 'utf8')
+test('reply tool segments bound their expanded height and expose approvals without an extra click', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../src/components/chat/ReplyToolSegment.vue'), 'utf8')
 
-  assert.match(source, /:running-override="isStreaming && row\.trailing"/)
+  assert.match(source, /props\.expanded \|\| props\.needsApproval/)
+  assert.match(source, /data-reply-tool-scroll/)
+  assert.match(source, /\.reply-tool-segment-scroll \{[^}]*max-height:[^}]*overflow: auto/)
 })
 
 test('ToolExecutionDetailDialog does not force lightweight groups into running state', () => {

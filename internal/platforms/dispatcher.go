@@ -3,52 +3,38 @@ package platforms
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
-	"slimebot/internal/domain"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"slimebot/internal/constants"
+	"slimebot/internal/domain"
 	chatsvc "slimebot/internal/services/chat"
 
 	"github.com/google/uuid"
 )
 
-const (
-	telegramMessageChunkLimit       = 3500
-	telegramApprovalCommandMaxRunes = 160
-)
+const approvalCommandMaxRunes = 160
 
-var telegramFinalMarkerRegex = regexp.MustCompile(`\n?<!-- (?:TOOL_CALL:.+?|THINKING:.+?|PLAN_START|PLAN_END) -->\n?`)
+var finalMarkerRegex = regexp.MustCompile(`(?s)\n?<!-- (?:TOOL_CALL:.+?|THINKING:.+?|STEERING:.+?|PLAN_START|PLAN_END) -->\n?`)
 
-// Dispatcher is the inbound entry for message platforms: resolves session/model and calls HandleChatStream.
+// Dispatcher resolves the session and model for inbound platform turns.
 type Dispatcher struct {
 	chat      platformChatService
-	approvals ApprovalBroker
+	approvals legacyApprovalBroker
 }
 
 type platformChatService interface {
 	EnsureMessagePlatformSession(ctx context.Context, platform string) (*domain.Session, error)
 	ResolvePlatformModel(ctx context.Context) (string, error)
 	ResolvePlatformRuntimeSettings(ctx context.Context) (string, string, error)
-	HandleChatStream(
-		ctx context.Context,
-		sessionID string,
-		requestID string,
-		content string,
-		displayContent string,
-		modelID string,
-		attachmentIDs []string,
-		thinkingLevel string,
-		planMode bool,
-		subagentModelID string,
-		approvalModeOverride string,
-		callbacks chatsvc.AgentCallbacks,
-	) (*chatsvc.ChatStreamResult, error)
+	RunTurn(ctx context.Context, req chatsvc.ChatTurnRequest, callbacks chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error)
 }
 
-func NewDispatcher(chat platformChatService, approvals ApprovalBroker) *Dispatcher {
+func NewDispatcher(chat platformChatService, approvals legacyApprovalBroker) *Dispatcher {
 	return &Dispatcher{
 		chat:      chat,
 		approvals: approvals,
@@ -60,9 +46,6 @@ func NewDispatcher(chat platformChatService, approvals ApprovalBroker) *Dispatch
 // 2) wire AgentCallbacks for tool start, approval wait, and tool results;
 // 3) send the final model reply back to the platform.
 func (d *Dispatcher) HandleInbound(ctx context.Context, message InboundMessage, sender OutboundSender) error {
-	if d == nil || d.chat == nil {
-		return fmt.Errorf("dispatcher is not initialized")
-	}
 	content := strings.TrimSpace(message.Text)
 	attachmentIDs := make([]string, 0, len(message.AttachmentIDs))
 	for _, id := range message.AttachmentIDs {
@@ -79,17 +62,99 @@ func (d *Dispatcher) HandleInbound(ctx context.Context, message InboundMessage, 
 	if chatID == "" {
 		return fmt.Errorf("chat id is required")
 	}
-
-	session, err := d.chat.EnsureMessagePlatformSession(ctx, message.Platform)
-	if err != nil {
-		return err
+	spec, _ := findPlatformSpec(message.Platform)
+	if spec.ID != "" {
+		message.Platform = spec.ID
 	}
+	contextual, _ := sender.(ContextualSender)
+	sendText := func(text string) error {
+		for _, chunk := range splitTextForSend(text, spec.MaxMessageLen, spec.MaxMessageUnit) {
+			var err error
+			if contextual != nil {
+				err = contextual.SendTextWithContext(ctx, chatID, chunk, message.Metadata)
+			} else {
+				err = sender.SendText(chatID, chunk)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	command := strings.ToLower(content)
+	switch command {
+	case "/help":
+		return sendText("Available commands:\n/approve — approve the latest pending tool call\n/deny — reject the latest pending tool call\n/status — show the current session and model\n/help — show this help")
+	}
+	approval, isApproval := ApprovalCommand(content)
+	if isApproval {
+		broker, ok := d.approvals.(ApprovalBroker)
+		if !ok {
+			return sendText("There is no pending approval in this chat.")
+		}
+		approved, err := broker.ResolveLatestForChat(message.Platform, chatID, approval)
+		if errors.Is(err, ErrNoPendingApproval) {
+			return sendText("There is no pending approval in this chat.")
+		}
+		if err != nil {
+			return err
+		}
+		if approved {
+			return sendText("Approved. Executing now.")
+		}
+		return sendText("Execution has been rejected.")
+	}
+	if d.chat == nil {
+		return fmt.Errorf("dispatcher is not initialized")
+	}
+
 	modelID, err := d.chat.ResolvePlatformModel(ctx)
 	if err != nil {
 		return err
 	}
 	thinkingLevel, approvalMode, err := d.chat.ResolvePlatformRuntimeSettings(ctx)
 	if err != nil {
+		return err
+	}
+	if command == "/status" {
+		return sendText(fmt.Sprintf("Platform: %s\nSession: %s\nModel: %s\nThinking level: %s\nApproval mode: %s",
+			message.Platform, constants.MessagePlatformSessionIDFor(message.Platform), modelID, thinkingLevel, approvalMode))
+	}
+	session, err := d.chat.EnsureMessagePlatformSession(ctx, message.Platform)
+	if err != nil {
+		return err
+	}
+
+	broker, _ := d.approvals.(ApprovalBroker)
+	sendApproval := func(req chatsvc.ApprovalRequest) error {
+		if d.approvals == nil {
+			return fmt.Errorf("dispatcher approvals is not initialized")
+		}
+		ttl := constants.AgentApprovalTimeout + 10*time.Second
+		var approveData, rejectData string
+		var err error
+		if broker != nil {
+			approveData, rejectData, err = broker.RegisterForPlatform(message.Platform, req.ToolCallID, chatID, ttl)
+		} else {
+			approveData, rejectData, err = d.approvals.Register(req.ToolCallID, chatID, ttl)
+		}
+		if err != nil {
+			return err
+		}
+		if !spec.SupportsButtons {
+			err = sendText(toolApprovalDetails(req) + "\nReply /approve to approve or /deny to reject.")
+		} else if contextual != nil {
+			err = contextual.SendApprovalWithContext(ctx, chatID, formatToolApprovalPrompt(req), approveData, rejectData, message.Metadata)
+		} else {
+			err = sender.SendApprovalKeyboard(chatID, formatToolApprovalPrompt(req), approveData, rejectData)
+		}
+		if err != nil {
+			if broker != nil {
+				broker.RemoveForPlatform(message.Platform, req.ToolCallID)
+			} else {
+				d.approvals.Remove(req.ToolCallID)
+			}
+		}
 		return err
 	}
 
@@ -107,19 +172,12 @@ func (d *Dispatcher) HandleInbound(ctx context.Context, message InboundMessage, 
 				return nil
 			}
 			if req.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
-				return sender.SendText(chatID, "Automatic approval review is checking this tool call: "+formatToolStartSummary(req))
+				return sendText("Automatic approval review is checking this tool call: " + formatToolStartSummary(req))
 			}
 			if req.RequiresApproval {
-				if d.approvals == nil {
-					return fmt.Errorf("dispatcher approvals is not initialized")
-				}
-				approveData, rejectData, err := d.approvals.Register(req.ToolCallID, chatID, constants.AgentApprovalTimeout+10*time.Second)
-				if err != nil {
-					return err
-				}
-				return sender.SendApprovalKeyboard(chatID, formatToolApprovalPrompt(req), approveData, rejectData)
+				return sendApproval(req)
 			}
-			return sender.SendText(chatID, formatToolStartSummary(req))
+			return sendText(formatToolStartSummary(req))
 		},
 		OnToolApprovalReview: func(event chatsvc.ApprovalReviewEvent) error {
 			if event.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
@@ -129,18 +187,9 @@ func (d *Dispatcher) HandleInbound(ctx context.Context, message InboundMessage, 
 			if strings.TrimSpace(event.ReviewReason) != "" {
 				text += "\nReason: " + strings.TrimSpace(event.ReviewReason)
 			}
-			return sender.SendText(chatID, text)
+			return sendText(text)
 		},
-		OnToolApprovalRequired: func(req chatsvc.ApprovalRequest) error {
-			if d.approvals == nil {
-				return fmt.Errorf("dispatcher approvals is not initialized")
-			}
-			approveData, rejectData, err := d.approvals.Register(req.ToolCallID, chatID, constants.AgentApprovalTimeout+10*time.Second)
-			if err != nil {
-				return err
-			}
-			return sender.SendApprovalKeyboard(chatID, formatToolApprovalPrompt(req), approveData, rejectData)
-		},
+		OnToolApprovalRequired: sendApproval,
 		WaitApproval: func(waitCtx context.Context, toolCallID string) (*chatsvc.ApprovalResponse, error) {
 			// ask_questions: auto-approve with a default response.
 			if questionsJSON, ok := askQuestionsIDs[toolCallID]; ok {
@@ -151,27 +200,20 @@ func (d *Dispatcher) HandleInbound(ctx context.Context, message InboundMessage, 
 			if d.approvals == nil {
 				return nil, fmt.Errorf("dispatcher approvals is not initialized")
 			}
+			if broker != nil {
+				return broker.WaitForPlatform(waitCtx, message.Platform, toolCallID)
+			}
 			return d.approvals.Wait(waitCtx, toolCallID)
 		},
 		OnToolCallResult: func(result chatsvc.ToolCallResult) error {
-			return sender.SendText(chatID, formatToolResultSummary(result))
+			return sendText(formatToolResultSummary(result))
 		},
 	}
 
-	streamResult, err := d.chat.HandleChatStream(
-		ctx,
-		session.ID,
-		uuid.NewString(),
-		content,
-		"",
-		modelID,
-		attachmentIDs,
-		thinkingLevel,
-		false,
-		"",
-		approvalMode,
-		callbacks,
-	)
+	streamResult, err := d.chat.RunTurn(ctx, chatsvc.ChatTurnRequest{
+		SessionID: session.ID, RequestID: uuid.NewString(), Content: content, ModelID: modelID,
+		AttachmentIDs: attachmentIDs, ThinkingLevel: thinkingLevel, ApprovalModeOverride: approvalMode,
+	}, callbacks)
 	if err != nil {
 		return err
 	}
@@ -182,15 +224,41 @@ func (d *Dispatcher) HandleInbound(ctx context.Context, message InboundMessage, 
 	if answer == "" {
 		answer = "The model returned no content."
 	}
-	return sendTelegramFinalAnswer(chatID, answer, sender)
+	for _, block := range splitFinalAnswerBlocks(answer) {
+		if err := sendText(block); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// HandleTelegramApprovalCallback forwards Telegram callback_data to the approval broker.
-func (d *Dispatcher) HandleTelegramApprovalCallback(chatID string, callbackData string) (bool, error) {
-	if d == nil || d.approvals == nil {
+func (d *Dispatcher) HandleApprovalCallback(platform, chatID, callbackData string) (bool, error) {
+	if d.approvals == nil {
 		return false, fmt.Errorf("dispatcher approvals is not initialized")
 	}
+	if broker, ok := d.approvals.(ApprovalBroker); ok {
+		return broker.ResolveByPlatformCallback(platform, chatID, callbackData)
+	}
+	if platform != constants.TelegramPlatformName {
+		return false, ErrNoPendingApproval
+	}
 	return d.approvals.ResolveByCallback(chatID, callbackData)
+}
+
+func (d *Dispatcher) HandleTelegramApprovalCallback(chatID, callbackData string) (bool, error) {
+	return d.HandleApprovalCallback(constants.TelegramPlatformName, chatID, callbackData)
+}
+
+// ApprovalCommand lets adapters deliver approval replies even when normal turns are busy.
+func ApprovalCommand(text string) (approved, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "/approve", "approve", "同意":
+		return true, true
+	case "/deny", "reject", "拒绝":
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 func formatToolStartSummary(req chatsvc.ApprovalRequest) string {
@@ -204,8 +272,8 @@ func formatToolStartSummary(req chatsvc.ApprovalRequest) string {
 		if v == "" {
 			continue
 		}
-		if len(v) > 80 {
-			v = v[:80] + "..."
+		if runes := []rune(v); len(runes) > 80 {
+			v = string(runes[:80]) + "..."
 		}
 		params = append(params, fmt.Sprintf("%s=%s", key, v))
 		if len(params) >= 3 {
@@ -231,55 +299,48 @@ func formatToolResultSummary(result chatsvc.ToolCallResult) string {
 }
 
 func formatToolApprovalPrompt(req chatsvc.ApprovalRequest) string {
+	return toolApprovalDetails(req) + "\nPlease choose Approve or Reject."
+}
+
+func toolApprovalDetails(req chatsvc.ApprovalRequest) string {
 	base := fmt.Sprintf("Tool execution requires approval: %s", req.ToolName)
 	if command := formatToolCommandForApproval(req); command != "" {
 		base += "\nCommand: " + command
 	}
-	return base + "\nPlease choose Approve or Reject."
+	return base
 }
 
 func formatToolCommandForApproval(req chatsvc.ApprovalRequest) string {
 	if strings.EqualFold(strings.TrimSpace(req.ToolName), constants.ExecToolName) {
 		if value, ok := req.Params["command"]; ok {
-			if command := trimTelegramApprovalCommand(fmt.Sprintf("%v", value)); command != "" {
+			if command := trimApprovalCommand(fmt.Sprintf("%v", value)); command != "" {
 				return command
 			}
 		}
 		if value, ok := req.Params["cmd"]; ok {
-			if command := trimTelegramApprovalCommand(fmt.Sprintf("%v", value)); command != "" {
+			if command := trimApprovalCommand(fmt.Sprintf("%v", value)); command != "" {
 				return command
 			}
 		}
 		return ""
 	}
-	return trimTelegramApprovalCommand(req.Command)
+	return trimApprovalCommand(req.Command)
 }
 
-func trimTelegramApprovalCommand(command string) string {
+func trimApprovalCommand(command string) string {
 	trimmed := strings.TrimSpace(command)
 	if trimmed == "" {
 		return ""
 	}
 	runes := []rune(trimmed)
-	if len(runes) <= telegramApprovalCommandMaxRunes {
+	if len(runes) <= approvalCommandMaxRunes {
 		return trimmed
 	}
-	return string(runes[:telegramApprovalCommandMaxRunes]) + "..."
-}
-
-func sendTelegramFinalAnswer(chatID string, answer string, sender OutboundSender) error {
-	for _, block := range splitFinalAnswerBlocks(answer) {
-		for _, chunk := range splitTelegramTextForSend(block) {
-			if err := sender.SendText(chatID, chunk); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return string(runes[:approvalCommandMaxRunes]) + "..."
 }
 
 func splitFinalAnswerBlocks(answer string) []string {
-	parts := telegramFinalMarkerRegex.Split(answer, -1)
+	parts := finalMarkerRegex.Split(answer, -1)
 	blocks := make([]string, 0, len(parts))
 	for _, part := range parts {
 		trimmed := strings.TrimSpace(part)
@@ -291,45 +352,44 @@ func splitFinalAnswerBlocks(answer string) []string {
 	return blocks
 }
 
-func splitTelegramTextForSend(text string) []string {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return nil
+func splitTextForSend(text string, limit int, unit string) []string {
+	if limit <= 0 {
+		limit = 4000
 	}
-	if len(text) <= telegramMessageChunkLimit {
-		return []string{text}
-	}
-
-	chunks := make([]string, 0, len(text)/telegramMessageChunkLimit+1)
-	for _, paragraph := range strings.Split(text, "\n\n") {
-		paragraph = strings.TrimSpace(paragraph)
-		if paragraph == "" {
-			continue
+	var chunks []string
+	for text = strings.TrimSpace(text); text != ""; {
+		end := textCutoff(text, limit, unit)
+		if end < len(text) {
+			if split := strings.LastIndex(text[:end], "\n\n"); split > 0 {
+				end = split
+			} else if split := strings.LastIndexByte(text[:end], '\n'); split > 0 {
+				end = split
+			}
 		}
-		chunks = appendWrappedTelegramChunk(chunks, paragraph)
+		chunks = append(chunks, strings.TrimSpace(text[:end]))
+		text = strings.TrimSpace(text[end:])
 	}
 	return chunks
 }
 
-func appendWrappedTelegramChunk(chunks []string, text string) []string {
-	if len(text) <= telegramMessageChunkLimit {
-		return append(chunks, text)
+func textCutoff(text string, limit int, unit string) int {
+	if len(text) <= limit {
+		return len(text)
 	}
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+	if unit == "bytes" {
+		for limit > 0 && !utf8.RuneStart(text[limit]) {
+			limit--
 		}
-		runes := []rune(line)
-		for len(runes) > telegramMessageChunkLimit {
-			chunks = append(chunks, string(runes[:telegramMessageChunkLimit]))
-			runes = runes[telegramMessageChunkLimit:]
-		}
-		if len(runes) > 0 {
-			chunks = append(chunks, string(runes))
-		}
+		return limit
 	}
-	return chunks
+	runes := 0
+	for index := range text {
+		if runes == limit {
+			return index
+		}
+		runes++
+	}
+	return len(text)
 }
 
 // buildDefaultAskQuestionsAnswers constructs a default answer response for ask_questions

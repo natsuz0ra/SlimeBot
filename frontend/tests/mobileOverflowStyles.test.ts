@@ -34,7 +34,7 @@ test('assistant waiting placeholder centers typing dots with the avatar', () => 
   const assistantBodySource = readFileSync(resolve(projectRoot, 'src/components/chat/AssistantMessageBody.vue'), 'utf8')
 
   assert.match(assistantBodySource, /const isTypingPlaceholder = computed\(\(\) => ctx\.isEmptyPlaceholder\(props\.item\.id\) && ctx\.waiting\)/)
-  assert.match(assistantBodySource, /<TransitionGroup[\s\S]*v-if="renderedTimeline\.length > 0"[\s\S]*class="assistant-reply-timeline"/)
+  assert.match(assistantBodySource, /<TransitionGroup[\s\S]*v-if="renderedRows\.length > 0"[\s\S]*class="assistant-reply-timeline"/)
   assert.match(assistantBodySource, /<div v-if="isTypingPlaceholder" class="assistant-typing-placeholder">[\s\S]*<TypingDots \/>[\s\S]*<\/div>/)
   assert.match(assistantBodySource, /\.assistant-typing-placeholder\s*\{[\s\S]*min-height:\s*40px;[\s\S]*display:\s*flex;[\s\S]*align-items:\s*center;/)
   assert.doesNotMatch(assistantBodySource, /<TypingDots v-if="ctx\.isEmptyPlaceholder\(item\.id\) && ctx\.waiting" \/>/)
@@ -50,7 +50,7 @@ test('mobile user message actions are visible without hover', () => {
   assert.match(itemSource, /@media\s*\(hover:\s*none\),\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.user-message-actions--hidden\s*\{[\s\S]*?opacity:\s*0;[\s\S]*?pointer-events:\s*none;/)
 })
 
-test('settings typography and narrow tabs use semantic styles', () => {
+test('desktop settings use a two-column layout with a scrollable settings pane', () => {
   const panelSource = readFileSync(resolve(projectRoot, 'src/components/settings/SettingsPanel.vue'), 'utf8')
   const basicSource = readFileSync(resolve(projectRoot, 'src/components/settings/SettingsBasicTab.vue'), 'utf8')
   const llmSource = readFileSync(resolve(projectRoot, 'src/components/settings/SettingsLLMTab.vue'), 'utf8')
@@ -66,15 +66,16 @@ test('settings typography and narrow tabs use semantic styles', () => {
   assert.match(settingsStyles, /\.settings-item-sub\s*\{[\s\S]*?font-size:\s*13px;/)
   assert.match(settingsStyles, /\.settings-action-text\s*\{[\s\S]*?font-size:\s*12px;/)
   assert.match(llmSource, /\.llm-protocol-badge\s*\{[\s\S]*?font-size:\s*11px;/)
-  assert.match(settingsStyles, /@media\s*\(max-width:\s*720px\)\s*\{[\s\S]*?\.settings-body\s*\{[\s\S]*?flex-direction:\s*column;/)
-  assert.match(settingsStyles, /@media\s*\(max-width:\s*720px\)\s*\{[\s\S]*?\.settings-sidebar\s*\{[\s\S]*?overflow-x:\s*auto;/)
+  assert.match(panelSource, /class="flex flex-1 overflow-hidden settings-body"/)
+  assert.match(panelSource, /class="[^"]*overflow-y-auto[^"]*settings-sidebar"/)
+  assert.match(panelSource, /class="[^"]*min-w-0[^"]*overflow-y-auto[^"]*settings-content[^"]*"/)
 })
 
 test('Agent Team block is semantic, responsive, and disables active motion when requested', () => {
   const source = readFileSync(resolve(projectRoot, 'src/components/chat/AgentTeamBlock.vue'), 'utf8')
 
   assert.match(source, /<section[^>]*class="agent-team"/)
-  assert.match(source, /<button[\s\S]*aria-haspopup="dialog"/)
+  assert.match(source, /<button[\s\S]*aria-haspopup=/)
   assert.match(source, /overflow-wrap:\s*anywhere;/)
   assert.match(source, /@media\s*\(max-width:\s*480px\)/)
   assert.match(source, /@media\s*\(prefers-reduced-motion:\s*reduce\)/)

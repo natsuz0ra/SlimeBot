@@ -33,6 +33,19 @@ func (s *ChatService) cleanupTurnAttachments(items []UploadedAttachment) {
 	s.uploads.Cleanup(items)
 }
 
+func (s *ChatService) persistUserMessage(ctx context.Context, sessionID, content, displayContent string, at time.Time, uploads []UploadedAttachment) (*domain.Message, error) {
+	if strings.TrimSpace(displayContent) == "" {
+		displayContent = content
+	}
+	attachments := make([]domain.MessageAttachment, 0, len(uploads))
+	for _, upload := range uploads {
+		attachments = append(attachments, upload.ToMessageAttachment())
+	}
+	return s.store.AddMessageWithInput(ctx, domain.AddMessageInput{
+		SessionID: sessionID, Role: "user", Content: displayContent, Attachments: attachments, CreatedAt: at,
+	})
+}
+
 // buildUserPromptWithAttachments falls back to text when multimodal parts cannot be built.
 func buildUserPromptWithAttachments(userText string, attachments []UploadedAttachment) string {
 	if len(attachments) == 0 {
@@ -157,48 +170,4 @@ func normalizeToolCallResultStatus(result ToolCallResult) string {
 		return constants.ToolCallStatusRejected
 	}
 	return constants.ToolCallStatusError
-}
-
-// recordToolCallStart persists tool-call start for history and UI.
-func (s *ChatService) recordToolCallStart(
-	ctx context.Context,
-	sessionID string,
-	requestID string,
-	req ApprovalRequest,
-	startStatus string,
-) error {
-	return s.store.UpsertToolCallStart(ctx, domain.ToolCallStartRecordInput{
-		SessionID:        sessionID,
-		RequestID:        requestID,
-		ToolCallID:       req.ToolCallID,
-		ToolName:         req.ToolName,
-		Command:          req.Command,
-		ModelFuncName:    req.ModelFuncName,
-		Params:           req.Params,
-		Status:           startStatus,
-		RequiresApproval: req.RequiresApproval,
-		StartedAt:        time.Now(),
-		ParentToolCallID: req.ParentToolCallID,
-		SubagentRunID:    req.SubagentRunID,
-	})
-}
-
-// recordToolCallResult persists tool results and completion time.
-func (s *ChatService) recordToolCallResult(
-	ctx context.Context,
-	sessionID string,
-	requestID string,
-	result ToolCallResult,
-	status string,
-) error {
-	return s.store.UpdateToolCallResult(ctx, domain.ToolCallResultRecordInput{
-		SessionID:  sessionID,
-		RequestID:  requestID,
-		ToolCallID: result.ToolCallID,
-		Status:     status,
-		Output:     result.Output,
-		Error:      result.Error,
-		Metadata:   result.Metadata,
-		FinishedAt: time.Now(),
-	})
 }

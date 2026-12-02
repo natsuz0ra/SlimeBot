@@ -20,6 +20,7 @@ type SteeringMessage struct {
 	TurnID       string    `json:"turnId"`
 	Content      string    `json:"content"`
 	CreatedAt    time.Time `json:"createdAt"`
+	messageSeq   int64
 }
 
 type turnInbox struct {
@@ -116,11 +117,13 @@ func (s *ChatService) Steer(ctx context.Context, sessionID, turnID, submissionID
 		return SteeringMessage{}, errors.New("too many changes for one turn")
 	}
 	now := time.Now()
-	message, err := s.store.AddMessageWithInput(ctx, domain.AddMessageInput{SessionID: sessionID, Role: "user", Content: content, CreatedAt: now})
+	message, err := s.store.AddMessageWithInput(ctx, domain.AddMessageInput{
+		SessionID: sessionID, Role: "user", Content: content, CreatedAt: now, IsSteering: true,
+	})
 	if err != nil {
 		return SteeringMessage{}, err
 	}
-	accepted := SteeringMessage{submissionID, message.ID, turnID, content, now}
+	accepted := SteeringMessage{SubmissionID: submissionID, MessageID: message.ID, TurnID: turnID, Content: content, CreatedAt: now, messageSeq: message.Seq}
 	if len(inbox.pending) == 0 {
 		close(inbox.changed)
 	}

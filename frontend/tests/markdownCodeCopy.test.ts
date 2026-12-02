@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { renderMarkdown } from '../src/utils/markdown'
+import { renderMarkdown, resolveMarkdownImageSrc } from '../src/utils/markdown'
 
 const projectRoot = resolve(import.meta.dirname, '..')
 
@@ -41,16 +41,60 @@ test('renderMarkdown does not add copy controls for inline code', () => {
 test('PlanBlock enables copy controls for fenced code blocks', () => {
   const source = readFileSync(resolve(projectRoot, 'src/components/chat/PlanBlock.vue'), 'utf8')
 
-  assert.match(source, /renderMarkdown\(content,\s*\{\s*codeCopyButton:\s*true\s*\}\)/)
+  assert.match(source, /renderMarkdown\(content,\s*\{\s*codeCopyButton:\s*true\b/)
   assert.match(source, /@click="handleMarkdownClick"/)
 })
 
-test('markdown code copy trims trailing newlines and uses a minimal icon button', () => {
+test('markdown code actions share a keyboard-accessible toolbar', () => {
   const copySource = readFileSync(resolve(projectRoot, 'src/composables/chat/useMarkdownCodeCopy.ts'), 'utf8')
   const markdownStyles = readFileSync(resolve(projectRoot, 'src/styles/markdown.css'), 'utf8')
 
   assert.match(copySource, /replace\(\s*\/\\n\+\$\/,\s*''\s*\)/)
-  assert.match(markdownStyles, /\.markdown-code-copy-btn\s*\{[\s\S]*?width:\s*22px;[\s\S]*?height:\s*22px;[\s\S]*?border:\s*0;[\s\S]*?background:\s*transparent;[\s\S]*?opacity:\s*0\.9;/)
+  assert.match(markdownStyles, /\.markdown-code-actions button\s*\{[^}]*width:\s*28px;[^}]*height:\s*28px;/)
   assert.match(markdownStyles, /\.markdown-code-copy-btn::before\s*\{[\s\S]*?width:\s*14px;[\s\S]*?height:\s*14px;/)
-  assert.match(markdownStyles, /\.markdown-code-block--single-line \.markdown-code-copy-btn\s*\{[\s\S]*?top:\s*50%;[\s\S]*?transform:\s*translateY\(-50%\);/)
+  assert.match(markdownStyles, /\.markdown-code-block:focus-within \.markdown-code-actions/)
+})
+
+test('terminal controls are limited to shell fences and escape their label', () => {
+  const options = { codeCopyButton: true, terminalLabel: '"Send"' }
+  const shell = renderMarkdown('\x60\x60\x60bash\necho hello\n\x60\x60\x60', options)
+  const source = renderMarkdown('\x60\x60\x60ts\nconst x = 1\n\x60\x60\x60', options)
+  assert.match(shell, /markdown-code-terminal-btn" data-code-lang="bash" title="&quot;Send&quot;"/)
+  assert.doesNotMatch(source, /markdown-code-terminal-btn/)
+})
+
+test('markdown links omit underline and images render with safe sources and lightbox hooks', () => {
+  const markdownStyles = readFileSync(resolve(projectRoot, 'src/styles/markdown.css'), 'utf8')
+  assert.match(markdownStyles, /\.bubble-markdown a\s*\{[^}]*text-decoration:\s*none;/)
+  assert.match(markdownStyles, /\.bubble-markdown \.markdown-image-frame/)
+  assert.match(markdownStyles, /\.bubble-markdown \.markdown-image\s*\{/)
+
+  const remoteHtml = renderMarkdown('![Weather chart](https://example.com/chart.png)')
+  assert.match(remoteHtml, /class="markdown-image-frame"/)
+  assert.match(remoteHtml, /src="https:\/\/example\.com\/chart\.png"/)
+  assert.match(remoteHtml, /class="markdown-image-caption">Weather chart<\/span>/)
+
+  const localHtml = renderMarkdown('![Diagram](assets/arch.png)', { sessionId: 'sess-1' })
+  assert.match(localHtml, /src="\/api\/sessions\/sess-1\/workspace\/image\?path=assets%2Farch\.png"/)
+
+  const winHtml = renderMarkdown('![Win](C:\\temp\\shot.png)', { sessionId: 'sess-1' })
+  assert.match(winHtml, /src="\/api\/sessions\/sess-1\/workspace\/image\?path=C%3A%2Ftemp%2Fshot\.png"/)
+
+  const mediaHtml = renderMarkdown('MEDIA:./out/graph.webp', { sessionId: 'sess-1' })
+  assert.match(mediaHtml, /src="\/api\/sessions\/sess-1\/workspace\/image\?path=\.%2Fout%2Fgraph\.webp"/)
+
+  const dataPng = 'data:image/png;base64,iVBORw0KGgo='
+  assert.equal(resolveMarkdownImageSrc(dataPng)?.src, dataPng)
+  assert.equal(resolveMarkdownImageSrc('javascript:alert(1)', 'sess-1'), null)
+  assert.equal(resolveMarkdownImageSrc('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', 'sess-1'), null)
+})
+
+test('renderMarkdown skips auto-highlight on unlabeled fences during streaming and highlights once settled', () => {
+  const source = '```\nfunction add(a, b) { return a + b }\n```'
+  const streamingHtml = renderMarkdown(source, { streaming: true })
+  const settledHtml = renderMarkdown(source, { streaming: false })
+
+  assert.match(streamingHtml, /<span class="hljs">function add\(a, b\) \{ return a \+ b \}\n<\/span>/)
+  assert.doesNotMatch(streamingHtml, /class="hljs-[a-z-]+/)
+  assert.match(settledHtml, /class="hljs-[a-z-]+/)
 })

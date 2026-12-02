@@ -22,7 +22,6 @@ func TestApprovalBroker_ApproveFlow(t *testing.T) {
 		}
 		waitCh <- resp.Approved
 	}()
-	time.Sleep(20 * time.Millisecond)
 
 	approved, err := broker.ResolveByCallback("chat_1", approveData)
 	if err != nil {
@@ -57,14 +56,12 @@ func TestApprovalBroker_RejectCrossChat(t *testing.T) {
 
 func TestApprovalBroker_RejectExpiredToken(t *testing.T) {
 	broker := NewApprovalBroker()
-	now := time.Now()
-	broker.now = func() time.Time { return now }
-	approveData, _, err := broker.Register("tc_3", "chat_3", 100*time.Millisecond)
+	approveData, _, err := broker.Register("tc_3", "chat_3", time.Nanosecond)
 	if err != nil {
 		t.Fatalf("register failed: %v", err)
 	}
+	time.Sleep(time.Millisecond)
 
-	broker.now = func() time.Time { return now.Add(500 * time.Millisecond) }
 	_, err = broker.ResolveByCallback("chat_3", approveData)
 	if err == nil {
 		t.Fatal("expected expired token error")

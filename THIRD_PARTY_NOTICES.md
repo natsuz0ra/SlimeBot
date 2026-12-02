@@ -1,6 +1,6 @@
 # Third-party notices
 
-The following notices cover the Go dependencies introduced for local privacy inference.
+The following notices cover dependencies and bundled provider assets.
 
 ## Gonum v0.17.0
 
@@ -59,3 +59,38 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Provider presets, model catalog, and brand icons
+
+The embedded model capability catalog is derived from Magpie’s bundled snapshot of [models.dev](https://models.dev/).
+
+The preset data and bundled provider logos come from Magpie, which sources brand icons from LobeHub Icons. Brand names and logos identify their respective providers and remain the property of their owners. [Magpie](https://github.com/yetone/magpie) · [LobeHub Icons](https://github.com/lobehub/lobe-icons)
+
+```text
+MIT License
+
+Copyright (c) 2026 yetone
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Desktop fonts
+
+Geist and JetBrains Mono are distributed under the SIL Open Font License 1.1. Their copyright and license texts ship with the desktop app in `licenses/Geist.txt` and `licenses/JetBrains-Mono.txt`. [Geist](https://github.com/vercel/geist-font) · [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)

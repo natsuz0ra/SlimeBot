@@ -77,7 +77,12 @@ func RunHelper(ctx context.Context, opts HelperOptions) error {
 	waitForParentExit(opts.ParentPID, 12*time.Second)
 
 	writeStatus(PhaseChecking, "Checking release assets", "")
-	service := NewService(ServiceOptions{CurrentVersion: current, Repo: repo, StatusPath: statusPath})
+	service := NewService(ServiceOptions{
+		CurrentVersion: current,
+		Repo:           repo,
+		StatusPath:     statusPath,
+		GitHubToken:    opts.GitHubToken,
+	})
 	release, err := service.fetchReleaseByTag(ctx, target)
 	if err != nil {
 		return fail("Failed to check target release", err)

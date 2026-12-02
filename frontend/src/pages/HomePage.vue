@@ -3,37 +3,48 @@ import { computed, nextTick, onMounted, onUnmounted, ref, toRef, watch } from 'v
 import { useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { apiClient } from '@/api/client'
-import {
-  mdiDeleteOutline,
-  mdiMenu,
-  mdiCalendarClockOutline,
-  mdiPencilOutline,
-  mdiPaperclip,
-} from '@mdi/js'
+import { CalendarClock, Download, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2 } from 'lucide-vue-next'
 
 import QuestionAnswerDrawer from '@/components/chat/QuestionAnswerDrawer.vue'
 import TodoPanel from '@/components/chat/TodoPanel.vue'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
 import ChatComposer from '@/components/chat/ChatComposer.vue'
+import TerminalDrawer from '@/components/chat/TerminalDrawer.vue'
+import SessionExportDialog from '@/components/chat/SessionExportDialog.vue'
+import WorkspaceDrawer from '@/components/chat/WorkspaceDrawer.vue'
 import ChatCheckpointDialog from '@/components/chat/ChatCheckpointDialog.vue'
 import CooperativePanel from '@/components/chat/CooperativePanel.vue'
 import ChatMessageList from '@/components/chat/ChatMessageList.vue'
+import ToolCallCard from '@/components/chat/ToolCallCard.vue'
 import HomeDialogs from '@/components/home/HomeDialogs.vue'
 import HomeHeaderBar from '@/components/home/HomeHeaderBar.vue'
+import SettingsModal from '@/components/home/SettingsModal.vue'
+import WorkspaceInspector from '@/components/home/WorkspaceInspector.vue'
+import WorkspaceUtilityRail from '@/components/home/WorkspaceUtilityRail.vue'
 import ChatSearchDialog from '@/components/home/ChatSearchDialog.vue'
 import ScheduledTasksWorkspace from '@/components/home/ScheduledTasksWorkspace.vue'
 import HomeSidebar from '@/components/home/HomeSidebar.vue'
 import AppLogo from '@/components/ui/AppLogo.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
-import { provideChatContext } from '@/composables/chat/useChatContext'
+import { provideChatContext, type ToolCallLocation } from '@/composables/chat/useChatContext'
 import { useHomeChatPage } from '@/composables/home/useHomeChatPage'
 import { useHomeShortcuts } from '@/composables/home/useHomeShortcuts'
 import { useHomeTransitions } from '@/composables/home/useHomeTransitions'
+import { useResizablePanel } from '@/composables/home/useResizablePanel'
 import { useUpdateNotice } from '@/composables/useUpdateNotice'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
-import { useAuthStore } from '@/stores/auth'
-import type { SettingsTabKey } from '@/types/settings'
+import { useTerminalStore } from '@/stores/terminal'
+import { extractTerminalCommand, canStageTerminalCommand } from '@/utils/terminalLink'
+import { acpAPI } from '@/api/acp'
+import { messagePlatformAPI } from '@/api/messagePlatform'
+import { skillsAPI } from '@/api/skills'
+import { updateAPI } from '@/api/update'
+import { sessionAPI, type HistoryNavItem, type SessionItem } from '@/api/chat'
+import { checkpointAPI } from '@/api/checkpoints'
+import { inspectionState, resolveWorkspacePath, type InspectorAction, type InspectorTab } from '@/utils/workspaceInspector'
+import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
+import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
+import { workspaceAPI, type WorkspaceGitStatus } from '@/api/workspace'
 
 const {
   t,
@@ -51,6 +62,17 @@ const searchVisible = ref(false)
 const shortcutsHelpVisible = ref(false)
 const settingsInitialTab = ref<SettingsTabKey>('basic')
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
+const composerFooterRef = ref<HTMLElement | null>(null)
+const composerFooterHeight = ref(0)
+watch(composerFooterRef, (footer, _, onCleanup) => {
+  composerFooterHeight.value = footer?.offsetHeight ?? 0
+  if (!footer) return
+  const observer = new ResizeObserver(() => { composerFooterHeight.value = footer.offsetHeight })
+  observer.observe(footer)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
+const terminalRef = ref<InstanceType<typeof TerminalDrawer>>()
+const terminal = useTerminalStore()
 const dragDepth = ref(0)
 const route = useRoute()
 const router = useRouter()
@@ -69,6 +91,354 @@ const checkpointSession = computed(() => {
 const privacyMappingTarget = ref<{ id: string; name: string; busy: boolean; error: string }>()
 const announcePrivacyMappingCleared = ref(false)
 const toast = useToast()
+const exportSession = ref<SessionItem>()
+const pinning = new Set<string>()
+const skills = ref<SkillItem[]>([])
+const configuredPlatforms = ref<MessagePlatformConfig[]>([])
+let platformConfigsRequest: AbortController | undefined
+const slashCommands = computed(() => getSlashCommands(
+  skills.value, command => t(`slashCommand.${command}`), name => t('slashSkillPrompt', { name }),
+))
+const floatingSession = computed(() => store.sessions.find(session => session.id === sessions.activeSessionMenu?.id))
+const acpAgentName = computed(() => {
+  const agentId = sessions.currentSession?.acpAgentId
+  if (!agentId) return undefined
+  return models.acpAgents.find(agent => agent.id === agentId)?.name || agentId
+})
+const resettingACPSession = ref(false)
+
+async function resetACPSession() {
+  const sessionId = store.currentSessionId
+  if (!sessionId || resettingACPSession.value) return
+  resettingACPSession.value = true
+  try {
+    await acpAPI.reset(sessionId)
+    toast.success(t('acpRestartSuccess'))
+    await store.loadSessions()
+  } catch {
+    toast.error(t('acpRestartFailed'))
+  } finally {
+    resettingACPSession.value = false
+  }
+}
+const RAIL_VISIBLE_STORAGE_KEY = 'slimebot:layout:rail-visible'
+const INSPECTOR_TAB_STORAGE_KEY = 'slimebot:layout:inspector-tab'
+const INSPECTOR_WIDE_STORAGE_KEY = 'slimebot:layout:inspector-wide'
+
+function readLayoutBoolean(key: string, fallback: boolean) {
+  if (typeof localStorage === 'undefined') return fallback
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw === 'true') return true
+    if (raw === 'false') return false
+  } catch { /* ignore */ }
+  return fallback
+}
+
+function readLayoutInspectorTab(): InspectorTab | null {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(INSPECTOR_TAB_STORAGE_KEY)
+    if (raw === 'diff' || raw === 'agents' || raw === 'files') return raw
+  } catch { /* ignore */ }
+  return null
+}
+
+function writeLayoutItem(key: string, value: string | null) {
+  if (typeof localStorage === 'undefined') return
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  } catch { /* ignore */ }
+}
+
+const railVisible = ref(readLayoutBoolean(RAIL_VISIBLE_STORAGE_KEY, true))
+const {
+  width: utilityRailWidth,
+  resizing: utilityRailResizing,
+  startResize: startUtilityRailResize,
+  resetWidth: resetUtilityRailWidth,
+} = useResizablePanel({
+  storageKey: 'slimebot:rail-width',
+  defaultWidth: 206,
+  minWidth: 180,
+  maxWidth: () => (typeof window === 'undefined' ? 360 : Math.min(360, Math.round(window.innerWidth * 0.35))),
+  edge: 'left',
+})
+const inspectorTab = ref<InspectorTab | null>(readLayoutInspectorTab())
+const inspectorWide = ref(inspectorTab.value !== null && readLayoutBoolean(INSPECTOR_WIDE_STORAGE_KEY, false))
+watch(railVisible, (value) => writeLayoutItem(RAIL_VISIBLE_STORAGE_KEY, String(value)))
+watch(inspectorTab, (value) => writeLayoutItem(INSPECTOR_TAB_STORAGE_KEY, value === 'diff' || value === 'agents' || value === 'files' ? value : null))
+watch(inspectorWide, (value) => writeLayoutItem(INSPECTOR_WIDE_STORAGE_KEY, String(value)))
+const inspectorButton = ref<HTMLButtonElement>()
+const focusedAgent = ref<{ id: string }>()
+const selectedTool = ref<ToolCallLocation>()
+const directAgentTool = computed(() => selectedTool.value && tools.getReplyToolItem(selectedTool.value.messageId, selectedTool.value.toolCallId))
+const requestedPath = ref('')
+const agentSummary = ref<{ agents: { id: string; title: string; status: string; activity: string }[]; active: number; approvals: number }>({
+  agents: [], active: 0, approvals: 0,
+})
+const checkpointCount = ref<number>()
+const gitStatus = ref<WorkspaceGitStatus>()
+const gitLoading = ref(false)
+const gitFailed = ref(false)
+const workspaceDirectory = computed(() => store.currentWorkingDirectory.trim())
+const layout = computed(() => inspectionState(railVisible.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen))
+const platform = window.slimebotDesktop?.platform
+let statusRequest: AbortController | undefined
+let checkpointRequest: AbortController | undefined
+
+async function refreshWorkspace() {
+  await Promise.all([refreshGitStatus(), refreshCheckpointCount()])
+}
+
+function onBranchSwitched(id: string, branch: string) {
+  if (id === store.currentSessionId && gitStatus.value) {
+    requestedPath.value = ''
+    gitStatus.value = { ...gitStatus.value, branch, changes: [], truncated: false }
+  }
+  void refreshWorkspace()
+}
+
+async function refreshCheckpointCount() {
+  checkpointRequest?.abort()
+  const id = checkpointSession.value?.id
+  if (!id || isTasksWorkspace.value) return
+  const request = new AbortController()
+  checkpointRequest = request
+  try {
+    const list = await checkpointAPI.list(id, request.signal)
+    if (!request.signal.aborted) checkpointCount.value = list?.length ?? 0
+  } catch {
+    if (!request.signal.aborted) checkpointCount.value = undefined
+  }
+}
+
+function openCheckpoints() {
+  if (checkpointSession.value) checkpointSessionId.value = checkpointSession.value.id
+  else toast.warning(t('slashNeedsWorkspace'))
+}
+
+function openInspector(action: InspectorAction, focus?: string) {
+  if (action === 'terminal') {
+    if (!terminal.isOpen) void toggleTerminal()
+    return
+  }
+  if (action === 'checkpoints') {
+    openCheckpoints()
+    return
+  }
+  if (action === 'diff') requestedPath.value = focus ? resolveWorkspacePath(workspaceDirectory.value, focus, platform === 'win32') : ''
+  if (action === 'agents') {
+    focusedAgent.value = focus ? { id: focus } : undefined
+    selectedTool.value = undefined
+  }
+  inspectorTab.value = action
+  if (action === 'diff') void refreshGitStatus()
+}
+
+async function closeInspector() {
+  inspectorTab.value = null
+  inspectorWide.value = false
+  railVisible.value = true
+  await nextTick()
+  inspectorButton.value?.focus()
+}
+
+function toggleLeftSidebar() {
+  if (inspectorWide.value) {
+    inspectorWide.value = false
+    ui.drawerOpen = true
+  } else {
+    ui.toggleSidebar()
+  }
+}
+
+function toggleUtilityRail() {
+  if (inspectorTab.value) void closeInspector()
+  else railVisible.value = !railVisible.value
+}
+
+async function openDesktopDirectory(inEditor = false) {
+  const desktop = window.slimebotDesktop
+  if (!workspaceDirectory.value) return
+  if (!desktop) {
+    toast.warning(t('desktopRequiresApp'))
+    return
+  }
+  try {
+    if (inEditor) await desktop.openInEditor(workspaceDirectory.value)
+    else await desktop.openPath(workspaceDirectory.value)
+  } catch {
+    toast.error(t(inEditor ? 'desktopOpenEditorFailed' : 'desktopOpenFolderFailed'))
+  }
+}
+
+async function changeWorkspaceDirectory() {
+  const desktop = window.slimebotDesktop
+  if (!desktop) {
+    toast.warning(t('desktopRequiresApp'))
+    return
+  }
+  const sessionId = store.currentSessionId
+  try {
+    const path = await desktop.chooseWorkingDirectory(workspaceDirectory.value)
+    if (!path) return
+    const selected = await sessionAPI.validateWorkingDirectory(path)
+    if (sessionId !== store.currentSessionId || isTasksWorkspace.value) return
+    if (sessionId) await sessions.createSession(selected.path)
+    else store.setDraftWorkingDirectory(selected.path)
+  } catch {
+    toast.error(t('workspaceInvalid'))
+  }
+}
+
+async function refreshGitStatus() {
+  statusRequest?.abort()
+  const id = store.currentSessionId
+  if (isTasksWorkspace.value || !id || !workspaceDirectory.value) return
+  const request = new AbortController()
+  statusRequest = request
+  gitLoading.value = true
+  gitFailed.value = false
+  try {
+    const status = await workspaceAPI.status(id, request.signal)
+    if (!request.signal.aborted) gitStatus.value = status
+  } catch {
+    if (!request.signal.aborted) gitFailed.value = true
+  } finally {
+    if (!request.signal.aborted) gitLoading.value = false
+  }
+}
+
+watch([() => store.currentSessionId, workspaceDirectory, isTasksWorkspace], () => {
+  requestedPath.value = ''
+  focusedAgent.value = undefined
+  selectedTool.value = undefined
+  agentSummary.value = { agents: [], active: 0, approvals: 0 }
+  checkpointCount.value = undefined
+  gitStatus.value = undefined
+  gitLoading.value = false
+  gitFailed.value = false
+  if (isTasksWorkspace.value) {
+    inspectorTab.value = null
+    inspectorWide.value = false
+  }
+  void refreshWorkspace()
+}, { immediate: true })
+watch([() => store.waiting, () => store.backgroundTaskCount], ([waiting, jobs], [wasWaiting, previousJobs]) => {
+  if ((!waiting && wasWaiting) || jobs < previousJobs) void refreshWorkspace()
+})
+
+async function quoteWorkspacePath(path: string) {
+  const longest = Math.max(0, ...(path.match(/`+/g) ?? []).map(match => match.length))
+  const fence = '`'.repeat(longest + 1)
+  const text = path.replace(/[\r\n]/g, ' ')
+  await appendToComposer(t('workspaceQuote', { path: `${fence} ${text} ${fence}` }))
+}
+
+async function refreshSlashSkills() {
+  try {
+    skills.value = await skillsAPI.list()
+  } catch {
+    // Keep the last loaded skills if the request fails.
+  }
+}
+
+async function refreshPlatformConfigs() {
+  platformConfigsRequest?.abort()
+  const request = new AbortController()
+  platformConfigsRequest = request
+  try {
+    const configs = await messagePlatformAPI.list(request.signal)
+    if (!request.signal.aborted) configuredPlatforms.value = configs
+  } catch {
+    // Keep the last loaded configs if the request fails.
+  }
+}
+
+let settingsTrigger: HTMLElement | null = null
+watch(() => ui.settingsVisible, async visible => {
+  if (visible) {
+    settingsTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    return
+  }
+  await nextTick()
+  if (!ui.settingsVisible && settingsTrigger?.isConnected) settingsTrigger.focus()
+  settingsTrigger = null
+  void refreshSlashSkills()
+  void refreshPlatformConfigs()
+})
+
+async function toggleSessionPin(session: SessionItem) {
+  sessions.activeSessionMenu = null
+  if (pinning.has(session.id)) return
+  pinning.add(session.id)
+  try { await store.setSessionPinned(session.id, !session.isPinned) }
+  catch { toast.error(t('sessionPinFailed')) }
+  finally { pinning.delete(session.id) }
+}
+
+function showSessionExport(session?: SessionItem) {
+  sessions.activeSessionMenu = null
+  if (session) exportSession.value = session
+  else toast.warning(t('slashNeedsSession'))
+}
+
+function runSlashAction(command: WorkspaceCommand) {
+  switch (command) {
+    case 'terminal': void toggleTerminal(); break
+    case 'plan': composer.onPlanToggle(); break
+    case 'help': shortcutsHelpVisible.value = true; break
+    case 'export': showSessionExport(sessions.currentSession); break
+    case 'compact':
+      if (store.currentSessionId) void store.compactContext(models.selectedModelId)
+      else toast.warning(t('slashNeedsSession'))
+      break
+    case 'checkpoints': openCheckpoints(); break
+    case 'clear-privacy':
+      if (sessions.currentSession) openPrivacyMappingConfirmation()
+      else toast.warning(t('slashNeedsSession'))
+      break
+    case 'workspace': openInspector('files'); break
+  }
+}
+
+function terminalError() {
+  toast.error(t('terminalError'))
+}
+
+async function toggleTerminal() {
+  if (terminal.isOpen) {
+    terminal.isOpen = false
+    await nextTick()
+    composerRef.value?.focus()
+    return
+  }
+  try {
+    await terminal.openFor({ chatSessionId: store.currentSessionId || undefined, cwd: store.currentWorkingDirectory })
+  } catch { terminalError() }
+}
+
+async function sendToTerminal(code: string, language: string) {
+  const command = extractTerminalCommand(code, language)
+  if (!canStageTerminalCommand(command, true)) {
+    toast.error(t('terminalUnsafeCommand'))
+    return
+  }
+  try {
+    const tab = await terminal.openFor({ chatSessionId: store.currentSessionId || undefined, cwd: store.currentWorkingDirectory }, true)
+    await nextTick()
+    if (tab) terminalRef.value?.stage(tab.id, command)
+  } catch { terminalError() }
+}
+
+async function appendToComposer(text: string) {
+  terminal.isMaximized = false
+  composer.inputValue = composer.inputValue ? `${composer.inputValue}\n\n${text}` : text
+  await nextTick()
+  composerRef.value?.focusAtEnd()
+}
 
 watch([() => store.currentSessionId, isTasksWorkspace], () => {
   checkpointSessionId.value = undefined
@@ -110,7 +480,6 @@ async function openTasks() {
   ui.topMenuVisible = false
   sessions.activeSessionMenu = null
   await router.push('/tasks')
-  if (window.matchMedia('(max-width: 767px)').matches) ui.drawerOpen = false
 }
 async function pickChat(id: string) {
   await sessions.pickSession(id)
@@ -120,6 +489,23 @@ async function pickSearchResult(hit: Parameters<typeof sessions.pickSearchResult
   await sessions.pickSearchResult(hit)
   await router.push(`/chat/${encodeURIComponent(hit.sessionId)}`)
 }
+async function jumpToUnloadedHistoryItem(item: HistoryNavItem) {
+  const sessionId = store.currentSessionId
+  if (!sessionId) return
+  try {
+    await sessions.pickSearchResult({
+      sessionId,
+      sessionName: sessions.currentSession?.name || '',
+      messageId: item.id,
+      role: 'user',
+      snippet: item.content,
+      createdAt: item.createdAt,
+      seq: item.seq,
+    })
+  } catch {
+    toast.error(t('chatSearchOpenFailed'))
+  }
+}
 function openSettings(initialTab: SettingsTabKey = 'basic') {
   settingsInitialTab.value = initialTab
   ui.settingsVisible = true
@@ -127,11 +513,6 @@ function openSettings(initialTab: SettingsTabKey = 'basic') {
 async function openSessionFromSettings(sessionId: string) {
   ui.settingsVisible = false
   await pickChat(sessionId)
-}
-function onUsageBudgetSaved() {
-  if (models.selectedModelId) {
-    void store.refreshContextUsage(models.selectedModelId)
-  }
 }
 function hasFileTransfer(event: DragEvent): boolean {
   const types = event.dataTransfer?.types
@@ -201,29 +582,45 @@ function onWindowDrop(event: DragEvent) {
 }
 const { isDark, toggleTheme } = useTheme()
 const {
+  checkResult: updateCheckResult,
+  latestVersion: updateLatestVersion,
+  hasUpdateAvailable,
   hasUnreadUpdate,
   checkForUpdate,
   setUpdateCheckResult,
   markUpdateNoticeRead,
 } = useUpdateNotice()
-const authStore = useAuthStore()
+async function triggerQuickUpdate() {
+  openSettings('update')
+  if (!updateCheckResult.value?.updateAvailable || !updateCheckResult.value.canApply) return
+  try {
+    const job = await updateAPI.job()
+    if (job.phase === 'idle' || job.phase === 'failed' || job.phase === 'ready') {
+      await updateAPI.apply(updateCheckResult.value.latest)
+    }
+  } catch (err: unknown) {
+    toast.error(err instanceof Error ? err.message : t('updateApplyFailed'))
+  }
+}
 const {
-  playHomeLoginEnter,
   playChatContentSwitch,
   chatContentSwitchDirection,
-  accountDialogVisible,
   isChatAssistantAvatarAnimated,
-  onAccountUpdated,
 } = useHomeTransitions({
   t,
   route,
   store,
   loading: toRef(ui, 'loading'),
   isEmptySession: toRef(ui, 'isEmptySession'),
-  authStore,
 })
 
 provideChatContext({
+  sendToTerminal,
+  openWorkspaceDiff: path => openInspector('diff', path),
+  openAgentDetails: (id, tool) => {
+    openInspector('agents', id)
+    selectedTool.value = tool
+  },
   waiting: computed(() => store.waiting),
   planGenerating: computed(() => store.planGenerating),
   latestEditableUserMessageId: computed(() => store.latestEditableUserMessageId),
@@ -260,8 +657,8 @@ const { isMac, isDesktop } = useHomeShortcuts({
     || ui.renameVisible
     || ui.deleteConfirmVisible
     || tools.toolDetailVisible
-    || accountDialogVisible.value
     || checkpointSessionId.value
+    || exportSession.value
     || privacyMappingTarget.value
     || store.pendingQuestions,
   ),
@@ -277,6 +674,9 @@ const { isMac, isDesktop } = useHomeShortcuts({
   isMessagePlatformSession: () => sessions.isMessagePlatformSession,
   onAction: (action) => {
     switch (action) {
+      case 'open-search':
+        searchVisible.value = true
+        break
       case 'toggle-search':
         searchVisible.value = !searchVisible.value
         break
@@ -284,7 +684,10 @@ const { isMac, isDesktop } = useHomeShortcuts({
         void sessions.createSession().then(() => nextTick(() => composerRef.value?.focus()))
         break
       case 'toggle-sidebar':
-        ui.toggleSidebar()
+        toggleLeftSidebar()
+        break
+      case 'toggle-terminal':
+        void toggleTerminal()
         break
       case 'toggle-settings':
         if (ui.settingsVisible) ui.settingsVisible = false
@@ -304,6 +707,10 @@ const { isMac, isDesktop } = useHomeShortcuts({
 })
 
 onMounted(() => {
+  window.addEventListener('focus', refreshWorkspace)
+  void refreshSlashSkills()
+  void refreshPlatformConfigs()
+  void terminal.refresh().catch(() => {})
   void checkForUpdate()
   window.addEventListener('dragover', onWindowDragOver)
   window.addEventListener('drop', onWindowDrop)
@@ -312,6 +719,10 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('focus', refreshWorkspace)
+  checkpointRequest?.abort()
+  statusRequest?.abort()
+  platformConfigsRequest?.abort()
   window.removeEventListener('dragover', onWindowDragOver)
   window.removeEventListener('drop', onWindowDrop)
   window.removeEventListener('dragend', resetDragDepth)
@@ -320,6 +731,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <SessionExportDialog v-if="exportSession" :session="exportSession" @close="exportSession = undefined" />
   <ChatSearchDialog :visible="searchVisible" :pick-result="pickSearchResult" @close="searchVisible = false" />
   <ChatCheckpointDialog
     v-if="checkpointSession?.workingDirectory"
@@ -330,6 +742,7 @@ onUnmounted(() => {
     :turn-running="store.waiting"
     :workspace-running="store.waiting || store.backgroundTaskCount > 0"
     @close="checkpointSessionId = undefined"
+    @restored="refreshWorkspace"
   />
   <AppDialog
     :visible="!!privacyMappingTarget"
@@ -352,78 +765,105 @@ onUnmounted(() => {
   </AppDialog>
   <p class="sr-only" role="status">{{ announcePrivacyMappingCleared ? t('sessionPrivacyDestroyed') : '' }}</p>
   <div
-    class="page-shell h-screen w-screen flex overflow-hidden transition-colors duration-200"
-    :class="{ 'home-login-entering': playHomeLoginEnter }"
+    class="page-shell h-full w-full flex overflow-hidden transition-colors duration-200"
+    :class="{
+      'desktop-windows': platform === 'win32',
+      'desktop-mac': platform === 'darwin',
+      'desktop-sidebar-hidden': !layout.sidebar,
+    }"
   >
     <!-- Full-bleed edge-to-edge workspace shell -->
     <div
       class="page-card relative w-full h-full flex overflow-hidden"
+      :inert="ui.settingsVisible"
     >
 
       <!-- ───── Sidebar ───── -->
       <Transition name="sidebar">
         <HomeSidebar
-          v-if="ui.drawerOpen"
+          v-if="layout.sidebar"
           :sessions="store.sessions"
+          :configured-platforms="configuredPlatforms"
           :current-session-id="isTasksWorkspace ? undefined : store.currentSessionId"
           :tasks-active="isTasksWorkspace"
           :is-dark="isDark"
           :has-update-notice="hasUnreadUpdate"
+          :update-available="hasUpdateAvailable"
+          :update-latest-version="updateLatestVersion"
           :set-sidebar-list-ref="sessions.setSidebarListRef"
           @create-session="sessions.createSession"
           @pick-session="pickChat"
           @toggle-session-menu="ui.toggleSessionMenu"
+          @toggle-sidebar="toggleLeftSidebar"
           @toggle-theme="toggleTheme"
+          @quick-update="triggerQuickUpdate"
           @open-settings="openSettings('basic')"
           @open-search="searchVisible = true"
           @open-tasks="openTasks"
         />
       </Transition>
 
-      <!-- Sidebar overlay -->
-      <Transition name="mask-fade">
-        <div
-          v-if="ui.drawerOpen"
-          class="sidebar-mask absolute inset-0 z-20 md:hidden"
-          @click="ui.drawerOpen = false"
-        />
-      </Transition>
-
-      <!-- ───── Main content ───── -->
       <main class="relative z-0 flex-1 flex flex-col min-w-0">
-
-        <header v-if="isTasksWorkspace" class="header-bar flex items-center gap-2.5 h-12 shrink-0 px-3">
-          <button type="button" class="sb-text-muted w-8 h-8 flex items-center justify-center rounded-lg cursor-pointer" :aria-label="t('scheduleToggleSidebar')" @click="ui.toggleSidebar"><MdiIcon :path="mdiMenu" :size="18" /></button>
-          <MdiIcon :path="mdiCalendarClockOutline" :size="17" class="sb-text-muted" />
+        <header v-if="isTasksWorkspace" class="header-bar desktop-drag flex items-center gap-2.5 h-10 shrink-0 px-3">
+          <button
+            v-if="!layout.sidebar"
+            type="button"
+            class="sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+            :aria-label="t('scheduleToggleSidebar')"
+            :title="t('scheduleToggleSidebar')"
+            @click="ui.toggleSidebar"
+          >
+            <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
+          </button>
+          <CalendarClock :size="17" :stroke-width="1.75" class="sb-text-muted" aria-hidden="true" />
           <span class="sb-text-primary text-sm font-semibold">{{ t('scheduleSettings') }}</span>
         </header>
-        <div v-if="isTasksWorkspace" class="sb-scrollbar flex-1 min-h-0 overflow-y-auto">
-          <ScheduledTasksWorkspace :model-options="models.modelSelectOptions" :initial-working-directory="store.currentWorkingDirectory" />
+        <div v-if="isTasksWorkspace" class="tasks-workspace-scroll sb-scrollbar flex-1 min-h-0 overflow-y-auto">
+          <ScheduledTasksWorkspace :model-options="models.modelSelectOptions" :models="models.modelOptions" :initial-working-directory="store.currentWorkingDirectory" />
         </div>
         <template v-else>
         <HomeHeaderBar
           :current-session="sessions.currentSession"
+          :working-directory="workspaceDirectory"
           :can-manage-current-session="sessions.canManageCurrentSession"
           :top-menu-visible="ui.topMenuVisible"
+          :sidebar-open="layout.sidebar"
           :network-status-text="network.networkStatusText"
           :connection-status="store.connectionStatus"
-          @toggle-sidebar="ui.toggleSidebar"
+          :acp-agent-name="acpAgentName"
+          @toggle-sidebar="toggleLeftSidebar"
           @update:top-menu-visible="ui.topMenuVisible = $event"
           @rename-current="sessions.currentSession && sessions.openRename(sessions.currentSession.id, sessions.currentSession.name)"
+          @pin-current="sessions.currentSession && toggleSessionPin(sessions.currentSession)"
+          @export-current="showSessionExport(sessions.currentSession)"
           @remove-current="sessions.currentSession && sessions.removeSession(sessions.currentSession.id)"
-          @open-checkpoints="checkpointSessionId = checkpointSession?.id"
+          @open-checkpoints="openCheckpoints"
           @clear-privacy-mappings="openPrivacyMappingConfirmation"
+          @reset-acp-session="resetACPSession"
         >
           <template #right>
-            <CooperativePanel
-              header
-              :session-id="store.currentSessionId"
-              @settled="id => !store.waiting && store.loadNewMessagesForSession(id)"
-            />
+            <button type="button" class="desktop-icon" :aria-pressed="layout.rail" :aria-label="t('desktopUtilityRail')"
+              :title="t('desktopUtilityRail')" @click="toggleUtilityRail"><List :size="16" aria-hidden="true" /></button>
+            <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" :title="t('terminalTitle') + (isMac ? ' (⌘`)' : ' (Ctrl+`)')"
+              :aria-label="t('terminalTitle')" @click="toggleTerminal">
+              <PanelBottom :size="16" aria-hidden="true" />
+              <span v-if="terminal.hasRunning && !terminal.isOpen" class="terminal-header-dot" />
+            </button>
+            <button ref="inspectorButton" type="button" class="desktop-icon" :aria-pressed="Boolean(inspectorTab)"
+              :aria-label="t('desktopOpenInspector')" :title="t('desktopOpenInspector')"
+              @click="inspectorTab ? closeInspector() : openInspector('launcher')"><PanelRight :size="16" aria-hidden="true" /></button>
           </template>
         </HomeHeaderBar>
         <div
+          class="desktop-body"
+          :class="{ 'desktop-body--has-rail': layout.rail }"
+          :style="{ '--utility-rail-width': `${utilityRailWidth}px` }"
+        >
+          <div class="desktop-chat-column">
+        <div
+          v-show="!(terminal.isOpen && terminal.isMaximized)"
           class="chat-content-shell relative"
+          :style="{ '--chat-composer-height': `${composerFooterHeight}px` }"
           :class="[
             playChatContentSwitch ? 'chat-content-shell--switching' : '',
             chatContentSwitchDirection === 'backward'
@@ -438,7 +878,7 @@ onUnmounted(() => {
           <Transition name="overlay-fade">
             <div v-if="isDragOver" class="chat-drop-overlay pointer-events-none">
               <div class="chat-drop-card">
-                <MdiIcon :path="mdiPaperclip" :size="24" />
+                <Paperclip :size="24" :stroke-width="1.75" aria-hidden="true" />
                 <div class="chat-drop-title">{{ store.waiting ? t('uploadDropBlockedStreaming') : t('uploadDropTitle') }}</div>
                 <div v-if="!store.waiting" class="chat-drop-hint">{{ t('uploadTipLine2') }}</div>
               </div>
@@ -446,7 +886,7 @@ onUnmounted(() => {
           </Transition>
           <!-- ───── Empty session: welcome + composer ───── -->
           <template v-if="ui.isEmptySession">
-          <div class="flex-1 flex flex-col items-center justify-center px-4 pb-8">
+          <div class="welcome-stage flex-1 flex flex-col items-center justify-center px-4 pb-8">
             <!-- Loading -->
             <div v-if="ui.loading" class="sb-text-muted flex items-center gap-2 text-sm mb-8">
               <svg class="loading-spinner-accent animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
@@ -473,30 +913,34 @@ onUnmounted(() => {
                   ref="composerRef"
                   v-model="composer.inputValue"
                   :selected-model-id="models.selectedModelId"
-                  :model-select-options="models.modelSelectOptions"
+                  :model-select-options="models.engineSelectOptions"
                   :selected-thinking-level="models.thinkingLevel"
                   :thinking-select-options="models.thinkingSelectOptions"
+                  :thinking-status="models.thinkingStatus"
                   :selected-subagent-model-id="models.subagentModelId"
                   :subagent-model-select-options="models.subagentModelSelectOptions"
-                  :model-options-count="models.modelOptions.length"
+                  :model-options-count="models.engineCount"
                   :send-disabled="composer.sendDisabled"
                   :stop-disabled="composer.stopDisabled"
                   :is-streaming="store.waiting"
                   :background-task-count="store.backgroundTaskCount"
                   :pending-files="composer.pendingFiles"
-                  :context-usage="store.contextUsage"
-                  :context-compacting="store.contextCompacting"
-                  :placeholder="t('inputPlaceholder')"
+                  :context-usage="null"
+                :context-compacting="store.contextCompacting"
+                  :placeholder="t('inputPlaceholder', { mention: '@' })"
+                  :session-id="store.currentSessionId || ''"
                   :working-directory="store.currentWorkingDirectory"
                   :workspace-editable="!store.currentSessionId && !store.creatingSession"
                   :plan-mode="composer.planMode"
                   :approval-mode="composer.approvalMode"
                   :plan-confirmation-visible="composer.currentSessionPlanConfirmationVisible"
+                    :slash-commands="slashCommands"
+                  :external-engine="models.externalEngine"
+                  @slash-action="runSlashAction"
                   @send="composer.sendMessage"
                   @stop="composer.stopMessage"
-                  @stop-background="store.stopBackgroundTasks"
+                @stop-background="store.stopBackgroundTasks"
                   @compact-context="store.compactContext(models.selectedModelId)"
-                  @open-usage-settings="openSettings('usage')"
                   @files-change="composer.onSelectFiles"
                   @remove-file="composer.removePendingFile"
                   @model-change="models.onModelChange"
@@ -518,6 +962,7 @@ onUnmounted(() => {
           <div class="chat-content-scroll relative flex min-h-0 flex-1 flex-col overflow-hidden">
             <ChatMessageList
               :messages="store.messages"
+              :history-nav-items="store.historyNavItems"
               :focused-message-id="store.focusedMessageId"
               :has-newer-history="store.hasNewerHistory"
               :loading-newer-messages="store.loadingNewerMessages"
@@ -527,43 +972,51 @@ onUnmounted(() => {
               @scroll-to-bottom="scroll.scrollToBottomByButton"
               @load-newer="store.currentSessionId && store.loadNewMessagesForSession(store.currentSessionId)"
               @jump-to-message="scroll.jumpToMessage"
+              @jump-to-history-item="jumpToUnloadedHistoryItem"
             />
           </div>
 
           <!-- Footer composer -->
           <footer
             v-if="!sessions.isMessagePlatformSession"
-            class="composer-footer flex-shrink-0 px-4 py-3"
+            ref="composerFooterRef"
+            class="composer-footer px-4 py-3"
           >
             <div class="max-w-[760px] mx-auto">
               <ChatComposer
                 ref="composerRef"
                 v-model="composer.inputValue"
                 :selected-model-id="models.selectedModelId"
-                :model-select-options="models.modelSelectOptions"
+                :model-select-options="models.engineSelectOptions"
                 :selected-thinking-level="models.thinkingLevel"
                 :thinking-select-options="models.thinkingSelectOptions"
+                :thinking-status="models.thinkingStatus"
                 :selected-subagent-model-id="models.subagentModelId"
                 :subagent-model-select-options="models.subagentModelSelectOptions"
-                :model-options-count="models.modelOptions.length"
+                :model-options-count="models.engineCount"
                 :send-disabled="composer.sendDisabled"
                 :stop-disabled="composer.stopDisabled"
                 :is-streaming="store.waiting"
-                  :background-task-count="store.backgroundTaskCount"
+                :background-task-count="store.backgroundTaskCount"
                 :pending-files="composer.pendingFiles"
-                :context-usage="store.contextUsage"
-                  :context-compacting="store.contextCompacting"
-                :placeholder="t('inputPlaceholder')"
+                :context-usage="models.externalEngine || store.messages.length === 0 ? null : store.contextUsage"
+                :context-compacting="store.contextCompacting"
+                :placeholder="t('inputPlaceholder', { mention: '@' })"
+                :session-id="store.currentSessionId || ''"
                 :working-directory="store.currentWorkingDirectory"
                 :workspace-editable="!store.currentSessionId && !store.creatingSession"
                 :plan-mode="composer.planMode"
                 :approval-mode="composer.approvalMode"
                 :plan-confirmation-visible="composer.currentSessionPlanConfirmationVisible"
+                :slash-commands="slashCommands"
+                :external-engine="models.externalEngine"
+                :prompt-suggestion="composer.promptSuggestion"
+                @slash-action="runSlashAction"
+                @dismiss-prompt-suggestion="composer.clearPromptSuggestion"
                 @send="composer.sendMessage"
                 @stop="composer.stopMessage"
-                  @stop-background="store.stopBackgroundTasks"
+                @stop-background="store.stopBackgroundTasks"
                 @compact-context="store.compactContext(models.selectedModelId)"
-                @open-usage-settings="openSettings('usage')"
                 @files-change="composer.onSelectFiles"
                 @remove-file="composer.removePendingFile"
                 @model-change="models.onModelChange"
@@ -579,12 +1032,60 @@ onUnmounted(() => {
           </footer>
           </template>
         </div>
-        <TodoPanel
-          :items="store.runtimeTodos"
-          :note="store.runtimeTodoNote"
-          :open="store.todoPanelOpen"
-          @toggle="store.toggleTodoPanel"
+        <TerminalDrawer
+          ref="terminalRef"
+          :session-id="store.currentSessionId || ''"
+          :cwd="store.currentWorkingDirectory"
+          :dark="isDark"
+          :can-send-output="!sessions.isMessagePlatformSession"
+          @output="appendToComposer"
+          @error="terminalError"
+          @staged="toast.success(t('terminalStaged'))"
         />
+          </div>
+          <Transition name="utility-rail">
+            <WorkspaceUtilityRail v-if="layout.rail"
+              :directory="workspaceDirectory" :session-id="store.currentSessionId || undefined" :git="gitStatus" :git-failed="gitFailed"
+              :branch-busy="store.waiting || store.backgroundTaskCount > 0" @branch-switched="onBranchSwitched"
+              :checkpoint-count="checkpointCount" :can-checkpoint="Boolean(checkpointSession)"
+              :agents="agentSummary.agents" :active-agents="agentSummary.active" :resizing="utilityRailResizing"
+              @folder="openDesktopDirectory()" @change-directory="changeWorkspaceDirectory"
+              @editor="openDesktopDirectory(true)" @launcher="openInspector('launcher')"
+              @diff="openInspector('diff')" @checkpoints="openCheckpoints" @agents="openInspector('agents', $event)"
+              @resize-start="startUtilityRailResize($event)" @resize-reset="resetUtilityRailWidth"
+            >
+              <template #progress>
+                <TodoPanel :items="store.runtimeTodos" :note="store.runtimeTodoNote" :open="store.todoPanelOpen" @toggle="store.toggleTodoPanel" />
+              </template>
+            </WorkspaceUtilityRail>
+          </Transition>
+          <WorkspaceInspector :tab="inspectorTab" :wide="inspectorWide" :changes="gitStatus?.changes.length"
+            :truncated="gitStatus?.truncated" :active-agents="agentSummary.active" :pending-approvals="agentSummary.approvals"
+            :can-checkpoint="Boolean(checkpointSession)" @select="openInspector" @widen="inspectorWide = !inspectorWide" @custom-resize="inspectorWide = false" @close="closeInspector()">
+            <template #workspace>
+              <WorkspaceDrawer v-if="store.currentSessionId && workspaceDirectory"
+                :session-id="store.currentSessionId" :directory="workspaceDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"
+                :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed" :requested-path="requestedPath"
+                :can-quote="!sessions.isMessagePlatformSession" :can-checkpoint="Boolean(checkpointSession)"
+                @refresh="refreshWorkspace" @quote="quoteWorkspacePath" @checkpoints="openCheckpoints"
+              />
+              <p v-else class="desktop-panel-empty">{{ t('slashNeedsWorkspace') }}</p>
+            </template>
+            <template #agents>
+              <div v-if="inspectorTab === 'agents' && selectedTool && directAgentTool" class="desktop-direct-agent sb-scrollbar">
+                <ToolCallCard :item="directAgentTool" dense
+                  :nested-tools="tools.getSubagentChildTools(selectedTool.messageId, selectedTool.toolCallId)"
+                  @approve="store.approveToolCall($event, true)" @reject="store.approveToolCall($event, false)"
+                />
+              </div>
+              <CooperativePanel inline :active-pane="inspectorTab === 'agents' && !directAgentTool" :focused-agent="focusedAgent"
+                :session-id="store.currentSessionId" @summary="agentSummary = $event"
+                @settled="id => { if (!store.waiting) { void store.loadNewMessagesForSession(id); void refreshWorkspace() } }"
+              />
+              <p v-if="inspectorTab === 'agents' && !store.currentSessionId" class="desktop-panel-empty">{{ t('slashNeedsSession') }}</p>
+            </template>
+          </WorkspaceInspector>
+        </div>
         </template>
       </main>
     </div>
@@ -592,25 +1093,39 @@ onUnmounted(() => {
     <!-- ───── Floating session menu ───── -->
     <Transition name="session-menu-pop">
       <div
-        v-if="sessions.activeSessionMenu && sessions.canManageCurrentSession"
+        v-if="sessions.activeSessionMenu && floatingSession"
         class="floating-session-menu fixed z-[80] w-40 rounded-xl py-1 overflow-hidden"
         :style="{ left: `${sessions.activeSessionMenu.x}px`, top: `${sessions.activeSessionMenu.y}px` }"
         @click.stop
       >
         <button
+          type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
+          @click="toggleSessionPin(floatingSession)"
+        >
+          <component :is="floatingSession.isPinned ? PinOff : Pin" :size="14" :stroke-width="1.75" aria-hidden="true" />
+          {{ t(floatingSession.isPinned ? 'sessionUnpin' : 'sessionPin') }}
+        </button>
+        <button
           type="button"
           class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item"
           @click="sessions.renameFromFloatingMenu"
         >
-          <MdiIcon :path="mdiPencilOutline" :size="14" />
+          <Pencil :size="14" :stroke-width="1.75" aria-hidden="true" />
           <span>{{ t('rename') }}</span>
         </button>
         <button
+          type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
+          @click="showSessionExport(floatingSession)"
+        >
+          <Download :size="14" :stroke-width="1.75" aria-hidden="true" />
+          {{ t('sessionExport') }}
+        </button>
+        <button
           type="button"
-          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item-danger"
+          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm border-t border-[var(--border-subtle)] transition-colors duration-150 cursor-pointer menu-item-danger"
           @click="sessions.deleteFromFloatingMenu"
         >
-          <MdiIcon :path="mdiDeleteOutline" :size="14" />
+          <Trash2 :size="14" :stroke-width="1.75" aria-hidden="true" />
           <span>{{ t('delete') }}</span>
         </button>
       </div>
@@ -624,31 +1139,31 @@ onUnmounted(() => {
       @cancel="store.cancelQuestionAnswers"
     />
 
+    <SettingsModal
+      v-model:visible="ui.settingsVisible"
+      :initial-tab="settingsInitialTab"
+      :has-update-notice="hasUnreadUpdate"
+      :mark-update-notice-read="markUpdateNoticeRead"
+      :set-update-check-result="setUpdateCheckResult"
+      @refresh-model-options="models.refreshModelOptions"
+      @open-session="openSessionFromSettings"
+    />
+
     <HomeDialogs
       v-model:rename-visible="ui.renameVisible"
       v-model:rename-value="ui.renameValue"
       v-model:delete-confirm-visible="ui.deleteConfirmVisible"
       v-model:tool-detail-visible="tools.toolDetailVisible"
-      v-model:settings-visible="ui.settingsVisible"
-      v-model:account-dialog-visible="accountDialogVisible"
       v-model:shortcuts-help-visible="shortcutsHelpVisible"
-      :settings-initial-tab="settingsInitialTab"
       :is-mac="isMac"
       :is-desktop="isDesktop"
       :tool-detail-dialog-width="tools.toolDetailDialogWidth"
       :tool-detail-items="tools.toolDetailItems"
       :tool-detail-tool-timeline="tools.toolDetailToolTimeline"
-      :has-update-notice="hasUnreadUpdate"
-      :mark-update-notice-read="markUpdateNoticeRead"
-      :set-update-check-result="setUpdateCheckResult"
       @confirm-rename="sessions.confirmRename"
       @confirm-delete-session="sessions.confirmDeleteSession"
       @approve-tool-call="store.approveToolCall($event, true)"
       @reject-tool-call="store.approveToolCall($event, false)"
-      @refresh-model-options="models.refreshModelOptions"
-      @open-session="openSessionFromSettings"
-      @budget-saved="onUsageBudgetSaved"
-      @account-updated="onAccountUpdated"
     />
 
   </div>

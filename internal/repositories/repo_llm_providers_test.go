@@ -83,7 +83,9 @@ func TestLegacyLLMProviderMigrationPreservesModelIDs(t *testing.T) {
 		t.Fatalf("model IDs changed: %+v", models)
 	}
 
-	if err := repo.UpdateLLMProvider(context.Background(), providers[0].ID, domain.LLMProvider{Name: "Renamed", Protocol: "anthropic", BaseURL: "https://new.example.com", APIKey: "new-secret"}); err != nil {
+	if err := repo.UpdateLLMProvider(context.Background(), providers[0].ID, func(domain.LLMProvider) (domain.LLMProvider, error) {
+		return domain.LLMProvider{Name: "Renamed", Protocol: "anthropic", BaseURL: "https://new.example.com", APIKey: "new-secret"}, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := repo.GetLLMConfigByID(context.Background(), "model-one")

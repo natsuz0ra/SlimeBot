@@ -475,7 +475,7 @@ export function buildLightweightToolRows<T extends { id: string }>(
 
   for (const item of items) {
     const tool = getTool(item)
-    const display = tool ? buildLightweightToolDisplay(tool) : null
+    const display = tool && tool.status !== 'pending' ? buildLightweightToolDisplay(tool) : null
     if (display) {
       pending.push(display)
       continue

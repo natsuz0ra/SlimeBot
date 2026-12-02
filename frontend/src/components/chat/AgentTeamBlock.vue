@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { mdiAccountGroupOutline, mdiChevronRight } from '@mdi/js'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import AgentTeamDetailDialog from '@/components/chat/AgentTeamDetailDialog.vue'
+import { CHAT_CONTEXT_KEY } from '@/composables/chat/useChatContext'
 import type { ToolCallItem } from '@/api/chat'
-import type { AgentTeamMember, AgentTeamRun } from '@/utils/agentTeam'
+import type { AgentTeamRun } from '@/utils/agentTeam'
 import {
+  countAgentTeamMemberStatuses,
   findAgentTeamPendingTool,
   formatAgentTeamDuration,
   getAgentTeamDurationMs,
-  selectVisibleAgentTeamMembers,
 } from '@/utils/agentTeam'
 
 const props = defineProps<{
@@ -24,45 +25,72 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const openAgentDetails = inject(CHAT_CONTEXT_KEY, undefined)?.openAgentDetails
 const dialogVisible = ref(false)
 const now = ref(Date.now())
 let timer: ReturnType<typeof setInterval> | undefined
 
+function openDetails() {
+  if (openAgentDetails) {
+    const preferred =
+      props.team.members.find((member) => findAgentTeamPendingTool(member, props.toolCalls))
+      ?? props.team.members.find((member) => member.status === 'failed')
+      ?? props.team.members.find((member) => member.status === 'running')
+      ?? props.team.members[0]
+    openAgentDetails(preferred?.subagentRunId || preferred?.id)
+    return
+  }
+  dialogVisible.value = true
+}
+
 const active = computed(() => props.team.status === 'running')
-const terminalCount = computed(() => props.team.members.filter((member) => !['queued', 'running'].includes(member.status)).length)
 const duration = computed(() => formatAgentTeamDuration(getAgentTeamDurationMs(props.team, now.value)))
 const hasPendingApproval = computed(() => props.team.members.some((member) => findAgentTeamPendingTool(member, props.toolCalls)))
-const statusLabel = computed(() => hasPendingApproval.value
-  ? t('agentTeamApprovalRequired')
-  : t(`agentTeamStatus_${props.team.status}`))
-const statusSymbol = computed(() => hasPendingApproval.value ? '\u23F3' : ({
-  running: '\u25CF',
-  succeeded: '\u2713',
-  partial_failed: '!',
-  failed: '\u2717',
-  canceled: '\u2212',
-  interrupted: '\u2016',
-}[props.team.status] || '\u25CB'))
-const desktopMembers = computed(() => selectVisibleAgentTeamMembers(props.team.members, props.toolCalls, 4))
-const mobileMembers = computed(() => selectVisibleAgentTeamMembers(props.team.members, props.toolCalls, 2))
+const singleMember = computed(() => props.team.members.length === 1 ? props.team.members[0] : undefined)
+const displayTitle = computed(() => {
+  const memberTitle = singleMember.value?.title?.trim()
+  return memberTitle || t('agentTeamTitle')
+})
+const counts = computed(() => countAgentTeamMemberStatuses(props.team.members))
 
-function memberStatusSymbol(member: AgentTeamMember) {
-  if (findAgentTeamPendingTool(member, props.toolCalls)) return '\u23F3'
-  return ({
-    queued: '\u25CB',
-    running: '\u25CF',
-    succeeded: '\u2713',
-    failed: '\u2717',
-    canceled: '\u2212',
-    interrupted: '\u2016',
-  }[member.status] || '\u25CB')
+interface SummarySegment {
+  key: string
+  label: string
+  tone: 'success' | 'error' | 'running' | 'muted'
 }
 
-function memberStatusLabel(member: AgentTeamMember) {
-  return findAgentTeamPendingTool(member, props.toolCalls)
-    ? t('agentTeamApprovalRequired')
-    : t(`agentTeamMemberStatus_${member.status}`)
-}
+const summarySegments = computed<SummarySegment[]>(() => {
+  if (hasPendingApproval.value) {
+    return [{ key: 'approval', label: t('agentTeamApprovalRequired'), tone: 'running' }]
+  }
+  if (props.team.members.length === 0) {
+    return [{ key: 'empty', label: t('agentTeamWaitingMembers'), tone: 'muted' }]
+  }
+  if (singleMember.value) {
+    const status = singleMember.value.status
+    const tone: SummarySegment['tone'] =
+      status === 'succeeded' ? 'success'
+        : status === 'failed' ? 'error'
+          : status === 'running' || status === 'queued' ? 'running'
+            : 'muted'
+    return [{ key: status, label: t(`agentTeamMemberStatus_${status}`), tone }]
+  }
+
+  const items: SummarySegment[] = []
+  if (counts.value.succeeded > 0) {
+    items.push({ key: 'succeeded', label: t('agentTeamSucceededCount', { count: counts.value.succeeded }), tone: 'success' })
+  }
+  if (counts.value.failed > 0) {
+    items.push({ key: 'failed', label: t('agentTeamFailedCount', { count: counts.value.failed }), tone: 'error' })
+  }
+  if (counts.value.running > 0) {
+    items.push({ key: 'running', label: t('agentTeamRunningCount', { count: counts.value.running }), tone: 'running' })
+  }
+  if (counts.value.stopped > 0) {
+    items.push({ key: 'stopped', label: t('agentTeamStoppedCount', { count: counts.value.stopped }), tone: 'muted' })
+  }
+  return items
+})
 
 function restartTimer(isActive: boolean) {
   if (timer) clearInterval(timer)
@@ -80,56 +108,23 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
     <button
       type="button"
       class="agent-team-summary"
-      aria-haspopup="dialog"
+      :aria-haspopup="openAgentDetails ? undefined : 'dialog'"
       :aria-label="t('agentTeamViewDetails')"
-      @click="dialogVisible = true"
+      @click="openDetails"
     >
-      <span class="agent-team-primary-row">
-        <MdiIcon :path="mdiAccountGroupOutline" :size="17" class="agent-team-icon" />
-        <span class="agent-team-title">{{ t('agentTeamTitle') }}</span>
-        <span class="agent-team-status" :class="`agent-team-status--${team.status}`">
-          <span class="agent-team-status-symbol" aria-hidden="true">{{ statusSymbol }}</span>
-          {{ statusLabel }}
-        </span>
-        <span class="agent-team-count">{{ terminalCount }}/{{ team.members.length }}</span>
-        <span class="agent-team-duration">{{ duration }}</span>
-        <span class="agent-team-detail-hint">{{ t('agentTeamViewDetails') }}</span>
-        <MdiIcon :path="mdiChevronRight" :size="15" class="agent-team-chevron" />
+      <MdiIcon :path="mdiAccountGroupOutline" :size="15" class="agent-team-icon" />
+      <span class="agent-team-title" :title="displayTitle">{{ displayTitle }}</span>
+      <span class="agent-team-metrics">
+        <template v-for="(seg, idx) in summarySegments" :key="seg.key">
+          <span v-if="idx > 0" class="agent-team-sep" aria-hidden="true">·</span>
+          <span class="agent-team-metric" :class="`agent-team-metric--${seg.tone}`">
+            <span v-if="seg.tone === 'running' && active" class="agent-team-active-dot" aria-hidden="true" />
+            {{ seg.label }}
+          </span>
+        </template>
       </span>
-
-      <span v-if="team.members.length > 0" class="agent-team-member-row agent-team-member-row--desktop">
-        <span
-          v-for="member in desktopMembers"
-          :key="member.id"
-          class="agent-team-member-summary"
-          :class="`agent-team-member-summary--${member.status}`"
-        >
-          <span aria-hidden="true">{{ memberStatusSymbol(member) }}</span>
-          <span class="agent-team-member-name">{{ member.title || t('agentTeamMemberFallback') }}</span>
-          <span class="agent-team-member-status">{{ memberStatusLabel(member) }}</span>
-        </span>
-        <span v-if="team.members.length > desktopMembers.length" class="agent-team-more">
-          +{{ team.members.length - desktopMembers.length }}
-        </span>
-      </span>
-
-      <span v-if="team.members.length > 0" class="agent-team-member-row agent-team-member-row--mobile">
-        <span
-          v-for="member in mobileMembers"
-          :key="member.id"
-          class="agent-team-member-summary"
-          :class="`agent-team-member-summary--${member.status}`"
-        >
-          <span aria-hidden="true">{{ memberStatusSymbol(member) }}</span>
-          <span class="agent-team-member-name">{{ member.title || t('agentTeamMemberFallback') }}</span>
-          <span class="agent-team-member-status">{{ memberStatusLabel(member) }}</span>
-        </span>
-        <span v-if="team.members.length > mobileMembers.length" class="agent-team-more">
-          +{{ team.members.length - mobileMembers.length }}
-        </span>
-      </span>
-
-      <span v-else class="agent-team-member-row agent-team-empty">{{ t('agentTeamWaitingMembers') }}</span>
+      <span v-if="duration" class="agent-team-duration">{{ duration }}</span>
+      <MdiIcon :path="mdiChevronRight" :size="15" class="agent-team-chevron" />
     </button>
 
     <AgentTeamDetailDialog
@@ -145,131 +140,148 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 
 <style scoped>
 .agent-team {
-  width: min(100%, 680px);
+  width: 100%;
   min-width: 0;
-  border: 1px solid var(--tool-card-border);
+  border: 1px solid var(--tool-card-border, rgba(100, 116, 139, 0.15));
   border-radius: 8px;
-  background: var(--card-bg);
+  background:
+    linear-gradient(90deg, var(--tool-section-bg, rgba(99, 102, 241, 0.04)), transparent),
+    var(--glass-card, var(--card-bg));
+  backdrop-filter: var(--glass-blur-l2);
+  box-shadow: var(--glass-rim);
   color: var(--text-primary);
+  overflow: hidden;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.agent-team:hover {
+  border-color: var(--tool-card-border-hover, rgba(100, 116, 139, 0.3));
 }
 
 .agent-team-summary {
-  display: grid;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   min-width: 0;
-  grid-template-rows: minmax(22px, auto) minmax(20px, auto);
-  gap: 3px;
-  padding: 7px 10px;
+  min-height: 34px;
+  padding: 7px 12px;
   border: 0;
   background: transparent;
   color: inherit;
   cursor: pointer;
   text-align: left;
+  transition: background-color 150ms ease;
 }
-.agent-team-summary:hover { background: var(--tool-summary-bg); }
+
+.agent-team-summary:hover {
+  background: var(--tool-summary-bg, rgba(100, 116, 139, 0.06));
+}
+
 .agent-team-summary:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
+  border-radius: 8px;
 }
 
-.agent-team-primary-row {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: 19px minmax(82px, auto) minmax(74px, auto) auto auto minmax(0, 1fr) 16px;
-  align-items: center;
-  gap: 7px;
+.agent-team-icon {
+  color: var(--tool-meta-icon);
+  flex-shrink: 0;
 }
-.agent-team-icon { color: var(--tool-meta-icon); }
-.agent-team-title { font-size: 13px; font-weight: 650; }
-.agent-team-status {
+
+.agent-team-title {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-team-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.agent-team-sep {
+  color: var(--text-muted);
+}
+
+.agent-team-metric {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
-  font-size: 12px;
-  font-weight: 650;
-  white-space: nowrap;
 }
-.agent-team-status--running { color: var(--tool-pending-text); }
-.agent-team-status--succeeded { color: var(--tool-success-text); }
-.agent-team-status--partial_failed,
-.agent-team-status--failed { color: var(--tool-error-text); }
-.agent-team-status--canceled,
-.agent-team-status--interrupted { color: var(--text-secondary); }
-.agent-team-count,
-.agent-team-duration,
-.agent-team-detail-hint {
+
+.agent-team-metric--success {
+  color: var(--tool-success-text);
+}
+
+.agent-team-metric--error {
+  color: var(--tool-error-text);
+}
+
+.agent-team-metric--running {
+  color: var(--tool-pending-text);
+}
+
+.agent-team-metric--muted {
+  color: var(--text-secondary);
+}
+
+.agent-team-active-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: agent-team-pulse 1.6s ease-in-out infinite;
+}
+
+.agent-team-duration {
+  margin-left: auto;
+  flex-shrink: 0;
   color: var(--text-secondary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.agent-team-detail-hint { justify-self: end; }
-.agent-team-chevron { color: var(--tool-summary-text); }
 
-.agent-team-member-row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  padding-left: 26px;
-  overflow: hidden;
-}
-.agent-team-member-row--mobile { display: none; }
-.agent-team-member-summary {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.agent-team-member-summary--running { color: var(--tool-pending-text); }
-.agent-team-member-summary--succeeded { color: var(--tool-success-text); }
-.agent-team-member-summary--failed { color: var(--tool-error-text); }
-.agent-team-member-name {
-  max-width: 112px;
-  overflow: hidden;
-  color: var(--text-primary);
-  font-weight: 600;
-  text-overflow: ellipsis;
-}
-.agent-team-member-status { color: inherit; }
-.agent-team-more,
-.agent-team-empty {
-  color: var(--text-secondary);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.agent-team-empty {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.agent-team-chevron {
+  color: var(--tool-summary-text);
+  flex-shrink: 0;
 }
 
-.agent-team--active .agent-team-status-symbol { animation: agent-team-pulse 1.6s ease-in-out infinite; }
-@keyframes agent-team-pulse { 50% { opacity: 0.4; } }
+@keyframes agent-team-pulse {
+  50% { opacity: 0.35; }
+}
 
 @media (max-width: 480px) {
-  .agent-team-summary { padding: 7px 8px; }
-  .agent-team-primary-row {
-    grid-template-columns: 19px minmax(0, 1fr) auto auto 16px;
-    gap: 5px;
+  .agent-team-summary {
+    padding: 7px 10px;
+    gap: 6px;
   }
-  .agent-team-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .agent-team-status { grid-column: 3; }
-  .agent-team-count { grid-column: 4; }
-  .agent-team-duration,
-  .agent-team-detail-hint { display: none; }
-  .agent-team-chevron { grid-column: 5; }
-  .agent-team-member-row { padding-left: 24px; }
-  .agent-team-member-row--desktop { display: none; }
-  .agent-team-member-row--mobile { display: flex; }
-  .agent-team-member-name { max-width: 86px; }
-  .agent-team-member-status { display: none; }
+  .agent-team-duration {
+    display: none;
+  }
+  .agent-team-metrics {
+    margin-left: auto;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-team-status-symbol { animation: none !important; }
+  .agent-team,
+  .agent-team-summary,
+  .agent-team-active-dot {
+    animation: none !important;
+    transition: none;
+  }
 }
 </style>

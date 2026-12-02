@@ -240,6 +240,7 @@ export function getLiveReplyContentSignature(batch: AssistantReplyBatch | undefi
     if (entry.kind === 'notice') return `notice:${entry.content.length}`
     if (entry.kind === 'plan') return `plan:${entry.content.length}:${entry.generating ? 1 : 0}`
     if (entry.kind === 'thinking') return `thinking:${entry.content.length}:${entry.done ? 1 : 0}`
+    if (entry.kind === 'steering') return `steering:${entry.messageId}`
     return `${entry.kind}:${entry.toolCallId}`
   })
 

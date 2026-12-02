@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { TransitionGroup, computed, onUnmounted, ref, watch } from 'vue'
+import { TransitionGroup, computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import ToolCallInline from '@/components/chat/ToolCallInline.vue'
-import LightweightToolGroup from '@/components/chat/LightweightToolGroup.vue'
+import ReplyToolSegment from '@/components/chat/ReplyToolSegment.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import PlanBlock from '@/components/chat/PlanBlock.vue'
 import TypingDots from '@/components/chat/TypingDots.vue'
@@ -10,8 +9,9 @@ import AgentTeamBlock from '@/components/chat/AgentTeamBlock.vue'
 import { renderMarkdown } from '@/utils/markdown'
 import type { MessageItem } from '@/api/chat'
 import { useChatContext } from '@/composables/chat/useChatContext'
-import { getCollapsedReplyTimeline } from '@/utils/replyBatchBuilder'
-import { buildLightweightToolTimelineRows } from '@/utils/toolDisplay'
+import { splitReplyActivity } from '@/utils/replyActivity'
+import { embedAgentTeamsInTimeline, findAgentTeamPendingTool } from '@/utils/agentTeam'
+import { shouldAutoExpandToolCall } from '@/utils/toolApprovalExpansion'
 import { useChatStore } from '@/stores/chat'
 import { useMarkdownCodeCopy } from '@/composables/chat/useMarkdownCodeCopy'
 
@@ -22,28 +22,38 @@ const props = defineProps<{
 const ctx = useChatContext()
 const store = useChatStore()
 const { t } = useI18n()
-const { handleMarkdownClick } = useMarkdownCodeCopy()
+const { handleMarkdownClick, handleMarkdownError, sendToTerminal } = useMarkdownCodeCopy()
 const elapsedTick = ref(0)
 let elapsedTimer: ReturnType<typeof setInterval> | undefined
 
 const isStreaming = computed(() => ctx.isStreamingMessage(props.item.id))
-const showCollapseBar = computed(() => ctx.shouldShowReplyCollapseBar(props.item.id))
 const isExpanded = computed(() => isStreaming.value || !ctx.isReplyToolCollapsed(props.item.id))
 const replyBatch = computed(() => store.replyBatches.find((batch) => batch.assistantMessageId === props.item.id))
 const agentTeams = computed(() => replyBatch.value?.teamRuns ?? [])
-const teamMemberToolIds = computed(() => new Set(agentTeams.value.flatMap((team) => team.members.map((member) => member.toolCallId))))
-const fullTimeline = computed(() => ctx.getReplyTimeline(props.item.id).filter((entry) => (
-  (entry.kind !== 'tool_start' && entry.kind !== 'tool_result') || !teamMemberToolIds.value.has(entry.toolCallId)
-)))
-const collapsedEntryIds = computed(() => new Set(getCollapsedReplyTimeline(fullTimeline.value).map((entry) => entry.id)))
-const renderedTimeline = computed(() => (
-  isExpanded.value
-    ? fullTimeline.value
-    : fullTimeline.value.filter((entry) => collapsedEntryIds.value.has(entry.id))
-))
-const renderedRows = computed(() =>
-  buildLightweightToolTimelineRows(renderedTimeline.value, (toolCallId) => ctx.getReplyToolItem(props.item.id, toolCallId)),
-)
+const fullTimeline = computed(() => embedAgentTeamsInTimeline(ctx.getReplyTimeline(props.item.id), agentTeams.value))
+const sections = computed(() => splitReplyActivity(fullTimeline.value))
+const showCollapseBar = computed(() => sections.value.activity.some(row => row.kind === 'tools'
+  || ['thinking', 'text', 'agent_team'].includes(row.entry.kind)))
+const expandedSegments = reactive(new Set<string>())
+const toolSegments = computed(() => new Map(sections.value.activity.flatMap(row => {
+  if (row.kind !== 'tools') return []
+  const items = row.toolCallIds.flatMap(id => ctx.getReplyToolItem(props.item.id, id) ?? [])
+  const needsApproval = items.some(tool => shouldAutoExpandToolCall(tool, ctx.getSubagentChildTools(props.item.id, tool.toolCallId)))
+  return [[row.id, { items, needsApproval }] as const]
+})))
+const renderedRows = computed(() => {
+  const tools = replyBatch.value?.toolCalls ?? []
+  const rows = sections.value.activity.filter(row => {
+    if (row.kind === 'tools') {
+      const segment = toolSegments.value.get(row.id)
+      return Boolean(segment?.items.length && (isExpanded.value || segment.needsApproval))
+    }
+    const entry = row.entry
+    if (isExpanded.value || entry.kind === 'notice' || entry.kind === 'plan' || entry.kind === 'steering') return true
+    return entry.kind === 'agent_team' && entry.team.members.some(member => findAgentTeamPendingTool(member, tools))
+  })
+  return [...rows.map(row => ({ ...row, activity: true })), ...sections.value.output.map(row => ({ ...row, activity: false }))]
+})
 const pendingApprovalIds = computed(() => fullTimeline.value
   .filter((entry) => entry.kind === 'tool_start')
   .map((entry) => entry.kind === 'tool_start' ? ctx.getReplyToolItem(props.item.id, entry.toolCallId) : undefined)
@@ -55,14 +65,13 @@ const currentSessionHasPendingPlanConfirmation = computed(() => (
   !!store.pendingPlanConfirmation &&
   store.pendingPlanConfirmation.sessionId === store.currentSessionId
 ))
-const lastReadyPlanIndex = computed(() => {
-  for (let index = renderedTimeline.value.length - 1; index >= 0; index -= 1) {
-    const entry = renderedTimeline.value[index]
-    if (entry?.kind !== 'plan') continue
-    if (entry.generating) continue
-    return index
+const lastReadyPlanId = computed(() => {
+  const entries = fullTimeline.value
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index]
+    if (entry?.kind === 'plan' && !entry.generating) return entry.id
   }
-  return -1
+  return undefined
 })
 const elapsedMs = computed(() => {
   elapsedTick.value
@@ -79,7 +88,13 @@ function formatDuration(ms: number | undefined) {
   return `${minutes}m ${seconds}s`
 }
 
-const elapsedLabel = computed(() => t('replyElapsed', { duration: formatDuration(elapsedMs.value) }))
+const elapsedLabel = computed(() => elapsedMs.value === undefined
+  ? t('replyProcess')
+  : t('replyProcessElapsed', { duration: formatDuration(elapsedMs.value) }))
+
+function toggleToolSegment(id: string) {
+  if (!expandedSegments.delete(id)) expandedSegments.add(id)
+}
 
 function stopElapsedTimer() {
   if (!elapsedTimer) return
@@ -132,35 +147,38 @@ onUnmounted(() => {
       </svg>
     </button>
 
-    <AgentTeamBlock
-      v-for="team in agentTeams"
-      :key="team.id"
-      :team="team"
-      :tool-calls="replyBatch?.toolCalls ?? []"
-      @approve="ctx.approveToolCall($event, true)"
-      @reject="ctx.approveToolCall($event, false)"
-    />
-
     <TransitionGroup
-      v-if="renderedTimeline.length > 0"
+      v-if="renderedRows.length > 0"
       name="reply-segment"
       tag="div"
       class="assistant-reply-timeline"
     >
       <div
         v-for="(row, index) in renderedRows"
-        :key="row.kind === 'lightweight_tool_group' ? row.id : row.entry.id"
+        :key="row.id"
         class="assistant-reply-segment"
         :class="[
-          `assistant-reply-segment--${row.kind === 'lightweight_tool_group' ? 'tool_start' : row.entry.kind}`,
+          `assistant-reply-segment--${row.kind === 'tools' ? 'tools' : row.entry.kind}`,
+          { 'assistant-reply-segment--activity': row.activity },
           index === 0 ? 'assistant-reply-segment--first-visible' : '',
         ]"
       >
         <div class="assistant-reply-segment-inner">
-          <LightweightToolGroup
-            v-if="row.kind === 'lightweight_tool_group'"
-            :items="row.items"
-            :running-override="isStreaming && row.trailing"
+          <ReplyToolSegment
+            v-if="row.kind === 'tools'"
+            :message-id="item.id"
+            :items="toolSegments.get(row.id)?.items ?? []"
+            :expanded="expandedSegments.has(row.id)"
+            :needs-approval="toolSegments.get(row.id)?.needsApproval ?? false"
+            @toggle="toggleToolSegment(row.id)"
+          />
+
+          <AgentTeamBlock
+            v-else-if="row.entry.kind === 'agent_team'"
+            :team="row.entry.team"
+            :tool-calls="replyBatch?.toolCalls ?? []"
+            @approve="ctx.approveToolCall($event, true)"
+            @reject="ctx.approveToolCall($event, false)"
           />
 
           <ThinkingBlock
@@ -173,8 +191,10 @@ onUnmounted(() => {
           <div
             v-else-if="row.entry.kind === 'text'"
             class="bubble-markdown sb-text-primary"
-            v-html="renderMarkdown(row.entry.content, { codeCopyButton: true })"
+            :class="{ 'assistant-process-text sb-scrollbar': row.activity }"
+            v-html="renderMarkdown(row.entry.content, { codeCopyButton: true, terminalLabel: sendToTerminal ? t('terminalStage') : undefined, sessionId: item.sessionId, streaming: isStreaming })"
             @click="handleMarkdownClick"
+            @error.capture="handleMarkdownError"
           />
 
           <div v-else-if="row.entry.kind === 'notice'" class="assistant-context-notice">
@@ -185,16 +205,10 @@ onUnmounted(() => {
             v-else-if="row.entry.kind === 'plan'"
             :content="row.entry.content"
             :generating="row.entry.generating ?? false"
-            :active-target="currentSessionHasPendingPlanConfirmation && index === lastReadyPlanIndex"
+            :active-target="currentSessionHasPendingPlanConfirmation && row.entry.id === lastReadyPlanId"
           />
 
-          <ToolCallInline
-            v-else-if="row.entry.kind === 'tool_start' && ctx.getReplyToolItem(item.id, row.entry.toolCallId)"
-            :item="ctx.getReplyToolItem(item.id, row.entry.toolCallId)!"
-            :nested-tools="ctx.getSubagentChildTools(item.id, row.entry.toolCallId)"
-            @approve="ctx.approveToolCall($event, true)"
-            @reject="ctx.approveToolCall($event, false)"
-          />
+          <slot v-else-if="row.entry.kind === 'steering'" name="steering" :message-id="row.entry.messageId" />
         </div>
       </div>
     </TransitionGroup>
@@ -286,11 +300,9 @@ onUnmounted(() => {
   gap: 8px;
   width: 100%;
   min-height: 32px;
-  padding: 6px 10px;
-  border: 1px solid var(--tool-card-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.72);
-  color: var(--text-secondary);
+  padding: 5px 7px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-muted);
   cursor: pointer;
   text-align: left;
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
@@ -298,7 +310,7 @@ onUnmounted(() => {
 
 .reply-collapse-bar:hover {
   border-color: var(--tool-card-border-hover);
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
@@ -317,10 +329,9 @@ onUnmounted(() => {
 
 .reply-collapse-time {
   min-width: 0;
-  flex: 1 1 auto;
   color: inherit;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 550;
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
@@ -349,7 +360,8 @@ onUnmounted(() => {
 }
 
 .assistant-reply-segment--thinking,
-.assistant-reply-segment--tool_start,
+.assistant-reply-segment--tools,
+.assistant-reply-segment--agent_team,
 .assistant-reply-segment--notice,
 .assistant-reply-segment--plan {
   max-width: 100%;
@@ -367,6 +379,22 @@ onUnmounted(() => {
   line-height: 1.35;
   padding: 6px 9px;
 }
+
+.assistant-reply-segment--activity .assistant-process-text {
+  max-height: min(280px, 36dvh);
+  overflow-y: auto;
+  color: var(--text-secondary);
+}
+
+.assistant-reply-segment--activity :deep(.thinking-block) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.assistant-reply-segment--activity :deep(.thinking-summary) { padding-inline: 7px; }
+
+.assistant-reply-segment--steering:not(.reply-segment-enter-active):not(.reply-segment-leave-active),
+.assistant-reply-segment--steering .assistant-reply-segment-inner { overflow: visible; }
 
 .reply-segment-enter-active,
 .reply-segment-leave-active {
@@ -391,16 +419,6 @@ onUnmounted(() => {
 
 .reply-segment-leave-active {
   pointer-events: none;
-}
-
-.dark .reply-collapse-bar {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: var(--tool-card-border);
-}
-
-.dark .reply-collapse-bar:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: var(--tool-card-border-hover);
 }
 
 @media (prefers-reduced-motion: reduce) {

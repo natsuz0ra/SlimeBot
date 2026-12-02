@@ -22,7 +22,8 @@ dist/
 /desktop/build/
 /desktop/dist/
 *.exe
-slimebot
+/slimebot
+/slimebot-cli
 __pycache__/
 *.pyc
 .claude

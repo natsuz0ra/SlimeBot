@@ -1,31 +1,28 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import { mdiClockOutline, mdiChevronRight, mdiRefresh, mdiCalendarClockOutline, mdiPlus, mdiPlayOutline, mdiCheckCircleOutline, mdiAlertCircleOutline, mdiPauseCircleOutline } from '@mdi/js'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
+import { CalendarClock, ChevronRight, CircleAlert, CircleCheck, CirclePause, Clock, Play, Plus, RefreshCw } from 'lucide-vue-next'
 import AppDialog from '@/components/ui/AppDialog.vue'
+import AppSelect, { type SelectOption } from '@/components/ui/AppSelect.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { useToast } from '@/composables/useToast'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
-import CooperativePanel from '@/components/chat/CooperativePanel.vue'
 import TaskRunTimeline from '@/components/home/TaskRunTimeline.vue'
 import { scheduleAPI, type CreateScheduledTaskInput, type ScheduledTask, type ScheduledTaskRun, type TaskRunStatus } from '@/api/schedule'
 import { taskRunDurationSeconds, taskRunPreview } from '@/utils/scheduleHistory'
 import { renderMarkdown } from '@/utils/markdown'
-import { taskCenterAPI, type TaskCenterSnapshot } from '@/api/taskCenter'
-import { cooperativeAPI } from '@/api/cooperative'
-import { taskCenterRows, type TaskCenterRow } from '@/utils/taskCenter'
+import type { LLMConfig, ThinkingLevel } from '@/types/settings'
+import { buildThinkingOptions, fixedThinkingLabel, normalizeThinkingLevel, selectThinkingLevel } from '@/utils/thinkingLevels'
 
-const props = defineProps<{ modelOptions: Array<{ value: string; label: string }>; initialWorkingDirectory?: string }>()
+const props = defineProps<{ modelOptions: SelectOption[]; models: LLMConfig[]; initialWorkingDirectory?: string }>()
 const toast = useToast()
-const router = useRouter()
-const view = ref<'overview' | 'tasks' | 'history'>('overview')
+const view = ref<'tasks' | 'history'>('tasks')
 const createVisible = ref(false)
+const editingTaskId = ref('')
 const creating = ref(false)
 const taskActionId = ref('')
 const taskForm = ref<HTMLFormElement | null>(null)
-const draft = reactive({ name: '', prompt: '', kind: 'interval' as 'once' | 'interval' | 'cron', runAt: '', intervalMinutes: 60, cronExpr: '0 9 * * *', modelConfigId: '', workingDirectory: '' })
+const draft = reactive({ name: '', prompt: '', kind: 'interval' as 'once' | 'interval' | 'cron', runAt: '', intervalMinutes: 60, cronExpr: '0 9 * * *', modelConfigId: '', thinkingLevel: 'off' as ThinkingLevel, workingDirectory: '' })
 const { t, locale } = useI18n()
 const tasks = ref<ScheduledTask[]>([])
 const runs = ref<ScheduledTaskRun[]>([])
@@ -43,21 +40,30 @@ const selectedTask = computed(() => tasks.value.find(task => task.id === taskId.
 const waitingCount = computed(() => tasks.value.filter(task => task.status === 'scheduled').length)
 const runningCount = computed(() => tasks.value.filter(task => task.status === 'running').length)
 const statuses: Array<'' | TaskRunStatus> = ['', 'running', 'ok', 'error', 'interrupted']
-const statusIcons = { running: mdiClockOutline, ok: mdiCheckCircleOutline, error: mdiAlertCircleOutline, interrupted: mdiPauseCircleOutline }
+const statusIcons = { running: Clock, ok: CircleCheck, error: CircleAlert, interrupted: CirclePause }
 let listRequest: AbortController | undefined
 let detailRequest: AbortController | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 let generation = 0
 let polling = false
-const center = ref<TaskCenterSnapshot>({ scheduledTasks: [], scheduledRuns: [], agents: [], backgroundTasks: [] })
-const notifiedTasks = new Set<string>()
-const kind = ref('')
-const centerStatus = ref('')
-const centerActionId = ref('')
-const agentDetail = ref<TaskCenterRow | null>(null)
-const centerRows = computed(() => taskCenterRows(center.value.backgroundTasks, center.value.agents, center.value.scheduledRuns))
-const filteredCenterRows = computed(() => centerRows.value.filter(row => (!kind.value || row.kind === kind.value) && (!centerStatus.value || row.status === centerStatus.value)))
-const activeCount = computed(() => centerRows.value.filter(row => row.status === 'running').length)
+const taskFilterOptions = computed<SelectOption[]>(() => [
+  { value: '', label: t('scheduleAllTasks') },
+  ...tasks.value.map(task => ({ value: task.id, label: task.name })),
+])
+const scheduleKindOptions = computed<SelectOption[]>(() => [
+  { value: 'interval', label: t('scheduleInterval') },
+  { value: 'once', label: t('scheduleOnce') },
+  { value: 'cron', label: t('scheduleCron') },
+])
+const createModelOptions = computed<SelectOption[]>(() => [
+  { value: '', label: t('scheduleDefaultModel') },
+  ...props.modelOptions,
+])
+
+const thinkingCapability = computed(() => props.models.find(model => model.id === draft.modelConfigId)?.thinking)
+const thinkingOptions = computed(() => buildThinkingOptions(thinkingCapability.value, t))
+const thinkingLevel = computed(() => selectThinkingLevel(draft.thinkingLevel, thinkingCapability.value))
+const thinkingStatus = computed(() => fixedThinkingLabel(thinkingCapability.value, t))
 
 function date(value?: string) {
   if (!value) return '—'
@@ -83,17 +89,12 @@ async function load(quiet = false) {
   loadingMore.value = false
   if (!quiet) { loading.value = true; error.value = false }
   try {
-    const [taskRows, page, snapshot] = await Promise.all([scheduleAPI.tasks(controller.signal), scheduleAPI.runs(taskId.value, status.value, 0, controller.signal), taskCenterAPI.snapshot(controller.signal)])
+    const [taskRows, page] = await Promise.all([
+      scheduleAPI.tasks(controller.signal),
+      scheduleAPI.runs(taskId.value, status.value, 0, controller.signal),
+    ])
     if (current !== generation) return
     tasks.value = taskRows
-    center.value = snapshot
-    for (const row of taskCenterRows(snapshot.backgroundTasks, snapshot.agents, snapshot.scheduledRuns)) {
-      if (row.status === 'running') notifiedTasks.delete(row.id)
-      if (row.kind !== 'schedule' && row.status !== 'running' && !notifiedTasks.has(row.id)) {
-        notifiedTasks.add(row.id)
-        if (quiet) void window.slimebotDesktop?.notify?.(`${row.title} · ${t(`scheduleRunStatus_${row.status}`)}`)
-      }
-    }
     // Keep already loaded history in place during background status refreshes.
     if (quiet && runs.value.length > 20 && status.value !== 'running') {
       const fresh = new Map(page.runs.map(run => [run.id, run]))
@@ -105,31 +106,6 @@ async function load(quiet = false) {
   } finally {
     if (current === generation) loading.value = false
   }
-}
-async function openCenterRow(row: TaskCenterRow) {
-  if (row.run) { await openDetail(row.run); return }
-  if (row.agent) { agentDetail.value = row; return }
-  if (row.sessionId) await router.push(`/chat/${encodeURIComponent(row.sessionId)}`)
-}
-async function backgroundAction(row: TaskCenterRow, action: 'retry' | 'continue' | 'stop') {
-  if (!row.background || centerActionId.value) return
-  centerActionId.value = row.id
-  try {
-    await taskCenterAPI.backgroundAction(row.sourceId, action)
-    await load(true)
-    toast.success(t('taskCenterActionDone'))
-  } catch { toast.error(t('taskCenterActionFailed')) }
-  finally { centerActionId.value = '' }
-}
-async function stopAgent(row: TaskCenterRow) {
-  if (!row.agent || centerActionId.value) return
-  centerActionId.value = row.id
-  try {
-    await cooperativeAPI.action(row.sourceId, { action: 'interrupt' })
-    await load(true)
-    toast.success(t('taskCenterActionDone'))
-  } catch { toast.error(t('taskCenterActionFailed')) }
-  finally { centerActionId.value = '' }
 }
 async function loadMore() {
   if (loadingMore.value || loading.value) return
@@ -174,25 +150,40 @@ function scheduleLabel(task: ScheduledTask) {
   return t('scheduleOnceLabel', { time: date(task.runAt) })
 }
 function openCreate() {
+  editingTaskId.value = ''
   const next = new Date(Date.now() + 3600000)
   const localTime = new Date(next.getTime() - next.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-  Object.assign(draft, { name: '', prompt: '', kind: 'interval', runAt: localTime, intervalMinutes: 60, cronExpr: '0 9 * * *', modelConfigId: '', workingDirectory: props.initialWorkingDirectory ?? '' })
+  Object.assign(draft, { name: '', prompt: '', kind: 'interval', runAt: localTime, intervalMinutes: 60, cronExpr: '0 9 * * *', modelConfigId: '', thinkingLevel: 'off', workingDirectory: props.initialWorkingDirectory ?? '' })
   createVisible.value = true
 }
-async function createTask() {
+function openEditModel(task: ScheduledTask) {
+  editingTaskId.value = task.id
+  draft.modelConfigId = task.modelConfigId ?? ''
+  draft.thinkingLevel = normalizeThinkingLevel(task.thinkingLevel ?? '') ?? 'off'
+  createVisible.value = true
+}
+async function saveTask() {
   if (creating.value || !taskForm.value?.reportValidity()) return
   creating.value = true
   try {
+    const execution = { modelConfigId: draft.modelConfigId, thinkingLevel: thinkingLevel.value }
+    if (editingTaskId.value) {
+      await scheduleAPI.updateModel(editingTaskId.value, execution)
+      createVisible.value = false
+      await load(true)
+      toast.success(t('scheduleTaskUpdated'))
+      return
+    }
     const schedule: CreateScheduledTaskInput['schedule'] = { kind: draft.kind }
     if (draft.kind === 'once') schedule.runAt = new Date(draft.runAt).toISOString()
     if (draft.kind === 'interval') schedule.intervalMinutes = Number(draft.intervalMinutes)
     if (draft.kind === 'cron') schedule.cronExpr = draft.cronExpr.trim()
-    await scheduleAPI.create({ name: draft.name.trim(), prompt: draft.prompt.trim(), workingDirectory: draft.workingDirectory.trim(), modelConfigId: draft.modelConfigId, schedule })
+    await scheduleAPI.create({ name: draft.name.trim(), prompt: draft.prompt.trim(), workingDirectory: draft.workingDirectory.trim(), ...execution, schedule })
     createVisible.value = false
     view.value = 'tasks'
     await load()
     toast.success(t('scheduleCreated'))
-  } catch { toast.error(t('scheduleCreateFailed')) }
+  } catch { toast.error(t(editingTaskId.value ? 'scheduleEditModelFailed' : 'scheduleCreateFailed')) }
   finally { creating.value = false }
 }
 async function taskAction(task: ScheduledTask, action: 'pause' | 'resume' | 'run') {
@@ -214,7 +205,7 @@ onMounted(() => {
     polling = true
     try {
       const updates: Promise<void>[] = []
-      if (activeCount.value || waitingCount.value || runningCount.value || runs.value.some(run => run.status === 'running')) updates.push(load(true))
+      if (waitingCount.value || runningCount.value || runs.value.some(run => run.status === 'running')) updates.push(load(true))
       if (detailVisible.value && !detailLoading.value && detail.value?.status === 'running') updates.push(openDetail(detail.value, true))
       await Promise.all(updates)
     } finally { polling = false }
@@ -227,62 +218,44 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
   <div class="schedule-tab">
     <header class="schedule-heading">
       <div>
-        <div class="schedule-page-title"><span><MdiIcon :path="mdiCalendarClockOutline" :size="25" /></span><h2>{{ t('scheduleSettings') }}</h2></div>
+        <div class="schedule-page-title"><span><CalendarClock :size="22" :stroke-width="1.75" aria-hidden="true" /></span><h2>{{ t('scheduleSettings') }}</h2></div>
         <p>{{ t('scheduleDescription') }}</p>
       </div>
       <div class="schedule-header-actions">
-        <button type="button" class="schedule-button" :disabled="loading || loadingMore" :aria-label="t('scheduleRefresh')" @click="load()"><MdiIcon :path="mdiRefresh" :size="16" /></button>
-        <button type="button" class="schedule-button schedule-new-task" @click="openCreate"><MdiIcon :path="mdiPlus" :size="16" />{{ t('scheduleCreate') }}</button>
+        <button type="button" class="schedule-button" :disabled="loading || loadingMore" :aria-label="t('scheduleRefresh')" @click="load()"><RefreshCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="schedule-button schedule-new-task" @click="openCreate"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" />{{ t('scheduleCreate') }}</button>
       </div>
     </header>
 
     <div class="schedule-summary">
       <div><span>{{ t('scheduleTotalTasks') }}</span><strong>{{ tasks.length }}</strong></div>
-      <div><span>{{ t('taskCenterAllRuns') }}</span><strong>{{ centerRows.length }}</strong></div>
-      <div><span>{{ t('scheduleRunningTasks') }}</span><strong class="schedule-accent">{{ activeCount }}</strong></div>
+      <div><span>{{ t('scheduleWaitingTasks') }}</span><strong>{{ waitingCount }}</strong></div>
+      <div><span>{{ t('scheduleRunningTasks') }}</span><strong class="schedule-accent">{{ runningCount }}</strong></div>
     </div>
 
     <div class="schedule-view-tabs" role="group" :aria-label="t('scheduleViews')">
-      <button type="button" :aria-pressed="view === 'overview'" :class="{ active: view === 'overview' }" @click="view = 'overview'">{{ t('taskCenterOverview') }}<span>{{ centerRows.length }}</span></button>
       <button type="button" :aria-pressed="view === 'tasks'" :class="{ active: view === 'tasks' }" @click="view = 'tasks'">{{ t('scheduleTaskList') }}<span>{{ tasks.length }}</span></button>
       <button type="button" :aria-pressed="view === 'history'" :class="{ active: view === 'history' }" @click="view = 'history'">{{ t('scheduleHistory') }}</button>
     </div>
-    <section v-if="view === 'overview'" class="schedule-history">
-      <div class="schedule-filters">
-        <select v-model="kind" class="schedule-select" :aria-label="t('taskCenterKind')"><option value="">{{ t('taskCenterAllKinds') }}</option><option value="background">{{ t('taskCenterBackground') }}</option><option value="agent">{{ t('taskCenterAgent') }}</option><option value="schedule">{{ t('taskCenterSchedule') }}</option></select>
-        <select v-model="centerStatus" class="schedule-select" :aria-label="t('scheduleFilterStatus')"><option value="">{{ t('scheduleAllRuns') }}</option><option value="running">{{ t('scheduleRunStatus_running') }}</option><option value="ok">{{ t('scheduleRunStatus_ok') }}</option><option value="error">{{ t('scheduleRunStatus_error') }}</option><option value="interrupted">{{ t('scheduleRunStatus_interrupted') }}</option></select>
-      </div>
-      <div v-if="loading" class="schedule-empty"><LoadingSpinner /></div>
-      <div v-else-if="!filteredCenterRows.length" class="schedule-empty"><MdiIcon :path="mdiCheckCircleOutline" :size="30" /><strong>{{ t('taskCenterEmpty') }}</strong></div>
-      <div v-else class="schedule-run-list">
-        <article v-for="row in filteredCenterRows" :key="row.id" class="schedule-run-row">
-          <button type="button" class="schedule-center-main" @click="openCenterRow(row)">
-            <span class="schedule-status-icon" :class="`status-${row.status}`"><MdiIcon :path="statusIcons[row.status]" :size="19" /></span>
-            <span class="schedule-run-content"><span class="schedule-run-title"><strong>{{ row.title }}</strong><span class="schedule-badge" :class="`status-${row.status}`">{{ t(`scheduleRunStatus_${row.status}`) }}</span><span class="schedule-badge">{{ t({ background: 'taskCenterBackground', agent: 'taskCenterAgent', schedule: 'taskCenterSchedule' }[row.kind]) }}</span></span><span class="schedule-preview">{{ row.description }}</span><span class="schedule-run-meta">{{ date(row.startedAt) }}</span></span>
-          </button>
-          <div v-if="row.background && row.status !== 'running'" class="schedule-center-actions"><button type="button" class="schedule-button" :disabled="!!centerActionId" @click="backgroundAction(row, 'continue')">{{ t('taskCenterContinue') }}</button><button type="button" class="schedule-button" :disabled="!!centerActionId" @click="backgroundAction(row, 'retry')">{{ t('scheduleRetry') }}</button></div>
-          <button v-else-if="row.background || row.agent" type="button" class="schedule-button" :disabled="!!centerActionId" @click="row.background ? backgroundAction(row, 'stop') : stopAgent(row)">{{ t('taskCenterStop') }}</button>
-        </article>
-      </div>
-    </section>
     <section v-if="view === 'tasks'" class="schedule-task-grid" :aria-label="t('scheduleTaskList')">
       <div v-if="loading" class="schedule-empty"><LoadingSpinner /></div>
       <div v-else-if="error" class="schedule-error" role="alert"><span>{{ t('scheduleLoadFailed') }}</span><button type="button" @click="load()">{{ t('scheduleRetry') }}</button></div>
       <div v-else-if="!tasks.length" class="schedule-empty schedule-task-empty">
-        <span class="schedule-empty-icon"><MdiIcon :path="mdiCalendarClockOutline" :size="32" /></span>
+        <span class="schedule-empty-icon"><CalendarClock :size="28" :stroke-width="1.75" aria-hidden="true" /></span>
         <strong>{{ t('scheduleNoTasks') }}</strong><p>{{ t('scheduleTaskEmptyHint') }}</p>
         <button type="button" class="schedule-button schedule-new-task" @click="openCreate">{{ t('scheduleCreate') }}</button>
       </div>
       <article v-for="task in loading ? [] : tasks" :key="task.id" class="schedule-task-card">
         <div class="schedule-task-card-heading"><h3>{{ task.name }}</h3><span class="schedule-badge" :class="task.status === 'running' ? 'status-running' : ''">{{ t(`scheduleTaskStatus_${task.status}`) }}</span></div>
         <p class="schedule-task-prompt">{{ task.prompt }}</p>
-        <div class="schedule-rule"><MdiIcon :path="mdiClockOutline" :size="15" /><span>{{ scheduleLabel(task) }}</span></div>
+        <div class="schedule-rule"><Clock :size="14" :stroke-width="1.75" aria-hidden="true" /><span>{{ scheduleLabel(task) }}</span></div>
         <dl class="schedule-task-timing"><div><dt>{{ t('scheduleNextRun') }}</dt><dd>{{ date(task.nextRunAt) }}</dd></div><div><dt>{{ t('scheduleCompletedRuns') }}</dt><dd>{{ task.completedRuns }}</dd></div></dl>
         <div class="schedule-task-actions">
           <button type="button" class="schedule-button schedule-primary" @click="showTaskHistory(task.id)">{{ t('scheduleViewHistory') }}</button>
           <div>
+            <button type="button" class="schedule-button schedule-text-action" @click="openEditModel(task)">{{ t('editConfig') }}</button>
             <button v-if="task.status === 'scheduled' || task.status === 'paused'" type="button" class="schedule-button schedule-text-action" :disabled="!!taskActionId" @click="taskAction(task, task.status === 'paused' ? 'resume' : 'pause')">{{ t(task.status === 'paused' ? 'scheduleResume' : 'schedulePause') }}</button>
-            <button type="button" class="schedule-button schedule-text-action" :disabled="task.status === 'running' || !!taskActionId" @click="taskAction(task, 'run')"><MdiIcon :path="mdiPlayOutline" :size="16" />{{ t('scheduleRunNow') }}</button>
+            <button type="button" class="schedule-button schedule-text-action" :disabled="task.status === 'running' || !!taskActionId" @click="taskAction(task, 'run')"><Play :size="14" :stroke-width="1.75" aria-hidden="true" />{{ t('scheduleRunNow') }}</button>
           </div>
         </div>
       </article>
@@ -290,10 +263,7 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
     <section v-else class="schedule-history" :aria-label="t('scheduleHistory')">
       <div class="schedule-toolbar">
         <h3>{{ t('scheduleHistory') }}</h3>
-        <select v-model="taskId" :aria-label="t('scheduleFilterTask')" class="schedule-select">
-          <option value="">{{ t('scheduleAllTasks') }}</option>
-          <option v-for="task in tasks" :key="task.id" :value="task.id">{{ task.name }}</option>
-        </select>
+        <AppSelect v-model="taskId" :options="taskFilterOptions" size="xs" :aria-label="t('scheduleFilterTask')" class="schedule-toolbar-select" />
       </div>
       <div v-if="selectedTask" class="schedule-task-info">
         <strong>{{ selectedTask.name }}</strong>
@@ -310,19 +280,19 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
       </div>
       <div v-if="loading" class="schedule-empty" role="status"><LoadingSpinner /><span>{{ t('scheduleLoading') }}</span></div>
       <div v-else-if="!runs.length && !error" class="schedule-empty">
-        <span class="schedule-empty-icon"><MdiIcon :path="mdiClockOutline" :size="28" /></span>
+        <span class="schedule-empty-icon"><Clock :size="26" :stroke-width="1.75" aria-hidden="true" /></span>
         <strong>{{ t('scheduleEmpty') }}</strong>
         <p>{{ t(tasks.length ? 'scheduleEmptyFilteredHint' : 'scheduleEmptyHint') }}</p>
       </div>
       <div v-else-if="!loading" class="schedule-run-list">
         <button v-for="run in runs" :key="run.id" type="button" class="schedule-run-row" @click="openDetail(run)">
-          <span class="schedule-status-icon" :class="`status-${run.status}`"><MdiIcon :path="statusIcons[run.status]" :size="19" /></span>
+          <span class="schedule-status-icon" :class="`status-${run.status}`"><component :is="statusIcons[run.status]" :size="18" :stroke-width="1.75" aria-hidden="true" /></span>
           <span class="schedule-run-content">
             <span class="schedule-run-title"><strong>{{ run.taskName }}</strong><span class="schedule-badge" :class="`status-${run.status}`">{{ t(`scheduleRunStatus_${run.status}`) }}</span></span>
             <span class="schedule-preview">{{ preview(run) }}</span>
             <span class="schedule-run-meta"><span>{{ date(run.startedAt) }}</span><span>·</span><span>{{ duration(run) }}</span></span>
           </span>
-          <MdiIcon :path="mdiChevronRight" :size="18" class="schedule-chevron" />
+          <ChevronRight :size="16" :stroke-width="1.75" class="schedule-chevron" aria-hidden="true" />
         </button>
       </div>
       <button v-if="hasMore && !loading" type="button" class="schedule-more schedule-button" :disabled="loadingMore" @click="loadMore()">
@@ -343,23 +313,27 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
         <template v-else>
           <div v-if="detail.error || detail.status === 'interrupted'" class="schedule-failure"><h4>{{ t('scheduleErrorDetail') }}</h4><p>{{ detail.status === 'interrupted' ? t('scheduleInterruptedHint') : detail.error }}</p></div>
           <section class="schedule-output"><h4>{{ t('scheduleOutput') }}</h4><div v-if="detail.answer" class="bubble-markdown" v-html="renderMarkdown(detail.answer)" /><p v-else>{{ t(detail.status === 'running' ? 'scheduleRunningHint' : 'scheduleNoOutput') }}</p></section>
-          <CooperativePanel v-if="detail.sessionId" :session-id="detail.sessionId" />
           <TaskRunTimeline v-if="detail.sessionId" :run-id="detail.id" :run-status="detail.status" />
         </template>
       </div>
     </AppDialog>
-    <AppDialog :visible="!!agentDetail" :title="agentDetail?.title || t('taskCenterAgent')" width="800px" hide-footer @update:visible="agentDetail = null"><CooperativePanel v-if="agentDetail" :session-id="agentDetail.sessionId" /></AppDialog>
-    <AppDialog v-model:visible="createVisible" :title="t('scheduleCreate')" :confirm-text="t('scheduleCreate')" :confirm-loading="creating" width="540px" @confirm="createTask">
-      <form ref="taskForm" class="schedule-create-form" @submit.prevent="createTask">
-        <label>{{ t('scheduleTaskName') }}<AppTextInput v-model="draft.name" required maxlength="128" :placeholder="t('scheduleTaskNamePlaceholder')" autofocus /></label>
-        <label>{{ t('scheduleInstructions') }}<textarea v-model="draft.prompt" required maxlength="20000" rows="4" :placeholder="t('scheduleInstructionsPlaceholder')" /></label>
-        <label>{{ t('scheduleRule') }}<select v-model="draft.kind"><option value="interval">{{ t('scheduleInterval') }}</option><option value="once">{{ t('scheduleOnce') }}</option><option value="cron">{{ t('scheduleCron') }}</option></select></label>
-        <label v-if="draft.kind === 'once'">{{ t('scheduleRunAt') }}<input v-model="draft.runAt" required type="datetime-local" /></label>
-        <label v-else-if="draft.kind === 'interval'">{{ t('scheduleIntervalMinutes') }}<input v-model.number="draft.intervalMinutes" required type="number" min="1" max="525600" /></label>
-        <label v-else>{{ t('scheduleCronExpression') }}<AppTextInput v-model="draft.cronExpr" required :placeholder="'0 9 * * *'" /><span>{{ t('scheduleCronHint') }}</span></label>
-        <label>{{ t('scheduleTaskModel') }}<select v-model="draft.modelConfigId"><option value="">{{ t('scheduleDefaultModel') }}</option><option v-for="model in modelOptions" :key="model.value" :value="model.value">{{ model.label }}</option></select></label>
-        <label>{{ t('scheduleWorkingDirectory') }}<AppTextInput v-model="draft.workingDirectory" :placeholder="t('scheduleWorkingDirectoryPlaceholder')" /></label>
-        <p>{{ t('scheduleCreateHint') }}</p>
+    <AppDialog v-model:visible="createVisible" :title="t(editingTaskId ? 'scheduleEditModel' : 'scheduleCreate')" :confirm-text="t(editingTaskId ? 'save' : 'scheduleCreate')" :confirm-loading="creating" width="540px" @confirm="saveTask">
+      <form ref="taskForm" class="schedule-create-form" @submit.prevent="saveTask">
+        <template v-if="!editingTaskId">
+          <label>{{ t('scheduleTaskName') }}<AppTextInput v-model="draft.name" required maxlength="128" :placeholder="t('scheduleTaskNamePlaceholder')" autofocus /></label>
+          <label>{{ t('scheduleInstructions') }}<textarea v-model="draft.prompt" required maxlength="20000" rows="4" :placeholder="t('scheduleInstructionsPlaceholder')" /></label>
+          <label>{{ t('scheduleRule') }}<AppSelect :model-value="draft.kind" :options="scheduleKindOptions" :aria-label="t('scheduleRule')" class="schedule-form-select" @update:model-value="draft.kind = $event as 'once' | 'interval' | 'cron'" /></label>
+          <label v-if="draft.kind === 'once'">{{ t('scheduleRunAt') }}<input v-model="draft.runAt" required type="datetime-local" /></label>
+          <label v-else-if="draft.kind === 'interval'">{{ t('scheduleIntervalMinutes') }}<input v-model.number="draft.intervalMinutes" required type="number" min="1" max="525600" /></label>
+          <label v-else>{{ t('scheduleCronExpression') }}<AppTextInput v-model="draft.cronExpr" required :placeholder="'0 9 * * *'" /><span>{{ t('scheduleCronHint') }}</span></label>
+        </template>
+        <label>{{ t('scheduleTaskModel') }}<AppSelect v-model="draft.modelConfigId" :options="createModelOptions" :aria-label="t('scheduleTaskModel')" class="schedule-form-select" /></label>
+        <label>{{ t('thinkingStrength') }}
+          <AppSelect v-if="thinkingOptions.length" :model-value="thinkingLevel" :options="thinkingOptions" :aria-label="t('thinkingStrength')" class="schedule-form-select" @update:model-value="draft.thinkingLevel = $event as ThinkingLevel" />
+          <span v-else>{{ thinkingStatus }}</span>
+        </label>
+        <label v-if="!editingTaskId">{{ t('scheduleWorkingDirectory') }}<AppTextInput v-model="draft.workingDirectory" :placeholder="t('scheduleWorkingDirectoryPlaceholder')" /></label>
+        <p v-if="!editingTaskId">{{ t('scheduleCreateHint') }}</p>
         <button type="submit" hidden />
       </form>
     </AppDialog>
@@ -389,8 +363,6 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
   gap: 20px;
   min-width: 0;
 }
-.schedule-center-main { display: flex; align-items: flex-start; gap: 11px; flex: 1; min-width: 0; text-align: left; cursor: pointer; }
-.schedule-center-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .schedule-heading, .schedule-toolbar, .schedule-detail-heading {
   display: flex;
   align-items: center;
@@ -476,17 +448,17 @@ button:focus-visible, select:focus-visible {
 .schedule-toolbar {
   margin-bottom: 14px;
 }
-.schedule-select {
+.schedule-toolbar-select {
   max-width: 60%;
   min-width: 0;
-  padding: 7px 28px 7px 10px;
-  border: 1px solid var(--input-border);
-  border-radius: 8px;
-  background: var(--input-bg);
-  color: var(--text-secondary);
-  font-size: 12px;
+}
+.schedule-toolbar-select :deep(.select-trigger) {
+  max-width: 100%;
+}
+.schedule-toolbar-select :deep(.select-trigger > span) {
+  overflow: hidden;
   text-overflow: ellipsis;
-  cursor: pointer;
+  white-space: nowrap;
 }
 .schedule-task-info {
   padding: 12px;
@@ -660,9 +632,10 @@ button:focus-visible, select:focus-visible {
 .schedule-empty-icon {
   display: flex;
   padding: 14px;
-  border-radius: 16px;
-  background: var(--primary-alpha-05);
-  color: var(--sb-brand);
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 .schedule-more {
   width: 100%;
@@ -718,7 +691,7 @@ dd {
   border-left: 3px solid var(--color-danger);
   border-radius: 8px;
   margin-bottom: 18px;
-  background: var(--primary-alpha-05);
+  background: var(--bg-subtle);
 }
 h4 {
   font-size: 12px;
@@ -810,7 +783,9 @@ h4 {
 .schedule-create-form { display: flex; flex-direction: column; gap: 16px; color-scheme: light; }
 :global(.dark .schedule-create-form) { color-scheme: dark; }
 .schedule-create-form label { display: flex; flex-direction: column; gap: 8px; color: var(--text-secondary); font-size: 12px; font-weight: 550; }
-.schedule-create-form input, .schedule-create-form select, .schedule-create-form textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: var(--text-primary); font-size: 13px; font-weight: 400; }
+.schedule-create-form input, .schedule-create-form textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: var(--text-primary); font-size: 13px; font-weight: 400; }
+.schedule-form-select { display: block; width: 100%; }
+.schedule-form-select :deep(.select-trigger) { width: 100%; justify-content: space-between; min-height: 40px; padding: 8px 12px; border-radius: 9px; font-weight: 400; color: var(--text-primary); }
 .schedule-create-form textarea { min-height: 100px; resize: vertical; }
 .schedule-create-form input:focus-visible, .schedule-create-form textarea:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 2px; }
 .schedule-create-form p, .schedule-create-form label > span { color: var(--schedule-muted); font-size: 11px; line-height: 1.7; margin: 0; font-weight: 400; }

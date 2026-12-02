@@ -44,38 +44,36 @@
 .plan-block-body.bubble-markdown .markdown-code-block pre {
   margin: 0;
 }
-.assistant-reply-body .bubble-markdown .markdown-code-copy-btn,
-.plan-block-body.bubble-markdown .markdown-code-copy-btn {
+.markdown-code-actions {
   position: absolute;
-  top: 14px;
-  right: 14px;
-  z-index: 1;
+  top: 8px;
+  right: 8px;
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: #a1a1aa;
+  gap: 4px;
+  z-index: 1;
+}
+.markdown-code-actions button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
   cursor: pointer;
-  opacity: 0.9;
-  touch-action: manipulation;
-  transition: opacity 0.15s ease, color 0.15s ease;
 }
-.assistant-reply-body .bubble-markdown .markdown-code-block--single-line .markdown-code-copy-btn,
-.plan-block-body.bubble-markdown .markdown-code-block--single-line .markdown-code-copy-btn {
-  top: 50%;
-  transform: translateY(-50%);
+.markdown-code-actions button:hover,
+.markdown-code-actions button:focus-visible {
+  color: var(--text-primary);
+  box-shadow: var(--focus-ring-shadow);
 }
-.assistant-reply-body .bubble-markdown .markdown-code-copy-btn:hover,
-.assistant-reply-body .bubble-markdown .markdown-code-copy-btn:focus-visible,
-.plan-block-body.bubble-markdown .markdown-code-copy-btn:hover,
-.plan-block-body.bubble-markdown .markdown-code-copy-btn:focus-visible {
-  color: #f4f4f5;
-  opacity: 1;
+.markdown-code-block:has(.markdown-code-terminal-btn) pre { padding-right: 76px; }
+@media (hover: hover) {
+  .markdown-code-actions { opacity: 0; }
+  .markdown-code-block:hover .markdown-code-actions,
+  .markdown-code-block:focus-within .markdown-code-actions { opacity: 1; }
 }
 .assistant-reply-body .bubble-markdown .markdown-code-copy-btn::before,
 .plan-block-body.bubble-markdown .markdown-code-copy-btn::before {
@@ -204,16 +202,76 @@
 }
 .bubble-markdown a {
   color: var(--sb-brand);
-  text-decoration: underline;
-  text-decoration-color: var(--primary-alpha-38);
-  text-underline-offset: 2px;
+  text-decoration: none;
   word-break: break-all;
+  transition: color 150ms ease, opacity 150ms ease;
 }
 .bubble-markdown a:hover {
-  text-decoration-color: var(--sb-brand);
+  color: var(--color-primary-hover, var(--sb-brand));
+  opacity: 0.82;
+  text-decoration: none;
 }
 .dark .bubble-markdown a {
   color: var(--sb-brand-soft);
+}
+.dark .bubble-markdown a:hover {
+  color: var(--sb-brand-soft);
+  opacity: 0.82;
+}
+.bubble-markdown .markdown-image-frame {
+  display: inline-flex;
+  flex-direction: column;
+  max-width: 100%;
+  margin: 6px 0;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  overflow: hidden;
+  vertical-align: middle;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.bubble-markdown .markdown-image-frame:not(.markdown-image-frame--error):hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+.dark .bubble-markdown .markdown-image-frame:not(.markdown-image-frame--error):hover {
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
+}
+.bubble-markdown .markdown-image {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.bubble-markdown .markdown-image-caption {
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.bubble-markdown .markdown-image-frame--error .markdown-image,
+.bubble-markdown .markdown-image-frame--error .markdown-image-caption {
+  display: none;
+}
+.bubble-markdown .markdown-image-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.bubble-markdown .markdown-image-fallback--inline {
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
 }
 .bubble-markdown > :first-child { margin-top: 0; }
 .bubble-markdown > :last-child { margin-bottom: 0; }

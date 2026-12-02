@@ -1,13 +1,11 @@
-.PHONY: deps build clean test cli package docker-build docker-run compose-up compose-down
+.PHONY: deps build clean test verify cli package
 
-IMAGE ?= slimebot:latest
-SLIMEBOT_HOME ?= $(HOME)/.slimebot
-PORT ?= 6247
 SHELL := /bin/sh
 
 deps:
-	npm install
 	npm install --prefix frontend
+	npm install --prefix desktop
+	npm install --prefix cli
 
 build:
 	npm run build:frontend
@@ -17,7 +15,7 @@ build:
 cli:
 	npm --prefix cli install
 	npm --prefix cli run build
-	go build -o slimebot-cli ./cmd/cli
+	go build -tags slimebot_cli -o slimebot-cli ./cmd/cli
 
 package:
 	./scripts/package-release.sh
@@ -31,17 +29,5 @@ clean:
 test:
 	go test ./...
 
-docker-build:
-	docker build -t $(IMAGE) .
-
-docker-run:
-	docker run --rm \
-		-p $(PORT):6247 \
-		-v "$(SLIMEBOT_HOME):/home/slimebot/.slimebot" \
-		$(IMAGE)
-
-compose-up:
-	docker compose up -d
-
-compose-down:
-	docker compose down
+verify:
+	npm run verify

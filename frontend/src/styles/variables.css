@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-brand-tech: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-sans: "Geist Variable", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-brand-tech: "Geist Variable", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --color-primary: #6366f1;
   --color-primary-hover: #4f46e5;
   --color-secondary: #818cf8;
@@ -29,7 +29,7 @@
   --duration-leave-fast: 80ms;
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-out-smooth: cubic-bezier(0.22, 1, 0.36, 1);
-  --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular", "Cascadia Code", Menlo, Consolas, monospace;
 
   /* Indigo brand alpha ramp (Light: #6366f1) */
   --primary-alpha-04: rgba(99, 102, 241, 0.04);
@@ -83,7 +83,25 @@
   --theme-transition-easing: var(--ease-out-smooth);
 
   /* Pure neutral surfaces & borders (Light) */
-  --bg-base: #f7f7f8;
+  /* L0 reading canvas, L1 titlebar/sidebar, L2 cards, L3 overlays. */
+  --bg-base: #f5f5f7;
+  --glass-sidebar: rgba(246, 246, 249, .74);
+  --glass-titlebar: rgba(255, 255, 255, .78);
+  --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, .72), transparent 40%);
+  --glass-card: rgba(255, 255, 255, .84);
+  --glass-composer: rgba(255, 255, 255, .88);
+  --glass-composer-menu: color-mix(in srgb, var(--menu-bg) 72%, var(--glass-popover));
+  --glass-inspector: rgba(251, 251, 253, .90);
+  --glass-popover: rgba(255, 255, 255, .88);
+  --glass-modal: rgba(255, 255, 255, .92);
+  --glass-scrim: rgba(15, 23, 42, .32);
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, .88);
+  --glass-rim-strong: inset 0 1px 0 rgba(255, 255, 255, .98);
+  --glass-shadow: 0 14px 36px rgba(15, 23, 42, .12), 0 2px 6px rgba(15, 23, 42, .06);
+  --glass-blur-l1: blur(20px) saturate(160%);
+  --glass-blur-l2: blur(16px) saturate(150%);
+  --glass-blur-l3: blur(26px) saturate(170%);
+  --glass-ambient: rgba(99, 102, 241, .09);
   --bg-main: #ffffff;
   --bg-elevated: #ffffff;
   --bg-subtle: #f4f4f5;
@@ -230,7 +248,20 @@
 
   /* Pure neutral charcoal surfaces (Dark) */
   --bg-base: #0f0f11;
-  --bg-main: #141416;
+  --bg-main: #131316;
+  --glass-sidebar: rgba(18, 18, 23, .66);
+  --glass-titlebar: rgba(19, 19, 23, .74);
+  --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, .04), transparent 38%);
+  --glass-card: rgba(27, 27, 33, .72);
+  --glass-composer: rgba(27, 27, 33, .88);
+  --glass-inspector: rgba(19, 19, 24, .86);
+  --glass-popover: rgba(28, 28, 36, .86);
+  --glass-modal: rgba(23, 23, 29, .90);
+  --glass-scrim: rgba(6, 6, 9, .56);
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, .085);
+  --glass-rim-strong: inset 0 1px 0 rgba(255, 255, 255, .14);
+  --glass-shadow: 0 16px 40px rgba(0, 0, 0, .52), 0 2px 8px rgba(0, 0, 0, .3);
+  --glass-ambient: rgba(99, 102, 241, .13);
   --bg-elevated: #1c1c1f;
   --bg-subtle: #1a1a1d;
   --bg-hover: rgba(255, 255, 255, 0.055);

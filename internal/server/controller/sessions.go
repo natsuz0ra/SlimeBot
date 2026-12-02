@@ -231,9 +231,12 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 
 // ListMessages returns session messages plus tool-call history keyed by assistant message id.
 func (h *HTTPController) ListMessages(c WebContext) {
+	h.listSessionMessages(c, c.Param("id"), 10)
+}
+
+func (h *HTTPController) listSessionMessages(c WebContext, sessionID string, defaultLimit int) {
 	listStart := time.Now()
-	sessionID := c.Param("id")
-	limit := 10
+	limit := defaultLimit
 	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
 		parsedLimit, err := strconv.Atoi(rawLimit)
 		if err != nil || parsedLimit <= 0 {
@@ -304,11 +307,16 @@ func (h *HTTPController) ListMessages(c WebContext) {
 	logging.Span("http_list_messages", listStart)
 }
 
-func (h *HTTPController) GetContextUsage(c WebContext) {
-	if h.chatUsage == nil {
-		jsonError(c, http.StatusServiceUnavailable, "Context usage service is unavailable.")
+func (h *HTTPController) ListHistoryNav(c WebContext) {
+	items, err := h.sessions.GetHistoryNav(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		jsonInternalError(c, err)
 		return
 	}
+	c.JSON(http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *HTTPController) GetContextUsage(c WebContext) {
 	sessionID := c.Param("id")
 	modelID := strings.TrimSpace(c.Query("modelId"))
 	if modelID == "" {
@@ -324,10 +332,6 @@ func (h *HTTPController) GetContextUsage(c WebContext) {
 }
 
 func (h *HTTPController) CompactContext(c WebContext) {
-	if h.chatUsage == nil {
-		jsonError(c, http.StatusServiceUnavailable, "Context usage service is unavailable.")
-		return
-	}
 	var req struct {
 		ModelID string `json:"modelId"`
 	}

@@ -44,7 +44,7 @@ func TestProxyConnectionReturnsDiagnosticsAndValidationErrors(t *testing.T) {
 	stub := &settingsServiceStub{proxyResult: &settingssvc.ProxyTestResult{
 		Success: false, Route: "proxy", TargetURL: "https://api.github.com", LatencyMs: 12, ErrorCode: "refused",
 	}}
-	handler := NewHTTPController(nil, nil, stub, nil, nil, nil, nil, nil, nil, nil, nil)
+	handler := NewHTTPController(nil, stub, nil, nil, nil, nil, nil, nil, nil)
 	for _, test := range []struct {
 		payload string
 		err     error
@@ -91,7 +91,7 @@ func TestGetSettingsReturnsCLISandboxFields(t *testing.T) {
 		CLISandboxWritableRoots:         []string{"/tmp/cli"},
 		CLISandboxNetworkAllowedDomains: []string{"cli.example.com"},
 	}}
-	controller := NewHTTPController(nil, nil, settingsStub, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, settingsStub, nil, nil, nil, nil, nil, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
 	resp := httptest.NewRecorder()
@@ -114,7 +114,7 @@ func TestGetSettingsReturnsCLISandboxFields(t *testing.T) {
 
 func TestUpdateSettingsAcceptsCLISandboxFields(t *testing.T) {
 	settingsStub := &settingsServiceStub{}
-	controller := NewHTTPController(nil, nil, settingsStub, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, settingsStub, nil, nil, nil, nil, nil, nil, nil)
 	body := bytes.NewBufferString(`{
 		"cliSandboxMode":"read-only",
 		"cliSandboxWritableRoots":["/tmp/cli"],
@@ -146,7 +146,7 @@ func TestUpdateSettingsAcceptsCLISandboxFields(t *testing.T) {
 
 func TestGetAgentsInstructionsReturnsContentAndPath(t *testing.T) {
 	agentsStub := &agentsInstructionsServiceStub{content: "全局规则", path: "/tmp/AGENTS.md"}
-	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	controller.SetAgentsInstructionsService(agentsStub)
 
 	req := httptest.NewRequest(http.MethodGet, "/agents-instructions", nil)
@@ -167,7 +167,7 @@ func TestGetAgentsInstructionsReturnsContentAndPath(t *testing.T) {
 
 func TestUpdateAgentsInstructionsPersistsContent(t *testing.T) {
 	agentsStub := &agentsInstructionsServiceStub{}
-	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	controller.SetAgentsInstructionsService(agentsStub)
 	body := bytes.NewBufferString(`{"content":"新的规则"}`)
 

@@ -148,7 +148,7 @@ export function selectVisibleAgentTeamMembers(
 }
 
 export function buildAgentTeamResultPreview(value: string | undefined, maxLength = 320) {
-  const firstParagraph = (value || '').trim().split(/\n\s*\n/, 1)[0]?.replace(/\s+/g, ' ') || ''
+  const firstParagraph = (value || '').trim().split(/\n\s*\n/, 1)[0]!.replace(/\s+/g, ' ') || ''
   if (firstParagraph.length <= maxLength) return firstParagraph
   if (maxLength <= 0) return ''
   return `${firstParagraph.slice(0, Math.max(0, maxLength - 1))}…`
@@ -199,4 +199,90 @@ export function getAgentTeamDurationMs(item: Pick<TeamRunItem | TeamMemberRunIte
   if (!Number.isFinite(startedAt)) return 0
   const finishedAt = Date.parse(item.finishedAt || '')
   return Math.max(0, (Number.isFinite(finishedAt) ? finishedAt : now) - startedAt)
+}
+
+export interface AgentTeamMemberCounts {
+  total: number
+  succeeded: number
+  failed: number
+  running: number
+  stopped: number
+}
+
+export function countAgentTeamMemberStatuses(members: Pick<TeamMemberRunItem, 'status'>[]): AgentTeamMemberCounts {
+  let succeeded = 0
+  let failed = 0
+  let running = 0
+  let stopped = 0
+  for (const member of members) {
+    switch (member.status) {
+      case 'succeeded':
+        succeeded += 1
+        break
+      case 'failed':
+        failed += 1
+        break
+      case 'queued':
+      case 'running':
+        running += 1
+        break
+      case 'canceled':
+      case 'interrupted':
+        stopped += 1
+        break
+    }
+  }
+  return { total: members.length, succeeded, failed, running, stopped }
+}
+
+export type EmbeddedTimelineEntry<T> = T | { id: string; kind: 'agent_team'; team: AgentTeamRun }
+
+export function embedAgentTeamsInTimeline<T extends { kind: string; id: string; toolCallId?: string; content?: string }>(
+  timeline: T[],
+  teamRuns: AgentTeamRun[],
+): EmbeddedTimelineEntry<T>[] {
+  if (teamRuns.length === 0) return timeline
+
+  const teamByToolCallId = new Map<string, AgentTeamRun>()
+  for (const team of teamRuns) {
+    for (const member of team.members) {
+      if (member.toolCallId) teamByToolCallId.set(member.toolCallId, team)
+    }
+  }
+
+  const insertedTeamIds = new Set<string>()
+  const result: EmbeddedTimelineEntry<T>[] = []
+
+  for (const entry of timeline) {
+    if ((entry.kind === 'tool_start' || entry.kind === 'tool_result') && entry.toolCallId) {
+      const team = teamByToolCallId.get(entry.toolCallId)
+      if (team) {
+        if (!insertedTeamIds.has(team.id)) {
+          insertedTeamIds.add(team.id)
+          result.push({ id: `agent-team:${team.id}`, kind: 'agent_team', team })
+        }
+        continue
+      }
+    }
+    result.push(entry)
+  }
+
+  const remainingTeams = teamRuns.filter((team) => !insertedTeamIds.has(team.id))
+  if (remainingTeams.length > 0) {
+    let insertAt = result.length
+    for (let index = result.length - 1; index >= 0; index -= 1) {
+      const entry = result[index]
+      if (entry && entry.kind === 'text' && typeof (entry as { content?: string }).content === 'string' && (entry as { content: string }).content.trim() !== '') {
+        insertAt = index
+        break
+      }
+    }
+    result.splice(
+      insertAt,
+      0,
+      ...remainingTeams.map((team) => ({ id: `agent-team:${team.id}`, kind: 'agent_team' as const, team })),
+    )
+  }
+
+  return result
 }

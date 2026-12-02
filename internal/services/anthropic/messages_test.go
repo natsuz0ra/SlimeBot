@@ -20,7 +20,7 @@ func TestBuildAssistantBlocksPreservesThinkingBeforeToolUse(t *testing.T) {
 			Name:      "exec__run",
 			Arguments: `{"command":"pwd"}`,
 		}},
-	})
+	}, false)
 
 	raw, err := json.Marshal(blocks)
 	if err != nil {
@@ -62,7 +62,7 @@ func TestBuildAssistantBlocksPreservesThinkingWithoutSignature(t *testing.T) {
 			Name:      "exec__run",
 			Arguments: `{"command":"pwd"}`,
 		}},
-	})
+	}, false)
 
 	raw, err := json.Marshal(blocks)
 	if err != nil {

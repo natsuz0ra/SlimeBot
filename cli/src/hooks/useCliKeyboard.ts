@@ -21,6 +21,7 @@ export type UpdateKeyAction =
   | { kind: "cancelConfirm" };
 
 interface UseCliKeyboardProps {
+  fileMentionOpen?: boolean;
   state: AppState;
   cooperativeView?: boolean;
   menuPageSize?: number;
@@ -49,6 +50,7 @@ interface UseCliKeyboardProps {
   saveModelConfig: () => Promise<void>;
   saveProviderConfig: () => Promise<void>;
   selectMCPTemplate: (template: MCPTemplate) => void;
+  canChangeProviderProtocol?: boolean;
   moveModelProvider: (current: ModelProvider, delta: number) => ModelProvider;
 }
 
@@ -224,6 +226,7 @@ export function getMenuNavigationAction(key: Key, length: number, pageSize: numb
 }
 
 export function useCliKeyboard({
+  fileMentionOpen,
   state,
   cooperativeView,
   menuPageSize = 5,
@@ -253,6 +256,7 @@ export function useCliKeyboard({
   saveProviderConfig,
   selectMCPTemplate,
   moveModelProvider,
+  canChangeProviderProtocol = true,
 }: UseCliKeyboardProps): void {
   useInput((input, key) => {
     if (key.ctrl && input === "c") {
@@ -506,7 +510,7 @@ export function useCliKeyboard({
         return;
       }
       if (key.escape) {
-        if (state.menuKind === "provider-model") void loadProviders();
+        if (state.menuKind === "provider-model" || state.menuKind === "provider-preset") void loadProviders();
         else if (state.menuKind === "discovered-model") void loadProviderModels();
         else dispatch({ type: "CLOSE_MENU" });
         return;
@@ -643,7 +647,7 @@ export function useCliKeyboard({
         else void saveModelConfig();
         return;
       }
-      if (key.return && state.view === "provider-editor" && state.modelEditorFocusIndex === 1) {
+      if (key.return && state.view === "provider-editor" && state.modelEditorFocusIndex === 1 && canChangeProviderProtocol) {
         dispatch({ type: "TOGGLE_MODEL_EDITOR_PROVIDER_SELECT" });
         return;
       }
@@ -655,7 +659,7 @@ export function useCliKeyboard({
       return;
     }
 
-    if (state.streaming && key.escape) {
+    if (state.streaming && key.escape && !fileMentionOpen) {
       const sent = state.sessionId && socketRef.current?.sendStop(state.sessionId) || false;
       if (!sent) {
         dispatch({ type: "STREAM_DONE", error: "Generation stopped (disconnected)." });

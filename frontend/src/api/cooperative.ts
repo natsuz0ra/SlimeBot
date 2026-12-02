@@ -1,4 +1,5 @@
 import { apiClient } from './client'
+import type { SessionHistoryPayload, SessionHistoryQuery } from './chat'
 
 export interface CooperativeAgent {
   id: string; rootId: string; parentId: string; title: string; task: string
@@ -33,6 +34,9 @@ export const cooperativeAPI = {
   ).data,
   stop: async (id: string) => (await apiClient.post(`/api/sessions/${encodeURIComponent(id)}/cooperative/stop`)).data,
   turns: async (id: string): Promise<CooperativeTurn[]> => (await apiClient.get(`/api/agents/${encodeURIComponent(id)}/turns`)).data,
+  messages: async (id: string, query: SessionHistoryQuery = {}, signal?: AbortSignal): Promise<SessionHistoryPayload> => (
+    await apiClient.get<SessionHistoryPayload>(`/api/agents/${encodeURIComponent(id)}/messages`, { params: query, signal })
+  ).data,
   validate: async (id: string, root: string, command: string) => (await apiClient.post(`/api/agent-artifacts/${encodeURIComponent(id)}/actions`, {rootId: root, action: 'validate', command})).data,
   action: async (id: string, input: Record<string, unknown>) => (
     await apiClient.post(`/api/agents/${encodeURIComponent(id)}/actions`, input)

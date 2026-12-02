@@ -25,7 +25,7 @@ func TestGetUsageSummaryParsesAndValidatesTimeRange(t *testing.T) {
 			{GroupKey: "s1", RootSessionID: "s1", SessionName: "Demo", SessionExists: true, OutputTokens: 42},
 		},
 	}
-	handler := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	handler := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	handler.usage = stub
 
 	// Valid since & until

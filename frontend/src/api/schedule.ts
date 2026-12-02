@@ -1,3 +1,4 @@
+import type { ThinkingLevel } from '../types/settings'
 import type { SessionHistoryPayload } from './chat'
 import { apiClient } from './client'
 
@@ -13,6 +14,8 @@ export interface ScheduledTask {
   runAt?: string
   nextRunAt?: string
   workingDirectory?: string
+  modelConfigId?: string
+  thinkingLevel?: ThinkingLevel
   completedRuns: number
 }
 export interface ScheduledTaskRun {
@@ -36,10 +39,14 @@ export interface CreateScheduledTaskInput {
   prompt: string
   workingDirectory?: string
   modelConfigId?: string
+  thinkingLevel?: ThinkingLevel
   schedule: { kind: 'once' | 'interval' | 'cron'; runAt?: string; intervalMinutes?: number; cronExpr?: string; timezone?: string }
 }
 export const scheduleAPI = {
   create: async (input: CreateScheduledTaskInput): Promise<ScheduledTask> => (await apiClient.post('/api/scheduled-tasks', input)).data,
+  updateModel: async (id: string, input: { modelConfigId: string; thinkingLevel: ThinkingLevel }): Promise<ScheduledTask> => (
+    await apiClient.patch(`/api/scheduled-tasks/${encodeURIComponent(id)}`, input)
+  ).data,
   action: async (id: string, action: 'pause' | 'resume' | 'run'): Promise<ScheduledTask> => (await apiClient.post(`/api/scheduled-tasks/${encodeURIComponent(id)}/actions`, { action })).data,
   history: async (id: string, before?: string, beforeSeq?: number, signal?: AbortSignal): Promise<SessionHistoryPayload> => (
     await apiClient.get(`/api/scheduled-task-runs/${encodeURIComponent(id)}/history`, { params: { before, beforeSeq }, signal })

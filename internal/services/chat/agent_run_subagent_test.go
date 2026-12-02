@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -526,7 +527,7 @@ func TestHandleRunSubagentTool_InheritsParentModelForEmptyOrDefaultModelID(t *te
 				t.Fatalf("expected one child model config, got %d", len(provider.modelConfigs))
 			}
 			effectiveParent, _ := llmsvc.ResolveRequestConfig(parentModel)
-			if got := provider.modelConfigs[0]; got != effectiveParent {
+			if got := provider.modelConfigs[0]; !reflect.DeepEqual(got, effectiveParent) {
 				t.Fatalf("child model did not inherit parent config:\n got=%+v\nwant=%+v", got, parentModel)
 			}
 		})
@@ -535,7 +536,9 @@ func TestHandleRunSubagentTool_InheritsParentModelForEmptyOrDefaultModelID(t *te
 
 func TestHandleRunSubagentTool_UserConfiguredModelKeepsParentThinkingLevel(t *testing.T) {
 	provider := &captureToolDefsProvider{}
-	agent := NewAgentService(llmsvc.NewFactory(provider), nil, nil)
+	factory := llmsvc.NewFactory(provider)
+	factory.Register(llmsvc.ProviderAnthropic, provider)
+	agent := NewAgentService(factory, nil, nil)
 	host := &stubSubagentHost{
 		resolved: llmsvc.ModelRuntimeConfig{
 			Provider: llmsvc.ProviderAnthropic,
@@ -580,7 +583,7 @@ func TestHandleRunSubagentTool_UserConfiguredModelKeepsParentThinkingLevel(t *te
 	want := host.resolved
 	want.ThinkingLevel = "medium"
 	want, _ = llmsvc.ResolveRequestConfig(want)
-	if got := provider.modelConfigs[0]; got != want {
+	if got := provider.modelConfigs[0]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("child override did not keep parent thinking level:\n got=%+v\nwant=%+v", got, want)
 	}
 }
@@ -1226,4 +1229,43 @@ func (h *stubSubagentHost) ResolveModelRuntimeConfig(_ context.Context, modelID 
 		return llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI, Model: fmt.Sprintf("resolved-%s", modelID)}, nil
 	}
 	return h.resolved, nil
+}
+
+func (a *AgentService) handleRunSubagentTool(
+	ctx context.Context,
+	parentModel llmsvc.ModelRuntimeConfig,
+	sessionID string,
+	mcpConfigs []domain.MCPConfig,
+	activatedSkills map[string]struct{},
+	callbacks AgentCallbacks,
+	opts AgentLoopOptions,
+	tc llmsvc.ToolCallInfo,
+	invocation resolvedToolInvocation,
+	params map[string]any,
+	userSubagentModelID string,
+	preamble string,
+	messages *[]llmsvc.ChatMessage,
+) error {
+	opts.SubagentModelID = userSubagentModelID
+	execResult, err := a.subagentExecutor(opts.Cooperative).ExecuteSubagent(ctx, subagentExecutionRequest{
+		parentModel: parentModel, sessionID: sessionID, mcpConfigs: mcpConfigs,
+		activatedSkills: activatedSkills, callbacks: callbacks, opts: opts,
+		toolCall: tc, invocation: invocation, params: params, preamble: preamble,
+	})
+	if err != nil {
+		return err
+	}
+	resultStatus := buildToolResultStatus(execResult)
+	notifyToolResult(callbacks, ToolCallResult{
+		ToolCallID:       tc.ID,
+		ToolName:         invocation.toolName,
+		Command:          invocation.command,
+		ModelFuncName:    invocation.modelFuncName,
+		RequiresApproval: invocation.requiresApproval,
+		Status:           resultStatus,
+		Output:           execResult.Output,
+		Error:            execResult.Error,
+	})
+	*messages = appendToolMessage(*messages, tc.ID, buildToolResultContent(execResult))
+	return nil
 }

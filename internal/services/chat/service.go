@@ -30,37 +30,38 @@ type agentsInstructionsReader interface {
 
 // ChatService orchestrates the chat flow: context, agent, uploads, and per-session skills.
 type ChatService struct {
-	backgroundOnce     sync.Once
-	background         *backgroundRuntime
-	turnInboxes        sync.Map // session ID -> active turn inbox
-	store              domain.ChatStore
-	settingsStore      domain.SettingsStore
-	providerFactory    *llmsvc.Factory
-	contexts           *contextsvc.Service
-	agent              *AgentService
-	memory             *memorysvc.Service
-	schedule           *schedulesvc.Service
-	skillRuntime       *skillsvc.SkillRuntimeService
-	skillLearning      *skillsvc.LearningService
-	planService        *plansvc.PlanService
-	teamService        *teamsvc.Service
-	usage              *usagesvc.Service
-	cooperative        *subagentsvc.Service
-	checkpoints        *workspace.CheckpointManager
-	uploads            *ChatUploadService
-	titleGen           *titleGenerator
-	turnsMu            sync.Mutex
-	turns              map[string]bool
-	idleCompactions    map[string]idleCompactionRequest
-	idleCompactionRuns map[string]*idleCompactionRun
-	skillsMu           sync.Mutex
-	skillsBySess       map[string]map[string]struct{}
-	skillTouchedAt     map[string]time.Time
-	promptMu           sync.RWMutex
-	systemPrompt       string
-	stablePrompt       string
-	stableCatalog      string
-	stableAgents       string
+	acp                 acpTurnClient
+	backgroundOnce      sync.Once
+	background          *backgroundRuntime
+	turnInboxes         sync.Map // session ID -> active turn inbox
+	store               domain.ChatStore
+	settingsStore       domain.SettingsStore
+	providerFactory     *llmsvc.Factory
+	contexts            *contextsvc.Service
+	agent               *AgentService
+	memory              *memorysvc.Service
+	schedule            *schedulesvc.Service
+	skillRuntime        *skillsvc.SkillRuntimeService
+	skillLearning       *skillsvc.LearningService
+	planService         *plansvc.PlanService
+	teamService         *teamsvc.Service
+	cooperative         *subagentsvc.Service
+	checkpoints         *workspace.CheckpointManager
+	uploads             *ChatUploadService
+	titleGen            *titleGenerator
+	promptSuggestionGen *promptSuggestionGenerator
+	turnsMu             sync.Mutex
+	turns               map[string]bool
+	idleCompactions     map[string]idleCompactionRequest
+	idleCompactionRuns  map[string]*idleCompactionRun
+	skillsMu            sync.Mutex
+	skillsBySess        map[string]map[string]struct{}
+	skillTouchedAt      map[string]time.Time
+	promptMu            sync.RWMutex
+	systemPrompt        string
+	stablePrompt        string
+	stableCatalog       string
+	stableAgents        string
 
 	runContext RunContext
 	agents     agentsInstructionsReader
@@ -74,13 +75,12 @@ type ChatService struct {
 	skillLearningTurns  map[string]time.Time
 }
 
-// chatStreamAccumulator collects streamed text and the first push error, if any.
+// chatStreamAccumulator collects the answer and its plan sections.
 type chatStreamAccumulator struct {
 	answerBuilder    strings.Builder
 	narrationBuilder strings.Builder // plan mode: text before plan_start
 	planBodyBuilder  strings.Builder // plan mode: text after plan_start
 	planStarted      bool            // plan mode: set true when plan_start tool called
-	pushErr          error
 }
 
 // ChatStreamResult is the outcome of one chat stream after persistence.
@@ -91,20 +91,56 @@ type ChatStreamResult struct {
 	SummaryUpdated    bool
 	PushFailed        bool
 	PushError         string
+	ExecutionError    string // External ACP failure after partial output was saved.
 	PlanID            string
 	Narration         string // text before the first heading in plan mode
 	PlanBody          string // text from the first heading onwards in plan mode
 	SkillLearning     *SkillLearningNotice
 }
 
-// NewChatService constructs ChatService with per-session skill activation maps.
-func NewChatService(store domain.ChatStore, settingsStore domain.SettingsStore, providerFactory *llmsvc.Factory, mcpManager *mcp.Manager, skillRuntime *skillsvc.SkillRuntimeService) *ChatService {
+// ChatServiceDeps declares the complete chat composition. Store and
+// ProviderFactory are the core dependencies; integrations are optional so
+// focused tests and embedding surfaces can select only the capabilities they use.
+type ChatServiceDeps struct {
+	Store                domain.ChatStore
+	SettingsStore        domain.SettingsStore
+	ContextStore         contextsvc.Store
+	AgentStore           domain.AgentStore
+	ProviderFactory      *llmsvc.Factory
+	MCPManager           *mcp.Manager
+	SkillRuntime         *skillsvc.SkillRuntimeService
+	SkillLearning        *skillsvc.LearningService
+	Memory               *memorysvc.Service
+	Schedule             *schedulesvc.Service
+	Usage                *usagesvc.Service
+	TeamService          *teamsvc.Service
+	PlanService          *plansvc.PlanService
+	FileCheckpoints      *workspace.CheckpointManager
+	Uploads              *ChatUploadService
+	AgentsInstructions   agentsInstructionsReader
+	ACPClient            acpTurnClient
+	ContextHistoryRounds int
+}
+
+// NewChatServiceWithDeps constructs a fully wired ChatService without runtime
+// capability detection or order-dependent setters.
+func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 	s := &ChatService{
-		store:                store,
-		settingsStore:        settingsStore,
-		providerFactory:      providerFactory,
-		skillRuntime:         skillRuntime,
-		titleGen:             newTitleGenerator(providerFactory, store),
+		store:                deps.Store,
+		settingsStore:        deps.SettingsStore,
+		providerFactory:      deps.ProviderFactory,
+		skillRuntime:         deps.SkillRuntime,
+		skillLearning:        deps.SkillLearning,
+		memory:               deps.Memory,
+		schedule:             deps.Schedule,
+		teamService:          deps.TeamService,
+		planService:          deps.PlanService,
+		checkpoints:          deps.FileCheckpoints,
+		uploads:              deps.Uploads,
+		acp:                  deps.ACPClient,
+		agents:               deps.AgentsInstructions,
+		titleGen:             newTitleGenerator(deps.ProviderFactory, deps.Store),
+		promptSuggestionGen:  newPromptSuggestionGenerator(deps.ProviderFactory),
 		skillsBySess:         make(map[string]map[string]struct{}),
 		turns:                make(map[string]bool),
 		skillTouchedAt:       make(map[string]time.Time),
@@ -112,16 +148,40 @@ func NewChatService(store domain.ChatStore, settingsStore domain.SettingsStore, 
 		memoryReviewTouched:  make(map[string]time.Time),
 		contextHistoryRounds: constants.DefaultContextHistoryRounds,
 	}
-	if store, ok := store.(contextsvc.Store); ok {
-		s.contexts = contextsvc.New(store, providerFactory)
+	if deps.ContextStore != nil {
+		s.contexts = contextsvc.New(deps.ContextStore, deps.ProviderFactory)
 	}
-	s.agent = NewAgentService(providerFactory, mcpManager, skillRuntime)
+	s.agent = NewAgentService(deps.ProviderFactory, deps.MCPManager, deps.SkillRuntime)
 	s.agent.SetSubagentHost(s)
-	if store, ok := store.(domain.AgentStore); ok {
-		s.cooperative = subagentsvc.New(store, agentruntime.New(store, s.runCooperativeTurn))
+	s.agent.SetMemoryService(deps.Memory)
+	s.agent.SetScheduleService(deps.Schedule)
+	if deps.Usage != nil && deps.ProviderFactory != nil {
+		deps.ProviderFactory.SetRequestObserver(deps.Usage.ObserveRequest)
+	}
+	if deps.AgentStore != nil {
+		s.cooperative = subagentsvc.New(deps.AgentStore, agentruntime.New(deps.AgentStore, s.runCooperativeTurn))
 		s.configureCooperative()
 	}
+	if deps.ContextHistoryRounds > 0 {
+		s.SetContextHistoryRounds(deps.ContextHistoryRounds)
+	}
 	return s
+}
+
+// NewChatService is the legacy test-compatible constructor. New production
+// composition should use NewChatServiceWithDeps and explicit capability stores.
+func NewChatService(store domain.ChatStore, settingsStore domain.SettingsStore, providerFactory *llmsvc.Factory, mcpManager *mcp.Manager, skillRuntime *skillsvc.SkillRuntimeService) *ChatService {
+	deps := ChatServiceDeps{
+		Store: store, SettingsStore: settingsStore, ProviderFactory: providerFactory,
+		MCPManager: mcpManager, SkillRuntime: skillRuntime,
+	}
+	if contextStore, ok := store.(contextsvc.Store); ok {
+		deps.ContextStore = contextStore
+	}
+	if agentStore, ok := store.(domain.AgentStore); ok {
+		deps.AgentStore = agentStore
+	}
+	return NewChatServiceWithDeps(deps)
 }
 
 func (s *ChatService) SetSkillLearningService(service *skillsvc.LearningService) {
@@ -132,13 +192,6 @@ func (s *ChatService) SetMemoryService(service *memorysvc.Service) {
 	s.memory = service
 	if s.agent != nil {
 		s.agent.SetMemoryService(service)
-	}
-}
-
-func (s *ChatService) SetUsageService(service *usagesvc.Service) {
-	s.usage = service
-	if service != nil {
-		s.providerFactory.SetRequestObserver(service.ObserveRequest)
 	}
 }
 

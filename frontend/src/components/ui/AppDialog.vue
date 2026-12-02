@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { mdiClose } from '@mdi/js'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
+import { X } from 'lucide-vue-next'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { ownsModalKeyboard, modalFocusableElements } from '@/utils/dialogFocus'
 import { isMaskSelfEvent, shouldCloseOnMaskInteraction } from '@/utils/dialogMask'
@@ -25,6 +24,7 @@ const props = withDefaults(
     closeOnEsc?: boolean
     compact?: boolean
     largeTitle?: boolean
+    variant?: 'glass' | 'settings'
   }>(),
   {
     confirmText: undefined,
@@ -144,17 +144,19 @@ onUnmounted(() => {
       <div
         v-if="visible"
         class="fixed inset-0 z-[200] flex items-center justify-center p-4"
-        style="background: var(--overlay-backdrop)"
+        :class="variant ? 'dialog-glass-backdrop' : 'dialog-backdrop'"
+        :style="variant === 'settings' ? { zIndex: 100 } : undefined"
         @pointerdown="onMaskPointerDown"
         @click="onMaskClick"
       >
         <div
           ref="panelRef"
           class="dialog-panel relative flex flex-col overflow-hidden rounded-xl"
+          :class="{ 'dialog-glass-panel': variant, 'dialog-settings-panel': variant === 'settings' }"
           :style="{ width: '100%', maxWidth: width, maxHeight: '90vh' }"
           role="dialog"
           aria-modal="true"
-          data-modal-layer="200"
+          :data-modal-layer="variant === 'settings' ? 100 : 200"
           tabindex="-1"
           :aria-labelledby="title ? titleId : undefined"
           @click.stop
@@ -175,11 +177,11 @@ onUnmounted(() => {
               class="w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer dialog-close-btn"
               @click="close"
             >
-              <MdiIcon :path="mdiClose" :size="15" />
+              <X :size="15" :stroke-width="1.75" aria-hidden="true" />
             </button>
           </div>
 
-          <div class="flex-1 overflow-y-auto" :class="compact ? 'px-4 py-3' : 'px-5 py-4'">
+          <div class="flex-1 min-h-0" :class="variant === 'settings' ? 'overflow-hidden' : ['overflow-y-auto', compact ? 'px-4 py-3' : 'px-5 py-4']">
             <slot />
           </div>
 
@@ -188,24 +190,26 @@ onUnmounted(() => {
             class="flex items-center justify-end gap-2 dialog-footer"
             :class="compact ? 'px-4 py-2' : 'px-5 py-3'"
           >
-            <button
-              v-if="showCancel"
-              type="button"
-              class="px-4 py-2 text-sm rounded-xl transition-all duration-150 cursor-pointer dialog-cancel-btn"
-              @click="close"
-            >
-              {{ resolvedCancelText }}
-            </button>
-            <button
-              type="button"
-              class="px-4 py-2 text-sm rounded-xl text-white transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
-              :class="confirmDanger ? 'dialog-confirm-danger' : 'dialog-confirm-primary'"
-              :disabled="confirmLoading"
-              @click="onConfirm"
-            >
-              <LoadingSpinner v-if="confirmLoading" size-class="w-3.5 h-3.5" />
-              {{ resolvedConfirmText }}
-            </button>
+            <slot name="footer">
+              <button
+                v-if="showCancel"
+                type="button"
+                class="px-4 py-2 text-sm rounded-xl transition-all duration-150 cursor-pointer dialog-cancel-btn"
+                @click="close"
+              >
+                {{ resolvedCancelText }}
+              </button>
+              <button
+                type="button"
+                class="px-4 py-2 text-sm rounded-xl text-white transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                :class="confirmDanger ? 'dialog-confirm-danger' : 'dialog-confirm-primary'"
+                :disabled="confirmLoading"
+                @click="onConfirm"
+              >
+                <LoadingSpinner v-if="confirmLoading" size-class="w-3.5 h-3.5" />
+                {{ resolvedConfirmText }}
+              </button>
+            </slot>
           </div>
         </div>
       </div>
@@ -219,6 +223,17 @@ onUnmounted(() => {
   border: 1px solid var(--border-default);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.24);
 }
+
+.dialog-backdrop { background: var(--overlay-backdrop); }
+.dialog-glass-backdrop { background: var(--glass-scrim); backdrop-filter: blur(6px); }
+.dialog-panel.dialog-glass-panel {
+  background: var(--glass-modal);
+  backdrop-filter: var(--glass-blur-l3);
+  border-color: var(--border-default);
+  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
+}
+.dialog-settings-panel { height: min(680px, calc(100dvh - 64px)); }
+.dialog-settings-panel .dialog-header { height: 44px; flex-shrink: 0; }
 
 .dialog-title {
   color: var(--text-primary);
@@ -256,17 +271,23 @@ onUnmounted(() => {
 .dialog-fade-leave-active {
   transition: opacity 180ms ease-out;
 }
-.dialog-fade-enter-active .dialog-panel,
-.dialog-fade-leave-active .dialog-panel {
+.dialog-fade-enter-active .dialog-panel:not(.dialog-settings-panel),
+.dialog-fade-leave-active .dialog-panel:not(.dialog-settings-panel) {
+  will-change: transform, opacity;
   transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease-out;
 }
 .dialog-fade-enter-from,
 .dialog-fade-leave-to {
   opacity: 0;
 }
-.dialog-fade-enter-from .dialog-panel,
-.dialog-fade-leave-to .dialog-panel {
-  transform: scale(0.95) translateY(-8px);
+.dialog-fade-enter-from .dialog-panel:not(.dialog-settings-panel),
+.dialog-fade-leave-to .dialog-panel:not(.dialog-settings-panel) {
+  transform: translateY(8px) scale(.97);
   opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog-fade-enter-active, .dialog-fade-leave-active,
+  .dialog-fade-enter-active .dialog-panel:not(.dialog-settings-panel),
+  .dialog-fade-leave-active .dialog-panel:not(.dialog-settings-panel) { transition: none; }
 }
 </style>

@@ -2,7 +2,6 @@ package domain
 
 import (
 	"regexp"
-	llmsvc "slimebot/internal/services/llm"
 	"time"
 )
 
@@ -13,21 +12,41 @@ const (
 )
 
 type Session struct {
-	ID               string     `gorm:"primaryKey;size:36" json:"id"`
-	Kind             string     `gorm:"size:16;not null;default:chat;index" json:"kind"`
-	Name             string     `gorm:"size:128;not null" json:"name"`
-	WorkingDirectory string     `gorm:"size:2048" json:"workingDirectory"`
-	IsTitleLocked    bool       `gorm:"default:false;not null" json:"isTitleLocked"`
-	ModelConfigID    *string    `gorm:"size:36" json:"modelConfigId,omitempty"`
-	CreatedAt        time.Time  `json:"createdAt"`
-	UpdatedAt        time.Time  `gorm:"index" json:"updatedAt"`
-	DeletedAt        *time.Time `gorm:"index" json:"-"`
+	ID                 string     `gorm:"primaryKey;size:36" json:"id"`
+	Kind               string     `gorm:"size:16;not null;default:chat;index" json:"kind"`
+	Name               string     `gorm:"size:128;not null" json:"name"`
+	WorkingDirectory   string     `gorm:"size:2048" json:"workingDirectory"`
+	IsTitleLocked      bool       `gorm:"default:false;not null" json:"isTitleLocked"`
+	IsPinned           bool       `gorm:"default:false;not null;index" json:"isPinned"`
+	PinnedAt           *time.Time `json:"pinnedAt,omitempty"`
+	ACPAgentID         *string    `gorm:"size:36;index" json:"acpAgentId,omitempty"`
+	ACPRemoteSessionID string     `gorm:"size:128;not null;default:''" json:"-"`
+	ModelConfigID      *string    `gorm:"size:36" json:"modelConfigId,omitempty"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	UpdatedAt          time.Time  `gorm:"index" json:"updatedAt"`
+	DeletedAt          *time.Time `gorm:"index" json:"-"`
+}
+
+type ACPConfig struct {
+	ID         string    `gorm:"primaryKey;size:36" json:"id"`
+	Name       string    `gorm:"size:128;not null" json:"name"`
+	Command    string    `gorm:"size:512;not null" json:"command"`
+	ArgsJSON   string    `gorm:"type:text;not null;default:'[]'" json:"-"`
+	Args       []string  `gorm:"-" json:"args"`
+	EnvJSON    string    `gorm:"type:text;not null;default:'{}'" json:"-"`
+	EnvKeys    []string  `gorm:"-" json:"envKeys,omitempty"`
+	DefaultCwd string    `gorm:"size:2048;not null;default:''" json:"defaultCwd,omitempty"`
+	TimeoutSec int       `gorm:"not null;default:300" json:"timeoutSec"`
+	IsEnabled  bool      `gorm:"not null" json:"isEnabled"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 type Message struct {
 	ID        string `gorm:"primaryKey;size:36" json:"id"`
-	SessionID string `gorm:"size:36;index;index:idx_messages_session_created,priority:1;not null" json:"sessionId"`
+	SessionID string `gorm:"size:36;index;index:idx_messages_session_created,priority:1;index:idx_messages_assistant_request,unique,where:request_id <> '' AND role = 'assistant',priority:1;not null" json:"sessionId"`
 	Role      string `gorm:"size:16;index;not null" json:"role"`
+	RequestID string `gorm:"size:64;index:idx_messages_assistant_request,priority:2" json:"-"`
 	Content   string `gorm:"type:text;not null" json:"content"`
 	// IsInterrupted is true if streaming assistant output was cancelled by the user or context.
 	IsInterrupted bool `gorm:"not null;default:false" json:"isInterrupted"`
@@ -40,9 +59,9 @@ type Message struct {
 	// Attachments is the runtime slice exposed to the frontend for attachment cards.
 	Attachments []MessageAttachment `gorm:"-" json:"attachments"`
 	// TokenUsage is provider-reported usage decoded from TokenUsageJSON.
-	TokenUsage *llmsvc.TokenUsage `gorm:"-" json:"-"`
-	CreatedAt  time.Time          `gorm:"index;index:idx_messages_session_created,priority:2" json:"createdAt"`
-	Seq        int64              `gorm:"not null;default:0;index:idx_messages_session_created,priority:3" json:"seq"`
+	TokenUsage *TokenUsage `gorm:"-" json:"-"`
+	CreatedAt  time.Time   `gorm:"index;index:idx_messages_session_created,priority:2" json:"createdAt"`
+	Seq        int64       `gorm:"not null;default:0;index:idx_messages_session_created,priority:3" json:"seq"`
 }
 
 // MessageAttachment is attachment metadata for a message (no raw file bytes).
@@ -105,30 +124,42 @@ type AppSetting struct {
 }
 
 type LLMConfig struct {
-	ID                string    `gorm:"primaryKey;size:36" json:"id"`
-	ProviderID        string    `gorm:"size:36;index" json:"providerId"`
-	ProviderName      string    `gorm:"-" json:"providerName,omitempty"`
-	Name              string    `gorm:"size:128;not null" json:"name"`
-	Provider          string    `gorm:"size:32;not null;default:'openai'" json:"provider"`
-	BaseURL           string    `gorm:"size:512;not null" json:"baseUrl"`
-	APIKey            string    `gorm:"size:512;not null" json:"-"`
-	Model             string    `gorm:"size:128;not null" json:"model"`
-	ContextSize       int       `gorm:"not null;default:1000000" json:"contextSize"`
-	ContextSizeSource string    `gorm:"size:16;not null;default:'manual'" json:"contextSizeSource"`
-	CreatedAt         time.Time `json:"createdAt"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	ID                 string              `gorm:"primaryKey;size:36" json:"id"`
+	ProviderID         string              `gorm:"size:36;index" json:"providerId"`
+	ProviderIcon       string              `gorm:"-" json:"providerIcon,omitempty"`
+	ProviderPresetID   string              `gorm:"-" json:"providerPresetId,omitempty"`
+	ProviderRegionID   string              `gorm:"-" json:"-"`
+	Thinking           *ThinkingCapability `gorm:"-" json:"thinking,omitempty"`
+	ProviderAuthHeader string              `gorm:"-" json:"-"`
+	ProviderHeaders    map[string]string   `gorm:"-" json:"-"`
+	ProviderName       string              `gorm:"-" json:"providerName,omitempty"`
+	Name               string              `gorm:"size:128;not null" json:"name"`
+	Provider           string              `gorm:"size:32;not null;default:'openai'" json:"provider"`
+	BaseURL            string              `gorm:"size:512;not null" json:"baseUrl"`
+	APIKey             string              `gorm:"size:512;not null" json:"-"`
+	Model              string              `gorm:"size:128;not null" json:"model"`
+	ContextSize        int                 `gorm:"not null;default:1000000" json:"contextSize"`
+	ContextSizeSource  string              `gorm:"size:16;not null;default:'manual'" json:"contextSizeSource"`
+	CreatedAt          time.Time           `json:"createdAt"`
+	UpdatedAt          time.Time           `json:"updatedAt"`
 }
 
 // LLMProvider stores a named endpoint shared by its selectable models.
 type LLMProvider struct {
-	ID        string    `gorm:"primaryKey;size:36" json:"id"`
-	Name      string    `gorm:"size:128;not null" json:"name"`
-	Protocol  string    `gorm:"size:32;not null" json:"protocol"`
-	BaseURL   string    `gorm:"size:512;not null" json:"baseUrl"`
-	APIKey    string    `gorm:"size:512" json:"-"`
-	HasAPIKey bool      `gorm:"-" json:"hasApiKey"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	PresetID    string            `gorm:"size:64;not null;default:''" json:"presetId,omitempty"`
+	Icon        string            `gorm:"size:64;not null;default:''" json:"icon,omitempty"`
+	RegionID    string            `gorm:"size:64;not null;default:''" json:"regionId,omitempty"`
+	AuthHeader  string            `gorm:"size:24;not null;default:''" json:"authHeader,omitempty"`
+	HeadersJSON string            `gorm:"type:text;not null;default:'{}'" json:"-"`
+	Headers     map[string]string `gorm:"-" json:"headers,omitempty"`
+	ID          string            `gorm:"primaryKey;size:36" json:"id"`
+	Name        string            `gorm:"size:128;not null" json:"name"`
+	Protocol    string            `gorm:"size:32;not null" json:"protocol"`
+	BaseURL     string            `gorm:"size:512;not null" json:"baseUrl"`
+	APIKey      string            `gorm:"size:512" json:"-"`
+	HasAPIKey   bool              `gorm:"-" json:"hasApiKey"`
+	CreatedAt   time.Time         `json:"createdAt"`
+	UpdatedAt   time.Time         `json:"updatedAt"`
 }
 
 // SessionContextSummary stores the hidden compacted prefix for one chat session.
@@ -152,16 +183,25 @@ type MCPConfig struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// MessagePlatformConfig stores external messaging platform settings (Telegram first).
+// MessagePlatformConfig stores external messaging platform settings.
 // AuthConfigJSON is a JSON object for extensible per-platform auth fields.
 type MessagePlatformConfig struct {
-	ID             string    `gorm:"primaryKey;size:36" json:"id"`
-	Platform       string    `gorm:"size:32;not null;uniqueIndex" json:"platform"`
-	DisplayName    string    `gorm:"size:64;not null" json:"displayName"`
-	AuthConfigJSON string    `gorm:"type:text;not null" json:"authConfigJson"`
-	IsEnabled      bool      `gorm:"default:true;not null" json:"isEnabled"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ID                string                 `gorm:"primaryKey;size:36" json:"id"`
+	Platform          string                 `gorm:"size:32;not null;uniqueIndex" json:"platform"`
+	DisplayName       string                 `gorm:"size:64;not null" json:"displayName"`
+	AuthConfigJSON    string                 `gorm:"type:text;not null" json:"authConfigJson"`
+	IsEnabled         bool                   `gorm:"default:true;not null" json:"isEnabled"`
+	ConfiguredSecrets []string               `gorm:"-" json:"configuredSecrets,omitempty"`
+	Status            *MessagePlatformStatus `gorm:"-" json:"status,omitempty"`
+	CreatedAt         time.Time              `json:"createdAt"`
+	UpdatedAt         time.Time              `json:"updatedAt"`
+}
+
+type MessagePlatformStatus struct {
+	Platform    string     `json:"platform"`
+	State       string     `json:"state"`
+	LastError   string     `json:"lastError,omitempty"`
+	ConnectedAt *time.Time `json:"connectedAt,omitempty"`
 }
 
 // Plan is a markdown implementation plan generated by the LLM in plan mode.
@@ -204,7 +244,7 @@ type ChatSearchHit struct {
 	Seq              int64     `json:"seq,omitempty"`
 }
 
-var contentMarkerRegex = regexp.MustCompile(`\n?<!-- (?:TOOL_CALL:.+?|THINKING:.+?|PLAN_START|PLAN_END) -->\n?`)
+var contentMarkerRegex = regexp.MustCompile(`\n?<!-- (?:TOOL_CALL:.+?|THINKING:.+?|STEERING:.+?|PLAN_START|PLAN_END) -->\n?`)
 
 // StripContentMarkers removes internal timeline markers from message text.
 func StripContentMarkers(input string) string {

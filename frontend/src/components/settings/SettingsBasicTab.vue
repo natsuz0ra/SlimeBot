@@ -1,15 +1,19 @@
 <script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useTheme, type ThemePreference } from '@/composables/useTheme'
 import LanguageSwitcher from '@/components/ui/LanguageSwitcher.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
-import { mdiAlertCircleOutline, mdiCheckCircleOutline, mdiLanConnect } from '@mdi/js'
+import { CircleAlert, CircleCheck, Globe } from 'lucide-vue-next'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import type { LanguageCode } from '@/composables/useLanguagePreference'
 import type { ProxyTestResult, SandboxMode } from '@/types/settings'
+import { getTerminalStatus, updateTerminalSettings, type TerminalStatus } from '@/api/terminal'
+import { useTerminalStore } from '@/stores/terminal'
+import { useToast } from '@/composables/useToast'
 
 const props = defineProps<{
   language: LanguageCode
@@ -28,9 +32,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  openAccount: []
   openWebSearch: []
-  logout: []
   languageChange: [value: LanguageCode]
   sandboxModeChange: [value: SandboxMode]
   sandboxNetworkChange: [value: boolean]
@@ -40,16 +42,91 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const isDesktop = Boolean(window.slimebotDesktop)
+const { themePreference, setThemePreference } = useTheme()
+const themeOptions = computed<SelectOption[]>(() => [
+  { value: 'system', label: t('themeSystem') },
+  { value: 'light', label: t('themeLight') },
+  { value: 'dark', label: t('themeDark') },
+])
+function onThemePreferenceChange(value: string) {
+  if (value === 'system' || value === 'light' || value === 'dark') {
+    setThemePreference(value as ThemePreference)
+  }
+}
+const terminal = useTerminalStore()
+const toast = useToast()
+const terminalSettings = ref<TerminalStatus>()
+const shellDraft = ref('')
+const savingTerminal = ref(false)
+const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDesktop?.getCloseBehavior)
+const closeBehavior = ref<'ask' | 'tray' | 'quit'>('ask')
+const savingCloseBehavior = ref(false)
+const closeBehaviorOptions = computed<SelectOption[]>(() => [
+  { value: 'ask', label: t('desktopCloseAsk') },
+  { value: 'tray', label: t('desktopCloseToTray') },
+  { value: 'quit', label: t('desktopCloseQuit') },
+])
+
+async function loadCloseBehavior() {
+  if (!isDesktop) return
+  try {
+    const value = await window.slimebotDesktop?.getCloseBehavior?.()
+    if (value === 'ask' || value === 'tray' || value === 'quit') closeBehavior.value = value
+  } catch {
+    // Keep default fallback.
+  }
+}
+
+async function onCloseBehaviorChange(value: string) {
+  if (!isDesktop || savingCloseBehavior.value) return
+  if (value !== 'ask' && value !== 'tray' && value !== 'quit') return
+  const previous = closeBehavior.value
+  closeBehavior.value = value
+  savingCloseBehavior.value = true
+  try {
+    await window.slimebotDesktop?.setCloseBehavior?.(value)
+  } catch {
+    closeBehavior.value = previous
+    toast.error(t('desktopCloseSaveFailed'))
+  } finally {
+    savingCloseBehavior.value = false
+  }
+}
+
+async function loadTerminal() {
+  terminalSettings.value = await getTerminalStatus()
+  shellDraft.value = terminalSettings.value.defaultShell
+}
+
+async function saveTerminal(enabled?: boolean) {
+  if (savingTerminal.value) return
+  savingTerminal.value = true
+  try {
+    await updateTerminalSettings({ enabled, defaultShell: shellDraft.value })
+    await Promise.all([loadTerminal(), terminal.refresh()])
+  } catch {
+    toast.error(t('terminalError'))
+  } finally {
+    savingTerminal.value = false
+  }
+}
+
+onMounted(() => {
+  void loadTerminal().catch(() => toast.error(t('terminalError')))
+  void loadCloseBehavior()
+})
 </script>
 
 <template>
   <div>
-    <div v-if="!isDesktop" class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl mb-2">
-      <span class="settings-field-label">{{ t('accountEdit') }}</span>
-      <button type="button" class="px-3 py-1.5 rounded-lg cursor-pointer account-edit-btn settings-action-text" @click="emit('openAccount')">
-        {{ t('accountEditAction') }}
-      </button>
+    <div class="settings-card flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl mb-2">
+      <span class="settings-field-label">{{ t('themeSetting') }}</span>
+      <AppSelect
+        :model-value="themePreference"
+        :options="themeOptions"
+        :aria-label="t('themeSetting')"
+        @update:model-value="onThemePreferenceChange"
+      />
     </div>
     <div class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl">
       <span class="settings-field-label">{{ t('language') }}</span>
@@ -62,10 +139,23 @@ const isDesktop = Boolean(window.slimebotDesktop)
         @update:model-value="emit('languageChange', $event as LanguageCode)"
       />
     </div>
+    <div v-if="isDesktop" class="settings-card flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl mt-2">
+      <div class="min-w-0">
+        <div class="settings-field-label">{{ t('desktopCloseSetting') }}</div>
+        <p class="proxy-help settings-item-sub mt-0.5">{{ t('desktopCloseSettingHint') }}</p>
+      </div>
+      <AppSelect
+        :model-value="closeBehavior"
+        :options="closeBehaviorOptions"
+        :disabled="savingCloseBehavior"
+        :aria-label="t('desktopCloseSetting')"
+        @update:model-value="onCloseBehaviorChange"
+      />
+    </div>
     <div class="settings-card px-4 py-4 rounded-xl mt-2">
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-start gap-3 min-w-0">
-          <span class="proxy-icon flex-shrink-0 flex items-center justify-center rounded-lg"><MdiIcon :path="mdiLanConnect" :size="18" /></span>
+          <span class="settings-icon-tile size-[34px]"><Globe :size="18" :stroke-width="1.75" aria-hidden="true" /></span>
           <div>
             <div class="settings-field-label">{{ t('proxySetting') }}</div>
             <p class="proxy-help settings-item-sub mt-0.5">{{ t('proxyDescription') }}</p>
@@ -108,7 +198,7 @@ const isDesktop = Boolean(window.slimebotDesktop)
         <div role="status" aria-live="polite" aria-atomic="true">
           <div v-if="proxyTestResult || proxyTestError" class="proxy-result rounded-lg px-3 py-3 mt-3" :class="{ 'proxy-result-error': proxyTestError || !proxyTestResult?.success }">
             <div class="flex items-start gap-2.5">
-              <MdiIcon :path="proxyTestResult?.success ? mdiCheckCircleOutline : mdiAlertCircleOutline" :size="18" class="proxy-result-icon flex-shrink-0 mt-0.5" aria-hidden="true" />
+              <component :is="proxyTestResult?.success ? CircleCheck : CircleAlert" :size="18" :stroke-width="1.75" class="proxy-result-icon flex-shrink-0 mt-0.5" aria-hidden="true" />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <span class="settings-field-label">{{ t(proxyTestResult?.success ? 'proxyTestSuccess' : 'proxyTestFailure') }}</span>
@@ -140,6 +230,26 @@ const isDesktop = Boolean(window.slimebotDesktop)
         <ToggleSwitch :model-value="sandboxNetworkEnabled" @update:model-value="emit('sandboxNetworkChange', $event)" />
       </div>
     </div>
+    <section v-if="terminalSettings" class="settings-card px-4 py-3.5 rounded-xl mt-2">
+      <div class="flex items-center justify-between gap-3">
+        <label id="settings-terminal-enabled" class="settings-field-label">{{ t('terminalEnable') }}</label>
+        <ToggleSwitch
+          :model-value="terminalSettings.enabled" :disabled="terminalSettings.lockedByEnv || savingTerminal"
+          aria-labelledby="settings-terminal-enabled" role="switch" :aria-checked="terminalSettings.enabled"
+          @update:model-value="saveTerminal"
+        />
+      </div>
+      <p v-if="terminalSettings.lockedByEnv" class="settings-item-sub mt-1"><code>SLIMEBOT_TERMINAL_ENABLED=false</code></p>
+      <label for="settings-terminal-shell" class="settings-dialog-label block mt-3 mb-1.5">{{ t('terminalDefaultShell') }}</label>
+      <div class="flex gap-2">
+        <AppTextInput
+          id="settings-terminal-shell" v-model="shellDraft" class="min-w-0 flex-1"
+          :placeholder="terminalSettings.detectedShell || t('terminalSystemShell')" spellcheck="false"
+          @keydown.enter="saveTerminal()"
+        />
+        <button type="button" class="proxy-save min-w-[72px] flex-shrink-0 px-4 rounded-xl cursor-pointer transition-colors duration-200" :disabled="savingTerminal || shellDraft === terminalSettings.defaultShell" @click="saveTerminal()">{{ t('save') }}</button>
+      </div>
+    </section>
     <div class="settings-card px-4 py-3.5 rounded-xl mt-2">
       <div class="flex items-center justify-between gap-3">
         <span class="settings-field-label">{{ t('webSearchSetting') }}</span>
@@ -148,19 +258,19 @@ const isDesktop = Boolean(window.slimebotDesktop)
           class="px-3 py-1.5 rounded-lg cursor-pointer account-edit-btn settings-action-text"
           @click="emit('openWebSearch')"
         >
-          {{ t('accountEditAction') }}
+          {{ t('settingsEditAction') }}
         </button>
       </div>
     </div>
-    <button v-if="!isDesktop" type="button" class="settings-card w-full mt-2 px-4 py-3.5 rounded-xl text-left cursor-pointer logout-btn settings-field-label" @click="emit('logout')">
-      {{ t('logout') }}
-    </button>
   </div>
 </template>
 
 <style scoped>
-.proxy-icon { width: 34px; height: 34px; color: var(--sb-brand); background: var(--primary-alpha-12); }
-.proxy-status { padding: 4px 9px; border-radius: 999px; color: var(--text-secondary); background: var(--primary-alpha-07); font-size: 11px; font-weight: 600; }
+.desktop-theme-switch { position: relative; width: 34px; height: 19px; border-radius: 12px; background: var(--border-strong); transition: background 150ms ease; }
+.desktop-theme-switch[aria-checked="true"] { background: var(--color-primary); }
+.desktop-theme-switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0003; transition: transform 170ms var(--ease-out-expo); }
+.desktop-theme-switch[aria-checked="true"]::after { transform: translateX(15px); }
+.proxy-status { padding: 4px 9px; border-radius: 999px; color: var(--text-secondary); background: var(--bg-subtle); font-size: 11px; font-weight: 600; }
 .proxy-status-on { color: var(--sb-brand); background: var(--primary-alpha-12); }
 .proxy-help { color: var(--text-secondary); }
 .proxy-save { min-height: 40px; color: white; background: var(--sb-brand); font-size: 13px; font-weight: 600; }

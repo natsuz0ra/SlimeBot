@@ -24,12 +24,18 @@ import CooperativeView from "./components/CooperativeView.js";
 import type { CooperativeSnapshot } from "./types/cooperative.js";
 import TeamView from "./components/TeamView.js";
 import { ModelEditor } from "./components/ModelEditor.js";
-import { ProviderEditor } from "./components/ProviderEditor.js";
+import { ProviderEditor, PROVIDERS } from "./components/ProviderEditor.js";
 import { TextInput } from "./components/TextInput.js";
+import { useFileMentions } from "./hooks/useFileMentions.js";
+import { insertFileMention } from "../../shared/chat-protocol/fileMentions.js";
 import { Timeline } from "./components/Timeline.js";
-import { UpdateView, getInitialUpdateJobForView, isUpdateActive } from "./components/UpdateView.js";
+import { UpdateView } from "./components/UpdateView.js";
 import { UsageView } from "./components/UsageView.js";
 import { getChatFooterHint, handleChatShortcut, runCliCommand } from "./controllers/commands.js";
+import { applySessionResponse, captureSessionRequest, type SessionSelection } from "./controllers/sessionRequests.js";
+import { createMemoryConsoleController } from "./controllers/memoryConsole.js";
+import { createUpdateController } from "./controllers/updateController.js";
+import { createWorkspaceConsoleController } from "./controllers/workspaceConsole.js";
 import { useCliKeyboard } from "./hooks/useCliKeyboard.js";
 import { clampContextSize, formatContextSize, formatContextTokenCount, formatContextUsageStatus } from "./utils/contextSize.js";
 import { useCliSocket } from "./hooks/useCliSocket.js";
@@ -39,23 +45,15 @@ import { formatTimestamp, formatWaitingStatsSuffix } from "./utils/format.js";
 import { getAgentTeamRuns } from "./utils/agentTeam.js";
 import { mapHistoryMessages } from "./utils/history.js";
 import { buildSandboxMenuItems, type SandboxMenuAction } from "./utils/sandboxSettings.js";
-import { formatMemorySnapshot, normalizeMemoryResetTarget } from "./utils/memory.js";
-import {
-  MEMORY_CONSOLE_ACTIONS,
-  MEMORY_CONSOLE_EDIT_LIMITS,
-  MEMORY_CONSOLE_RESET_ACTIONS,
-  parseMemoryConsoleDraft,
-  type MemoryConsoleEditField,
-} from "./utils/memoryConsole.js";
 import { CLI_ACCENT_COLOR, clearScreen, setTerminalTitle, terminalWorkspaceLayout } from "./utils/terminal.js";
 import { CLI_THEME } from "./utils/theme.js";
 import { SHOW_CLI_THINKING } from "./utils/timelineFormat.js";
-import { getOutputBudgetStatus } from "./utils/usage.js";
 import { CLISocket } from "./ws/socket.js";
 import type {
   AppAction,
   LLMConfig,
   LLMProvider,
+  ProviderPreset,
   DiscoveredModel,
   MCPConfig,
   MCPTemplate,
@@ -66,16 +64,15 @@ import type {
   Skill,
 } from "./types.js";
 import { SUPPORTED_COMMANDS, THINKING_LEVELS } from "./types.js";
+import { availableThinkingLevels, fitThinkingLevel, fixedThinkingStatus, normalizeThinkingLevel, thinkingLabel } from "./utils/thinkingLevels.js";
 
 export { getChatFooterHint, handleChatShortcut } from "./controllers/commands.js";
 
-const MODEL_PROVIDER_ORDER: ModelProvider[] = ["openai", "anthropic", "deepseek"];
+const MODEL_PROVIDER_ORDER = PROVIDERS.map(provider => provider.value);
 
-function moveModelProvider(current: ModelProvider, delta: number): ModelProvider {
-  const currentIndex = MODEL_PROVIDER_ORDER.indexOf(current);
-  const start = currentIndex >= 0 ? currentIndex : 0;
-  const next = (start + delta + MODEL_PROVIDER_ORDER.length) % MODEL_PROVIDER_ORDER.length;
-  return MODEL_PROVIDER_ORDER[next];
+function moveModelProvider(options: ModelProvider[], current: ModelProvider, delta: number): ModelProvider {
+  const currentIndex = options.indexOf(current);
+  return options[(currentIndex + delta + options.length) % options.length];
 }
 
 function formatModelLine(model?: Pick<LLMConfig, "name" | "model">, fallback = "(none)"): string {
@@ -105,20 +102,23 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const [commandHintCursor, setCommandHintCursor] = React.useState(0);
   const [backgroundTaskCount, setBackgroundTaskCount] = React.useState(0);
   const [contextCompacting, setContextCompacting] = React.useState(false);
-  const [outputBudgetTokens, setOutputBudgetTokens] = React.useState<number>(0);
   const border = "─".repeat(width);
 
   const [state, dispatch] = useReducer(
     reducer,
     createInitialState(apiURL, cliToken, process.cwd(), version),
   );
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   const apiRef = useRef(new APIClient(apiURL, cliToken));
+  const fileMentions = useFileMentions(apiRef.current, state.inputValue, state.sessionId || "", state.cwd, state.view === "chat" && !isCommand(state.inputValue));
   const providerMenuRef = useRef<LLMProvider | null>(null);
   const pendingProviderDeleteRef = useRef<{ id: string; at: number } | null>(null);
   const socketRef = useRef<CLISocket | null>(null);
   const blinkRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const sessionRef = useRef({ id: "", name: "" });
+  const sessionRef = useRef<SessionSelection>({ id: "", name: "", generation: 0 });
+  const modelIdRef = useRef(state.modelId);
   const liveAssistantRef = useRef("");
   const planModeRef = useRef(false);
   const planStartedRef = useRef(false);
@@ -146,25 +146,64 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     dispatch({ type: "APPEND_ENTRY", entry: { kind: "system", content } } as AppAction);
   }, []);
 
+  const invalidateSessionRequests = useCallback(() => {
+    sessionRef.current.generation++;
+  }, []);
+
+  const setCurrentSession = useCallback((id: string, name = "") => {
+    if (id !== sessionRef.current.id) setBackgroundTaskCount(0);
+    sessionRef.current = { id, name, generation: sessionRef.current.generation + 1 };
+    socketRef.current?.watchSession(id);
+  }, []);
+
   const refreshContextUsage = useCallback(async (sessionId: string, modelId: string) => {
     if (!sessionId || !modelId) return;
-    try {
-      const usage = await apiRef.current.getContextUsage(sessionId, modelId);
-      if (sessionRef.current.id === sessionId) {
-        dispatch({ type: "CONTEXT_USAGE", usage } as AppAction);
-      }
-    } catch {
-      // Context usage is informational; keep chat usable if it cannot be loaded.
-    }
+    await applySessionResponse(
+      captureSessionRequest(sessionRef, sessionId),
+      () => apiRef.current.getContextUsage(sessionId, modelId),
+      (usage) => dispatch({ type: "CONTEXT_USAGE", usage }),
+    );
   }, []);
 
   const applyTerminalTitle = useCallback((sessionName = "") => {
     setTerminalTitle(sessionName.trim() || "SlimeBot CLI");
   }, []);
 
+  const {
+    loadMemory,
+    resetMemory,
+    handleMemoryConsoleSelect,
+    saveMemoryConsoleDraft,
+  } = React.useMemo(() => createMemoryConsoleController({
+    api: apiRef.current,
+    dispatch,
+    appendSystem,
+    getState: () => stateRef.current,
+  }), [appendSystem]);
+
+  const {
+    loadUpdate,
+    checkForUpdatesSilently,
+    applyUpdate,
+    refreshUpdateJob,
+  } = React.useMemo(() => createUpdateController({
+    api: apiRef.current,
+    dispatch,
+    appendSystem,
+    getState: () => stateRef.current,
+  }), [appendSystem]);
+
+  const { handleCheckpointCommand } = React.useMemo(() => createWorkspaceConsoleController({
+    api: apiRef.current,
+    dispatch,
+    appendSystem,
+    getSessionId: () => sessionRef.current.id,
+  }), [appendSystem]);
+
+
   useEffect(() => {
-    sessionRef.current = { id: state.sessionId, name: state.sessionName };
-  }, [state.sessionId, state.sessionName]);
+    modelIdRef.current = state.modelId;
+  }, [state.modelId]);
 
   useEffect(() => {
     liveAssistantRef.current = state.liveAssistant;
@@ -179,26 +218,23 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   }, [state.inputValue]);
 
   const refreshSessionName = useCallback(async (sessionId: string) => {
-    if (!sessionId) {
-      dispatch({ type: "SET_SESSION_NAME", sessionName: "" } as AppAction);
-      applyTerminalTitle("");
-      return;
-    }
-    try {
-      const resp = await apiRef.current.listSessions(200, 0);
-      const session = resp.sessions.find((s) => s.id === sessionId);
-      if (!session) return;
-      dispatch({ type: "SET_SESSION_NAME", sessionName: session.name } as AppAction);
-      applyTerminalTitle(session.name);
-    } catch {
-      // Ignore session name refresh failures.
-    }
+    if (!sessionId) return;
+    await applySessionResponse(
+      captureSessionRequest(sessionRef, sessionId),
+      () => apiRef.current.listSessions(200, 0),
+      ({ sessions }) => {
+        const session = sessions.find((s) => s.id === sessionId);
+        if (!session) return;
+        sessionRef.current.name = session.name;
+        dispatch({ type: "SET_SESSION_NAME", sessionName: session.name });
+        applyTerminalTitle(session.name);
+      },
+    );
   }, [applyTerminalTitle]);
 
   const loadDefaultModel = useCallback(async () => {
     try {
       const settings = await apiRef.current.getSettings();
-      setOutputBudgetTokens(Number(settings.sessionOutputTokenBudget) || 0);
       const configs = await apiRef.current.listLLMConfigs();
       const model = configs.find((c) => c.id === settings.defaultModel) ?? configs[0];
       const modelId = model?.id ?? "";
@@ -209,6 +245,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         type: "SET_MODEL",
         modelId,
         modelName: model ? formatModelLine(model, modelId) : "",
+        thinking: model?.thinking,
       } as AppAction);
     } catch {
       // Ignore when no model is configured.
@@ -228,10 +265,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const loadThinkingLevel = useCallback(async () => {
     try {
       const settings = await apiRef.current.getSettings();
-      const level = (settings as Record<string, unknown>).thinkingLevel as string || "off";
-      if ((THINKING_LEVELS as readonly string[]).includes(level)) {
-        dispatch({ type: "SET_THINKING_LEVEL", level } as AppAction);
-      }
+      const level = normalizeThinkingLevel(settings.thinkingLevel ?? "") ?? "off";
+      dispatch({ type: "SET_THINKING_LEVEL", level });
     } catch {
       // Ignore
     }
@@ -251,18 +286,15 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     }
   }, [appendSystem]);
 
-  const THINKING_LEVEL_DESC: Record<string, string> = {
-    off: "No extended thinking",
-    low: "Light reasoning (8K budget)",
-    medium: "Moderate reasoning (16K budget)",
-    high: "Deep reasoning (32K budget)",
-    max: "Maximum reasoning (64K budget or provider max)",
-  };
-
   const toggleThinkingLevel = useCallback(() => {
-    const items: MenuItem[] = THINKING_LEVELS.map((level) => ({
-      title: level,
-      desc: (level === state.thinkingLevel ? "current · " : "") + (THINKING_LEVEL_DESC[level] || ""),
+    const status = fixedThinkingStatus(state.modelThinking);
+    if (status) {
+      appendSystem(status);
+      return;
+    }
+    const items: MenuItem[] = availableThinkingLevels(state.modelThinking).map((level) => ({
+      title: thinkingLabel(level, state.modelThinking),
+      desc: level === state.thinkingLevel ? "Current" : "",
       data: level,
     }));
     dispatch({
@@ -271,23 +303,32 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       title: "Thinking Level",
       items,
       hint: "↑↓ navigate · Enter select · Esc cancel",
-    } as AppAction);
-  }, [state.thinkingLevel]);
+    });
+  }, [appendSystem, state.modelThinking, state.thinkingLevel]);
 
   const setThinkingLevel = useCallback(async (level: string) => {
-    const normalized = level.toLowerCase().trim();
-    if (!(THINKING_LEVELS as readonly string[]).includes(normalized)) {
+    const normalized = normalizeThinkingLevel(level);
+    if (!normalized) {
       appendSystem(`Invalid thinking level: ${level}. Use: ${THINKING_LEVELS.join(", ")}`);
       return;
     }
-    dispatch({ type: "SET_THINKING_LEVEL", level: normalized } as AppAction);
-    appendSystem(`Thinking level set to: ${normalized}`);
+    const status = fixedThinkingStatus(state.modelThinking);
+    if (status) {
+      appendSystem(status);
+      return;
+    }
+    const fitted = fitThinkingLevel(normalized, state.modelThinking);
+    const label = thinkingLabel(fitted, state.modelThinking);
+    dispatch({ type: "SET_THINKING_LEVEL", level: normalized });
+    appendSystem(fitted === normalized
+      ? `Thinking level set to: ${label}`
+      : `The selected model maps ${normalized} to ${label}.`);
     try {
       await apiRef.current.updateSettings({ thinkingLevel: normalized });
     } catch {
-      // Silently ignore persistence failures.
+      // The current invocation still uses the selected preference.
     }
-  }, [appendSystem]);
+  }, [appendSystem, state.modelThinking]);
 
   const loadSessions = useCallback(async () => {
     try {
@@ -338,10 +379,27 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       dispatch({
         type: "SET_MENU", kind: "provider", title: "Model Providers",
         items: providers.map(provider => ({ title: provider.name, desc: `${provider.protocol} · ${provider.baseUrl}`, data: provider })),
-        hint: "Enter models · A add · E edit · D delete · R discover · Esc back",
+        hint: "Enter models · A add from preset · E edit · D delete · R discover · Esc back",
       } as AppAction);
     } catch (error) {
       appendSystem(`Failed to load providers: ${(error as Error).message}`);
+    }
+  }, [appendSystem]);
+
+  const loadProviderPresets = useCallback(async () => {
+    try {
+      const { presets } = await apiRef.current.listLLMProviderPresets();
+      dispatch({
+        type: "SET_MENU", kind: "provider-preset", title: "Add Provider",
+        items: [
+          { title: "Custom provider", desc: "Enter connection details manually", data: undefined },
+          ...presets.map(preset => ({ title: preset.name, desc: [preset.kind, preset.note].filter(Boolean).join(" · "), data: preset })),
+        ],
+        hint: "Enter configure · Esc providers",
+      });
+    } catch (error) {
+      appendSystem(`Failed to load provider presets: ${(error as Error).message}`);
+      dispatch({ type: "SET_PROVIDER_EDITOR_VIEW" });
     }
   }, [appendSystem]);
 
@@ -553,259 +611,23 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     dispatch({ type: "SET_VIEW", view: "context" } as AppAction);
   }, [refreshContextUsage, state.modelId]);
 
-  const handleCheckpointCommand = useCallback(async (input: string) => {
-    const sid = sessionRef.current.id;
-    if (!sid) {
-      appendSystem("Create or open a session first.");
-      return;
-    }
-    if (input === "list") {
-      try {
-        const list = await apiRef.current.listCheckpoints(sid);
-        if (list.length === 0) {
-          appendSystem("No file checkpoints recorded for this session.");
-          return;
-        }
-        appendSystem(
-          list.map((cp) => `${cp.id.slice(0, 8)} · ${cp.kind} · ${cp.fileCount} file(s) · ${formatTimestamp(cp.createdAt)}`).join("\n"),
-        );
-      } catch (error) {
-        appendSystem(`Failed to list checkpoints: ${(error as Error).message}`);
-      }
-      return;
-    }
-    dispatch({ type: "SET_VIEW", view: "checkpoint" } as AppAction);
-  }, [appendSystem]);
+  // Checkpoint and usage orchestration lives in workspaceConsole.ts.
 
-  const handleUsageCommand = useCallback(async (input: string) => {
-    const trimmed = input.trim();
-    if (trimmed === "budget" || trimmed.startsWith("budget ")) {
-      const raw = trimmed.slice(6).trim();
-      if (!raw) {
-        appendSystem(
-          outputBudgetTokens > 0
-            ? `Current session output token budget: ${formatContextTokenCount(outputBudgetTokens)}. Use /usage budget <tokens|0> to change.`
-            : "Session output token budget is unlimited. Use /usage budget <tokens> to set a limit.",
-        );
-        return;
-      }
-      const parsed = Number(raw.replace(/[,_]/g, ""));
-      if (!Number.isFinite(parsed) || parsed < 0) {
-        appendSystem("Usage: /usage budget <non-negative integer|0>");
-        return;
-      }
-      const nextBudget = Math.round(parsed);
-      try {
-        await apiRef.current.updateSettings({ sessionOutputTokenBudget: nextBudget });
-        setOutputBudgetTokens(nextBudget);
-        if (sessionRef.current.id && state.modelId) {
-          await refreshContextUsage(sessionRef.current.id, state.modelId);
-        }
-        appendSystem(
-          nextBudget > 0
-            ? `Session output token budget set to ${formatContextTokenCount(nextBudget)}.`
-            : "Session output token budget cleared (unlimited).",
-        );
-      } catch (error) {
-        appendSystem(`Failed to update output budget: ${(error as Error).message}`);
-      }
-      return;
-    }
-    dispatch({ type: "SET_VIEW", view: "usage" } as AppAction);
-  }, [appendSystem, outputBudgetTokens, refreshContextUsage, state.modelId]);
+  // Memory console orchestration lives in memoryConsole.ts.
 
-  const loadMemory = useCallback(async () => {
-    dispatch({ type: "SET_MEMORY_CONSOLE", loading: true, message: "" } as AppAction);
-    try {
-      const snapshot = await apiRef.current.getMemory();
-      dispatch({ type: "SET_MEMORY_CONSOLE", snapshot, loading: false, message: "" } as AppAction);
-    } catch (error) {
-      dispatch({ type: "SET_MEMORY_CONSOLE", loading: false, message: `Failed to load memory: ${(error as Error).message}` } as AppAction);
-    }
-  }, []);
-
-  const resetMemory = useCallback(async (targetText: string) => {
-    const target = normalizeMemoryResetTarget(targetText);
-    if (!target) {
-      appendSystem("Usage: /memory reset memory|user|all");
-      return;
-    }
-    try {
-      await apiRef.current.clearMemory(target);
-      appendSystem(`Memory reset: ${target}`);
-      const snapshot = await apiRef.current.getMemory();
-      appendSystem(formatMemorySnapshot(snapshot));
-    } catch (error) {
-      appendSystem(`Failed to reset memory: ${(error as Error).message}`);
-    }
-  }, [appendSystem]);
-
-  const refreshMemoryConsole = useCallback(async (message = "") => {
-    try {
-      const snapshot = await apiRef.current.getMemory();
-      dispatch({ type: "SET_MEMORY_CONSOLE", snapshot, loading: false, message } as AppAction);
-    } catch (error) {
-      dispatch({ type: "SET_MEMORY_CONSOLE", loading: false, message: `Failed to refresh memory: ${(error as Error).message}` } as AppAction);
-    }
-  }, []);
-
-  const startMemoryConsoleEdit = useCallback((field: MemoryConsoleEditField) => {
-    const snapshot = state.memorySnapshot;
-    if (!snapshot) return;
-    const draft = field === "memoryCharLimit"
-      ? String(snapshot.memory.charLimit)
-      : field === "memoryUserCharLimit"
-        ? String(snapshot.user.charLimit)
-        : String(snapshot.memoryNudgeInterval);
-    dispatch({ type: "MEMORY_CONSOLE_START_EDIT", field, draft } as AppAction);
-  }, [state.memorySnapshot]);
-
-  const handleMemoryConsoleSelect = useCallback(async () => {
-    const snapshot = state.memorySnapshot;
-    if (!snapshot || state.memoryLoading) return;
-
-    if (state.memoryMode === "reset") {
-      const item = MEMORY_CONSOLE_RESET_ACTIONS[state.memoryCursor];
-      if (!item || item.action === "cancel") {
-        dispatch({ type: "MEMORY_CONSOLE_SET_MODE", mode: "actions", message: "" } as AppAction);
-        return;
-      }
-      try {
-        await apiRef.current.clearMemory(item.action);
-        await refreshMemoryConsole(`Memory reset: ${item.action}.`);
-        dispatch({ type: "MEMORY_CONSOLE_SET_MODE", mode: "actions" } as AppAction);
-      } catch (error) {
-        dispatch({ type: "MEMORY_CONSOLE_MESSAGE", message: `Failed to reset memory: ${(error as Error).message}` } as AppAction);
-      }
-      return;
-    }
-
-    if (state.memoryMode === "view") {
-      dispatch({ type: "MEMORY_CONSOLE_SET_MODE", mode: "actions", message: "" } as AppAction);
-      return;
-    }
-
-    if (state.memoryMode !== "actions") return;
-
-    const item = MEMORY_CONSOLE_ACTIONS[state.memoryCursor];
-    if (!item) return;
-    try {
-      if (item.action === "toggle-memory") {
-        await apiRef.current.updateSettings({ memoryEnabled: !snapshot.memoryEnabled });
-        await refreshMemoryConsole(`Long-term memory ${snapshot.memoryEnabled ? "disabled" : "enabled"}.`);
-        return;
-      }
-      if (item.action === "toggle-user-profile") {
-        await apiRef.current.updateSettings({ memoryUserProfileEnabled: !snapshot.memoryUserProfileEnabled });
-        await refreshMemoryConsole(`User profile memory ${snapshot.memoryUserProfileEnabled ? "disabled" : "enabled"}.`);
-        return;
-      }
-      if (item.action === "edit-memory-budget") {
-        startMemoryConsoleEdit("memoryCharLimit");
-        return;
-      }
-      if (item.action === "edit-user-budget") {
-        startMemoryConsoleEdit("memoryUserCharLimit");
-        return;
-      }
-      if (item.action === "edit-review-interval") {
-        startMemoryConsoleEdit("memoryNudgeInterval");
-        return;
-      }
-      if (item.action === "view-memory") {
-        dispatch({ type: "MEMORY_CONSOLE_VIEW_TARGET", target: "memory" } as AppAction);
-        return;
-      }
-      if (item.action === "view-user") {
-        dispatch({ type: "MEMORY_CONSOLE_VIEW_TARGET", target: "user" } as AppAction);
-        return;
-      }
-      if (item.action === "reset") {
-        dispatch({ type: "MEMORY_CONSOLE_SET_MODE", mode: "reset", message: "" } as AppAction);
-      }
-    } catch (error) {
-      dispatch({ type: "MEMORY_CONSOLE_MESSAGE", message: `Memory action failed: ${(error as Error).message}` } as AppAction);
-    }
-  }, [refreshMemoryConsole, startMemoryConsoleEdit, state.memoryCursor, state.memoryLoading, state.memoryMode, state.memorySnapshot]);
-
-  const saveMemoryConsoleDraft = useCallback(async () => {
-    const field = state.memoryEditingField;
-    if (!field) return;
-    const parsed = parseMemoryConsoleDraft(field, state.memoryDraft);
-    if (parsed.value === null) {
-      dispatch({ type: "MEMORY_CONSOLE_MESSAGE", message: parsed.error } as AppAction);
-      return;
-    }
-    try {
-      await apiRef.current.updateSettings({ [field]: parsed.value });
-      const label = MEMORY_CONSOLE_EDIT_LIMITS[field].label;
-      await refreshMemoryConsole(`${label} set to ${parsed.value}.`);
-      dispatch({ type: "MEMORY_CONSOLE_SET_MODE", mode: "actions" } as AppAction);
-    } catch (error) {
-      dispatch({ type: "MEMORY_CONSOLE_MESSAGE", message: `Failed to save memory setting: ${(error as Error).message}` } as AppAction);
-    }
-  }, [refreshMemoryConsole, state.memoryDraft, state.memoryEditingField]);
-
-  const loadUpdate = useCallback(async () => {
-    dispatch({ type: "SET_VIEW", view: "update" } as AppAction);
-    dispatch({ type: "SET_UPDATE_STATE", loading: true, confirming: false } as AppAction);
-    try {
-      const check = await apiRef.current.getUpdateCheck(true);
-      const job = await apiRef.current.getUpdateJob();
-      const visibleJob = getInitialUpdateJobForView(job);
-      dispatch({ type: "SET_UPDATE_STATE", check, job: visibleJob, loading: false, applying: isUpdateActive(visibleJob) } as AppAction);
-    } catch (error) {
-      dispatch({ type: "SET_UPDATE_STATE", loading: false, applying: false } as AppAction);
-      appendSystem(`Failed to load update status: ${(error as Error).message}`);
-    }
-  }, [appendSystem]);
-
-  const checkForUpdatesSilently = useCallback(async () => {
-    try {
-      const check = await apiRef.current.getUpdateCheck(false);
-      dispatch({ type: "SET_UPDATE_STATE", check } as AppAction);
-    } catch {
-      // Update checks are informational; keep startup quiet.
-    }
-  }, []);
-
-  const applyUpdate = useCallback(async () => {
-    if (!state.updateCheck?.canApply || !state.updateCheck.latest || state.updateApplying) {
-      appendSystem("No applicable update is available.");
-      return;
-    }
-    dispatch({ type: "SET_UPDATE_STATE", applying: true, confirming: false } as AppAction);
-    try {
-      const job = await apiRef.current.applyUpdate(state.updateCheck.latest);
-      dispatch({ type: "SET_UPDATE_STATE", job, applying: true } as AppAction);
-      appendSystem(`Update started for ${state.updateCheck.latest}. The update view will keep showing progress while the service is reachable.`);
-    } catch (error) {
-      dispatch({ type: "SET_UPDATE_STATE", applying: false } as AppAction);
-      appendSystem(`Failed to start update: ${(error as Error).message}`);
-    }
-  }, [appendSystem, state.updateApplying, state.updateCheck]);
+  // Update orchestration lives in updateController.ts.
 
   useEffect(() => {
     if (!state.updateApplying) return;
     let cancelled = false;
-    const poll = async () => {
-      try {
-        const job = await apiRef.current.getUpdateJob();
-        if (cancelled) return;
-        dispatch({ type: "SET_UPDATE_STATE", job, applying: isUpdateActive(job) } as AppAction);
-      } catch {
-        if (!cancelled) {
-          dispatch({ type: "SET_UPDATE_STATE", applying: false } as AppAction);
-        }
-      }
-    };
+    const poll = () => refreshUpdateJob(() => cancelled);
     const timer = setInterval(() => { void poll(); }, 1500);
     void poll();
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [state.updateApplying]);
+  }, [refreshUpdateJob, state.updateApplying]);
 
   const showHelp = useCallback(() => {
     const categoryLabels: Record<string, string> = {
@@ -836,29 +658,40 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     } as AppAction);
   }, []);
 
-  const switchSession = useCallback(async (session: Session) => {
-    sessionRef.current = { id: session.id, name: session.name };
-    dispatch({ type: "SET_SESSION", sessionId: session.id, sessionName: session.name } as AppAction);
-    dispatch({ type: "CLOSE_MENU" } as AppAction);
-    applyTerminalTitle(session.name);
-    redrawTerminal();
-    try {
-      const history = await apiRef.current.getSessionMessages(session.id);
-      dispatch({
-        type: "LOAD_HISTORY",
-        entries: mapHistoryMessages(
+  const syncSessionHistory = useCallback(async (sessionId: string, afterReconnect = false) => {
+    await applySessionResponse(
+      captureSessionRequest(sessionRef, sessionId),
+      () => apiRef.current.getSessionMessages(sessionId),
+      (history) => {
+        const entries = mapHistoryMessages(
           history.messages,
           history.toolCallsByAssistantMessageId || {},
           history.thinkingByAssistantMessageId || {},
           history.teamRuns || [],
           history.teamMemberRuns || [],
-        ),
-      } as AppAction);
-      await refreshContextUsage(session.id, state.modelId);
-    } catch (error) {
-      appendSystem(`Failed to load session history: ${(error as Error).message}`);
-    }
-  }, [appendSystem, applyTerminalTitle, redrawTerminal, refreshContextUsage, state.modelId]);
+        );
+        dispatch({ type: "LOAD_HISTORY", entries, afterReconnect });
+        void refreshContextUsage(sessionId, modelIdRef.current);
+      },
+      (error) => appendSystem(`Failed to load session history: ${(error as Error).message}`),
+    );
+  }, [appendSystem, refreshContextUsage]);
+
+  const resyncSessionHistory = useCallback((sessionId: string) => {
+    invalidateSessionRequests();
+    void syncSessionHistory(sessionId, true);
+  }, [invalidateSessionRequests, syncSessionHistory]);
+
+  const switchSession = useCallback(async (session: Session) => {
+    const changed = session.id !== sessionRef.current.id;
+    setCurrentSession(session.id, session.name);
+    dispatch({ type: "SET_SESSION", sessionId: session.id, sessionName: session.name } as AppAction);
+    if (changed) dispatch({ type: "LOAD_HISTORY", entries: [] });
+    dispatch({ type: "CLOSE_MENU" } as AppAction);
+    applyTerminalTitle(session.name);
+    redrawTerminal();
+    await syncSessionHistory(session.id);
+  }, [applyTerminalTitle, redrawTerminal, setCurrentSession, syncSessionHistory]);
 
   const handleMenuSelect = useCallback(async (item: MenuItem | undefined) => {
     if (!item || !state.menuKind) return;
@@ -875,6 +708,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           type: "SET_MODEL",
           modelId: model.id,
           modelName: formatModelLine(model, model.id),
+          thinking: model.thinking,
         } as AppAction);
         dispatch({ type: "CLOSE_MENU" } as AppAction);
         appendSystem(`Model switched to ${model.name}.`);
@@ -885,6 +719,10 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       }
       if (state.menuKind === "provider") {
         await loadProviderModels(item.data as LLMProvider);
+        return;
+      }
+      if (state.menuKind === "provider-preset") {
+        dispatch({ type: "SET_PROVIDER_EDITOR_VIEW", preset: item.data as ProviderPreset | undefined });
         return;
       }
       if (state.menuKind === "provider-model") {
@@ -912,15 +750,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         return;
       }
       if (state.menuKind === "effort") {
-        const level = item.data as string;
-        dispatch({ type: "SET_THINKING_LEVEL", level } as AppAction);
-        dispatch({ type: "CLOSE_MENU" } as AppAction);
-        appendSystem(`Thinking level set to: ${level}`);
-        try {
-          await apiRef.current.updateSettings({ thinkingLevel: level });
-        } catch {
-          // Silently ignore persistence failures.
-        }
+        dispatch({ type: "CLOSE_MENU" });
+        await setThinkingLevel(item.data as string);
         return;
       }
       if (state.menuKind === "sandbox") {
@@ -969,7 +800,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     } catch (error) {
       appendSystem(`Menu action failed: ${(error as Error).message}`);
     }
-  }, [appendSystem, handleBackgroundAction, loadProviderModels, loadSandboxSettings, refreshContextUsage, state.menuKind, state.sessionId, switchSession]);
+  }, [appendSystem, handleBackgroundAction, loadProviderModels, loadSandboxSettings, refreshContextUsage, setThinkingLevel, state.menuKind, state.sessionId, switchSession]);
 
   const handleMenuDelete = useCallback(async (item: MenuItem | undefined) => {
     if (!item || !state.menuKind) return;
@@ -978,7 +809,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       if (state.menuKind === "session") {
         const session = item.data as Session;
         await apiRef.current.deleteSession(session.id);
-        if (session.id === state.sessionId) {
+        if (session.id === sessionRef.current.id) {
+          setCurrentSession("");
           dispatch({ type: "RESET_SESSION" } as AppAction);
           applyTerminalTitle("");
           redrawTerminal();
@@ -1030,7 +862,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     } catch (error) {
       appendSystem(`Delete failed: ${(error as Error).message}`);
     }
-  }, [appendSystem, applyTerminalTitle, redrawTerminal, loadDefaultModel, loadMCPConfigs, loadModels, loadProviderModels, loadProviders, loadSessions, loadSkills, state.menuKind, state.sessionId]);
+  }, [appendSystem, applyTerminalTitle, redrawTerminal, loadDefaultModel, loadMCPConfigs, loadModels, loadProviderModels, loadProviders, loadSessions, loadSkills, setCurrentSession, state.menuKind]);
 
   const handleMenuAdd = useCallback(() => {
     if (state.menuKind === "mcp") {
@@ -1038,11 +870,11 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     } else if (state.menuKind === "model") {
       void loadProviders();
     } else if (state.menuKind === "provider") {
-      dispatch({ type: "SET_PROVIDER_EDITOR_VIEW" } as AppAction);
+      void loadProviderPresets();
     } else if (state.menuKind === "provider-model" && providerMenuRef.current) {
       dispatch({ type: "SET_MODEL_EDITOR_VIEW", providerId: providerMenuRef.current.id } as AppAction);
     }
-  }, [loadProviders, state.menuKind]);
+  }, [loadProviderPresets, loadProviders, state.menuKind]);
 
   const handleMenuEdit = useCallback((item: MenuItem | undefined) => {
     if (!item) return;
@@ -1167,6 +999,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const saveProviderConfig = useCallback(async () => {
     try {
       const payload = {
+        ...state.providerEditorMetadata,
         name: state.modelEditorName,
         protocol: state.modelEditorProvider,
         baseUrl: state.modelEditorBaseUrl,
@@ -1181,7 +1014,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     } catch (error) {
       appendSystem(`Failed to save provider: ${(error as Error).message}`);
     }
-  }, [appendSystem, loadProviders, state.modelEditorName, state.modelEditorProvider, state.modelEditorBaseUrl, state.modelEditorApiKey, state.modelEditorId]);
+  }, [appendSystem, loadProviders, state.modelEditorName, state.modelEditorProvider, state.modelEditorBaseUrl, state.modelEditorApiKey, state.modelEditorId, state.providerEditorMetadata]);
 
   const saveMCPConfig = useCallback(async () => {
     try {
@@ -1214,8 +1047,9 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   ]);
 
   const sendMessage = useCallback(async (content: string) => {
+    const sessionId = sessionRef.current.id;
     if (state.streaming || state.assistantWaiting) {
-      if (!socketRef.current?.sendSteering(content, state.sessionId, randomUUID())) { dispatch({ type: "SET_INPUT", value: content } as AppAction); appendSystem("The active turn is not ready for changes. Your input has been kept."); }
+      if (!socketRef.current?.sendSteering(content, sessionId, randomUUID())) { dispatch({ type: "SET_INPUT", value: content } as AppAction); appendSystem("The active turn is not ready for changes. Your input has been kept."); }
       return;
     }
 
@@ -1224,6 +1058,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       return;
     }
 
+    invalidateSessionRequests();
     dispatch({ type: "APPEND_ENTRY", entry: { kind: "user", content } } as AppAction);
     dispatch({ type: "STREAM_START" } as AppAction);
 
@@ -1231,15 +1066,19 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       return socketRef.current?.send(content, sid, state.modelId, state.thinkingLevel, state.planMode, state.subagentModelId) || false;
     };
 
-    if (!state.sessionId) {
+    if (!sessionId) {
+      const isCurrent = captureSessionRequest(sessionRef, "");
       try {
         const session = await apiRef.current.createSession(undefined, state.cwd);
+        if (!isCurrent()) return;
+        setCurrentSession(session.id, session.name);
         dispatch({ type: "SET_SESSION", sessionId: session.id, sessionName: session.name } as AppAction);
         applyTerminalTitle(session.name);
         if (!sendToSocket(session.id)) {
           dispatch({ type: "STREAM_DONE", error: "WebSocket is not connected." } as AppAction);
         }
       } catch (error) {
+        if (!isCurrent()) return;
         dispatch({
           type: "STREAM_DONE",
           error: `Failed to create session: ${(error as Error).message}`,
@@ -1248,10 +1087,10 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       return;
     }
 
-    if (!sendToSocket(state.sessionId)) {
+    if (!sendToSocket(sessionId)) {
       dispatch({ type: "STREAM_DONE", error: "WebSocket is not connected." } as AppAction);
     }
-  }, [appendSystem, applyTerminalTitle, state.modelId, state.sessionId, state.planMode, state.thinkingLevel, state.streaming, state.assistantWaiting]);
+  }, [appendSystem, applyTerminalTitle, invalidateSessionRequests, setCurrentSession, state.cwd, state.modelId, state.planMode, state.subagentModelId, state.thinkingLevel, state.streaming, state.assistantWaiting]);
 
   const manageAgents = useCallback(async (command: string, inline = false) => {
     if (!state.sessionId) { appendSystem("Create or open a session first."); return; }
@@ -1337,7 +1176,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     await runCliCommand(raw, {
       manageAgents,
       newSession: () => {
-        setBackgroundTaskCount(0);
+        setCurrentSession("");
         dispatch({ type: "RESET_SESSION" } as AppAction);
         applyTerminalTitle("");
         redrawTerminal();
@@ -1357,7 +1196,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       checkpoint: handleCheckpointCommand,
       compactContext: handleCompactContext,
       showContext: handleShowContext,
-      usage: handleUsageCommand,
+      usage: async () => { dispatch({ type: "SET_VIEW", view: "usage" }); },
       background: async (input) => {
         const socket = socketRef.current;
         const parts = input.split(/\s+/).filter(Boolean);
@@ -1393,12 +1232,12 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     appendSystem,
     applyTerminalTitle,
     redrawTerminal,
+    setCurrentSession,
     manageAgents,
     loadBackgroundTasksMenu,
     handleCheckpointCommand,
     handleCompactContext,
     handleShowContext,
-    handleUsageCommand,
     loadMCPConfigs,
     loadModels,
     loadProviders,
@@ -1462,10 +1301,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     };
   }, [state.streaming, state.assistantWaiting]);
 
-  useEffect(() => {
-    socketRef.current?.watchSession(state.sessionId);
-  }, [state.sessionId]);
-
   useCliSocket({
     apiURL,
     cliToken,
@@ -1476,13 +1311,15 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     preambleShownRef,
     dispatch,
     refreshSessionName,
+    invalidateSessionRequests,
+    resyncSessionHistory,
     applyTerminalTitle,
     onBackgroundCountChange: setBackgroundTaskCount,
   });
 
   const workspaceLayout = terminalWorkspaceLayout(width, terminalRows, [
     `SlimeBot CLI ${state.version}${state.updateCheck?.updateAvailable ? " [new]" : ""}${state.approvalMode === "auto_review" ? " [auto review]" : state.approvalMode === "auto" ? " [auto]" : ""}`,
-    `${state.modelName || "(none)"}${state.thinkingLevel && state.thinkingLevel !== "off" ? ` [think:${state.thinkingLevel}]` : ""}`,
+    `${state.modelName || "(none)"}${state.modelThinking?.mode === "always" ? " [think:always]" : state.thinkingLevel !== "off" ? ` [think:${thinkingLabel(state.thinkingLevel, state.modelThinking)}]` : ""}`,
     state.cwd,
   ], Boolean(state.contextUsage));
   const menuPageSize = state.view === "menu" ? getMenuViewport(
@@ -1490,7 +1327,13 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     state.menuKind === "session" ? MENU_VISIBLE_LIMIT : undefined,
   ).items.length : 1;
 
+  const providerEndpoints = state.providerEditorEndpoints;
+  const providerProtocols = providerEndpoints
+    ? MODEL_PROVIDER_ORDER.filter(protocol => protocol in providerEndpoints)
+    : MODEL_PROVIDER_ORDER;
+
   useCliKeyboard({
+    fileMentionOpen: Boolean(fileMentions.mention),
     state,
     cooperativeView,
     menuPageSize,
@@ -1519,13 +1362,13 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     saveModelConfig,
     saveProviderConfig,
     selectMCPTemplate,
-    moveModelProvider,
+    moveModelProvider: (current, delta) => moveModelProvider(providerProtocols, current, delta),
+    canChangeProviderProtocol: providerProtocols.length > 1,
   });
 
   const topLevelThinkingActive = state.timeline.some((entry) =>
     entry.kind === "thinking" && entry.thinkingDone !== true
   );
-  const budgetStatus = getOutputBudgetStatus(state.contextUsage);
   const isFullSubview = state.view === "menu"
     || state.view === "checkpoint"
     || state.view === "usage"
@@ -1570,18 +1413,12 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           <Text> </Text>
         </>
       )}
-      {(state.contextUsage || budgetStatus || backgroundTaskCount > 0) && (
+      {(state.contextUsage || backgroundTaskCount > 0) && (
         <Box justifyContent="space-between">
           <Text>
             {state.contextUsage && (
               <Text color={state.contextUsage.usedPercent >= 90 ? CLI_THEME.error : state.contextUsage.usedPercent >= 70 ? CLI_THEME.warning : CLI_THEME.success}>
                 {formatContextUsageStatus(state.contextUsage, width)}
-              </Text>
-            )}
-            {budgetStatus && (budgetStatus.tone === "warning" || budgetStatus.tone === "danger") && (
-              <Text color={budgetStatus.tone === "danger" ? CLI_THEME.error : CLI_THEME.warning} bold>
-                {state.contextUsage ? " · " : ""}
-                {budgetStatus.exceeded ? "BUDGET EXCEEDED (/usage budget)" : `BUDGET ${budgetStatus.percent}%`}
               </Text>
             )}
           </Text>
@@ -1600,7 +1437,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           <TextInput
             key={state.inputKey}
             value={state.inputValue}
-            placeholder={state.streaming ? "Type to steer current turn, or press Esc to cancel..." : "Ask anything or type / for commands..."}
+            placeholder={state.streaming ? "Steer current turn · @ files · Esc cancel" : "Ask anything · @ files · / commands"}
+            onCaretChange={fileMentions.setCaret}
             onChange={(value) => dispatch({ type: "SET_INPUT", value } as AppAction)}
             onSubmit={(rawValue) => {
               const value = rawValue.trim();
@@ -1638,11 +1476,29 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               return next;
             }}
             onEscape={() => {
+              if (fileMentions.mention) {
+                fileMentions.dismiss();
+                return;
+              }
               if (state.inputValue) {
                 dispatch({ type: "SET_INPUT", value: "" } as AppAction);
               }
             }}
-            onBeforeInput={(_, key) => {
+            onBeforeInput={(input, key, setOffset) => {
+              if (fileMentions.mention && !key.shift && !key.meta && !key.ctrl) {
+                const path = fileMentions.files[fileMentions.selected];
+                if (path && (key.upArrow || key.downArrow)) {
+                  fileMentions.move(key.upArrow ? -1 : 1);
+                  return true;
+                }
+                if (path && ((key.return && input !== "\n") || key.tab)) {
+                  const result = insertFileMention(state.inputValue, fileMentions.mention, path);
+                  dispatch({ type: "SET_INPUT", value: result.value });
+                  setOffset(result.caret);
+                  return true;
+                }
+                if (fileMentions.loading && key.return && input !== "\n") return true;
+              }
               if (!hasCommandHints) return false;
               if (key.upArrow || key.downArrow) {
                 setCommandHintCursor((current) => (
@@ -1695,7 +1551,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         <UsageView
           columns={width}
           height={workspaceLayout.height}
-          outputBudgetTokens={outputBudgetTokens || state.contextUsage?.outputBudgetTokens}
           loadSummary={(groupBy, opts) => apiRef.current.getUsageSummary(groupBy, opts)}
           onClose={() => dispatch({ type: "SET_VIEW", view: "chat" } as AppAction)}
         />
@@ -1916,7 +1771,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           apiKey={state.modelEditorApiKey}
           focusIndex={state.modelEditorFocusIndex}
           protocolSelect={state.modelEditorProviderSelect}
-          protocolCursor={Math.max(0, MODEL_PROVIDER_ORDER.indexOf(state.modelEditorProvider))}
+          protocols={providerProtocols}
+          baseUrlPlaceholder={state.providerEditorEndpointPlaceholder}
           onNameChange={(name) => dispatch({ type: "SET_MODEL_EDITOR_NAME", name } as AppAction)}
           onBaseUrlChange={(url) => dispatch({ type: "SET_MODEL_EDITOR_BASE_URL", baseUrl: url } as AppAction)}
           onApiKeyChange={(key) => dispatch({ type: "SET_MODEL_EDITOR_API_KEY", apiKey: key } as AppAction)}
@@ -1940,7 +1796,19 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         </Box>
       )}
 
-      {state.view === "chat" && !state.streaming && !hasCommandHints && (
+      {fileMentions.mention && (
+        <Box flexDirection="column">
+          {fileMentions.files.slice(Math.max(0, fileMentions.selected - 5), Math.max(6, fileMentions.selected + 1)).map(path => {
+            const selected = fileMentions.files[fileMentions.selected] === path;
+            return <Text key={path} color={selected ? CLI_THEME.accent : CLI_THEME.secondary} wrap="truncate">{selected ? "❯ " : "  "}{path}</Text>;
+          })}
+          <Text color={CLI_HINT_COLOR} wrap="truncate">
+            {fileMentions.loading ? "Searching workspace files…" : fileMentions.error ? "Could not search workspace files" : fileMentions.files.length ? "↑↓ select · Enter / Tab reference · Esc close" : "No matching files"}
+          </Text>
+        </Box>
+      )}
+
+      {state.view === "chat" && !state.streaming && !hasCommandHints && !fileMentions.mention && (
         <Box justifyContent="space-between">
           <Text color={CLI_HINT_COLOR} wrap="truncate">
             {getChatFooterHint(state.planMode, state.approvalMode)}{width >= 88 ? " · ^O tools · ^K compact" : ""}

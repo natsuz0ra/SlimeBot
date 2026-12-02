@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/google/uuid"
 	"os"
+	"slices"
 	"slimebot/internal/domain"
 	"slimebot/internal/logging"
 	llm "slimebot/internal/services/llm"
@@ -157,6 +158,22 @@ func (r *Run) Close() {
 	r.closed = true
 }
 func (r *Run) Append(ctx context.Context, messages ...llm.ChatMessage) error {
+	return r.appendAt(ctx, r.messageSeq, messages)
+}
+
+// AppendSteering anchors all subsequent model steps at the new user message.
+// The source ID prevents a later history load from importing the input twice.
+func (r *Run) AppendSteering(ctx context.Context, id string, seq int64, content string) error {
+	message := llm.ChatMessage{Role: "user", Content: content, SourceKind: "direct_user", SourceMessageID: id}
+	seq = max(r.messageSeq, seq)
+	if err := r.appendAt(ctx, seq, []llm.ChatMessage{message}); err != nil {
+		return err
+	}
+	r.messageSeq = seq
+	return nil
+}
+
+func (r *Run) appendAt(ctx context.Context, seq int64, messages []llm.ChatMessage) error {
 	if len(messages) == 0 {
 		return nil
 	}
@@ -166,7 +183,7 @@ func (r *Run) Append(ctx context.Context, messages ...llm.ChatMessage) error {
 		defer cancel()
 	}
 	if r.service.store != nil {
-		es, rev, err := r.service.store.AppendContextEntries(ctx, r.scope, r.request, r.routeHash, r.messageSeq, r.snapshot.Head.HistoryRevision, messages)
+		es, rev, err := r.service.store.AppendContextEntries(ctx, r.scope, r.request, r.routeHash, seq, r.snapshot.Head.HistoryRevision, messages)
 		if err != nil {
 			return err
 		}
@@ -254,6 +271,12 @@ func (r *Run) view(c llm.ModelRuntimeConfig, tools []llm.ToolDef, prune bool) ([
 			}
 			items[i].message.ThinkingBlocks = nil
 			items[i].message.ReasoningContent = ""
+			calls := slices.Clone(items[i].message.ToolCalls)
+			for j := range calls {
+				calls[j].ThoughtSignature = ""
+				calls[j].ProviderCallID = ""
+			}
+			items[i].message.ToolCalls = calls
 		}
 	}
 	if prune {
@@ -601,9 +624,9 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 	if r.service.factory == nil {
 		return "", "", fmt.Errorf("summary provider unavailable")
 	}
-	provider := r.service.factory.GetProvider(c.Provider)
-	if provider == nil {
-		return "", "", fmt.Errorf("summary provider unavailable")
+	provider, err := r.service.factory.ResolveProvider(c.Provider)
+	if err != nil {
+		return "", "", err
 	}
 	var transcript strings.Builder
 	for _, it := range items {
@@ -735,7 +758,11 @@ func (r *Run) ReadImage(id int64) (*llm.ChatMessage, error) {
 func (s *Service) Enabled() bool { return !s.disabled }
 
 func RouteHash(c llm.ModelRuntimeConfig) string {
-	b, _ := json.Marshal([]string{c.ConfigID, c.Provider, c.BaseURL, c.APIKey, c.Model, c.ThinkingLevel})
+	route := []any{c.ConfigID, c.Provider, c.BaseURL, c.APIKey, c.Model, c.ThinkingLevel}
+	if c.AuthHeader != "" || len(c.Headers) > 0 {
+		route = append(route, c.AuthHeader, c.Headers)
+	}
+	b, _ := json.Marshal(route)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

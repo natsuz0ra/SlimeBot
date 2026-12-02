@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
 import MarkdownIt from 'markdown-it'
+import { isShellLanguage } from './terminalLink'
 
 function escapeHtml(value: string): string {
   return value
@@ -11,33 +12,142 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;')
 }
 
+const RASTER_IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|avif|bmp|ico)(?:[?#].*)?$/i
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpe?g|gif|webp|avif|bmp);base64,[a-z0-9+/=\s]+$/i
+const WINDOWS_ABS_PATH_RE = /^[a-zA-Z]:[\\/]/
+const GENERIC_IMAGE_ALT_RE = /^(image|img|screenshot|picture|photo)$/i
+
+export interface ResolvedMarkdownImage {
+  src: string
+  originalSrc: string
+  isLocal: boolean
+}
+
+function decodeFileUrlToPath(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'file:') return null
+    let pathname = decodeURIComponent(parsed.pathname)
+    // Convert /C:/path/to/file.png -> C:/path/to/file.png on Windows file URLs.
+    if (/^\/[a-zA-Z]:\//.test(pathname)) {
+      pathname = pathname.slice(1)
+    }
+    if (parsed.host && parsed.host !== 'localhost') {
+      return `//${parsed.host}${pathname}`
+    }
+    return pathname
+  } catch {
+    return null
+  }
+}
+
+export function resolveMarkdownImageSrc(rawSrc: string, sessionId?: string): ResolvedMarkdownImage | null {
+  const trimmed = rawSrc.trim()
+  if (!trimmed) return null
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    return { src: trimmed, originalSrc: trimmed, isLocal: false }
+  }
+
+  if (SAFE_DATA_IMAGE_RE.test(trimmed)) {
+    return { src: trimmed, originalSrc: trimmed, isLocal: false }
+  }
+
+  if (/^file:\/\//i.test(trimmed)) {
+    const localPath = decodeFileUrlToPath(trimmed)
+    if (!localPath || !RASTER_IMAGE_EXT_RE.test(localPath) || !sessionId) return null
+    const cleanPath = localPath.split(/[?#]/, 1)[0] ?? localPath
+    return {
+      src: `/api/sessions/${encodeURIComponent(sessionId)}/workspace/image?path=${encodeURIComponent(cleanPath)}`,
+      originalSrc: cleanPath,
+      isLocal: true,
+    }
+  }
+
+  // Reject any other explicit URI scheme (javascript:, vbscript:, data:image/svg+xml, etc.)
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !WINDOWS_ABS_PATH_RE.test(trimmed)) {
+    return null
+  }
+
+  if (!RASTER_IMAGE_EXT_RE.test(trimmed) || !sessionId) {
+    return null
+  }
+
+  const normalized = trimmed.replace(/\\/g, '/').split(/[?#]/, 1)[0] ?? trimmed
+  return {
+    src: `/api/sessions/${encodeURIComponent(sessionId)}/workspace/image?path=${encodeURIComponent(normalized)}`,
+    originalSrc: normalized,
+    isLocal: true,
+  }
+}
+
+const HIGHLIGHT_CACHE_LIMIT = 256
+const RENDER_CACHE_LIMIT = 64
+const highlightCache = new Map<string, string>()
+const renderCache = new Map<string, string>()
+
+function lruGet(cache: Map<string, string>, key: string): string | undefined {
+  const value = cache.get(key)
+  if (value === undefined) return undefined
+  cache.delete(key)
+  cache.set(key, value)
+  return value
+}
+
+function lruSet(cache: Map<string, string>, key: string, value: string, limit: number) {
+  if (cache.has(key)) cache.delete(key)
+  else if (cache.size >= limit) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(key, value)
+}
+
+function highlightCode(code: string, language: string, streaming = false): string {
+  if (language && hljs.getLanguage(language)) {
+    const cacheKey = `${language}\0${code}`
+    const cached = lruGet(highlightCache, cacheKey)
+    if (cached !== undefined) return cached
+    try {
+      const highlighted = `<span class="hljs">${hljs.highlight(code, { language, ignoreIllegals: true }).value}</span>`
+      lruSet(highlightCache, cacheKey, highlighted, HIGHLIGHT_CACHE_LIMIT)
+      return highlighted
+    } catch {
+      return `<span class="hljs">${escapeHtml(code)}</span>`
+    }
+  }
+
+  // Skip expensive multi-language auto-detection while an unlabeled fence is actively streaming.
+  if (streaming) {
+    return `<span class="hljs">${escapeHtml(code)}</span>`
+  }
+
+  const cacheKey = `\0auto\0${code}`
+  const cached = lruGet(highlightCache, cacheKey)
+  if (cached !== undefined) return cached
+  try {
+    const highlighted = `<span class="hljs">${hljs.highlightAuto(code).value}</span>`
+    lruSet(highlightCache, cacheKey, highlighted, HIGHLIGHT_CACHE_LIMIT)
+    return highlighted
+  } catch {
+    return `<span class="hljs">${escapeHtml(code)}</span>`
+  }
+}
+
 const md = new MarkdownIt({
   html: false,
   linkify: true,
   breaks: false,
   highlight(code, language) {
-    if (language && hljs.getLanguage(language)) {
-      try {
-        const highlighted = hljs.highlight(code, {
-          language,
-          ignoreIllegals: true,
-        }).value
-        return `<span class="hljs">${highlighted}</span>`
-      } catch {
-        return `<span class="hljs">${escapeHtml(code)}</span>`
-      }
-    }
-
-    try {
-      return `<span class="hljs">${hljs.highlightAuto(code).value}</span>`
-    } catch {
-      return `<span class="hljs">${escapeHtml(code)}</span>`
-    }
+    return highlightCode(code, language, false)
   },
 })
 
 interface MarkdownRenderEnv {
   codeCopyButton?: boolean
+  terminalLabel?: string
+  sessionId?: string
+  streaming?: boolean
 }
 
 const defaultLinkOpenRule =
@@ -53,13 +163,35 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return defaultLinkOpenRule(tokens, idx, options, env, self)
 }
 
-md.renderer.rules.fence = (tokens, idx, options, env: MarkdownRenderEnv) => {
+md.renderer.rules.image = (tokens, idx, _options, env: MarkdownRenderEnv) => {
+  const token = tokens[idx]
+  if (!token) return ''
+  const rawSrc = token.attrGet('src') ?? ''
+  const title = (token.attrGet('title') ?? '').trim()
+  const alt = (token.content || token.children?.map((child) => child.content).join('') || '').trim()
+  const resolved = resolveMarkdownImageSrc(rawSrc, env?.sessionId)
+
+  if (!resolved) {
+    const label = alt || rawSrc
+    if (!label) return ''
+    return `<span class="markdown-image-fallback markdown-image-fallback--inline">${escapeHtml(label)}</span>`
+  }
+
+  const caption = title || (alt && !GENERIC_IMAGE_ALT_RE.test(alt) ? alt : '')
+  const altAttr = escapeHtml(alt || caption || 'image')
+  const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
+  const captionHtml = caption ? `<span class="markdown-image-caption">${escapeHtml(caption)}</span>` : ''
+
+  return `<span class="markdown-image-frame" data-image-src="${escapeHtml(resolved.src)}" data-image-alt="${altAttr}" data-image-original="${escapeHtml(resolved.originalSrc)}"><img class="markdown-image" src="${escapeHtml(resolved.src)}" alt="${altAttr}"${titleAttr} loading="lazy" decoding="async" referrerpolicy="no-referrer" />${captionHtml}</span>`
+}
+
+md.renderer.rules.fence = (tokens, idx, _options, env: MarkdownRenderEnv) => {
   const token = tokens[idx]
   const code = token?.content ?? ''
   const info = token?.info ? md.utils.unescapeAll(token.info).trim() : ''
   const language = info ? (info.split(/\s+/g)[0] ?? '') : ''
   const languageClass = language ? ` class="language-${escapeHtml(language)}"` : ''
-  const highlighted = options.highlight ? options.highlight(code, language, '') : escapeHtml(code)
+  const highlighted = highlightCode(code, language, Boolean(env?.streaming))
   const codeMarkup = `<pre><code${languageClass}>${highlighted}</code></pre>`
 
   if (!env.codeCopyButton) return codeMarkup
@@ -67,7 +199,62 @@ md.renderer.rules.fence = (tokens, idx, options, env: MarkdownRenderEnv) => {
   const blockClass = code.replace(/\n+$/, '').includes('\n')
     ? 'markdown-code-block'
     : 'markdown-code-block markdown-code-block--single-line'
-  return `<div class="${blockClass}">${codeMarkup}<button type="button" class="markdown-code-copy-btn" title="Copy code" aria-label="Copy code"></button></div>`
+  const terminal = env.terminalLabel && isShellLanguage(language)
+    ? `<button type="button" class="markdown-code-terminal-btn" data-code-lang="${escapeHtml(language)}" title="${escapeHtml(env.terminalLabel)}" aria-label="${escapeHtml(env.terminalLabel)}">›_</button>`
+    : ''
+  return `<div class="${blockClass}">${codeMarkup}<div class="markdown-code-actions">${terminal}<button type="button" class="markdown-code-copy-btn" title="Copy code" aria-label="Copy code"></button></div></div>`
+}
+
+/**
+ * Normalizes Windows local image paths inside Markdown image syntax (e.g. ![alt](C:\a\b.png))
+ * and Hermes-style standalone `MEDIA:<path>` lines outside fenced code blocks.
+ */
+function preprocessMarkdownImages(text: string): string {
+  const lines = text.split('\n')
+  let inFence = false
+  let fenceChar = ''
+  let fenceLen = 0
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? ''
+    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/)
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!
+      if (!inFence) {
+        inFence = true
+        fenceChar = marker[0]!
+        fenceLen = marker.length
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen) {
+        inFence = false
+        fenceChar = ''
+        fenceLen = 0
+      }
+      continue
+    }
+    if (inFence) continue
+
+    const mediaMatch = line.match(/^\s*MEDIA:\s*(\S+)\s*$/)
+    if (mediaMatch) {
+      const target = mediaMatch[1]!.replace(/\\/g, '/')
+      if (/^https?:\/\//i.test(target) || RASTER_IMAGE_EXT_RE.test(target)) {
+        const cleanName = target.split(/[\\/]/).pop()?.split(/[?#]/, 1)[0] || 'image'
+        lines[i] = `![${cleanName}](<${target}>)`
+        continue
+      }
+    }
+
+    if (line.includes('![') && line.includes('\\')) {
+      lines[i] = line.replace(
+        /!\[([^\]]*)\]\(([a-zA-Z]:\\[^)\n]+|\.{1,2}\\[^)\n]+)\)/g,
+        (_match, altText: string, rawPath: string) => {
+          const normalized = rawPath.trim().replace(/\\/g, '/')
+          return `![${altText}](<${normalized}>)`
+        },
+      )
+    }
+  }
+
+  return lines.join('\n')
 }
 
 /**
@@ -89,11 +276,32 @@ function sanitizeHtml(raw: string): string {
   if (!sanitize) return raw
   return sanitize(raw, {
     USE_PROFILES: { html: true },
-    ADD_ATTR: ['target', 'rel', 'type', 'title', 'aria-label'],
+    ADD_ATTR: [
+      'target',
+      'rel',
+      'type',
+      'title',
+      'aria-label',
+      'data-code-lang',
+      'loading',
+      'decoding',
+      'referrerpolicy',
+      'data-image-src',
+      'data-image-alt',
+      'data-image-original',
+    ],
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|\/api\/sessions\/|data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
   })
 }
 
-export function renderMarkdown(content: string, options: { codeCopyButton?: boolean } = {}): string {
-  const raw = md.render(preprocessCJKEmphasis(content || ''), { codeCopyButton: !!options.codeCopyButton })
-  return sanitizeHtml(raw)
+export function renderMarkdown(content: string, options: MarkdownRenderEnv = {}): string {
+  const source = content || ''
+  const cacheKey = `${options.codeCopyButton ? '1' : '0'}|${options.streaming ? '1' : '0'}|${options.terminalLabel ?? ''}|${options.sessionId ?? ''}\0${source}`
+  const cached = lruGet(renderCache, cacheKey)
+  if (cached !== undefined) return cached
+  const prepared = preprocessCJKEmphasis(preprocessMarkdownImages(source))
+  const raw = md.render(prepared, options)
+  const sanitized = sanitizeHtml(raw)
+  lruSet(renderCache, cacheKey, sanitized, RENDER_CACHE_LIMIT)
+  return sanitized
 }

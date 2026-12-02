@@ -1,32 +1,4 @@
-import type { ContextUsage, UsageSummary, UsageTimeRange } from "../types.js";
-
-export interface OutputBudgetStatus {
-  used: number;
-  budget: number;
-  remaining: number;
-  percent: number;
-  tone: "normal" | "warning" | "danger";
-  exceeded: boolean;
-}
-
-export function getOutputBudgetStatus(
-  usage: Pick<ContextUsage, "outputBudgetTokens" | "outputBudgetUsed"> | null | undefined,
-): OutputBudgetStatus | null {
-  const budget = Number(usage?.outputBudgetTokens || 0);
-  if (!Number.isFinite(budget) || budget <= 0) return null;
-  const used = Math.max(0, Math.round(Number(usage?.outputBudgetUsed || 0)));
-  const percent = Math.round((used / budget) * 100);
-  const exceeded = used >= budget;
-  const tone: OutputBudgetStatus["tone"] = exceeded ? "danger" : percent >= 80 ? "warning" : "normal";
-  return {
-    used,
-    budget: Math.round(budget),
-    remaining: Math.max(0, Math.round(budget) - used),
-    percent,
-    tone,
-    exceeded,
-  };
-}
+import type { UsageSummary, UsageTimeRange } from "../types.js";
 
 export function resolveUsageTimeRange(range: UsageTimeRange, now = new Date()): { since?: string; until?: string } {
   if (range === "all") return {};
@@ -49,15 +21,17 @@ export function summarizeUsageRows(rows: UsageSummary[]): {
   input: number;
   output: number;
   cacheRead: number;
+  totalInput: number;
 } {
   return rows.reduce(
     (acc, row) => ({
       requests: acc.requests + (row.requestCount || 0),
-      input: acc.input + (row.inputTokens || 0),
+      input: acc.input + (row.totalInputTokens ?? row.inputTokens),
+      totalInput: acc.totalInput + (row.totalInputTokens ?? 0),
       output: acc.output + (row.outputTokens || 0),
       cacheRead: acc.cacheRead + (row.cacheReadInputTokens || 0),
     }),
-    { requests: 0, input: 0, output: 0, cacheRead: 0 },
+    { requests: 0, input: 0, output: 0, cacheRead: 0, totalInput: 0 },
   );
 }
 

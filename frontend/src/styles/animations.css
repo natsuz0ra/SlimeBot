@@ -59,3 +59,43 @@
   .animate-spin-icon { animation: none; }
   .message-animate { animation: none; }
 }
+
+@keyframes desktop-cascade {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes desktop-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.motion-cascade {
+  animation: desktop-cascade 210ms var(--ease-out-expo) backwards;
+  animation-delay: calc(min(var(--reveal-index, 0), 8) * 24ms);
+}
+
+:where(.floating-session-menu, .slash-options > div) > button {
+  animation: desktop-rise 190ms var(--ease-out-expo) both;
+}
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 2) { animation-delay: 20ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 3) { animation-delay: 40ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 4) { animation-delay: 60ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 5) { animation-delay: 80ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 6) { animation-delay: 100ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 7) { animation-delay: 120ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 8) { animation-delay: 140ms; }
+
+.desktop-accordion {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 190ms var(--ease-out-expo), opacity 150ms ease;
+}
+.desktop-accordion[data-collapsed="true"] { grid-template-rows: 0fr; opacity: 0; }
+.desktop-accordion > div { min-height: 0; overflow: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-cascade, :where(.floating-session-menu, .slash-options > div) > button { animation: none; }
+  .desktop-accordion, .desktop-theme-switch::after, .inspector, .sidebar-enter-active, .sidebar-leave-active,
+  .utility-rail-enter-active, .utility-rail-leave-active { transition: none !important; }
+}

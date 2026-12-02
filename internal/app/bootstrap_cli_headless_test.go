@@ -59,12 +59,10 @@ func testConfig(t *testing.T) config.Config {
 	t.Helper()
 	tmp := t.TempDir()
 	return config.Config{
-		ServerPort:       "0",
-		DBPath:           filepath.Join(tmp, "data.db"),
-		SkillsRoot:       filepath.Join(tmp, "skills"),
-		ChatUploadRoot:   filepath.Join(tmp, "uploads"),
-		JWTSecret:        "test-secret",
-		JWTExpireMinutes: 60,
+
+		DBPath:         filepath.Join(tmp, "data.db"),
+		SkillsRoot:     filepath.Join(tmp, "skills"),
+		ChatUploadRoot: filepath.Join(tmp, "uploads"),
 	}
 }
 

@@ -1,7 +1,10 @@
-import type { ApprovalMode, QAAnswer, QAQuestion } from "./types/uiTypes.js";
+import type { RuntimeTodoItem, ContextUsageData as ContextUsage } from "../../shared/chat-protocol/dispatch.js";
+import type { ToolCallStatus } from "../../shared/chat-protocol/events.js";
+
+import type { ApprovalMode, QAAnswer, QAQuestion, ThinkingCapability, ThinkingLevel } from "./types/uiTypes.js";
 import type { MemoryConsoleEditField, MemoryConsoleMode } from "./utils/memoryConsole.js";
 
-export type { ApprovalMode, QAAnswer, QAQuestion } from "./types/uiTypes.js";
+export type { ApprovalMode, QAAnswer, QAQuestion, ThinkingCapability, ThinkingLevel } from "./types/uiTypes.js";
 
 // ===== Domain types =====
 
@@ -23,11 +26,14 @@ export interface Message {
 }
 
 export interface LLMConfig {
+  thinking?: ThinkingCapability;
   id: string;
   name: string;
   providerId: string;
   providerName?: string;
-  provider: string;
+  providerIcon?: string;
+  providerPresetId?: string;
+  provider: ModelProvider;
   baseUrl: string;
   model: string;
   contextSize?: number;
@@ -36,7 +42,23 @@ export interface LLMConfig {
   updatedAt: string;
 }
 
-export interface LLMProvider {
+export interface ProviderMetadata {
+  presetId?: string;
+  icon?: string;
+  regionId?: string;
+  authHeader?: "" | "x-api-key" | "bearer";
+  headers?: Record<string, string>;
+}
+
+export interface LLMProviderInput extends ProviderMetadata {
+  name: string;
+  protocol: ModelProvider;
+  baseUrl: string;
+  apiKey: string;
+  clearApiKey?: boolean;
+}
+
+export interface LLMProvider extends ProviderMetadata {
   id: string;
   name: string;
   protocol: ModelProvider;
@@ -44,7 +66,41 @@ export interface LLMProvider {
   hasApiKey: boolean;
 }
 
+export type ProviderEndpoints = Partial<Record<ModelProvider, string>>;
+
+export interface ProviderPresetRegion {
+  id: string;
+  name: string;
+  endpoints: ProviderEndpoints;
+  website?: string;
+  keysUrl?: string;
+  lists?: boolean;
+  defaultModels?: string[];
+}
+
+export interface ProviderPreset extends Omit<ProviderPresetRegion, "lists"> {
+  protocol: ModelProvider;
+  icon: string;
+  kind: "vendor" | "relay" | "local";
+  note?: string;
+  regionLabel?: string;
+  regions?: ProviderPresetRegion[];
+  noKey?: boolean;
+  noList?: boolean;
+  keyHint?: string;
+  endpointHint?: string;
+  endpointPlaceholder?: string;
+  headerHints?: string[];
+  modelPrefix?: string;
+}
+
+export interface ProviderPresetCatalog {
+  presets: ProviderPreset[];
+  moreIcons: string[];
+}
+
 export interface DiscoveredModel {
+  thinking?: ThinkingCapability;
   id: string;
   name: string;
   contextSize?: number;
@@ -74,8 +130,8 @@ export interface Skill {
 
 export interface Settings {
   defaultModel: string;
+  thinkingLevel?: ThinkingLevel;
   approvalMode?: string;
-  sessionOutputTokenBudget?: number;
   memoryEnabled?: boolean;
   memoryUserProfileEnabled?: boolean;
   memoryCharLimit?: number;
@@ -149,8 +205,7 @@ export interface UpdateJobStatus {
 }
 
 // Thinking level cycle order
-export const THINKING_LEVELS = ["off", "low", "medium", "high", "max"] as const;
-export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+export { THINKING_LEVELS } from "./types/uiTypes.js";
 
 // ===== API response types =====
 
@@ -239,129 +294,12 @@ export interface ThinkingHistoryItem {
 
 // ===== WebSocket message types =====
 
-export type ToolCallStatus =
-  | "pending"
-  | "reviewing"
-  | "rejected"
-  | "executing"
-  | "completed"
-  | "error";
-
-export interface ToolCallStartData {
-  toolCallId: string;
-  toolName: string;
-  command: string;
-  params: Record<string, unknown>;
-  requiresApproval: boolean;
-  reviewStatus?: string;
-  reviewRisk?: string;
-  reviewReason?: string;
-  preamble?: string;
-  parentToolCallId?: string;
-  subagentRunId?: string;
-  teamRunId?: string;
-  memberRunId?: string;
-}
-
-export interface ToolCallReviewData {
-  toolCallId: string;
-  toolName: string;
-  command: string;
-  reviewStatus: string;
-  reviewRisk?: string;
-  reviewReason?: string;
-  parentToolCallId?: string;
-  subagentRunId?: string;
-  teamRunId?: string;
-  memberRunId?: string;
-}
-
-export interface ToolApprovalRequiredData extends ToolCallReviewData {
-  params: Record<string, unknown>;
-  requiresApproval: boolean;
-}
-
-export interface ToolCallResultData {
-  toolCallId: string;
-  toolName: string;
-  command: string;
-  requiresApproval: boolean;
-  status: ToolCallStatus;
-  output: string;
-  error: string;
-  metadata?: unknown;
-  parentToolCallId?: string;
-  subagentRunId?: string;
-  teamRunId?: string;
-  memberRunId?: string;
-}
-
-export interface SubagentChunkData {
-  parentToolCallId: string;
-  subagentRunId: string;
-  content: string;
-  teamRunId?: string;
-  memberRunId?: string;
-}
-
-export interface SubagentStartData {
-  parentToolCallId: string;
-  subagentRunId: string;
-  title: string;
-  task: string;
-  teamRunId?: string;
-  memberRunId?: string;
-}
-
-export interface SubagentDoneData {
-  parentToolCallId: string;
-  subagentRunId: string;
-  error?: string;
-  teamRunId?: string;
-  memberRunId?: string;
-}
-
-export type TodoItemStatus = "pending" | "in_progress" | "completed";
-
-export interface RuntimeTodoItem {
-  id: string;
-  content: string;
-  status: TodoItemStatus;
-}
-
-export interface TodoUpdateData {
-  items: RuntimeTodoItem[];
-  note?: string;
-  updatedAt?: string;
-}
-
-export interface ContextLayerUsage {
-  layer: string;
-  tokens: number;
-}
-
-export interface ContextUsage {
-  sessionId: string;
-  modelConfigId: string;
-  usedTokens: number;
-  totalTokens: number;
-  usedPercent: number;
-  availablePercent: number;
-  isCompacted: boolean;
-  compactedAt?: string;
-  inputBudget?: number;
-  outputReserve?: number;
-  compactionBeforeTokens?: number;
-  compactionAfterTokens?: number;
-  compactionDurationMs?: number;
-  compactionReason?: string;
-  compactionFailure?: string;
-  layers?: ContextLayerUsage[];
-  source?: "estimated" | "provider-reported";
-  state?: "compacting" | "ready" | "cooldown";
-  outputBudgetTokens?: number;
-  outputBudgetUsed?: number;
-}
+export type {
+  RuntimeTodoItem, SubagentChunkData, SubagentDoneData, SubagentStartData, TodoUpdateData,
+  ToolApprovalRequiredData, ToolCallResultData, ToolCallReviewData, ToolCallStartData,
+} from "../../shared/chat-protocol/dispatch.js";
+export type { ContextLayerUsage, ContextUsageData as ContextUsage } from "../../shared/chat-protocol/dispatch.js";
+export type { RuntimeTodoStatus as TodoItemStatus, SkillLearningData, ToolCallStatus } from "../../shared/chat-protocol/events.js";
 
 export interface CompactContextResult {
   compacted: boolean;
@@ -441,13 +379,8 @@ export interface UsageSummary {
   outputTokens: number;
   cacheCreationInputTokens: number;
   cacheReadInputTokens: number;
+  totalInputTokens?: number;
   totalTokens: number;
-}
-
-export interface SkillLearningData {
-  skillId?: string;
-  status: string;
-  message: string;
 }
 
 // ===== UI state types =====
@@ -458,6 +391,7 @@ export type MenuKind =
   | "session"
   | "model"
   | "provider"
+  | "provider-preset"
   | "provider-model"
   | "discovered-model"
   | "skills"
@@ -503,7 +437,14 @@ export const MCP_TEMPLATES: MCPTemplate[] = [
 
 // ===== Model provider types =====
 
-export type ModelProvider = "openai" | "anthropic" | "deepseek";
+export type ModelProvider = "openai" | "anthropic" | "deepseek" | "gemini";
+
+export interface SubagentThinking {
+  content: string;
+  thinkingDone?: boolean;
+  thinkingStartedAt?: number;
+  thinkingDurationMs?: number;
+}
 
 export interface TimelineEntry {
   kind: "user" | "assistant" | "system" | "tool" | "thinking" | "plan" | "team";
@@ -525,13 +466,8 @@ export interface TimelineEntry {
   subagentTask?: string;
   /** Accumulated nested agent stream (parent run_subagent only). */
   subagentStream?: string;
-  /** Thinking generated by a nested sub-agent, scoped to the parent run_subagent tool. */
-  subagentThinking?: {
-    content: string;
-    thinkingDone?: boolean;
-    thinkingStartedAt?: number;
-    thinkingDurationMs?: number;
-  };
+  /** Ordered thinking segments scoped to the parent run_subagent tool. */
+  subagentThinkings?: SubagentThinking[];
   /** Thinking entry: whether thinking is complete. */
   thinkingDone?: boolean;
   /** Thinking entry: started timestamp (ms since epoch). */
@@ -615,7 +551,7 @@ export const SUPPORTED_COMMANDS: CommandMeta[] = [
   { command: "/model", description: "Choose the default model", category: "model" },
   { command: "/provider", description: "Manage model providers and discovered models", category: "model" },
   { command: "/subagent_model", description: "Choose sub-agent model", category: "model" },
-  { command: "/effort", description: "Set thinking level (off/low/medium/high/max)", category: "model", acceptsArgs: true },
+  { command: "/effort", description: "Set the selected model’s thinking level", category: "model", acceptsArgs: true },
   { command: "/plan", description: "Toggle plan mode (on/off)", category: "workspace" },
   { command: "/checkpoint", description: "Browse file checkpoints, diffs, and rollback", category: "workspace", acceptsArgs: true },
   { command: "/background", description: "Inspect, continue, retry, or stop background tasks", category: "workspace", acceptsArgs: true },
@@ -627,7 +563,7 @@ export const SUPPORTED_COMMANDS: CommandMeta[] = [
   { command: "/approval", description: "Cycle approval mode (standard/auto review/auto)", category: "safety" },
   { command: "/sandbox", description: "Configure sandbox mode and network access", category: "safety" },
   { command: "/privacy", description: "Local masking settings, preview, and destroy", category: "safety", acceptsArgs: true },
-  { command: "/usage", description: "View token usage summary and output budget", category: "system", acceptsArgs: true },
+  { command: "/usage", description: "View token usage summary", category: "system" },
   { command: "/update", description: "Check and apply SlimeBot updates", category: "system" },
   { command: "/help", description: "Show available commands and shortcuts", category: "system" },
 ];
@@ -645,6 +581,8 @@ export interface AppState {
   subagentModelId: string;
   subagentModelName: string;
   thinkingLevel: ThinkingLevel;
+  thinkingPreference: ThinkingLevel;
+  modelThinking?: ThinkingCapability;
   approvalMode: ApprovalMode;
   timeline: TimelineEntry[];
   streaming: boolean;
@@ -726,6 +664,9 @@ export interface AppState {
   modelEditorContextSizeSource: "auto" | "detected" | "fallback" | "manual";
   modelEditorFocusIndex: number;
   modelEditorProviderSelect: boolean;
+  providerEditorMetadata: ProviderMetadata;
+  providerEditorEndpoints?: ProviderEndpoints;
+  providerEditorEndpointPlaceholder?: string;
 
   // Approval
   approvalToolCallId: string;
@@ -770,10 +711,11 @@ export type AppAction =
   | { type: "SET_SESSION"; sessionId: string; sessionName?: string }
   | { type: "SET_SESSION_NAME"; sessionName: string }
   | { type: "APPLY_SESSION_TITLE"; sessionId?: string; title: string }
-  | { type: "SET_MODEL"; modelId: string; modelName: string }
+  | { type: "SET_MODEL"; modelId: string; modelName: string; thinking?: ThinkingCapability }
   | { type: "STREAM_START"; startedAt?: number }
   | { type: "STREAM_CHUNK"; chunk: string }
   | { type: "STREAM_DONE"; error: string | null }
+  | { type: "SOCKET_DISCONNECTED" }
   | { type: "CONTEXT_USAGE"; usage: ContextUsage }
   | { type: "CONTEXT_COMPACTED"; usage: ContextUsage }
   | { type: "TURN_STATS_TICK"; now?: number }
@@ -805,7 +747,7 @@ export type AppAction =
   | { type: "SET_MCP_TOOLS_LOADING"; loading: boolean }
   | { type: "SET_MCP_TOOLS_RESULT"; result: MCPToolListResponse | null; error: string }
   | { type: "SET_MODEL_EDITOR_VIEW"; providerId?: string }
-  | { type: "SET_PROVIDER_EDITOR_VIEW" }
+  | { type: "SET_PROVIDER_EDITOR_VIEW"; preset?: ProviderPreset }
   | { type: "SET_PROVIDER_EDITOR"; provider: LLMProvider }
   | { type: "SET_MODEL_EDITOR"; config: LLMConfig }
   | { type: "SET_MODEL_EDITOR_NAME"; name: string }
@@ -828,9 +770,9 @@ export type AppAction =
   | { type: "SET_APPROVAL_MODE"; mode: ApprovalMode }
   | { type: "SET_THINKING_LEVEL"; level: ThinkingLevel }
   | { type: "SET_SUBAGENT_MODEL"; modelId: string; modelName: string }
-  | { type: "LOAD_HISTORY"; entries: TimelineEntry[] }
+  | { type: "LOAD_HISTORY"; entries: TimelineEntry[]; afterReconnect?: boolean }
   | { type: "THINKING_START"; parentToolCallId?: string; subagentRunId?: string; startedAt?: number }
-  | { type: "THINKING_CHUNK"; chunk: string; parentToolCallId?: string; subagentRunId?: string }
+  | { type: "THINKING_CHUNK"; chunk: string; startedAt?: number; parentToolCallId?: string; subagentRunId?: string }
   | { type: "THINKING_DONE"; finishedAt?: number; parentToolCallId?: string; subagentRunId?: string }
   | { type: "TOGGLE_PLAN_MODE" }
   | { type: "SET_PLAN_CONFIRMATION"; planId: string; content: string }

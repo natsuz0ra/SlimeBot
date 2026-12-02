@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, useId } from 'vue'
+import ProviderIcon from '@/components/ui/ProviderIcon.vue'
+import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { privacyAPI } from '@/api/privacy'
 import { llmAPI } from '@/api/llm'
@@ -9,8 +10,10 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import type { PrivacyConfig, PrivacyMappingStatus, PrivacyModelStatus, PrivacyPreview, PrivacyRecord } from '@/types/privacy'
 import type { LLMProvider } from '@/types/settings'
 import { buildPrivacyConfig, privacyCoreKinds, privacyExtraKinds, privacyKindEnabled, privacyTotals } from '@/utils/privacy'
+import { useToast } from '@/composables/useToast'
 
 const { t } = useI18n()
+const toast = useToast()
 const config = ref<PrivacyConfig | null>(null)
 const model = ref<PrivacyModelStatus | null>(null)
 const mappings = ref<PrivacyMappingStatus | null>(null)
@@ -26,11 +29,13 @@ const loading = ref(true)
 const saving = ref(false)
 const busy = ref(false)
 const error = ref('')
-const notice = ref('')
 const previewInput = ref('')
 const preview = ref<PrivacyPreview | null>(null)
 const testing = ref(false)
 let timer: ReturnType<typeof setInterval> | undefined
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+let saveQueued = false
+let initialized = false
 let disposed = false
 const mappingTTLValid = computed(() => typeof mappingTTL.value === 'number' && Number.isInteger(mappingTTL.value) && mappingTTL.value >= 1 && mappingTTL.value <= maxMappingTTL)
 const mappingModeLabel = computed(() => t(mappings.value?.mode === 'encrypted'
@@ -40,12 +45,15 @@ const draft = computed(() => config.value ? buildPrivacyConfig({
   ...config.value,
   mappingTtlMinutes: mappingTTLValid.value ? Number(mappingTTL.value) : config.value.mappingTtlMinutes,
 }, words.value, allow.value) : null)
-const dirty = computed(() => draft.value && (!mappingTTLValid.value || JSON.stringify(draft.value) !== saved.value))
 const totals = computed(() => privacyTotals(records.value))
 const actionOptions = computed(() => [
   { value: 'mask', label: t('privacyMask') },
   { value: 'warn', label: t('privacyWarn') },
   { value: 'block', label: t('privacyBlock') },
+])
+const mappingStorageOptions = computed(() => [
+  { value: 'memory', label: t('privacyMappingMemory') },
+  { value: 'encrypted', label: t('privacyMappingEncrypted') },
 ])
 const progress = computed(() => model.value?.totalBytes ? Math.min(100, Math.round(model.value.downloadedBytes * 100 / model.value.totalBytes)) : 0)
 
@@ -67,6 +75,7 @@ async function load(initial = false) {
       words.value = snapshot.config.words?.join('\n') || ''
       allow.value = snapshot.config.allow?.join('\n') || ''
       saved.value = JSON.stringify(draft.value)
+      initialized = true
       error.value = ''
     }
   } catch (err) {
@@ -78,18 +87,46 @@ async function load(initial = false) {
 
 async function save() {
   if (!draft.value || !mappingTTLValid.value) return
+  const payload = draft.value
+  const serialized = JSON.stringify(payload)
+  if (serialized === saved.value) return
+  if (saving.value) {
+    saveQueued = true
+    return
+  }
   saving.value = true
   error.value = ''
-  notice.value = ''
   try {
-    const payload = draft.value
     await privacyAPI.update(payload)
-    saved.value = JSON.stringify(payload)
-    notice.value = t('privacySaved')
-    await load()
-  } catch (err) { error.value = message(err) }
-  finally { saving.value = false }
+    saved.value = serialized
+    if (!disposed) await load()
+  } catch (err) {
+    if (!disposed) {
+      error.value = message(err)
+      toast.error(error.value)
+    }
+  } finally {
+    saving.value = false
+    if (saveQueued && !disposed) {
+      saveQueued = false
+      void save()
+    }
+  }
 }
+
+function scheduleAutoSave() {
+  if (!initialized || disposed || !draft.value || !mappingTTLValid.value) return
+  if (JSON.stringify(draft.value) === saved.value) return
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    saveTimer = undefined
+    void save()
+  }, 450)
+}
+
+watch([draft, mappingTTLValid], () => {
+  scheduleAutoSave()
+})
 
 async function tryPreview() {
   if (!draft.value || !previewInput.value.trim()) return
@@ -140,18 +177,26 @@ onMounted(async () => {
   catch (err) { if (!disposed) error.value = message(err) }
   if (!disposed) timer = setInterval(() => { void load() }, 4000)
 })
-onUnmounted(() => { disposed = true; if (timer) clearInterval(timer) })
+onUnmounted(() => {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    if (initialized && draft.value && mappingTTLValid.value && JSON.stringify(draft.value) !== saved.value) {
+      void privacyAPI.update(draft.value).catch(() => {})
+    }
+  }
+  disposed = true
+  if (timer) clearInterval(timer)
+})
 </script>
 
 <template>
   <div class="privacy-settings">
-    <div class="privacy-heading">
-      <p class="settings-item-sub">{{ t('privacyIntro') }}</p>
-      <button v-if="config" type="button" class="privacy-button privacy-primary" :disabled="saving || !dirty || !mappingTTLValid" @click="save">{{ saving ? t('privacySaving') : t('privacySave') }}</button>
+    <div class="privacy-intro-row">
+      <p class="settings-item-sub privacy-intro">{{ t('privacyIntro') }}</p>
+      <span v-if="saving" class="privacy-autosave-status" role="status">{{ t('privacySaving') }}</span>
     </div>
     <p v-if="error" class="privacy-alert" role="alert">{{ error }} <button v-if="!config" type="button" @click="load(true)">{{ t('privacyRetry') }}</button></p>
-    <p v-if="notice" class="privacy-notice" role="status">{{ notice }}</p>
-    <p v-if="dirty" class="settings-item-sub" role="status">{{ t('privacyUnsaved') }}</p>
     <LoadingSpinner v-if="loading" />
     <template v-else-if="config">
       <section class="settings-card privacy-card">
@@ -172,13 +217,16 @@ onUnmounted(() => { disposed = true; if (timer) clearInterval(timer) })
           <span class="privacy-badge privacy-mapping-status" role="status">{{ mappingModeLabel }}</span>
         </div>
         <div class="privacy-mapping-fields">
-          <label class="privacy-field">
+          <div class="privacy-field">
             <span>{{ t('privacyMappingStorage') }}</span>
-            <select v-model="config.mappingPersistence">
-              <option :value="false">{{ t('privacyMappingMemory') }}</option>
-              <option :value="true">{{ t('privacyMappingEncrypted') }}</option>
-            </select>
-          </label>
+            <AppSelect
+              :model-value="config.mappingPersistence ? 'encrypted' : 'memory'"
+              :options="mappingStorageOptions"
+              :aria-label="t('privacyMappingStorage')"
+              block
+              @update:model-value="config.mappingPersistence = $event === 'encrypted'"
+            />
+          </div>
           <label class="privacy-field">
             <span>{{ t('privacyMappingTTL') }}</span>
             <input v-model.number="mappingTTL" type="number" min="1" :max="maxMappingTTL" step="1" required
@@ -272,7 +320,7 @@ onUnmounted(() => { disposed = true; if (timer) clearInterval(timer) })
 
       <section class="settings-card privacy-card">
         <h3>{{ t('privacyProviderExceptions') }}</h3><p class="settings-item-sub">{{ t('privacyProviderHint') }}</p>
-        <div v-if="providers.length" class="privacy-provider-list"><label v-for="provider in providers" :key="provider.id"><input type="checkbox" :checked="config.bypassProviderIds.includes(provider.id)" @change="toggleProvider(provider.id, ($event.target as HTMLInputElement).checked)">{{ provider.name }}</label></div>
+        <div v-if="providers.length" class="privacy-provider-list"><label v-for="provider in providers" :key="provider.id"><input type="checkbox" :checked="config.bypassProviderIds.includes(provider.id)" @change="toggleProvider(provider.id, ($event.target as HTMLInputElement).checked)"><ProviderIcon :icon="provider.icon" :protocol="provider.protocol" :size="16" />{{ provider.name }}</label></div>
         <p v-else class="settings-item-sub">{{ t('privacyNoProviders') }}</p>
       </section>
 
@@ -290,15 +338,17 @@ onUnmounted(() => { disposed = true; if (timer) clearInterval(timer) })
         <div v-else class="privacy-records"><details v-for="record in records.slice(0, 30)" :key="record.id" class="privacy-record"><summary><time>{{ new Date(record.time).toLocaleTimeString() }}</time><span>{{ record.source || 'LLM' }}</span><span>{{ record.blocked ? t('privacyBlocked') : record.failed ? t('privacyFailed') : t('privacyRecordMasked', { count: record.masked }) }}</span><span class="settings-item-sub">{{ record.durationMs }} ms</span></summary><div class="privacy-record-detail"><span>{{ t('privacyRestored', { count: record.restored }) }}</span><span v-for="(count, kind) in record.kinds" :key="kind">{{ t(`privacyKind_${kind}`, String(kind)) }} × {{ count }}</span><code v-if="record.sessionId">{{ record.sessionId }}</code></div></details></div>
       </section>
       <p class="privacy-boundary settings-item-sub">{{ t('privacyBoundary') }}</p>
-      <div class="privacy-bottom-save"><span class="settings-item-sub">{{ dirty ? t('privacyUnsaved') : t('privacySavedState') }}</span><button type="button" class="privacy-button privacy-primary" :disabled="saving || !dirty || !mappingTTLValid" @click="save">{{ saving ? t('privacySaving') : t('privacySave') }}</button></div>
     </template>
   </div>
 </template>
 
 <style scoped>
 .privacy-settings { display: flex; flex-direction: column; gap: 18px; max-width: 1000px; margin: 0 auto; color: var(--text-primary); text-wrap: pretty; }
-.privacy-heading, .privacy-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
-.privacy-heading p, .privacy-card p { margin-top: 4px; }
+.privacy-intro-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.privacy-intro { margin: 0; }
+.privacy-autosave-status { flex-shrink: 0; font-size: 12px; color: var(--text-muted); }
+.privacy-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.privacy-card p { margin-top: 4px; }
 .privacy-card { border-radius: 14px; padding: 20px; }
 .privacy-card h3 { font-size: 14px; line-height: 22px; font-weight: 600; margin: 0; }
 .privacy-card .privacy-row + .privacy-row { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--card-border); }
@@ -307,7 +357,7 @@ onUnmounted(() => { disposed = true; if (timer) clearInterval(timer) })
 .privacy-primary { background: var(--sb-brand); border-color: var(--sb-brand); color: #fff; }
 .privacy-primary:hover:not(:disabled) { background: var(--sb-brand); filter: brightness(.95); }
 .privacy-button:disabled { opacity: .45; cursor: default; }
-.privacy-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
+.privacy-button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
 .privacy-kind-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px 24px; margin-top: 18px; }
 .privacy-kind-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
 .privacy-kind-row label, .privacy-inline label, .privacy-provider-list label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
@@ -354,10 +404,10 @@ input[type=checkbox] { accent-color: var(--sb-brand); width: 15px; height: 15px;
 }
 .privacy-two-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
 .privacy-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 13px; }
-.privacy-field textarea, .privacy-field input:not([type=range]), .privacy-field select { width: 100%; padding: 10px 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--text-primary); font: inherit; line-height: 1.6; }
+.privacy-field textarea, .privacy-field input:not([type=range]) { width: 100%; padding: 10px 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--text-primary); font: inherit; line-height: 1.6; }
 .privacy-mapping-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; column-gap: 18px; row-gap: 6px; }
 .privacy-mapping-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px 20px; margin: 14px 0 8px; }
-.privacy-mapping-fields input, .privacy-mapping-fields select { min-height: 40px; box-sizing: border-box; }
+.privacy-mapping-fields input, .privacy-mapping-fields :deep(.select-trigger) { min-height: 40px; }
 .privacy-mapping-status { max-width: 100%; overflow-wrap: anywhere; }
 .privacy-mapping-hints { border-top: 1px solid var(--card-border); margin-top: 12px; padding-top: 8px; overflow-wrap: anywhere; }
 .privacy-field textarea { resize: vertical; min-height: 90px; }
@@ -386,7 +436,6 @@ summary { cursor: pointer; }
 .privacy-record summary { display: grid; grid-template-columns: 82px 1fr 1.4fr 72px; align-items: center; gap: 10px; }
 .privacy-record-detail { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 12px 0 4px; color: var(--text-muted); overflow-wrap: anywhere; }
 .privacy-record-detail code { width: 100%; user-select: text; }
-.privacy-bottom-save { position: sticky; bottom: -24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; background: var(--bg-main); border-top: 1px solid var(--card-border); }
 .privacy-boundary { line-height: 1.7; }
 @media (max-width: 850px) { .privacy-kind-grid, .privacy-two-columns { grid-template-columns: 1fr; } .privacy-rule { grid-template-columns: 1fr 1fr; } .privacy-card { padding: 16px; } .privacy-record summary { grid-template-columns: 76px 1fr 1.2fr; } .privacy-record summary > :last-child { display: none; } }
 @media (prefers-reduced-motion: reduce) { .privacy-button { transition: none; } }

@@ -9,7 +9,7 @@ import (
 
 const testTemplate = "" +
 	"SERVER_PORT=8080\n" +
-	"JWT_SECRET=CHANGE_ME\n" +
+	"CONTEXT_HISTORY_ROUNDS=20\n" +
 	"EMBEDDING_ORT_LIB_PATH=\n"
 
 func TestEnsureAndLoadEnv_CreatesMissingFile(t *testing.T) {
@@ -49,12 +49,8 @@ func TestEnsureAndLoadEnv_AppendsOnlyMissingKeys(t *testing.T) {
 	if !strings.Contains(content, "SERVER_PORT=9090") {
 		t.Fatal("existing key should be preserved")
 	}
-	jwtSecret := findEnvValue(content, "JWT_SECRET")
-	if strings.TrimSpace(jwtSecret) == "" {
-		t.Fatal("missing key JWT_SECRET should be appended with non-empty value")
-	}
-	if jwtSecret == "YOUR_JWT_SECRET" || jwtSecret == "CHANGE_ME" {
-		t.Fatal("JWT_SECRET placeholder should be replaced by generated secret")
+	if !strings.Contains(content, "CONTEXT_HISTORY_ROUNDS=20") {
+		t.Fatal("missing template setting")
 	}
 	if !strings.Contains(content, "EMBEDDING_ORT_LIB_PATH=") {
 		t.Fatal("missing key EMBEDDING_ORT_LIB_PATH should be appended")
@@ -81,13 +77,8 @@ func TestEnsureAndLoadEnv_IsIdempotent(t *testing.T) {
 		t.Fatalf("env file changed after idempotent run:\n--- first ---\n%s\n--- second ---\n%s", string(first), string(second))
 	}
 
-	jwtFirst := findEnvValue(string(first), "JWT_SECRET")
-	jwtSecond := findEnvValue(string(second), "JWT_SECRET")
-	if jwtFirst == "" || jwtSecond == "" {
-		t.Fatal("JWT_SECRET should exist after ensureAndLoadEnv")
-	}
-	if jwtFirst != jwtSecond {
-		t.Fatal("JWT_SECRET should stay stable on repeated ensureAndLoadEnv runs")
+	if string(first) != string(second) {
+		t.Fatal("second config load changed the file")
 	}
 }
 
@@ -120,9 +111,8 @@ func TestEnsureAndLoadEnv_MigratesLegacyEnvFile(t *testing.T) {
 	if _, err := os.Stat(legacyPath); err != nil {
 		t.Fatalf("legacy .env should remain after migration: %v", err)
 	}
-	jwtSecret := findEnvValue(content, "JWT_SECRET")
-	if strings.TrimSpace(jwtSecret) == "" || jwtSecret == "CHANGE_ME" {
-		t.Fatal("migrated config should append generated JWT_SECRET")
+	if !strings.Contains(content, "CONTEXT_HISTORY_ROUNDS=20") {
+		t.Fatal("missing template setting")
 	}
 }
 

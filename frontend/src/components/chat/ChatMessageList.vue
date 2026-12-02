@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, ref, watch } from 'vue'
-import type { MessageItem } from '@/api/chat'
+import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
+import { useChatStore } from '@/stores/chat'
 
 const props = defineProps<{
   messages: MessageItem[]
+  historyNavItems?: HistoryNavItem[]
   focusedMessageId?: string
   hasNewerHistory?: boolean
   loadingNewerMessages?: boolean
@@ -16,15 +18,54 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const store = useChatStore()
 const emit = defineEmits<{
   scrollToBottom: []
   loadNewer: []
   jumpToMessage: [target: HTMLElement]
+  jumpToHistoryItem: [item: HistoryNavItem]
 }>()
 
 const scroller = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
-const history = computed(() => props.messages.filter(message => message.role === 'user'))
+const loadedUserMessages = computed(() => props.messages.filter(message => message.role === 'user'))
+const messagesById = computed(() => new Map(props.messages.map(message => [message.id, message])))
+const steeringOwners = computed(() => {
+  const messageOrder = new Map(props.messages.map((message, index) => [message.id, index]))
+  const owners = new Map<string, string>()
+  for (const batch of store.replyBatches) {
+    const reply = messagesById.value.get(batch.assistantMessageId)
+    const replyIndex = messageOrder.get(batch.assistantMessageId)
+    if (reply?.role !== 'assistant' || replyIndex === undefined || reply.sessionId !== batch.sessionId) continue
+    for (const entry of batch.timeline) {
+      if (entry.kind !== 'steering' || owners.has(entry.messageId)) continue
+      const message = messagesById.value.get(entry.messageId)
+      const index = messageOrder.get(entry.messageId)
+      if (message?.role === 'user' && message.sessionId === reply.sessionId && index !== undefined && index < replyIndex) {
+        owners.set(entry.messageId, batch.assistantMessageId)
+      }
+    }
+  }
+  return owners
+})
+const visibleMessages = computed(() => {
+  const visible = props.messages.filter(message => !steeringOwners.value.has(message.id))
+  if (!store.activeTurnId) return visible
+  const pending = visible.filter(message => message.steeringTurnId === store.activeTurnId)
+  if (!pending.length) return visible
+  const ordered = visible.filter(message => message.steeringTurnId !== store.activeTurnId)
+  const replyIndex = ordered.findIndex(message => store.isStreamingMessage(message.id))
+  if (replyIndex < 0) return visible
+  ordered.splice(replyIndex + 1, 0, ...pending)
+  return ordered
+})
+const history = computed<Array<HistoryNavItem | MessageItem>>(() => {
+  const nav = props.historyNavItems
+  if (!nav || nav.length === 0) return loadedUserMessages.value
+  const seen = new Set(nav.map(item => item.id))
+  const extra = loadedUserMessages.value.filter(message => !seen.has(message.id))
+  return extra.length ? [...nav, ...extra] : nav
+})
 const activeId = ref<string | null>(null)
 let anchors: HTMLElement[] = []
 
@@ -57,10 +98,26 @@ function updateActiveMessage() {
 
 function jumpToMessage(id: string) {
   const target = anchors.find(anchor => anchor.dataset.historyMessage === id)
-  if (target) emit('jumpToMessage', target)
+  if (target) {
+    emit('jumpToMessage', target)
+    return
+  }
+  const navItem = props.historyNavItems?.find(item => item.id === id)
+  if (navItem) emit('jumpToHistoryItem', navItem)
 }
 
-watch([scroller, content, history], ([el, body], _, onCleanup) => {
+const historyAnchorKey = computed(() => {
+  const keys: string[] = []
+  for (const message of visibleMessages.value) {
+    if (message.role === 'user') keys.push(message.id)
+  }
+  for (const [id, owner] of steeringOwners.value) {
+    keys.push(`${id}>${owner}`)
+  }
+  return keys.join('|')
+})
+
+watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
   anchors = body ? Array.from(body.querySelectorAll<HTMLElement>('[data-history-message]')) : []
   updateActiveMessage()
   if (!el || !body || !anchors.length) return
@@ -86,7 +143,7 @@ watch([scroller, content, history], ([el, body], _, onCleanup) => {
 
 <template>
   <section :ref="setScroller" class="messages-section scroll-area min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6" :class="{ 'has-history-nav': history.length > 1 }">
-    <div ref="content" class="flex min-w-0 flex-col gap-5 max-w-[760px] mx-auto">
+    <div ref="content" class="chat-messages-body flex min-w-0 flex-col gap-5 max-w-[760px] mx-auto">
       <div
         v-if="loadingOlderHistory"
         class="flex justify-center py-2"
@@ -96,8 +153,15 @@ watch([scroller, content, history], ([el, body], _, onCleanup) => {
           <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
         </svg>
       </div>
-      <div v-for="item in messages" :key="item.id" :data-message-id="item.id" :data-history-message="item.role === 'user' ? item.id : undefined" :class="{ 'search-message-focus': item.id === focusedMessageId }" class="message-anchor min-w-0">
-        <ChatMessageItem :item="item" />
+      <div v-for="item in visibleMessages" :key="item.id" :data-message-id="item.id" :data-history-message="item.role === 'user' ? item.id : undefined" :class="{ 'search-message-focus': item.id === focusedMessageId }" class="message-anchor min-w-0">
+        <ChatMessageItem :item="item">
+          <template #steering="{ messageId }">
+            <div v-if="steeringOwners.get(messageId) === item.id" :data-message-id="messageId" :data-history-message="messageId"
+              :class="{ 'search-message-focus': messageId === focusedMessageId }" class="message-anchor steering-message min-w-0">
+              <ChatMessageItem :item="messagesById.get(messageId)!" />
+            </div>
+          </template>
+        </ChatMessageItem>
       </div>
       <button v-if="hasNewerHistory" type="button" class="search-latest-link" :disabled="loadingNewerMessages" @click="emit('loadNewer')">{{ t('chatSearchNewer') }}</button>
       <button v-if="hasNewerHistory" type="button" class="search-latest-link" :disabled="loadingNewerMessages" @click="emit('scrollToBottom')">{{ t('chatSearchLatest') }} ↓</button>
@@ -107,7 +171,7 @@ watch([scroller, content, history], ([el, body], _, onCleanup) => {
   <ChatHistoryNav v-if="history.length > 1" :messages="history" :active-id="activeId" @jump="jumpToMessage" />
 
   <Transition name="scroll-bottom-fade">
-    <div v-if="showScrollToBottom" class="pointer-events-none absolute right-6 bottom-3 z-20">
+    <div v-if="showScrollToBottom" class="scroll-bottom-anchor pointer-events-none absolute right-6 bottom-3 z-20">
       <button
         type="button"
         class="scroll-bottom-btn pointer-events-auto w-10 h-10 rounded-full inline-flex items-center justify-center cursor-pointer"
@@ -121,12 +185,14 @@ watch([scroller, content, history], ([el, body], _, onCleanup) => {
 </template>
 
 <style scoped>
+.chat-messages-body { padding-block-end: var(--chat-composer-height, 0px); }
 .message-anchor { scroll-margin-block: 24px; border-radius: 14px; }
+.steering-message { padding-block: 4px 18px; }
 .search-message-focus { outline: 2px solid var(--sb-brand); outline-offset: 7px; background: var(--primary-alpha-05); }
 .search-latest-link { align-self: center; color: var(--sb-brand); font-size: 13px; padding: 8px 16px; border-radius: 999px; background: var(--primary-alpha-10); cursor: pointer; }
 .search-latest-link:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
 .has-history-nav { padding-inline-start: 46px; }
 @media (min-width: 768px) {
-  .has-history-nav { padding-inline-end: 46px; }
+  :global(.desktop-body:not(.desktop-body--has-rail)) .has-history-nav { padding-inline-end: 46px; }
 }
 </style>

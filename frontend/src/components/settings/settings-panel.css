@@ -1,31 +1,11 @@
-.settings-root {
-  background: var(--bg-main);
-}
-
-.settings-header {
-  border-bottom: 1px solid var(--card-border);
-  background: var(--header-bg);
-  height: 52px;
-}
-
-.settings-title {
-  color: var(--text-primary);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
-}
-
-.settings-close-btn {
-  color: var(--text-muted);
-}
-.settings-close-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
 .settings-sidebar {
   border-right: 1px solid var(--card-border);
-  background: var(--sidebar-bg);
+  background: var(--glass-sidebar);
+  scrollbar-gutter: stable;
+}
+
+.settings-content {
+  scrollbar-gutter: stable;
 }
 
 .settings-tab {
@@ -42,8 +22,8 @@
 }
 
 .settings-sidebar button.settings-tab.settings-tab-active {
-  background: var(--bg-active);
-  color: var(--text-primary);
+  background: var(--primary-alpha-10);
+  color: var(--sb-brand);
   font-weight: 600;
 }
 .settings-sidebar button.settings-tab.settings-tab-inactive {
@@ -63,10 +43,6 @@
   box-shadow: 0 0 0 2px var(--sidebar-bg);
 }
 
-.settings-content {
-  background: var(--bg-main);
-}
-
 .settings-page-title {
   margin: 0 0 12px;
   font-size: 22px;
@@ -82,8 +58,20 @@
 }
 
 .settings-card {
-  background: var(--card-bg);
+  background: var(--glass-card);
   border: 1px solid var(--card-border);
+  box-shadow: var(--glass-rim);
+}
+
+.settings-icon-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 
 .settings-field-label {
@@ -191,16 +179,7 @@ button.account-edit-btn:hover {
   color: var(--text-primary);
 }
 
-.logout-btn {
-  color: var(--color-danger);
-  border: 1px solid var(--danger-alpha-18);
-  background: var(--danger-alpha-04);
-  transition: all 0.15s;
-}
 
-.logout-btn:hover {
-  background: var(--danger-alpha-10);
-}
 
 .empty-state {
   border: 1px dashed var(--card-border);
@@ -294,7 +273,7 @@ button.account-edit-btn:hover {
 
 .memory-page-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
@@ -540,6 +519,11 @@ button.account-edit-btn:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  margin-top: 8px;
+}
+
+.memory-content-section > .memory-card-heading {
+  margin-bottom: 0;
 }
 
 .memory-library-grid {
@@ -724,50 +708,6 @@ button.account-edit-btn:hover {
 }
 
 @media (max-width: 720px) {
-  .settings-body {
-    flex-direction: column;
-    min-height: 0;
-  }
-
-  .settings-sidebar {
-    width: 100% !important;
-    flex-direction: row !important;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding: 8px 10px 9px;
-    gap: 6px;
-    border-right: none !important;
-    border-bottom: 1px solid var(--card-border);
-    scrollbar-width: none;
-  }
-
-  .settings-sidebar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .settings-tab {
-    width: auto;
-    min-width: fit-content;
-    flex: 0 0 auto;
-    height: 34px;
-    padding-inline: 12px;
-    font-size: 13px;
-    line-height: 18px;
-    white-space: nowrap;
-  }
-
-  .settings-tab-label {
-    overflow: visible;
-    text-overflow: clip;
-  }
-
-  .settings-content {
-    min-width: 0;
-    min-height: 0;
-    flex: 1 1 auto;
-    padding: 12px 14px;
-  }
-
   .memory-page-head,
   .memory-library-header {
     align-items: stretch;

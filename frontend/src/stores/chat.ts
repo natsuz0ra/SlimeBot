@@ -4,7 +4,10 @@ import { sessionAPI, type ChatSearchHit, type MessageAttachmentItem, type Messag
 import { isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import { i18n } from '@/i18n'
 import { createClientId } from '@/utils/uuid'
+import { isImageFile } from '@/utils/chatAttachments'
+import { reconcilePersistedUserMessages } from '@/utils/messageEditing'
 import { markToolApprovalDecision } from '@/utils/toolApprovals'
+import { acpAgentIdFromEngine } from '@/utils/acp'
 import { createChatSessionRuntime } from './chatSessionRuntime'
 
 const HISTORY_PAGE_SIZE = 10
@@ -87,8 +90,36 @@ export const useChatStore = defineStore('chat', () => {
   function completeSession(id: string) {
     if (isSessionVisible(id)) unreadSessionIds.value.delete(id)
     else unreadSessionIds.value.add(id)
+    void refreshHistoryNav(id)
     if (currentSessionId.value !== id && !sessionRuntimes.get(id)?.backgroundTaskCount.value) {
       sessionRuntimes.get(id)?.closeSocket()
+    }
+  }
+
+  async function refreshHistoryNav(id: string) {
+    if (!id) return
+    const runtime = sessionRuntimes.get(id)
+    if (!runtime) return
+    try {
+      const items = await sessionAPI.historyNav(id)
+      if (sessionRuntimes.get(id) !== runtime) return
+      runtime.historyNavItems.value = items
+      reconcilePersistedUserMessages(runtime.messages.value, items, runtime.failedUserMessageIds.value)
+      return
+    } catch {
+      // Fall through to lightweight recent-messages reconciliation if history-nav is unavailable.
+    }
+    const hasOptimisticUser = runtime.messages.value.some(
+      (msg) => msg.role === 'user' && typeof msg.seq !== 'number' && !runtime.failedUserMessageIds.value.has(msg.id),
+    )
+    if (!hasOptimisticUser) return
+    try {
+      const payload = await sessionAPI.history(id, { limit: 6 })
+      if (sessionRuntimes.get(id) !== runtime) return
+      const persistedUsers = (payload.messages || []).filter((msg) => msg.role === 'user')
+      reconcilePersistedUserMessages(runtime.messages.value, persistedUsers, runtime.failedUserMessageIds.value)
+    } catch {
+      // Non-fatal.
     }
   }
 
@@ -128,6 +159,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   const messages = bindRuntimeRef((runtime) => runtime.messages)
+  const historyNavItems = bindRuntimeRef((runtime) => runtime.historyNavItems)
   const waiting = bindRuntimeRef((runtime) => runtime.waiting)
   const streamingStarted = bindRuntimeRef((runtime) => runtime.streamingStarted)
   const hasMoreHistory = bindRuntimeRef((runtime) => runtime.hasMoreHistory)
@@ -142,6 +174,7 @@ export const useChatStore = defineStore('chat', () => {
   const runtimeTodoNote = bindRuntimeRef((runtime) => runtime.runtimeTodoNote)
   const runtimeTodoUpdatedAt = bindRuntimeRef((runtime) => runtime.runtimeTodoUpdatedAt)
   const todoPanelOpen = bindRuntimeRef((runtime) => runtime.todoPanelOpen)
+  const promptSuggestion = bindRuntimeRef((runtime) => runtime.promptSuggestion)
   const contextUsage = bindRuntimeRef((runtime) => runtime.contextUsage)
   const contextCompacting = bindRuntimeRef((runtime) => runtime.contextCompacting)
   const replyBatches = bindRuntimeRef((runtime) => runtime.replyBatches)
@@ -153,6 +186,7 @@ export const useChatStore = defineStore('chat', () => {
   const pendingApprovalToolCallIds = computed(() => activeRuntime.value.pendingApprovalToolCallIds.value)
   const latestEditableUserMessageId = computed(() => activeRuntime.value.latestEditableUserMessageId.value)
   const resetSessionRuntimeState = (...args: Parameters<ReturnType<typeof createSessionRuntime>['resetSessionRuntimeState']>) => activeRuntime.value.resetSessionRuntimeState(...args)
+  const clearPromptSuggestion = (...args: Parameters<ReturnType<typeof createSessionRuntime>['clearPromptSuggestion']>) => activeRuntime.value.clearPromptSuggestion(...args)
   const clearContextUsage = (...args: Parameters<ReturnType<typeof createSessionRuntime>['clearContextUsage']>) => activeRuntime.value.clearContextUsage(...args)
   const refreshContextUsage = (...args: Parameters<ReturnType<typeof createSessionRuntime>['refreshContextUsage']>) => activeRuntime.value.refreshContextUsage(...args)
   const compactContext = (...args: Parameters<ReturnType<typeof createSessionRuntime>['compactContext']>) => activeRuntime.value.compactContext(...args)
@@ -176,6 +210,14 @@ export const useChatStore = defineStore('chat', () => {
     const res = await sessionAPI.list({ limit: sessionPageSize.value, offset: 0 })
     sessions.value = res.sessions
     hasMoreSessions.value = res.hasMore
+  }
+
+  async function setSessionPinned(id: string, pinned: boolean) {
+    const value = await sessionAPI.pin(id, pinned)
+    sessionMetadata.set(id, value)
+    if (searchSelection.value?.id === id) searchSelection.value = value
+    sessions.value = sessions.value.map(session => session.id === id ? value : session)
+    await loadSessions()
   }
 
   async function loadMoreSessions() {
@@ -268,6 +310,7 @@ export const useChatStore = defineStore('chat', () => {
       searchSelection.value = sessionMetadata.get(id)
       connectSocket()
       markSessionRead(id)
+      void refreshHistoryNav(id)
       return
     }
     try {
@@ -283,7 +326,11 @@ export const useChatStore = defineStore('chat', () => {
         throw new Error('Search result no longer exists')
       }
       releaseIdleSocket()
-      if (selected) sessionMetadata.set(id, selected)
+      if (selected) {
+        sessionMetadata.set(id, selected)
+        const listItem = sessions.value.find((session) => session.id === id)
+        if (listItem) listItem.acpAgentId = selected.acpAgentId
+      }
       currentSessionId.value = id
       // Search may load an older page while the live reply continues. Keep its runtime intact.
       if (preserveRuntime() && cached) {
@@ -311,6 +358,7 @@ export const useChatStore = defineStore('chat', () => {
       rebuildReplyBatchesFromHistory(id, history)
       connectSocket()
       markSessionRead(id)
+      void refreshHistoryNav(id)
       if (newer) {
         appendUniqueMessages(materializeMessages(newer.messages))
         mergeReplyBatchesFromHistory(id, newer, 'append')
@@ -372,6 +420,7 @@ export const useChatStore = defineStore('chat', () => {
       hasNewerHistory.value = history.hasMore
       appendUniqueMessages(materializeMessages(history.messages))
       mergeReplyBatchesFromHistory(sessionId, history, 'append')
+      void refreshHistoryNav(sessionId)
       return history.messages.length > 0
     } finally {
       if (generation === historyGeneration) loadingNewerMessages.value = false
@@ -384,16 +433,30 @@ export const useChatStore = defineStore('chat', () => {
     return createSession()
   }
 
-  function toMessageAttachments(items: UploadedAttachmentItem[]): MessageAttachmentItem[] {
-    return items.map((item) => ({
-      id: item.id,
-      name: item.name,
-      ext: item.ext,
-      sizeBytes: item.sizeBytes,
-      mimeType: item.mimeType,
-      category: item.category,
-      iconType: item.iconType,
-    }))
+  function setSessionACPBinding(sessionId: string, agentId?: string) {
+    const item = sessions.value.find((session) => session.id === sessionId)
+    if (item) item.acpAgentId = agentId || undefined
+    const metadata = sessionMetadata.get(sessionId)
+    if (metadata) metadata.acpAgentId = agentId || undefined
+  }
+
+  function toMessageAttachments(items: UploadedAttachmentItem[], sourceFiles: File[] = []): MessageAttachmentItem[] {
+    return items.map((item, idx) => {
+      const source = sourceFiles[idx]
+      const previewUrl = source && isImageFile(source) && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(source)
+        : undefined
+      return {
+        id: item.id,
+        name: item.name,
+        ext: item.ext,
+        sizeBytes: item.sizeBytes,
+        mimeType: item.mimeType,
+        category: item.category,
+        iconType: item.iconType,
+        ...(previewUrl ? { previewUrl } : {}),
+      }
+    })
   }
 
   async function sendMessage(content: string, modelId: string, files: File[] = [], thinkingLevel: string = 'off', subagentModelId: string = '') {
@@ -423,11 +486,13 @@ export const useChatStore = defineStore('chat', () => {
       return false
     }
     const usePlanMode = planMode.value
+    runtime.clearPromptSuggestion()
     runtime.waiting.value = true
     unreadSessionIds.value.delete(sessionId)
     try {
       const uploaded = files.length > 0 ? (await sessionAPI.uploadAttachments(sessionId, files)).items || [] : []
-      const sent = runtime.ws.send(trimmed, sessionId, modelId, uploaded.map((item) => item.id), thinkingLevel, usePlanMode, subagentModelId)
+      const acpAgentId = acpAgentIdFromEngine(modelId)
+      const sent = runtime.ws.send(trimmed, sessionId, modelId, uploaded.map((item) => item.id), thinkingLevel, usePlanMode, subagentModelId, acpAgentId)
       if (!sent) {
         runtime.waiting.value = false
         runtime.connectionError.value = 'socket is not connected'
@@ -436,8 +501,9 @@ export const useChatStore = defineStore('chat', () => {
       }
       runtime.messages.value.push({
         id: createClientId(), sessionId, role: 'user', content: trimmed,
-        attachments: toMessageAttachments(uploaded), createdAt: new Date().toISOString(),
+        attachments: toMessageAttachments(uploaded, files), createdAt: new Date().toISOString(),
       })
+      setSessionACPBinding(sessionId, acpAgentId)
       return true
     } catch (error) {
       runtime.waiting.value = false
@@ -459,11 +525,14 @@ export const useChatStore = defineStore('chat', () => {
       connectionError.value = 'socket is not connected'
       return false
     }
-    const sent = activeRuntime.value.ws.sendEdit(messageId, trimmed, sessionId, modelId, thinkingLevel, planMode.value, subagentModelId)
+    const acpAgentId = acpAgentIdFromEngine(modelId)
+    const sent = activeRuntime.value.ws.sendEdit(messageId, trimmed, sessionId, modelId, thinkingLevel, planMode.value, subagentModelId, acpAgentId)
     if (!sent) {
       connectionError.value = 'socket is not connected'
       return false
     }
+    setSessionACPBinding(sessionId, acpAgentId)
+    activeRuntime.value.clearPromptSuggestion()
     pendingEditMessageId.value = messageId
     waiting.value = true
     streamingStarted.value = false
@@ -565,6 +634,7 @@ export const useChatStore = defineStore('chat', () => {
       createdAt: new Date().toISOString(),
     })
     if (activeRuntime.value.ws.sendPlanApprove(planId, sessionId, modelId, visibleContent)) {
+      activeRuntime.value.clearPromptSuggestion()
       waiting.value = true
       unreadSessionIds.value.delete(sessionId)
       pendingPlanConfirmation.value = null
@@ -600,6 +670,7 @@ export const useChatStore = defineStore('chat', () => {
     setSessionPageSize,
     currentSessionId,
     messages,
+    historyNavItems,
     waiting,
     streamingStarted,
     hasMoreHistory,
@@ -613,6 +684,7 @@ export const useChatStore = defineStore('chat', () => {
     replyBatches,
     currentBatchId,
     loadSessions,
+    setSessionPinned,
     loadMoreSessions,
     hasMoreSessions,
     loadingMoreSessions,
@@ -654,9 +726,12 @@ export const useChatStore = defineStore('chat', () => {
     runtimeTodoNote,
     runtimeTodoUpdatedAt,
     todoPanelOpen,
+    promptSuggestion,
+    clearPromptSuggestion,
     contextUsage,
     contextCompacting,
     refreshContextUsage,
+    clearContextUsage,
     compactContext,
     applyRuntimeTodoUpdate,
     clearRuntimeTodos,

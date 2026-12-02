@@ -3,10 +3,10 @@ package anthropic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	llmsvc "slimebot/internal/services/llm"
 
@@ -14,18 +14,14 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
-const defaultMaxTokens = 4096
-
 // AnthropicClient wraps the Anthropic HTTP API and implements llmsvc.Provider.
 type AnthropicClient struct {
 	Client *http.Client
 }
 
-// NewAnthropicClient constructs a client with default HTTP timeouts.
+// NewAnthropicClient constructs a client with phase-scoped HTTP timeouts.
 func NewAnthropicClient() *AnthropicClient {
-	return &AnthropicClient{
-		Client: &http.Client{Timeout: 90 * time.Second},
-	}
+	return &AnthropicClient{Client: llmsvc.NewStreamingHTTPClient()}
 }
 
 // StreamChatWithTools starts a streaming chat request with tool use; implements llmsvc.Provider.
@@ -36,59 +32,76 @@ func (c *AnthropicClient) StreamChatWithTools(
 	toolDefs []llmsvc.ToolDef,
 	callbacks llmsvc.StreamCallbacks,
 ) (*llmsvc.StreamResult, error) {
+	modelConfig.Provider = llmsvc.ProviderAnthropic
 	var configErr error
 	modelConfig, configErr = llmsvc.ResolveRequestConfig(modelConfig)
 	if configErr != nil {
 		return nil, configErr
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(modelConfig.BaseURL), "/")
-	apiKey := strings.TrimSpace(modelConfig.APIKey)
-	model := strings.TrimSpace(modelConfig.Model)
-	if baseURL == "" || apiKey == "" || model == "" {
-		return nil, fmt.Errorf("Model config is missing baseUrl, apiKey, or model.")
-	}
-
+	target := llmsvc.ResolveProviderEndpoint(modelConfig)
+	model := modelConfig.Model
 	opts := []option.RequestOption{
-		option.WithAPIKey(apiKey),
-		option.WithBaseURL(baseURL),
+		option.WithBaseURL(strings.TrimSuffix(target.BaseURL, "/v1")),
 		option.WithHTTPClient(c.Client),
+		option.WithHeaderDel("X-Api-Key"),
+		option.WithHeaderDel("Authorization"),
+	}
+	for name, value := range target.Headers {
+		opts = append(opts, option.WithHeader(name, value))
 	}
 	client := anthropic.NewClient(opts...)
 
-	// Extract system messages and build the Anthropic message list.
-	systemBlocks, apiMessages := buildAnthropicMessages(messages)
+	cache := &llmsvc.ThinkingRefusals
+	for retries := 0; ; retries++ {
+		plan := llmsvc.ResolveThinkingPlan(modelConfig, cache)
+		maxTokens := max(modelConfig.MaxOutputTokens, plan.BudgetTokens+1)
+		if maxTokens >= modelConfig.ContextSize {
+			return nil, fmt.Errorf("Anthropic output budget %d exceeds context window %d", maxTokens, modelConfig.ContextSize)
+		}
+		system, apiMessages := buildAnthropicMessages(messages, plan.ReplayDeepSeek)
+		params := anthropic.MessageNewParams{
+			MaxTokens: int64(maxTokens), Model: anthropic.Model(model), Messages: apiMessages, System: system,
+		}
+		if len(toolDefs) > 0 {
+			params.Tools = buildAnthropicTools(toolDefs)
+		}
+		applyThinkingPlan(&params, plan)
+		sawStreamEvent := false
+		result, err := streamMessages(ctx, client, params, callbacks, &sawStreamEvent)
+		if err == nil {
+			return result, nil
+		}
+		var upstream *anthropic.Error
+		if sawStreamEvent || retries >= llmsvc.MaxThinkingRetries || !errors.As(err, &upstream) ||
+			!cache.Learn(modelConfig, plan, upstream.StatusCode, upstream.RawJSON()) {
+			return nil, llmsvc.ClassifyContextError(err)
+		}
+	}
+}
 
-	// Anthropic temperature is in [0.0, 1.0]; clamp to range.
-	temperature := modelConfig.Temperature
-	if temperature > 1.0 {
-		temperature = 1.0
+func applyThinkingPlan(params *anthropic.MessageNewParams, plan llmsvc.ThinkingPlan) {
+	fields := map[string]any{}
+	if plan.AnthropicMode != "" {
+		thinking := map[string]any{"type": plan.AnthropicMode}
+		if plan.BudgetTokens > 0 {
+			thinking["budget_tokens"] = plan.BudgetTokens
+		}
+		if plan.AnthropicDisplay != "" {
+			thinking["display"] = plan.AnthropicDisplay
+		}
+		fields["thinking"] = thinking
 	}
+	if plan.OutputEffort != "" {
+		fields["output_config"] = map[string]string{"effort": plan.OutputEffort}
+	}
+	if len(fields) > 0 {
+		params.SetExtraFields(fields)
+	}
+}
 
-	budget := llmsvc.ThinkingBudgetTokens(modelConfig.ThinkingLevel)
-	maxTokens := int64(modelConfig.MaxOutputTokens)
-	if budget > 0 && maxTokens < int64(budget)+1 {
-		maxTokens = int64(budget) + 1
-	}
-
-	params := anthropic.MessageNewParams{
-		MaxTokens: maxTokens,
-		Model:     anthropic.Model(model),
-		Messages:  apiMessages,
-		//Temperature: anthropic.Float(temperature),
-	}
-	if budget > 0 {
-		params.Thinking = anthropic.ThinkingConfigParamOfEnabled(int64(budget))
-	} else {
-		params.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}}
-	}
-	if len(systemBlocks) > 0 {
-		params.System = systemBlocks
-	}
-	if len(toolDefs) > 0 {
-		params.Tools = buildAnthropicTools(toolDefs)
-	}
-
+func streamMessages(ctx context.Context, client anthropic.Client, params anthropic.MessageNewParams, callbacks llmsvc.StreamCallbacks, sawStreamEvent *bool) (*llmsvc.StreamResult, error) {
 	stream := client.Messages.NewStreaming(ctx, params)
+	defer stream.Close()
 
 	// Streaming accumulation state
 	var (
@@ -125,6 +138,7 @@ func (c *AnthropicClient) StreamChatWithTools(
 	}
 
 	for stream.Next() {
+		*sawStreamEvent = true
 		event := stream.Current()
 
 		switch event.Type {
@@ -134,10 +148,14 @@ func (c *AnthropicClient) StreamChatWithTools(
 				inThinkingBlock = true
 				currentToolUseIdx = -1
 				if event.ContentBlock.Type == "thinking" {
-					thinkingBuilder.WriteString(firstNonEmpty(
-						event.ContentBlock.Thinking,
-						extractRawStringField(event.ContentBlock.RawJSON(), "reasoning_content", "reasoning"),
-					))
+					initial := firstNonEmpty(event.ContentBlock.Thinking,
+						extractRawStringField(event.ContentBlock.RawJSON(), "reasoning_content", "reasoning", "reasoning_text"))
+					thinkingBuilder.WriteString(initial)
+					if initial != "" && callbacks.OnThinkingChunk != nil {
+						if err := callbacks.OnThinkingChunk(initial); err != nil {
+							return nil, err
+						}
+					}
 					thinkingSignature.WriteString(event.ContentBlock.Signature)
 				} else {
 					redactedThinking = event.ContentBlock.Data
@@ -167,7 +185,7 @@ func (c *AnthropicClient) StreamChatWithTools(
 			if inThinkingBlock && event.Delta.Type == "thinking_delta" {
 				thinkingDelta := firstNonEmpty(
 					event.Delta.Thinking,
-					extractNestedRawStringField(event.RawJSON(), "delta", "reasoning_content", "reasoning"),
+					extractNestedRawStringField(event.RawJSON(), "delta", "reasoning_content", "reasoning", "reasoning_text"),
 				)
 				if thinkingDelta != "" {
 					thinkingBuilder.WriteString(thinkingDelta)
@@ -207,7 +225,7 @@ func (c *AnthropicClient) StreamChatWithTools(
 	}
 	finishThinkingBlock()
 	if err := stream.Err(); err != nil {
-		return nil, llmsvc.ClassifyContextError(fmt.Errorf("Model request failed: %w", err))
+		return nil, fmt.Errorf("Model request failed: %w", err)
 	}
 
 	if !messageStopped || finishReason == "" {
@@ -217,24 +235,13 @@ func (c *AnthropicClient) StreamChatWithTools(
 	// If there are tool_use blocks, return tool call results
 	if len(toolUseBlocks) > 0 {
 		var calls []llmsvc.ToolCallInfo
-		contentBlocks := make([]anthropic.ContentBlockParamUnion, 0, len(toolUseBlocks)+1)
 		text := strings.TrimSpace(textBuilder.String())
-		if text != "" {
-			contentBlocks = append(contentBlocks, anthropic.NewTextBlock(text))
-		}
 		for _, tu := range toolUseBlocks {
 			inputJSON := normalizeInputJSON(firstNonEmpty(tu.InputJSON, tu.InitialJSON))
 			calls = append(calls, llmsvc.ToolCallInfo{
 				ID:        tu.ID,
 				Name:      tu.Name,
 				Arguments: inputJSON,
-			})
-			contentBlocks = append(contentBlocks, anthropic.ContentBlockParamUnion{
-				OfToolUse: &anthropic.ToolUseBlockParam{
-					ID:    tu.ID,
-					Name:  tu.Name,
-					Input: json.RawMessage(inputJSON),
-				},
 			})
 		}
 		// Build assistant message for downstream context
@@ -257,9 +264,6 @@ func (c *AnthropicClient) StreamChatWithTools(
 }
 
 func mergeAnthropicUsage(target *llmsvc.TokenUsage, inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens int64) {
-	if target == nil {
-		return
-	}
 	if inputTokens > 0 {
 		target.InputTokens = int(inputTokens)
 	}

@@ -1,7 +1,7 @@
 export type ApprovalMode = 'standard' | 'auto_review' | 'auto'
-export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high' | 'max'
+export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access'
-export type SettingsTabKey = 'basic' | 'llm' | 'mcp' | 'skills' | 'agents' | 'memory' | 'privacy' | 'usage' | 'platform' | 'update' | 'about'
+export type SettingsTabKey = 'basic' | 'llm' | 'mcp' | 'acp' | 'skills' | 'agents' | 'memory' | 'privacy' | 'usage' | 'platform' | 'update' | 'about'
 export type MemoryTarget = 'memory' | 'user'
 
 export interface ProxyTestResult {
@@ -37,7 +37,6 @@ export interface AppSettings {
   memoryCharLimit?: number
   memoryUserCharLimit?: number
   memoryNudgeInterval?: number
-  sessionOutputTokenBudget?: number
 }
 
 export interface MemoryTargetState {
@@ -58,12 +57,27 @@ export interface MemorySnapshot {
   memoryDirectory: string
 }
 
+export type ModelProvider = 'openai' | 'anthropic' | 'deepseek' | 'gemini'
+export type ProviderAuthHeader = '' | 'x-api-key' | 'bearer'
+
+export interface ThinkingCapability {
+  supported: boolean
+  mode: 'none' | 'always' | 'toggle' | 'levels' | 'budget' | 'unknown'
+  canDisable: boolean
+  alwaysOn?: boolean
+  levels?: ThinkingLevel[]
+  defaultLevel?: ThinkingLevel
+}
+
 export interface LLMConfig {
+  thinking?: ThinkingCapability
   id: string
   name: string
   providerId: string
   providerName?: string
-  provider: 'openai' | 'anthropic' | 'deepseek'
+  providerIcon?: string
+  providerPresetId?: string
+  provider: ModelProvider
   baseUrl: string
   model: string
   contextSize?: number
@@ -73,12 +87,62 @@ export interface LLMConfig {
 export interface LLMProvider {
   id: string
   name: string
-  protocol: 'openai' | 'anthropic' | 'deepseek'
+  protocol: ModelProvider
+  presetId?: string
+  icon?: string
+  regionId?: string
+  authHeader?: ProviderAuthHeader
+  headers?: Record<string, string>
   baseUrl: string
   hasApiKey: boolean
 }
 
+export interface ProviderPresetRegion {
+  id: string
+  name: string
+  endpoints: Partial<Record<ModelProvider, string>>
+  website?: string
+  keysUrl?: string
+  lists?: boolean
+  defaultModels?: string[]
+}
+
+export interface ProviderPreset extends Omit<ProviderPresetRegion, 'lists'> {
+  protocol: ModelProvider
+  icon: string
+  kind: 'vendor' | 'relay' | 'local'
+  note?: string
+  regionLabel?: string
+  regions?: ProviderPresetRegion[]
+  noKey?: boolean
+  noList?: boolean
+  keyHint?: string
+  endpointHint?: string
+  endpointPlaceholder?: string
+  headerHints?: string[]
+  modelPrefix?: string
+}
+
+export interface ProviderPresetCatalog {
+  presets: ProviderPreset[]
+  moreIcons: string[]
+}
+
+export interface ProviderForm {
+  name: string
+  protocol: ModelProvider
+  baseUrl: string
+  apiKey: string
+  clearApiKey: boolean
+  presetId: string
+  icon: string
+  regionId: string
+  authHeader: ProviderAuthHeader
+  headers: Record<string, string>
+}
+
 export interface DiscoveredModel {
+  thinking?: ThinkingCapability
   id: string
   name: string
   contextSize?: number
@@ -139,12 +203,76 @@ export interface SkillItem {
   updatedAt?: string
 }
 
+export type MessagePlatformCategory = 'china' | 'global' | 'selfhosted'
+export type MessagePlatformTransport = 'websocket' | 'webhook' | 'polling' | 'sse' | 'socket'
+
+export interface MessagePlatformFieldOption {
+  value: string
+  label: string
+}
+
+export interface MessagePlatformField {
+  key: string
+  label: string
+  type: 'text' | 'password' | 'select' | 'boolean' | 'number' | 'textarea'
+  required: boolean
+  secret: boolean
+  default?: string | number | boolean
+  placeholder?: string
+  help?: string
+  options?: MessagePlatformFieldOption[]
+  section: 'credentials' | 'access'
+}
+
+export interface MessagePlatformSpec {
+  id: string
+  name: string
+  category: MessagePlatformCategory
+  transport: MessagePlatformTransport
+  icon: string
+  description: string
+  docsUrl: string
+  webhookPath?: string
+  supportsButtons: boolean
+  maxMessageLen: number
+  maxMessageUnit: 'runes' | 'bytes'
+  fields: MessagePlatformField[]
+}
+
+export interface MessagePlatformStatus {
+  platform: string
+  state: 'disabled' | 'stopped' | 'connecting' | 'connected' | 'error'
+  lastError?: string
+  connectedAt?: string
+}
+
 export interface MessagePlatformConfig {
   id: string
   platform: string
   displayName: string
   authConfigJson: string
   isEnabled: boolean
+  configuredSecrets?: string[]
+  status?: MessagePlatformStatus
   createdAt?: string
   updatedAt?: string
+}
+
+export interface MessagePlatformTestResult {
+  ok: boolean
+  message: string
+  latencyMs: number
+}
+
+export interface WeixinQRStartResult {
+  qrcode: string
+  qrUrl: string
+  baseUrl: string
+}
+
+export interface WeixinQRPollResult {
+  status: 'wait' | 'scaned' | 'confirmed' | 'expired'
+  accountId?: string
+  token?: string
+  baseUrl?: string
 }

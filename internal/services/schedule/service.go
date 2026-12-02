@@ -9,52 +9,27 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata"
 
 	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	"slimebot/internal/services/llm"
 
 	"github.com/google/uuid"
 )
 
-type ScheduleKind string
+type ScheduleKind = domain.ScheduleKind
 
 const (
-	ScheduleKindOnce     ScheduleKind = "once"
-	ScheduleKindInterval ScheduleKind = "interval"
-	ScheduleKindCron     ScheduleKind = "cron"
+	ScheduleKindOnce     = domain.ScheduleKindOnce
+	ScheduleKindInterval = domain.ScheduleKindInterval
+	ScheduleKindCron     = domain.ScheduleKindCron
 )
 
-type ScheduleSpec struct {
-	Kind            ScheduleKind `json:"kind"`
-	RunAt           time.Time    `json:"runAt,omitempty"`
-	IntervalMinutes int          `json:"intervalMinutes,omitempty"`
-	CronExpr        string       `json:"cronExpr,omitempty"`
-	Timezone        string       `json:"timezone,omitempty"`
-}
-
-type CreateInput struct {
-	WorkingDirectory string
-	Name             string
-	Prompt           string
-	SessionID        string
-	Schedule         ScheduleSpec
-	ModelConfigID    string
-	ThinkingLevel    string
-	ApprovalMode     string
-	MaxRuns          int
-}
-
-type UpdateInput struct {
-	Name          *string
-	Prompt        *string
-	SessionID     *string
-	Schedule      *ScheduleSpec
-	ModelConfigID *string
-	ThinkingLevel *string
-	ApprovalMode  *string
-	MaxRuns       *int
-}
+type ScheduleSpec = domain.ScheduleSpec
+type CreateInput = domain.ScheduledTaskCreateInput
+type UpdateInput = domain.ScheduledTaskUpdateInput
 
 type RunResult struct {
 	RequestID  string
@@ -78,6 +53,8 @@ type Store interface {
 	UpdateScheduledTask(ctx context.Context, id string, updates map[string]any) error
 	DeleteScheduledTask(ctx context.Context, id string) error
 	CreateScheduledTaskRun(ctx context.Context, run *domain.ScheduledTaskRun) error
+	ClaimScheduledTaskRun(ctx context.Context, taskID string, claimedAt time.Time, nextRunAt *time.Time, run *domain.ScheduledTaskRun) (bool, error)
+	CompleteScheduledTaskRun(ctx context.Context, taskID, runID string, run *domain.ScheduledTaskRun, taskUpdates map[string]any) (bool, error)
 	ListScheduledTaskRuns(ctx context.Context, taskID, status string, limit, offset int) ([]domain.ScheduledTaskRun, error)
 	GetScheduledTaskRun(ctx context.Context, id string) (*domain.ScheduledTaskRun, error)
 	UpdateScheduledTaskRun(ctx context.Context, id string, updates map[string]any) error
@@ -103,16 +80,10 @@ func NewService(store Store, runner Runner, opts Options) *Service {
 }
 
 func (s *Service) SetRunner(runner Runner) {
-	if s == nil {
-		return
-	}
 	s.runner = runner
 }
 
 func (s *Service) Create(ctx context.Context, input CreateInput) (*domain.ScheduledTask, error) {
-	if s == nil || s.store == nil {
-		return nil, fmt.Errorf("schedule service is not initialized")
-	}
 	name := strings.TrimSpace(input.Name)
 	prompt := strings.TrimSpace(input.Prompt)
 	sessionID := strings.TrimSpace(input.SessionID)
@@ -130,9 +101,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*domain.Schedu
 	if err != nil {
 		return nil, err
 	}
-	thinking := strings.TrimSpace(input.ThinkingLevel)
+	thinking := llm.NormalizeThinkingLevel(input.ThinkingLevel)
 	if thinking == "" {
-		thinking = "off"
+		return nil, fmt.Errorf("invalid thinking_level: %q", input.ThinkingLevel)
 	}
 	approval := strings.TrimSpace(input.ApprovalMode)
 	if approval == "" {
@@ -291,9 +262,9 @@ func (s *Service) Update(ctx context.Context, id string, input UpdateInput) (*do
 		updates["model_config_id"] = strings.TrimSpace(*input.ModelConfigID)
 	}
 	if input.ThinkingLevel != nil {
-		level := strings.TrimSpace(*input.ThinkingLevel)
+		level := llm.NormalizeThinkingLevel(*input.ThinkingLevel)
 		if level == "" {
-			level = "off"
+			return nil, fmt.Errorf("invalid thinking_level: %q", *input.ThinkingLevel)
 		}
 		updates["thinking_level"] = level
 	}
@@ -341,7 +312,7 @@ func (s *Service) DueTasks(ctx context.Context) ([]domain.ScheduledTask, error) 
 	}
 	due := make([]domain.ScheduledTask, 0, len(candidates))
 	for _, task := range candidates {
-		if task.NextRunAt == nil {
+		if task.NextRunAt == nil || task.NextRunAt.After(now) {
 			continue
 		}
 		spec := specFromTask(task)
@@ -361,9 +332,6 @@ func (s *Service) DueTasks(ctx context.Context) ([]domain.ScheduledTask, error) 
 }
 
 func (s *Service) RestoreRunningTasks(ctx context.Context) error {
-	if s == nil || s.store == nil {
-		return fmt.Errorf("schedule service is not initialized")
-	}
 	if err := s.store.InterruptScheduledTaskRuns(ctx, s.now()); err != nil {
 		return err
 	}
@@ -441,13 +409,8 @@ func (s *Service) markRunComplete(ctx context.Context, taskID, runID string, res
 		StartedAt:  startedAt,
 		FinishedAt: &finishedAt,
 	}
-	if runID == "" {
-		err = s.store.CreateScheduledTaskRun(ctx, run)
-	} else {
-		err = s.store.UpdateScheduledTaskRun(ctx, runID, map[string]any{"session_id": run.SessionID, "request_id": run.RequestID, "status": run.Status, "answer": run.Answer, "error": run.Error, "finished_at": run.FinishedAt})
-	}
-	if err != nil {
-		return err
+	if runID != "" {
+		run.ID = runID
 	}
 	completedRuns := task.CompletedRuns + 1
 	updates := map[string]any{
@@ -484,7 +447,8 @@ func (s *Service) markRunComplete(ctx context.Context, taskID, runID string, res
 	} else {
 		updates["next_run_at"] = nextRun
 	}
-	return s.store.UpdateScheduledTask(ctx, task.ID, updates)
+	_, err = s.store.CompleteScheduledTaskRun(ctx, task.ID, runID, run, updates)
+	return err
 }
 
 func (s *Service) PreAdvanceRecurring(ctx context.Context, task domain.ScheduledTask) error {
@@ -509,22 +473,29 @@ func (s *Service) RunDue(ctx context.Context) error {
 		return err
 	}
 	for _, task := range due {
-		if err := s.PreAdvanceRecurring(ctx, task); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !isRecurring(ScheduleKind(task.ScheduleKind)) {
-			if err := s.store.UpdateScheduledTask(ctx, task.ID, map[string]any{"status": domain.ScheduledTaskStatusRunning}); err != nil {
+		claimedAt := s.now()
+		nextRun := task.NextRunAt
+		if isRecurring(ScheduleKind(task.ScheduleKind)) {
+			nextRun, err = computeNextRun(specFromTask(task), claimedAt, &claimedAt)
+			if err != nil {
 				return err
 			}
 		}
-		run := &domain.ScheduledTaskRun{ID: uuid.NewString(), TaskID: task.ID, Status: domain.ScheduledTaskRunStatusRunning, StartedAt: s.now()}
-		if err := s.store.CreateScheduledTaskRun(ctx, run); err != nil {
+		run := &domain.ScheduledTaskRun{ID: uuid.NewString(), TaskID: task.ID, Status: domain.ScheduledTaskRunStatusRunning, StartedAt: claimedAt}
+		claimed, err := s.store.ClaimScheduledTaskRun(ctx, task.ID, claimedAt, nextRun, run)
+		if err != nil {
 			return err
+		}
+		if !claimed {
+			continue
 		}
 		result := s.runner.RunScheduledTask(ctx, task)
 		// Persist the outcome even when shutdown cancels the execution context.
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		err := s.markRunComplete(saveCtx, task.ID, run.ID, result)
+		err = s.markRunComplete(saveCtx, task.ID, run.ID, result)
 		cancel()
 		if err != nil {
 			return err
@@ -538,8 +509,12 @@ func (s *Service) RunDue(ctx context.Context) error {
 
 func normalizeSpec(spec ScheduleSpec, now time.Time) (ScheduleSpec, error) {
 	spec.Kind = ScheduleKind(strings.TrimSpace(string(spec.Kind)))
+	spec.Timezone = strings.TrimSpace(spec.Timezone)
 	if spec.Timezone == "" {
 		spec.Timezone = "Local"
+	}
+	if _, err := time.LoadLocation(spec.Timezone); err != nil {
+		return spec, fmt.Errorf("invalid schedule timezone %q: %w", spec.Timezone, err)
 	}
 	switch spec.Kind {
 	case ScheduleKindOnce:
@@ -589,14 +564,20 @@ func computeNextRun(spec ScheduleSpec, now time.Time, lastRunAt *time.Time) (*ti
 		return &next, nil
 	case ScheduleKindCron:
 		base := now
-		if lastRunAt != nil && !lastRunAt.IsZero() {
+		if lastRunAt != nil && lastRunAt.After(base) {
 			base = *lastRunAt
 		}
-		next, err := nextCronRun(spec.CronExpr, base, now)
+		location, err := time.LoadLocation(spec.Timezone)
+		if err != nil || spec.Timezone == "" {
+			// Older versions accepted invalid timezones and matched in server-local time.
+			location = time.Local
+		}
+		next, err := nextCronRun(spec.CronExpr, base.In(location))
 		if err != nil {
 			return nil, err
 		}
-		return &next, nil
+		nextUTC := next.UTC()
+		return &nextUTC, nil
 	default:
 		return nil, fmt.Errorf("unknown schedule kind: %s", spec.Kind)
 	}
@@ -759,18 +740,15 @@ func parseCronField(raw string, minValue, maxValue int) (cronField, error) {
 	return result, nil
 }
 
-func nextCronRun(expr string, base time.Time, now time.Time) (time.Time, error) {
+func nextCronRun(expr string, base time.Time) (time.Time, error) {
 	parsed, err := parseCronExpr(expr)
 	if err != nil {
 		return time.Time{}, err
 	}
 	candidate := base.Truncate(time.Minute).Add(time.Minute)
 	limit := candidate.AddDate(5, 0, 0)
+	// Advance real minutes so spring-forward gaps are skipped and repeated fall-back minutes are visited twice.
 	for !candidate.After(limit) {
-		if candidate.Before(now) || candidate.Equal(now) {
-			candidate = candidate.Add(time.Minute)
-			continue
-		}
 		if parsed.matches(candidate) {
 			return candidate, nil
 		}
@@ -870,11 +848,63 @@ func (m *MemoryStore) DeleteScheduledTask(_ context.Context, id string) error {
 func (m *MemoryStore) CreateScheduledTaskRun(_ context.Context, run *domain.ScheduledTaskRun) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if run.ID == "" {
-		run.ID = uuid.NewString()
-	}
 	m.runs = append(m.runs, *run)
 	return nil
+}
+
+func (m *MemoryStore) ClaimScheduledTaskRun(_ context.Context, taskID string, claimedAt time.Time, nextRunAt *time.Time, run *domain.ScheduledTaskRun) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	task, ok := m.tasks[taskID]
+	if !ok || task.Status != domain.ScheduledTaskStatusScheduled || task.NextRunAt == nil || task.NextRunAt.After(claimedAt) {
+		return false, nil
+	}
+	task.Status = domain.ScheduledTaskStatusRunning
+	task.NextRunAt = nextRunAt
+	task.UpdatedAt = time.Now()
+	m.tasks[taskID] = task
+	run.TaskID = taskID
+	run.Status = domain.ScheduledTaskRunStatusRunning
+	m.runs = append(m.runs, *run)
+	return true, nil
+}
+
+func (m *MemoryStore) CompleteScheduledTaskRun(_ context.Context, taskID, runID string, run *domain.ScheduledTaskRun, taskUpdates map[string]any) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	task, ok := m.tasks[taskID]
+	if !ok {
+		return false, fmt.Errorf("scheduled task %s not found", taskID)
+	}
+	if runID == "" {
+		run.TaskID = taskID
+		m.runs = append(m.runs, *run)
+	} else {
+		found := false
+		for i := range m.runs {
+			if m.runs[i].ID != runID || m.runs[i].TaskID != taskID {
+				continue
+			}
+			if m.runs[i].Status != domain.ScheduledTaskRunStatusRunning {
+				return false, nil
+			}
+			m.runs[i].SessionID = run.SessionID
+			m.runs[i].RequestID = run.RequestID
+			m.runs[i].Status = run.Status
+			m.runs[i].Answer = run.Answer
+			m.runs[i].Error = run.Error
+			m.runs[i].StartedAt = run.StartedAt
+			m.runs[i].FinishedAt = run.FinishedAt
+			found = true
+			break
+		}
+		if !found {
+			return false, apperrors.ErrNotFound
+		}
+	}
+	patchTask(&task, taskUpdates)
+	m.tasks[taskID] = task
+	return true, nil
 }
 
 func patchTask(task *domain.ScheduledTask, updates map[string]any) {

@@ -1,7 +1,6 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { ComposerTranslation } from 'vue-i18n'
-import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
 
 const CURSOR_BLINK_MS = 180
@@ -9,10 +8,7 @@ const CURSOR_BLINK_CYCLES = 2
 const PUNCTUATION_PAUSE_MS = 140
 const TYPING_BASE_MS = 58
 const TYPING_FAST_MS = 42
-const LOGIN_HOME_TRANSITION_TOKEN = 'slimebot:transition:login-home'
-const HOME_ENTER_ANIMATION_MS = 460
-const CHAT_SWITCH_ANIMATION_MS = 210
-const FORCE_PASSWORD_DIALOG_DELAY_MS = 500
+const CHAT_SWITCH_ANIMATION_MS = 175
 
 export function useHomeTransitions(options: {
   t: ComposerTranslation
@@ -20,20 +16,15 @@ export function useHomeTransitions(options: {
   store: ReturnType<typeof useChatStore>
   loading: Ref<boolean>
   isEmptySession: Ref<boolean>
-  authStore: ReturnType<typeof useAuthStore>
 }) {
-  const { t, route, store, loading, isEmptySession, authStore } = options
+  const { t, route, store, loading, isEmptySession } = options
 
   const titlePhase = ref<'cursor' | 'typing' | 'done'>('done')
   const displayedWelcomeTitle = ref('')
   const welcomeTimers: number[] = []
-  const playHomeLoginEnter = ref(false)
   const playChatContentSwitch = ref(false)
   const chatContentSwitchDirection = ref<'forward' | 'backward'>('forward')
-  const accountDialogVisible = ref(false)
-  let homeEnterTimer: number | null = null
   let chatContentSwitchTimer: number | null = null
-  let forcePasswordDialogTimer: number | null = null
 
   const fullWelcomeTitle = computed(() => t('welcomeTitle'))
   const isNewChatRoute = computed(() => {
@@ -61,13 +52,6 @@ export function useHomeTransitions(options: {
   function scheduleWelcomeTimeout(callback: () => void, delay: number) {
     const timer = window.setTimeout(callback, delay)
     welcomeTimers.push(timer)
-  }
-
-  function clearForcePasswordDialogTimer() {
-    if (typeof forcePasswordDialogTimer === 'number') {
-      window.clearTimeout(forcePasswordDialogTimer)
-      forcePasswordDialogTimer = null
-    }
   }
 
   function shouldReduceMotion() {
@@ -101,14 +85,6 @@ export function useHomeTransitions(options: {
         chatContentSwitchTimer = null
       }, CHAT_SWITCH_ANIMATION_MS)
     })
-  }
-
-  function hasLoginToHomeTransitionToken() {
-    try {
-      return sessionStorage.getItem(LOGIN_HOME_TRANSITION_TOKEN) === '1'
-    } catch {
-      return false
-    }
   }
 
   function getTypingDelay(char: string) {
@@ -147,11 +123,7 @@ export function useHomeTransitions(options: {
           titlePhase.value = 'done'
           return
         }
-        const char = title[currentIndex]
-        if (typeof char !== 'string') {
-          titlePhase.value = 'done'
-          return
-        }
+        const char = title[currentIndex]!
         displayedWelcomeTitle.value += char
         currentIndex += 1
         scheduleWelcomeTimeout(typeNext, getTypingDelay(char))
@@ -163,12 +135,6 @@ export function useHomeTransitions(options: {
 
   function isChatAssistantAvatarAnimated(messageId: string) {
     return store.waiting && activeAssistantMessageId.value !== '' && activeAssistantMessageId.value === messageId
-  }
-
-  function onAccountUpdated() {
-    clearForcePasswordDialogTimer()
-    authStore.markPasswordChanged()
-    accountDialogVisible.value = false
   }
 
   watch(shouldAnimateWelcomeTitle, (active) => {
@@ -197,51 +163,17 @@ export function useHomeTransitions(options: {
     },
   )
 
-  watch(
-    () => [loading.value, authStore.mustChangePassword] as const,
-    ([isLoading, mustChangePassword]) => {
-      if (isLoading || !mustChangePassword) {
-        clearForcePasswordDialogTimer()
-        accountDialogVisible.value = false
-        return
-      }
-      clearForcePasswordDialogTimer()
-      forcePasswordDialogTimer = window.setTimeout(() => {
-        accountDialogVisible.value = true
-        forcePasswordDialogTimer = null
-      }, FORCE_PASSWORD_DIALOG_DELAY_MS)
-    },
-    { immediate: true },
-  )
-
-  onMounted(() => {
-    if (shouldReduceMotion() || !hasLoginToHomeTransitionToken()) return
-    playHomeLoginEnter.value = true
-    homeEnterTimer = window.setTimeout(() => {
-      playHomeLoginEnter.value = false
-      homeEnterTimer = null
-    }, HOME_ENTER_ANIMATION_MS)
-  })
-
   onBeforeUnmount(() => {
     clearWelcomeTimers()
     clearChatContentSwitchTimer()
-    clearForcePasswordDialogTimer()
-    if (typeof homeEnterTimer === 'number') {
-      window.clearTimeout(homeEnterTimer)
-      homeEnterTimer = null
-    }
   })
 
   return {
     titlePhase,
     displayedWelcomeTitle,
     showTypeCursor,
-    playHomeLoginEnter,
     playChatContentSwitch,
     chatContentSwitchDirection,
-    accountDialogVisible,
     isChatAssistantAvatarAnimated,
-    onAccountUpdated,
   }
 }

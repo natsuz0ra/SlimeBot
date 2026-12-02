@@ -19,6 +19,7 @@ type fileCheckpointService interface {
 	CancelBackground(string)
 	ReserveSessionMaintenance(string) (func(), error)
 	ReserveWorkspaceMaintenance(context.Context, string) (func(), error)
+	ReserveWorkspaceBranchSwitch(context.Context, string) (func(), error)
 }
 
 func (h *HTTPController) SetFileCheckpointService(service fileCheckpointService) {
@@ -26,10 +27,6 @@ func (h *HTTPController) SetFileCheckpointService(service fileCheckpointService)
 }
 
 func (h *HTTPController) fileCheckpointsReady(c WebContext) bool {
-	if h.checkpoints == nil {
-		jsonError(c, http.StatusServiceUnavailable, "File checkpoints are unavailable.")
-		return false
-	}
 	c.Writer().Header().Set("Cache-Control", "no-store")
 	return true
 }

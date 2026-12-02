@@ -8,21 +8,18 @@ import (
 	"strings"
 	"time"
 
-	"slimebot/internal/auth"
-	"slimebot/internal/config"
 	"slimebot/internal/server/controller"
 	"slimebot/internal/server/middleware"
 	"slimebot/internal/server/ws"
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
-	"github.com/go-chi/cors"
 	"github.com/go-chi/httprate"
 )
 
 // RouterConfig holds optional router-level settings.
 type RouterConfig struct {
-	// CLIToken, if set, enables localhost CLI token bypass auth.
+	// CLIToken authenticates the CLI bridge on loopback.
 	CLIToken string
 	// Headless, if true, skips SPA static file routes.
 	Headless bool
@@ -31,20 +28,8 @@ type RouterConfig struct {
 }
 
 // New builds the HTTP router with REST and WebSocket routes.
-func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *controller.HTTPController, wsController *ws.Controller, staticFS fs.FS, routerCfg ...RouterConfig) http.Handler {
-	var rc RouterConfig
-	if len(routerCfg) > 0 {
-		rc = routerCfg[0]
-	}
+func New(httpController *controller.HTTPController, wsController *ws.Controller, staticFS fs.FS, rc RouterConfig) http.Handler {
 	r := chi.NewRouter()
-	if strings.TrimSpace(cfg.Frontend) != "" {
-		r.Use(cors.Handler(cors.Options{
-			AllowedOrigins:   []string{cfg.Frontend},
-			AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-			AllowedHeaders:   []string{"Content-Type", "Authorization"},
-			AllowCredentials: true,
-		}))
-	}
 	r.Use(chimiddleware.Compress(5))
 
 	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -55,23 +40,34 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 	// REST API
 	r.Route("/api", func(api chi.Router) {
 		api.Use(httprate.LimitByIP(400, time.Minute))
-		if rc.DesktopToken == "" {
-			api.With(httprate.LimitByIP(30, time.Minute)).Post("/login", adapt(httpController.Login))
-		}
+		api.Route("/webhooks/platforms", func(webhooks chi.Router) {
+			webhooks.Use(httprate.LimitByIP(120, time.Minute))
+			handler := platformWebhookHandler(httpController.ServePlatformWebhook)
+			webhooks.Get("/{platform}", handler)
+			webhooks.Post("/{platform}", handler)
+		})
 
-		authmw := middleware.RequireJWT(tokenManager, rc.CLIToken, rc.DesktopToken)
+		authmw := middleware.RequireLocalToken(rc.CLIToken, rc.DesktopToken)
 		api.With(authmw).Route("/", func(api chi.Router) {
-			if rc.DesktopToken == "" {
-				api.Put("/account", adapt(httpController.UpdateAccount))
-			}
-
 			api.Get("/sessions/search", adapt(httpController.SearchChats))
 			api.Get("/sessions", adapt(httpController.ListSessions))
 			api.Post("/sessions", adapt(httpController.CreateSession))
 			api.Post("/working-directory/validate", adapt(httpController.ValidateWorkingDirectory))
 			api.Get("/working-directory/browse", adapt(httpController.BrowseWorkingDirectory))
+			api.Get("/working-directory/files", adapt(httpController.WorkspaceFiles))
 			api.Get("/sessions/{id}", adapt(httpController.GetSession))
 			api.Patch("/sessions/{id}/name", adapt(httpController.RenameSession))
+			api.Patch("/sessions/{id}/pin", adapt(httpController.PinSession))
+			api.Get("/sessions/{id}/export", adapt(httpController.ExportSession))
+			api.Post("/sessions/{id}/acp/reset", adapt(httpController.ResetACPSession))
+			api.Get("/sessions/{id}/workspace/git-status", adapt(httpController.WorkspaceGitStatus))
+			api.Get("/sessions/{id}/workspace/git-branches", adapt(httpController.WorkspaceGitBranches))
+			api.Post("/sessions/{id}/workspace/git-switch", adapt(httpController.SwitchWorkspaceGitBranch))
+			api.Get("/sessions/{id}/workspace/git-diff", adapt(httpController.WorkspaceGitDiff))
+			api.Get("/sessions/{id}/workspace/tree", adapt(httpController.WorkspaceTree))
+			api.Get("/sessions/{id}/workspace/files", adapt(httpController.WorkspaceFiles))
+			api.Get("/sessions/{id}/workspace/file", adapt(httpController.WorkspaceFile))
+			api.Get("/sessions/{id}/workspace/image", adapt(httpController.WorkspaceImage))
 			api.Delete("/sessions/{id}", adapt(httpController.DeleteSession))
 			api.Delete("/sessions/{id}/privacy-mappings", adapt(httpController.DestroySessionPrivacyMappings))
 			api.Get("/sessions/{id}/checkpoints", adapt(httpController.ListFileCheckpoints))
@@ -85,10 +81,12 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 			api.Post("/sessions/{id}/cooperative/stop", adapt(httpController.StopCooperative))
 			api.Post("/sessions/{id}/cooperative/tasks", adapt(httpController.CooperativeTask))
 			api.Get("/agents/{id}/turns", adapt(httpController.GetAgentTurns))
+			api.Get("/agents/{id}/messages", adapt(httpController.GetAgentMessages))
 			api.Post("/agents/{id}/actions", adapt(httpController.AgentAction))
 			api.Post("/agent-approvals/{id}", adapt(httpController.ApproveCooperative))
 			api.Post("/agent-artifacts/{id}/actions", adapt(httpController.CooperativeArtifact))
 			api.Get("/sessions/{id}/messages", adapt(httpController.ListMessages))
+			api.Get("/sessions/{id}/history-nav", adapt(httpController.ListHistoryNav))
 			api.Post("/sessions/{id}/attachments", adapt(httpController.UploadSessionAttachments))
 
 			api.Get("/settings", adapt(httpController.GetSettings))
@@ -100,12 +98,17 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 			api.Post("/privacy/model/cancel", adapt(httpController.CancelPrivacyModel))
 			api.Delete("/privacy/model", adapt(httpController.RemovePrivacyModel))
 			api.Put("/settings", adapt(httpController.UpdateSettings))
+			api.Get("/terminal/status", adapt(httpController.GetTerminalStatus))
+			api.Put("/terminal/settings", adapt(httpController.UpdateTerminalSettings))
+			api.Post("/terminal/sessions", adapt(httpController.CreateTerminal))
+			api.Delete("/terminal/sessions/{id}", adapt(httpController.DeleteTerminal))
 			api.Post("/settings/proxy/test", adapt(httpController.TestProxyConnection))
 			api.Get("/scheduled-tasks", adapt(httpController.ListScheduledTasks))
 			api.Post("/background-tasks/{id}/actions", adapt(httpController.ActOnBackgroundTask))
 			api.Get("/task-center", adapt(httpController.GetTaskCenter))
 			api.Get("/usage/summary", adapt(httpController.GetUsageSummary))
 			api.Post("/scheduled-tasks", adapt(httpController.CreateScheduledTask))
+			api.Patch("/scheduled-tasks/{id}", adapt(httpController.UpdateScheduledTaskModel))
 			api.Post("/scheduled-tasks/{id}/actions", adapt(httpController.ActOnScheduledTask))
 			api.Get("/scheduled-task-runs", adapt(httpController.ListScheduledTaskRuns))
 			api.Get("/scheduled-task-runs/{id}", adapt(httpController.GetScheduledTaskRun))
@@ -126,6 +129,7 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 			api.Put("/llm-configs/{id}", adapt(httpController.UpdateLLMConfig))
 			api.Delete("/llm-configs/{id}", adapt(httpController.DeleteLLMConfig))
 			api.Get("/llm-providers", adapt(httpController.ListLLMProviders))
+			api.Get("/llm-providers/presets", adapt(httpController.ListLLMProviderPresets))
 			api.Post("/llm-providers", adapt(httpController.CreateLLMProvider))
 			api.Put("/llm-providers/{id}", adapt(httpController.UpdateLLMProvider))
 			api.Delete("/llm-providers/{id}", adapt(httpController.DeleteLLMProvider))
@@ -136,9 +140,18 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 			api.Get("/mcp-configs/{id}/tools", adapt(httpController.GetMCPConfigTools))
 			api.Put("/mcp-configs/{id}", adapt(httpController.UpdateMCPConfig))
 			api.Delete("/mcp-configs/{id}", adapt(httpController.DeleteMCPConfig))
+			api.Get("/acp-configs", adapt(httpController.ListACPConfigs))
+			api.Post("/acp-configs", adapt(httpController.CreateACPConfig))
+			api.Put("/acp-configs/{id}", adapt(httpController.UpdateACPConfig))
+			api.Delete("/acp-configs/{id}", adapt(httpController.DeleteACPConfig))
+			api.Post("/acp-configs/{id}/test", adapt(httpController.TestACPConnection))
 
 			api.Get("/message-platform-configs", adapt(httpController.ListMessagePlatformConfigs))
+			api.Get("/message-platform-configs/catalog", adapt(httpController.ListMessagePlatformCatalog))
 			api.Post("/message-platform-configs", adapt(httpController.CreateMessagePlatformConfig))
+			api.Post("/message-platform-configs/test", adapt(httpController.TestMessagePlatformConnection))
+			api.Post("/message-platform-configs/weixin/qr-start", adapt(httpController.StartWeixinQR))
+			api.Get("/message-platform-configs/weixin/qr-poll", adapt(httpController.PollWeixinQR))
 			api.Put("/message-platform-configs/{id}", adapt(httpController.UpdateMessagePlatformConfig))
 			api.Delete("/message-platform-configs/{id}", adapt(httpController.DeleteMessagePlatformConfig))
 
@@ -155,7 +168,8 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 	})
 
 	// WebSocket
-	wsAuthmw := middleware.RequireJWT(tokenManager, rc.CLIToken, rc.DesktopToken)
+	wsAuthmw := middleware.RequireLocalToken(rc.CLIToken, rc.DesktopToken)
+	r.With(wsAuthmw).Get("/ws/terminal", wsController.Terminal)
 	r.With(wsAuthmw).Get("/ws/chat", func(w http.ResponseWriter, req *http.Request) {
 		wsController.Chat(w, req)
 	})
@@ -168,7 +182,18 @@ func New(cfg config.Config, tokenManager *auth.TokenManager, httpController *con
 	return r
 }
 
-// adapt bridges WebContext-style handlers to net/http.
+func platformWebhookHandler(serve func(string, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+	const bodyLimit = 4 << 20
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > bodyLimit {
+			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
+		serve(chi.URLParam(r, "platform"), w, r)
+	}
+}
+
 func serveSPA(staticFS fs.FS) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -186,6 +211,7 @@ func serveSPA(staticFS fs.FS) http.HandlerFunc {
 	}
 }
 
+// adapt bridges WebContext-style handlers to net/http.
 func adapt(fn func(controller.WebContext)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		fn(controller.NewChiContext(w, r))

@@ -23,10 +23,11 @@ type SkillSource struct {
 	ReadOnly bool
 }
 
-// SkillRuntimeOptions configures external skill discovery.
+// SkillRuntimeOptions configures built-in skills and external discovery.
 type SkillRuntimeOptions struct {
-	StateDir string
-	Sources  []SkillSource
+	StateDir       string
+	Sources        []SkillSource
+	IncludeBuiltin bool
 }
 
 type skillEnabledState struct {
@@ -207,9 +208,6 @@ func markLocalSkill(item domain.Skill) domain.Skill {
 	item.Provider = "slimebot"
 	item.ReadOnly = false
 	item.Enabled = true
-	if item.ID == "" {
-		item.ID = item.Name
-	}
 	return item
 }
 

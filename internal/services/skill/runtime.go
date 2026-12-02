@@ -17,15 +17,16 @@ import (
 
 // SkillRuntimeService manages skill directory injection, activation, and runtime deletion.
 type SkillRuntimeService struct {
-	store         domain.SkillStore
-	skillsRootAbs string
-	statePath     string
-	sourcesMu     sync.RWMutex
-	sources       []SkillSource
-	catalogMu     sync.RWMutex
-	cachedPrompt  string
-	cachedSkills  []domain.Skill
-	cacheUntil    time.Time
+	store          domain.SkillStore
+	skillsRootAbs  string
+	statePath      string
+	includeBuiltin bool
+	sourcesMu      sync.RWMutex
+	sources        []SkillSource
+	catalogMu      sync.RWMutex
+	cachedPrompt   string
+	cachedSkills   []domain.Skill
+	cacheUntil     time.Time
 }
 
 const catalogCacheTTL = 30 * time.Second
@@ -44,10 +45,11 @@ func NewSkillRuntimeServiceWithOptions(store domain.SkillStore, skillsRoot strin
 	}
 	stateDirAbs, _ := filepath.Abs(stateDir)
 	return &SkillRuntimeService{
-		store:         store,
-		skillsRootAbs: absRoot,
-		statePath:     filepath.Join(stateDirAbs, externalSkillStateFilename),
-		sources:       cloneSources(opts.Sources),
+		store:          store,
+		skillsRootAbs:  absRoot,
+		statePath:      filepath.Join(stateDirAbs, externalSkillStateFilename),
+		includeBuiltin: opts.IncludeBuiltin,
+		sources:        cloneSources(opts.Sources),
 	}
 }
 
@@ -92,6 +94,13 @@ func (s *SkillRuntimeService) listAllSkills() ([]domain.Skill, error) {
 	state, err := loadSkillState(s.statePath)
 	if err != nil {
 		return nil, err
+	}
+	if s.includeBuiltin {
+		item, err := slimeBotHelpSkill(state)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
 	}
 	s.sourcesMu.RLock()
 	sources := cloneSources(s.sources)
@@ -156,7 +165,9 @@ func (s *SkillRuntimeService) BuildCatalogPrompt() (string, []domain.Skill, erro
 		b.WriteString("    <display_name>" + escapeXML(item.Name) + "</display_name>\n")
 		b.WriteString("    <description>" + escapeXML(item.Description) + "</description>\n")
 		b.WriteString("    <source>" + escapeXML(item.SourceLabel) + "</source>\n")
-		b.WriteString("    <location>" + escapeXML(item.RelativePath) + "/SKILL.md</location>\n")
+		if item.RelativePath != "" {
+			b.WriteString("    <location>" + escapeXML(item.RelativePath) + "/SKILL.md</location>\n")
+		}
 		b.WriteString("  </skill>\n")
 	}
 	b.WriteString("</available_skills>\n")
@@ -181,11 +192,9 @@ func (s *SkillRuntimeService) ToolCacheKey() string {
 	parts := make([]string, 0, len(items))
 	for _, item := range items {
 		hash := "unreadable"
-		if dir, resolveErr := s.resolveSkillDir(item); resolveErr == nil {
-			if raw, readErr := os.ReadFile(filepath.Join(dir, "SKILL.md")); readErr == nil {
-				sum := sha256.Sum256(raw)
-				hash = hex.EncodeToString(sum[:])
-			}
+		if raw, _, err := s.readSkillMarkdown(item); err == nil {
+			sum := sha256.Sum256(raw)
+			hash = hex.EncodeToString(sum[:])
 		}
 		parts = append(parts, item.ID+":"+hash)
 	}
@@ -211,11 +220,7 @@ func (s *SkillRuntimeService) ActivateSkill(name string, activated map[string]st
 		return "", false, fmt.Errorf("skill not found: %s", name)
 	}
 
-	skillDir, err := s.resolveSkillDir(*item)
-	if err != nil {
-		return "", false, err
-	}
-	raw, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md"))
+	raw, skillDir, err := s.readSkillMarkdown(*item)
 	if err != nil {
 		return "", false, fmt.Errorf("failed to read SKILL.md: %w", err)
 	}
@@ -224,31 +229,53 @@ func (s *SkillRuntimeService) ActivateSkill(name string, activated map[string]st
 	if err != nil {
 		return "", false, err
 	}
-	files, err := listSkillResourceFiles(skillDir)
-	if err != nil {
-		return "", false, fmt.Errorf("failed to read skill resources: %w", err)
-	}
-
 	var b strings.Builder
 	contentHash := sha256.Sum256(raw)
 	b.WriteString("<skill_content name=\"" + escapeXML(item.ID) + "\" display_name=\"" + escapeXML(item.Name) + "\" content_hash=\"" + hex.EncodeToString(contentHash[:]) + "\">\n")
 	b.WriteString(body)
-	b.WriteString("\n\nSkill directory: " + filepath.ToSlash(skillDir) + "\n")
+	if skillDir != "" {
+		if err := appendSkillResources(&b, skillDir); err != nil {
+			return "", false, err
+		}
+	} else {
+		b.WriteByte('\n')
+	}
+	b.WriteString("</skill_content>")
+
+	activated[item.ID] = struct{}{}
+	return b.String(), false, nil
+}
+
+func (s *SkillRuntimeService) readSkillMarkdown(item domain.Skill) ([]byte, string, error) {
+	if item.ID == slimeBotSkillID {
+		return slimeBotSkillMarkdown, "", nil
+	}
+	dir, err := s.resolveSkillDir(item)
+	if err != nil {
+		return nil, "", err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	return raw, dir, err
+}
+
+func appendSkillResources(b *strings.Builder, dir string) error {
+	files, err := listSkillResourceFiles(dir)
+	if err != nil {
+		return fmt.Errorf("failed to read skill resources: %w", err)
+	}
+	b.WriteString("\n\nSkill directory: " + filepath.ToSlash(dir) + "\n")
 	b.WriteString("Relative paths in this skill are relative to the skill directory.\n")
 	if len(files) > 0 {
 		b.WriteString("\n<skill_resources>\n")
-		for _, f := range files {
-			b.WriteString("  <file>" + escapeXML(f) + "</file>\n")
+		for _, file := range files {
+			b.WriteString("  <file>" + escapeXML(file) + "</file>\n")
 		}
 		if len(files) >= constants.MaxSkillResourcesShown {
 			b.WriteString("  <note>Resource list truncated</note>\n")
 		}
 		b.WriteString("</skill_resources>\n")
 	}
-	b.WriteString("</skill_content>")
-
-	activated[item.ID] = struct{}{}
-	return b.String(), false, nil
+	return nil
 }
 
 // DeleteSkillByID removes the skill directory and clears runtime cache.

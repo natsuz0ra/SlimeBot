@@ -18,28 +18,24 @@ func (r *Repository) ListLLMConfigs(ctx context.Context) ([]domain.LLMConfig, er
 	if err != nil {
 		return nil, err
 	}
-	needsProviders := false
-	for _, item := range items {
-		if item.ProviderID != "" {
-			needsProviders = true
-			break
-		}
-	}
-	if !needsProviders {
-		normalizeLLMConfigs(items)
+	if len(items) == 0 {
 		return items, nil
 	}
 	var providers []domain.LLMProvider
-	if err := r.dbWithContext(ctx).Select("id", "name").Find(&providers).Error; err != nil {
+	if err := r.dbWithContext(ctx).Select("id", "name", "icon", "preset_id", "region_id", "auth_header", "headers_json").Find(&providers).Error; err != nil {
 		return nil, err
 	}
-	names := make(map[string]string, len(providers))
+	byID := make(map[string]domain.LLMProvider, len(providers))
 	for _, provider := range providers {
-		names[provider.ID] = provider.Name
+		if err := hydrateLLMProvider(&provider); err != nil {
+			return nil, err
+		}
+		byID[provider.ID] = provider
 	}
 	for i := range items {
-		items[i].ProviderName = names[items[i].ProviderID]
+		setLLMProviderMetadata(&items[i], byID[items[i].ProviderID])
 	}
+
 	normalizeLLMConfigs(items)
 	return items, nil
 }
@@ -50,13 +46,23 @@ func (r *Repository) GetLLMConfigByID(ctx context.Context, id string) (*domain.L
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("llm config %s: %w", id, apperrors.ErrNotFound)
 	}
+	if err != nil {
+		return nil, err
+	}
+	if item.ProviderID != "" {
+		provider, err := r.GetLLMProvider(ctx, item.ProviderID)
+		if err != nil {
+			return nil, err
+		}
+		setLLMProviderMetadata(&item, *provider)
+		item.Provider, item.BaseURL, item.APIKey = provider.Protocol, provider.BaseURL, providerRuntimeKey(*provider)
+	}
 	normalizeLLMConfig(&item)
-	return &item, err
+	return &item, nil
 }
 
 func (r *Repository) CreateLLMConfig(ctx context.Context, item domain.LLMConfig) (*domain.LLMConfig, error) {
 	item.ID = uuid.NewString()
-	normalizeLLMConfig(&item)
 	if err := r.dbWithContext(ctx).Create(&item).Error; err != nil {
 		return nil, err
 	}
@@ -64,7 +70,6 @@ func (r *Repository) CreateLLMConfig(ctx context.Context, item domain.LLMConfig)
 }
 
 func (r *Repository) UpdateLLMConfig(ctx context.Context, id string, item domain.LLMConfig) error {
-	normalizeLLMConfig(&item)
 	return r.dbWithContext(ctx).Model(&domain.LLMConfig{}).Where("id = ?", id).Updates(domain.LLMConfig{
 		Name:              item.Name,
 		ProviderID:        item.ProviderID,
@@ -93,13 +98,19 @@ func normalizeLLMConfigs(items []domain.LLMConfig) {
 }
 
 func normalizeLLMConfig(item *domain.LLMConfig) {
-	if item == nil {
-		return
-	}
 	if item.ContextSize <= 0 {
 		item.ContextSize = constants.DefaultContextSize
 	}
 	if item.ContextSizeSource == "" {
 		item.ContextSizeSource = "manual"
 	}
+}
+
+func setLLMProviderMetadata(item *domain.LLMConfig, provider domain.LLMProvider) {
+	item.ProviderName = provider.Name
+	item.ProviderIcon = provider.Icon
+	item.ProviderPresetID = provider.PresetID
+	item.ProviderRegionID = provider.RegionID
+	item.ProviderAuthHeader = provider.AuthHeader
+	item.ProviderHeaders = provider.Headers
 }

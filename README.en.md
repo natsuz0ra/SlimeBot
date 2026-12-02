@@ -6,30 +6,83 @@
 
 # SlimeBot
 
-A personal AI agent demo: an extensible foundation for conversational AI apps. It ships with a **Go** backend, a **Vue 3** web UI, and a **React + Ink** terminal CLI.
+> **v2.0.0 Major Release**: Redesigned frosted-glass desktop workbench, standalone web server removed (desktop app / CLI / ACP focus), **26 messaging platform gateways**, **bidirectional ACP protocol**, **62 LLM provider presets** with native Gemini support, and a full backend/protocol architecture refactor.
 
-## Features
+SlimeBot is a local-first AI agent desktop workbench and terminal assistant. It ships with a **Go** backend, an **Electron + Vue 3** desktop app, a **React + Ink** terminal CLI, and a stdio **ACP agent**—all sharing the same application services, tool sandbox, and SQLite store. See [Architecture](ARCHITECTURE.en.md) ([简体中文](ARCHITECTURE.md)) for system layers and turn data flow.
 
-- Chat sessions, real-time streaming replies, multimodal messages, and automatic title generation. Jump to earlier messages from the Web and desktop conversation navigator.
-- **Steer a running task.** Send a follow-up while the agent is responding to guide its next step.
-- **Resume after background commands finish.** Long commands can run in the background and continue the same conversation when they finish. [How it works](AGENT-FLOW.md)
-- Agent tool-call flows with approval modes, sandbox policies, command/file tools, web requests, web search, and task tracking
-- Desktop Computer Use on macOS, Windows, and Linux: let SlimeBot view and interact with apps on your computer, with approval for sensitive actions
-- Plan mode, streamed thinking, context compression, MCP configuration, skills, and AGENTS.md instructions
-- **Mask sensitive data locally.** Replace credentials and personal information before sending them to the model. Mappings stay in memory by default and expire after 24 hours of inactivity. For encrypted persistence, set `SLIMEBOT_PRIVACY_MAPPING_KEY` (32 random bytes, Base64-encoded) in the server process environment, restart, and enable encrypted storage in Privacy & masking. Store the key separately. The chat menu can clear a chat’s mappings without deleting its messages.
-- **File checkpoints.** Open the chat menu in a Web or desktop conversation with a working directory to inspect file diffs, undo one turn, or reverse recorded changes after a checkpoint. The last 20 entries are kept in local storage. Git history and the index are untouched. Ignored untracked files, common credential files, symlinks, and files over 4 MiB are excluded. Conflicting changes block rollback.
-- Web UI, CLI TUI, and Telegram integration
-- Web sessions grouped by working directory, with a directory picker before the first message; existing sessions without a directory appear under Uncategorized. Messaging sessions are grouped by platform.
+## Key Features
 
-## Desktop App
+### Desktop Workbench & UX
+- **Project Workspaces & Header Breadcrumbs**: Pick a working directory before starting a chat; the sidebar automatically organizes sessions by Pinned, Messaging Platforms, and Project Folders. The top bar shows `Project / Session` breadcrumbs with quick pin, rename, export, and privacy mapping cleanup.
+- **Right Utility Rail & Inspector**: View the working directory, open in your editor, switch local Git branches, track changed line totals, browse file checkpoints, monitor subagents, and follow live Todo progress. Expand the right inspector for unified Git diffs, read-only workspace browsing, and subagent details, or toggle the integrated PTY terminal drawer.
+- **Fast Authoring & Navigation**: Supports `@` workspace file mentions, `/` workbench & enabled-skill slash commands, full conversation history navigation, one-click code copy, inline image lightbox previews, and async next-prompt ghost suggestions in the idle composer (`Tab` to accept).
 
-Download the macOS or Windows app from the [latest release](https://github.com/natsuz0ra/SlimeBot/releases/latest). Open the app to start chatting without signing in. Closing the window keeps it running in the background; use the tray menu to quit. On Windows, you can choose whether to create a desktop shortcut during installation.
+### Agent Execution Control & Collaboration
+- **Active-Turn Steering**: Send follow-up instructions while the agent is still responding to guide subsequent tool calls and output.
+- **Background Command Continuation**: Long-running commands transition to managed background execution and automatically resume the same session upon completion. See [Agent Execution Control](AGENT-FLOW.md).
+- **Persistent Subagents & Isolated Worktrees**: Spawn persistent subagents that work in isolated Git worktrees with validation and recoverable artifact integration.
+- **Scheduled Tasks & Usage Analytics**: Dedicated Task Center for one-shot, interval, and cron tasks with execution timeline replays; Settings includes per-session, per-model, and per-project token accounting with cache hit rates.
+- **Rich Tooling**: Built-in file, exec, web fetch, web search, long-term memory, task list, Desktop Computer Use (macOS, Windows, and Linux with approval for sensitive actions), MCP servers, Skills (including a bundled SlimeBot guide skill), and `AGENTS.md` instructions.
 
-If the desktop app and Web service use the same data, run only one at a time to avoid duplicate messages and scheduled tasks.
+### Multi-Provider Models & Bidirectional ACP
+- **62 Provider Presets & Native Protocols**: Bundled presets for 62 providers and gateways, native **OpenAI**, **Anthropic**, and **Google Gemini** protocols, automatic model discovery, and `models.dev`-backed thinking / reasoning effort mapping.
+- **Bidirectional ACP**: Expose SlimeBot to external editors and clients via `slimebot acp`, or configure and drive external ACP agent engines directly from the desktop app.
 
-## Install From Release
+### 26 Messaging Platform Gateways
+Configure and run **26 messaging platforms** from one gateway with per-platform toggles, user allowlists, group mention rules, interactive approval buttons, and live connection tests:
+- **China & APAC**: Feishu / Lark, DingTalk (Stream Mode), WeCom Smart Bot, WeCom App Callback, WeChat (iLink Bot with QR binding), QQ Bot, Tencent Yuanbao.
+- **Global**: Telegram, Discord, Slack (Socket Mode), WhatsApp Business (Cloud), WhatsApp (Bridge), Microsoft Teams, LINE, Google Chat.
+- **Self-Hosted & Automation**: Mattermost, Matrix, Signal (`signal-cli`), BlueBubbles (iMessage), Email (IMAP/SMTP), SMS (Twilio), IRC, ntfy, SimpleX Chat, Home Assistant, Generic Webhook.
 
-Install the latest Release with one command:
+### Local Security & Privacy
+- **Sandbox & Approvals**: Constrain command filesystem writes and network access with OS sandbox policies and interactive approval modes.
+- **Local Sensitive Data Masking**: Replace API keys, private keys, and personal information locally before sending prompts to models, then restore them in replies and tool arguments. Supports built-in rules plus an optional pure-Go INT8 BERT local model. Mappings stay in memory by default and expire after 24 hours of inactivity. For encrypted persistence, set `SLIMEBOT_PRIVACY_MAPPING_KEY` (32 random bytes, Base64-encoded) in the host environment, restart, and enable encrypted storage in **Settings → Privacy & masking**. Store the key separately; individual chat mappings can be cleared from the session menu.
+- **File Checkpoints & Rollback**: Automatically tracks per-turn file edits in workspace-bound desktop chats (retaining the last 20 entries in local storage without touching Git history or the index). Supports inspecting diffs, undoing one turn, or rolling back to a checkpoint while excluding ignored untracked files, common credential files, symlinks, and files over 4 MiB, and blocking rollback on conflicting external edits.
+
+## Screenshots
+
+Captured from the v2.0.0 desktop app with sample data.
+
+### New Chat & Working Directory
+
+![New chat with working directory picker](assets/home-preview.png)
+
+### Chat Workbench, Todo Progress & Prompt Suggestions
+
+![Chat workbench with right utility rail, todo progress, and composer prompt suggestion](assets/chat-navigation-preview.png)
+
+### Workspace Diff Inspector & File Browser
+
+![Workspace inspector showing Git changes and unified diff](assets/workspace-inspector-preview.png)
+
+### Task Center
+
+![Scheduled tasks and execution overview in the Task Center](assets/task-center-preview.png)
+
+### Messaging Platform Gateways
+
+![Multi-platform messaging gateway configuration in Settings](assets/platforms-settings-preview.png)
+
+### Privacy & Local Masking
+
+![Privacy and local masking settings](assets/privacy-settings-preview.png)
+
+## Installation & Usage
+
+### Desktop App (Recommended)
+
+Download the macOS (Universal `.dmg`) or Windows (NSIS installer) package from the [latest release](https://github.com/natsuz0ra/SlimeBot/releases/latest):
+
+- Ready to chat immediately with no login; communicates with its bundled Go host over loopback using an ephemeral token.
+- Closing the window keeps the app running in the system tray and remembers window bounds; quit from the tray menu.
+- On Windows, the installer lets you choose whether to create a desktop shortcut and register the bundled `slimebot` CLI in your user `PATH`.
+- Press `Ctrl+,` or `⌘,` to open Settings.
+
+> **Upgrading from v1.x**: v2.0.0 removes the standalone web server. If you previously installed the legacy web user service, stop and uninstall it with the old version before upgrading. The desktop app, CLI, and ACP reuse your existing `~/.slimebot` data directory.
+
+### Install Standalone CLI & ACP
+
+Install the latest CLI & ACP release archive with one command:
 
 macOS / Linux:
 
@@ -43,47 +96,40 @@ Windows PowerShell:
 irm https://github.com/natsuz0ra/SlimeBot/releases/latest/download/install.ps1 | iex
 ```
 
-You can also download the archive for your system from the project releases, extract it, then run `./install.sh` or `.\install.ps1` from the extracted directory.
+You can also download the archive for your OS from Releases, extract it, and run `./install.sh` or `.\install.ps1`. If `slimebot` is not found in your shell, add the shim directory printed by the installer to `PATH`.
 
-The installer downloads the matching package when needed, places SlimeBot under a user-local directory, and creates command shims. If your shell cannot find `slimebot`, add the shim directory printed by the installer to `PATH`.
-
-Before running the Web service, edit `~/.slimebot/config.cfg` and set a strong `JWT_SECRET`.
-
-## Update
-
-SlimeBot can check GitHub Releases and apply updates from the installed command:
+### Commands
 
 ```bash
-slimebot update --check          # check latest stable Release
-slimebot update                  # update to latest stable Release
-slimebot update --version v1.26.3
+slimebot                          # start the CLI TUI
+slimebot cli                      # explicitly start the CLI TUI
+slimebot acp                      # run the ACP agent over stdio
+slimebot update --check           # check latest stable Release
+slimebot update                   # update to latest stable Release
+slimebot update --version v2.0.0  # apply a specific Release tag
+slimebot version                  # show version information
+slimebot help                     # show command help
 ```
 
-The update source follows the installer: `SLIMEBOT_REPO` first, otherwise `natsuz0ra/SlimeBot`. Web users can open **Settings -> About** for the update center, and CLI TUI users can run `/update`.
+### Update
 
-If the running build is `dev`, empty, or cannot be parsed as a version, automatic latest updates are disabled by default. Use `slimebot update --version vX.Y.Z` when you intentionally want to install a specific Release.
+Desktop users can check and install updates under **Settings → Update**; CLI users can run `/update` or `slimebot update`. Updates default to `SLIMEBOT_REPO` when set, otherwise `natsuz0ra/SlimeBot`. Development builds (`dev`) disable automatic latest updates by default; pass `--version vX.Y.Z` to install a specific release.
 
-## Uninstall
-
-Run the uninstaller from the latest Release with one command, or run it from the extracted Release directory or installed copy.
+### Uninstall CLI
 
 macOS / Linux:
 
 ```bash
 curl -fsSL https://github.com/natsuz0ra/SlimeBot/releases/latest/download/uninstall.sh | sh
-./uninstall.sh
 ```
 
 Windows PowerShell:
 
 ```powershell
 irm https://github.com/natsuz0ra/SlimeBot/releases/latest/download/uninstall.ps1 | iex
-.\uninstall.ps1
 ```
 
-The uninstaller stops and removes the user service, deletes the installed program files, and removes command shims. It asks before deleting `~/.slimebot` user data. Use `--purge` / `-Purge` to delete user data non-interactively, or `--yes` / `-Yes` to uninstall non-interactively while keeping user data.
-
-Pass options to the remote script:
+The script removes the CLI installation and shims, and prompts before deleting `~/.slimebot`. Use `--yes` / `-Yes` to uninstall non-interactively while keeping user data, or `--purge` / `-Purge` to also delete user data:
 
 ```bash
 curl -fsSL https://github.com/natsuz0ra/SlimeBot/releases/latest/download/uninstall.sh | sh -s -- --yes
@@ -95,57 +141,21 @@ curl -fsSL https://github.com/natsuz0ra/SlimeBot/releases/latest/download/uninst
 & ([scriptblock]::Create((irm https://github.com/natsuz0ra/SlimeBot/releases/latest/download/uninstall.ps1))) -Purge
 ```
 
-## Commands
+## Development & Verification
 
 ```bash
-slimebot                         # start the CLI TUI
-slimebot server                  # start the Web service in the foreground
-slimebot service install         # install the Web service
-slimebot service start           # start the Web service
-slimebot service stop            # stop the Web service
-slimebot service restart         # restart the Web service
-slimebot service status          # show Web service status
-slimebot service uninstall       # uninstall the Web service
-slimebot update --check          # check for updates
-slimebot update                  # apply latest stable update
-slimebot update --version vX.Y.Z # apply a specific Release tag
-slimebot version                 # show version information
-slimebot help                    # show command help
+make deps          # install Node.js dependencies for frontend, desktop, and CLI
+npm run dev        # launch Electron desktop app (loopback Go host + Vite HMR)
+npm run cli        # build and run the Ink CLI
+npm run build      # build frontend assets, CLI, and the slimebot binary
+npm run verify     # run go vet, go test, frontend tests, and CLI tests
 ```
 
-Default Web port: **6247**. After the service starts, open `http://localhost:6247`.
+## Documentation
 
-Service commands install a current-user service by default. On macOS this uses `~/Library/LaunchAgents`; on Linux with systemd this uses `systemctl --user`, which requires a working user service session.
-
-On macOS the service label is `com.natsuzora.slimebot`, the plist is `~/Library/LaunchAgents/com.natsuzora.slimebot.plist`, and logs are written to `~/.slimebot/log/service.out.log` and `~/.slimebot/log/service.err.log`. If `slimebot service start` reports that the legacy `slimebot` job is still loaded in launchd, run `launchctl bootout gui/$(id -u)/slimebot` first. If the legacy job came from a system LaunchDaemon, run `sudo launchctl bootout system /Library/LaunchDaemons/slimebot.plist`, then retry `slimebot service start`.
-
-First-time Web login seeds a default account if no user exists yet: username **`admin`**, password **`admin`**. Change it immediately.
-
-## Screenshots
-
-Captured with sample data.
-
-### Sign-in
-
-![Sign-in](assets/login-preview.png)
-
-### New chat and working directory
-
-![New chat with working directory picker](assets/home-preview.png)
-
-### Chat navigation and project sidebar
-
-![Chat with message navigation and hover preview](assets/chat-navigation-preview.png)
-
-### Privacy & masking
-
-![Privacy and masking settings](assets/privacy-settings-preview.png)
-
-## Status & Roadmap
-
-**Done:** Web/CLI chat, WebSocket streaming, agent tools, desktop Computer Use, approvals, sandbox enforcement, plan mode, thinking controls, subagents, MCP, skills, AGENTS.md instructions, SQLite-backed summaries, Telegram, multimodal chat, and JWT auth.
-
-**Planned:** More messaging platforms such as Discord and Slack.
+- [Architecture (English)](ARCHITECTURE.en.md) / [架构说明（中文）](ARCHITECTURE.md): layered boundaries, chat turn data flow, 26-platform messaging gateway, shared protocol (`shared/chat-protocol/`), and client state architecture.
+- [Agent Execution Control](AGENT-FLOW.md): active-turn steering, background command continuation, Task Center, and token usage accounting.
+- [Repository Guidelines](AGENTS.md): directory index, build/test commands, and release workflow.
 
 ## License
 

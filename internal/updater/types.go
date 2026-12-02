@@ -68,4 +68,5 @@ type HelperOptions struct {
 	StatusPath    string
 	ParentPID     int
 	Current       string
+	GitHubToken   string
 }

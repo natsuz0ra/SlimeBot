@@ -3,7 +3,6 @@ import { Box, Text, useInput } from "ink";
 import type { ContextUsage } from "../types.js";
 import { formatContextTokenCount } from "../utils/contextSize.js";
 import { CLI_THEME } from "../utils/theme.js";
-import { getOutputBudgetStatus } from "../utils/usage.js";
 
 export interface ContextViewProps {
   usage: ContextUsage | null;
@@ -60,7 +59,6 @@ export function ContextView({
     }
   });
 
-  const budget = getOutputBudgetStatus(usage);
   const barWidth = Math.max(12, Math.min(32, columns - 28));
 
   return (
@@ -91,20 +89,6 @@ export function ContextView({
             {usage.inputBudget ? ` · Input budget: ${formatContextTokenCount(usage.inputBudget)}` : ""}
             {usage.outputReserve ? ` · Output reserve: ${formatContextTokenCount(usage.outputReserve)}` : ""}
           </Text>
-
-          {budget && (
-            <Box marginTop={1} flexDirection="column">
-              <Text>
-                <Text bold>Session output budget: </Text>
-                <Text color={budget.tone === "danger" ? CLI_THEME.error : budget.tone === "warning" ? CLI_THEME.warning : CLI_THEME.success}>
-                  {budget.percent}%
-                </Text>
-                <Text color={CLI_THEME.secondary}>
-                  {" "}({formatContextTokenCount(budget.used)} / {formatContextTokenCount(budget.budget)})
-                </Text>
-              </Text>
-            </Box>
-          )}
 
           {usage.layers && usage.layers.length > 0 && (
             <Box marginTop={1} flexDirection="column">

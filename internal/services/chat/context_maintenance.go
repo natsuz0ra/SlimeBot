@@ -50,10 +50,7 @@ func (s *ChatService) compactContext(ctx context.Context, sessionID, modelID, re
 	if err != nil {
 		return ContextUsage{}, false, err
 	}
-	config := llmsvc.ModelRuntimeConfig{
-		ConfigID: model.ID, ProviderID: model.ProviderID, Provider: model.Provider,
-		BaseURL: model.BaseURL, APIKey: model.APIKey, Model: model.Model, ContextSize: model.ContextSize,
-	}
+	config := runtimeConfigFromLLMConfig(model)
 	history, err := s.store.ListAllSessionMessages(ctx, sessionID, -1)
 	if err != nil {
 		return ContextUsage{}, false, err

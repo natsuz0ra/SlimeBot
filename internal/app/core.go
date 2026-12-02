@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	acpclient "slimebot/internal/acp/client"
 	"slimebot/internal/config"
 	"slimebot/internal/logging"
 	"slimebot/internal/mcp"
@@ -18,9 +19,9 @@ import (
 	"slimebot/internal/runtime/workspace"
 	agentssvc "slimebot/internal/services/agents"
 	antsvc "slimebot/internal/services/anthropic"
-	authsvc "slimebot/internal/services/auth"
 	chatsvc "slimebot/internal/services/chat"
 	configsvc "slimebot/internal/services/config"
+	geminisvc "slimebot/internal/services/gemini"
 	llmsvc "slimebot/internal/services/llm"
 	memorysvc "slimebot/internal/services/memory"
 	oaisvc "slimebot/internal/services/openai"
@@ -42,7 +43,6 @@ type Core struct {
 	Config       config.Config
 	Repo         *repositories.Repository
 
-	AuthService      *authsvc.AuthService
 	ChatService      *chatsvc.ChatService
 	MemoryService    *memorysvc.Service
 	ScheduleService  *schedulesvc.Service
@@ -51,6 +51,8 @@ type Core struct {
 	AgentsService    *agentssvc.Service
 	LLMConfigService *configsvc.LLMConfigService
 	MCPConfigService *configsvc.MCPConfigService
+	ACPConfigService *configsvc.ACPConfigService
+	ACPClient        *acpclient.Manager
 	PlatformService  *configsvc.MessagePlatformConfigService
 	SkillStore       *skillsvc.FileSystemSkillStore
 	SkillPackage     *skillsvc.SkillPackageService
@@ -69,12 +71,8 @@ type Core struct {
 	warmupStarted atomic.Bool
 }
 
-// NewCore wires reusable services; it does not include HTTP routes, Telegram, or auth wiring.
+// NewCore wires services shared by the server and headless entry points.
 func NewCore(cfg config.Config) (*Core, error) {
-	return newCore(cfg, false)
-}
-
-func newCore(cfg config.Config, desktop bool) (*Core, error) {
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), os.ModePerm); err != nil {
 		return nil, err
 	}
@@ -111,13 +109,6 @@ func newCore(cfg config.Config, desktop bool) (*Core, error) {
 	if err := teamService.RecoverInterrupted(context.Background()); err != nil {
 		return nil, err
 	}
-	authService := authsvc.NewAuthService(repo)
-	if !desktop {
-		if err := authService.EnsureDefaultAdmin(); err != nil {
-			return nil, err
-		}
-	}
-
 	openaiClient := oaisvc.NewOpenAIClient()
 	anthropicClient := antsvc.NewAnthropicClient()
 	privacyService := privacysvc.NewService(repo, filepath.Join(filepath.Dir(cfg.DBPath), "privacy"))
@@ -127,6 +118,7 @@ func newCore(cfg config.Config, desktop bool) (*Core, error) {
 	}
 	providerFactory := llmsvc.NewFactory(privacyService.Wrap(openaiClient))
 	providerFactory.Register(llmsvc.ProviderAnthropic, privacyService.Wrap(anthropicClient))
+	providerFactory.Register(llmsvc.ProviderGemini, privacyService.Wrap(geminisvc.NewGeminiClient()))
 	providerFactory.SetTextProtector(privacyService.ProtectText)
 	mcpManager := mcp.NewManager()
 	settingsService := settingssvc.NewSettingsService(repo)
@@ -139,37 +131,48 @@ func newCore(cfg config.Config, desktop bool) (*Core, error) {
 	skillStore := skillsvc.NewFileSystemSkillStore(cfg.SkillsRoot)
 	skillPackage := skillsvc.NewSkillPackageService(skillStore, cfg.SkillsRoot)
 	skillRuntime := skillsvc.NewSkillRuntimeServiceWithOptions(skillStore, cfg.SkillsRoot, skillsvc.SkillRuntimeOptions{
-		StateDir: cfg.SkillsRoot,
-		Sources:  skillsvc.DefaultGlobalSkillSources(cfg.HermesSkillsRoots),
+		StateDir:       cfg.SkillsRoot,
+		Sources:        skillsvc.DefaultGlobalSkillSources(cfg.HermesSkillsRoots),
+		IncludeBuiltin: true,
 	})
 
 	chatUpload := chatsvc.NewChatUploadService(cfg.ChatUploadRoot)
 	memoryService := memorysvc.NewServiceFromSettings(repo)
 	scheduleService := schedulesvc.NewService(repo, nil, schedulesvc.Options{})
-	chatService := chatsvc.NewChatService(repo, repo, providerFactory, mcpManager, skillRuntime)
 	skillLearning := skillsvc.NewLearningService(providerFactory, skillRuntime)
-	chatService.SetSkillLearningService(skillLearning)
-	chatService.SetFileCheckpoints(workspace.NewCheckpoints(filepath.Join(filepath.Dir(cfg.DBPath), "file-checkpoints")))
-	usageService := usagesvc.NewService(repo, repo)
-	chatService.SetUsageService(usageService)
-	chatService.SetTeamService(teamService)
-	chatService.SetMemoryService(memoryService)
-	chatService.SetScheduleService(scheduleService)
-	chatService.SetAgentsInstructions(agentsService)
+	usageService := usagesvc.NewService(repo)
+	planService, err := plansvc.NewPlanService()
+	if err != nil {
+		return nil, err
+	}
+	acpManager := acpclient.NewManager(repo)
+	chatService := chatsvc.NewChatServiceWithDeps(chatsvc.ChatServiceDeps{
+		Store:                repo,
+		SettingsStore:        repo,
+		ContextStore:         repo,
+		AgentStore:           repo,
+		ProviderFactory:      providerFactory,
+		MCPManager:           mcpManager,
+		SkillRuntime:         skillRuntime,
+		SkillLearning:        skillLearning,
+		Memory:               memoryService,
+		Schedule:             scheduleService,
+		Usage:                usageService,
+		TeamService:          teamService,
+		PlanService:          planService,
+		FileCheckpoints:      workspace.NewCheckpoints(filepath.Join(filepath.Dir(cfg.DBPath), "file-checkpoints")),
+		Uploads:              chatUpload,
+		AgentsInstructions:   agentsService,
+		ACPClient:            acpManager,
+		ContextHistoryRounds: cfg.ContextHistoryRounds,
+	})
 	if err := chatService.RecoverBackgroundTasks(context.Background()); err != nil {
 		return nil, fmt.Errorf("recover background tasks: %w", err)
 	}
 	if err := chatService.RecoverCooperativeWorkspaces(context.Background()); err != nil {
 		logging.Warn("agent_workspace_recovery", "err", err)
 	}
-	chatService.SetUploadService(chatUpload)
-	chatService.SetContextHistoryRounds(cfg.ContextHistoryRounds)
 
-	planService, err := plansvc.NewPlanService()
-	if err != nil {
-		return nil, err
-	}
-	chatService.SetPlanService(planService)
 	info := buildversion.Info()
 	updateService := updater.NewService(updater.ServiceOptions{CurrentVersion: info.Version})
 
@@ -179,7 +182,6 @@ func newCore(cfg config.Config, desktop bool) (*Core, error) {
 		Config:           cfg,
 		Repo:             repo,
 		runtimeOwner:     owner,
-		AuthService:      authService,
 		ChatService:      chatService,
 		MemoryService:    memoryService,
 		ScheduleService:  scheduleService,
@@ -188,6 +190,8 @@ func newCore(cfg config.Config, desktop bool) (*Core, error) {
 		AgentsService:    agentsService,
 		LLMConfigService: llmConfigService,
 		MCPConfigService: mcpConfigService,
+		ACPConfigService: configsvc.NewACPConfigService(repo),
+		ACPClient:        acpManager,
 		PlatformService:  platformService,
 		SkillStore:       skillStore,
 		SkillPackage:     skillPackage,
@@ -206,12 +210,6 @@ func newCore(cfg config.Config, desktop bool) (*Core, error) {
 
 // WarmupInBackground starts lightweight background warmup work.
 func (c *Core) WarmupInBackground(ctx context.Context) {
-	if c == nil {
-		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	c.warmupStarted.Store(true)
 	c.warmupOnce.Do(func() {
 		go func() {
@@ -224,13 +222,6 @@ func (c *Core) WarmupInBackground(ctx context.Context) {
 
 // Close releases background resources held by Core.
 func (c *Core) Close(ctx context.Context) {
-	if c == nil {
-		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
 	if c.warmupStarted.Load() {
 		waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
@@ -249,6 +240,11 @@ func (c *Core) Close(ctx context.Context) {
 	}
 	if c.MCPManager != nil {
 		c.MCPManager.CloseAll()
+	}
+	if c.ACPClient != nil {
+		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		c.ACPClient.Close(shutdown)
+		cancel()
 	}
 	if c.PrivacyService != nil {
 		c.PrivacyService.Close()

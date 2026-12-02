@@ -3,10 +3,11 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { useI18n } from 'vue-i18n'
 import { usageAPI, type UsageGroup, type UsageSummary } from '@/api/usage'
-import { settingAPI } from '@/api/settings'
 import { useToast } from '@/composables/useToast'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import { formatCompactNumber } from '@/utils/contextSize'
 import { isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
+import { formatCacheHitRate } from '../../../../shared/chat-protocol/usage.js'
 import {
   canJumpToUsageSession,
   formatUsageRowLabel,
@@ -16,17 +17,14 @@ import {
 
 const emit = defineEmits<{
   openSession: [sessionId: string]
-  budgetSaved: []
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const toast = useToast()
 const loading = ref(false)
-const saving = ref(false)
 const group = ref<UsageGroup>('session')
 const range = ref<UsageTimeRange>('all')
 const rows = ref<UsageSummary[]>([])
-const budget = ref(0)
 let activeController: AbortController | null = null
 
 const timeRanges: UsageTimeRange[] = ['all', 'today', '7d', '30d']
@@ -34,17 +32,19 @@ const timeRanges: UsageTimeRange[] = ['all', 'today', '7d', '30d']
 const totals = computed(() => rows.value.reduce(
   (acc, row) => ({
     requests: acc.requests + row.requestCount,
-    input: acc.input + row.inputTokens,
+    input: acc.input + (row.totalInputTokens ?? row.inputTokens),
+    totalInput: acc.totalInput + (row.totalInputTokens ?? 0),
     output: acc.output + row.outputTokens,
     cacheRead: acc.cacheRead + row.cacheReadInputTokens,
   }),
-  { requests: 0, input: 0, output: 0, cacheRead: 0 },
+  { requests: 0, input: 0, output: 0, cacheRead: 0, totalInput: 0 },
 ))
 
 function label(row: UsageSummary) {
   return formatUsageRowLabel(group.value, row, {
     unclassified: t('usageUnclassified'),
     telegram: t('telegram'),
+    translate: t,
   })
 }
 
@@ -63,8 +63,12 @@ function isPlatformRow(row: UsageSummary) {
   return group.value === 'session' && isMessagePlatformSessionId(row.rootSessionId)
 }
 
-function number(value: number) {
+function exactNumber(value: number) {
   return new Intl.NumberFormat().format(value)
+}
+
+function compactNumber(value: number) {
+  return formatCompactNumber(value)
 }
 
 function isCanceledError(error: unknown) {
@@ -79,12 +83,13 @@ async function load() {
   loading.value = true
   try {
     const windowRange = resolveUsageTimeRange(range.value)
-    rows.value = await usageAPI.summary(group.value, {
+    const result = await usageAPI.summary(group.value, {
       ...windowRange,
       signal: controller.signal,
     })
+    if (activeController === controller) rows.value = result
   } catch (error) {
-    if (isCanceledError(error)) return
+    if (activeController !== controller || isCanceledError(error)) return
     toast.error(t('usageLoadFailed'))
   } finally {
     if (activeController === controller) {
@@ -93,29 +98,8 @@ async function load() {
   }
 }
 
-async function save() {
-  saving.value = true
-  try {
-    await settingAPI.update({ sessionOutputTokenBudget: Math.max(0, Math.floor(budget.value || 0)) })
-    toast.success(t('saveSuccess'))
-    emit('budgetSaved')
-  } catch {
-    toast.error(t('usageBudgetSaveFailed'))
-  } finally {
-    saving.value = false
-  }
-}
-
 watch([group, range], load)
-
-onMounted(async () => {
-  try {
-    budget.value = (await settingAPI.get()).sessionOutputTokenBudget || 0
-  } catch {
-    toast.error(t('usageLoadFailed'))
-  }
-  await load()
-})
+onMounted(load)
 
 onUnmounted(() => {
   activeController?.abort()
@@ -126,15 +110,6 @@ onUnmounted(() => {
 <template>
   <div class="usage-tab">
     <p class="usage-description">{{ t('usageDescription') }}</p>
-    <section class="usage-budget">
-      <label for="usage-budget">{{ t('usageBudget') }}</label>
-      <div>
-        <input id="usage-budget" v-model.number="budget" type="number" min="0" max="1000000000" step="1024" />
-        <button type="button" :disabled="saving" @click="save">{{ t('save') }}</button>
-      </div>
-      <p>{{ t('usageBudgetHint') }}</p>
-    </section>
-
     <div class="usage-toolbar">
       <div class="usage-btn-group" role="group" :aria-label="t('usageSettings')">
         <button
@@ -163,19 +138,23 @@ onUnmounted(() => {
     <div v-if="!loading && rows.length" class="usage-summary-strip">
       <div class="usage-stat">
         <span>{{ t('usageRequests') }}</span>
-        <strong>{{ number(totals.requests) }}</strong>
+        <strong :title="exactNumber(totals.requests)">{{ compactNumber(totals.requests) }}</strong>
       </div>
       <div class="usage-stat">
         <span>{{ t('usageInput') }}</span>
-        <strong>{{ number(totals.input) }}</strong>
+        <strong :title="exactNumber(totals.input)">{{ compactNumber(totals.input) }}</strong>
       </div>
       <div class="usage-stat">
         <span>{{ t('usageOutput') }}</span>
-        <strong>{{ number(totals.output) }}</strong>
+        <strong :title="exactNumber(totals.output)">{{ compactNumber(totals.output) }}</strong>
       </div>
       <div class="usage-stat">
         <span>{{ t('usageCacheRead') }}</span>
-        <strong>{{ number(totals.cacheRead) }}</strong>
+        <strong :title="exactNumber(totals.cacheRead)">{{ compactNumber(totals.cacheRead) }}</strong>
+      </div>
+      <div class="usage-stat" :title="t('usageCacheHitRateHint')">
+        <span>{{ t('usageCacheHitRate') }}</span>
+        <strong>{{ formatCacheHitRate(totals.cacheRead, totals.totalInput, locale) }}</strong>
       </div>
     </div>
 
@@ -188,6 +167,7 @@ onUnmounted(() => {
         <span>{{ t('usageInput') }}</span>
         <span>{{ t('usageOutput') }}</span>
         <span>{{ t('usageCacheRead') }}</span>
+        <span :title="t('usageCacheHitRateHint')">{{ t('usageCacheHitRate') }}</span>
       </div>
       <div v-for="row in rows" :key="row.groupKey" class="usage-row">
         <div class="usage-name-cell">
@@ -209,34 +189,30 @@ onUnmounted(() => {
             {{ t('usageSessionDeleted') }}
           </span>
         </div>
-        <span>{{ number(row.requestCount) }}</span>
-        <span>{{ number(row.inputTokens) }}</span>
-        <span>{{ number(row.outputTokens) }}</span>
-        <span>{{ number(row.cacheReadInputTokens) }}</span>
+        <span :title="exactNumber(row.requestCount)">{{ compactNumber(row.requestCount) }}</span>
+        <span :title="exactNumber(row.totalInputTokens ?? row.inputTokens)">{{ compactNumber(row.totalInputTokens ?? row.inputTokens) }}</span>
+        <span :title="exactNumber(row.outputTokens)">{{ compactNumber(row.outputTokens) }}</span>
+        <span :title="exactNumber(row.cacheReadInputTokens)">{{ compactNumber(row.cacheReadInputTokens) }}</span>
+        <span>{{ formatCacheHitRate(row.cacheReadInputTokens, row.totalInputTokens ?? 0, locale) }}</span>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.usage-tab { display: flex; flex-direction: column; gap: 16px; color: var(--text-primary); }
-.usage-description, .usage-budget p { margin: 0; font-size: 12px; color: var(--text-muted); line-height: 1.7; }
-.usage-budget { padding: 14px 16px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-subtle); }
-.usage-budget label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 10px; }
-.usage-budget > div { display: flex; gap: 8px; }
-.usage-budget input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--text-primary); }
+.usage-tab { display: flex; flex-direction: column; gap: 16px; color: var(--text-primary); container-type: inline-size; }
+.usage-description { margin: 0; font-size: 12px; color: var(--text-muted); line-height: 1.7; }
 button { padding: 6px 11px; border: 1px solid var(--input-border); border-radius: 8px; cursor: pointer; color: var(--text-secondary); background: var(--input-bg); font-size: 12px; transition: border-color 140ms ease, color 140ms ease, background 140ms ease; }
 button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-hover); color: var(--text-primary); }
 button.active { color: var(--sb-brand); border-color: var(--sb-brand); background: var(--primary-alpha-10); }
-.usage-budget p { margin-top: 8px; }
 .usage-toolbar { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; }
 .usage-btn-group { display: flex; gap: 6px; flex-wrap: wrap; }
-.usage-summary-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.usage-summary-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .usage-stat { padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-subtle); display: flex; flex-direction: column; gap: 4px; font-variant-numeric: tabular-nums; }
 .usage-stat span { font-size: 11px; color: var(--text-muted); }
 .usage-stat strong { font-size: 15px; font-weight: 650; color: var(--text-primary); }
 .usage-table { border: 1px solid var(--border-subtle); border-radius: 8px; overflow-x: auto; }
-.usage-row { display: grid; grid-template-columns: minmax(190px, 1fr) repeat(4, minmax(84px, auto)); gap: 12px; padding: 11px 12px; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.usage-row { display: grid; grid-template-columns: minmax(120px, 2fr) repeat(5, minmax(64px, 1fr)); min-width: 524px; gap: 12px; padding: 11px 12px; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; }
 .usage-row + .usage-row { border-top: 1px solid var(--border-subtle); }
 .usage-name-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .usage-name-cell strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -247,7 +223,10 @@ button.active { color: var(--sb-brand); border-color: var(--sb-brand); backgroun
 .usage-badge--accent { color: var(--sb-brand); background: var(--primary-alpha-10); }
 .usage-head { color: var(--text-muted); background: var(--bg-subtle); }
 .usage-empty { padding: 30px; display: flex; justify-content: center; color: var(--text-muted); font-size: 12px; }
-@media (max-width: 640px) {
+@container (max-width: 490px) {
+  .usage-summary-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 300px) {
   .usage-summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

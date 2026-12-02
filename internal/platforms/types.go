@@ -1,12 +1,27 @@
 package platforms
 
+import (
+	"context"
+	"net/http"
+
+	"slimebot/internal/domain"
+	chatsvc "slimebot/internal/services/chat"
+)
+
 // InboundMessage is the normalized inbound shape from a platform.
 type InboundMessage struct {
 	Platform      string
 	ChatID        string
+	SenderID      string
+	SenderName    string
+	MessageID     string
+	ThreadID      string
+	IsGroup       bool
+	IsMentioned   bool
 	Text          string
 	Attachments   []InboundAttachment
 	AttachmentIDs []string
+	Metadata      map[string]string
 }
 
 // InboundAttachment holds basic metadata for a platform-side attachment.
@@ -24,3 +39,49 @@ type OutboundSender interface {
 	SendText(chatID string, text string) error
 	SendApprovalKeyboard(chatID string, text string, approveData string, rejectData string) error
 }
+
+type ContextualSender interface {
+	OutboundSender
+	SendTextWithContext(ctx context.Context, chatID, text string, meta map[string]string) error
+	SendApprovalWithContext(ctx context.Context, chatID, text, approveData, rejectData string, meta map[string]string) error
+}
+
+// Start returns when the adapter is ready. Its context stays valid until shutdown.
+// Stop releases resources from a successful or partially failed Start.
+type RuntimeAdapter interface {
+	Platform() string
+	Start(ctx context.Context) error
+	Stop(ctx context.Context) error
+}
+
+type WebhookAdapter interface {
+	RuntimeAdapter
+	HandleWebhook(w http.ResponseWriter, r *http.Request)
+}
+
+type ConnectionTester interface {
+	TestConnection(ctx context.Context) error
+}
+
+type AttachmentRegistrar interface {
+	RegisterLocalFiles(sessionID string, files []chatsvc.LocalAttachmentFile) ([]chatsvc.UploadedAttachment, error)
+}
+
+type AdapterDeps struct {
+	Dispatcher *Dispatcher
+	Uploads    AttachmentRegistrar
+	// ReportConnection reports changes after Start, for adapters that reconnect in the background.
+	ReportConnection func(err error)
+}
+
+type AdapterFactory func(rawAuthJSON string, deps AdapterDeps) (RuntimeAdapter, error)
+
+type PlatformStatus = domain.MessagePlatformStatus
+
+const (
+	PlatformDisabled   = "disabled"
+	PlatformStopped    = "stopped"
+	PlatformConnecting = "connecting"
+	PlatformConnected  = "connected"
+	PlatformError      = "error"
+)

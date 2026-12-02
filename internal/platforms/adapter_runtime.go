@@ -1,0 +1,243 @@
+package platforms
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"sync"
+	"time"
+)
+
+const (
+	dispatchTimeout = 180 * time.Second
+	noticeTimeout   = 8 * time.Second
+)
+
+// AdapterRuntime owns one adapter generation's cancellation, dispatch slots and deduplication.
+type AdapterRuntime struct {
+	Deps     AdapterDeps
+	Policy   AccessPolicy
+	name     string
+	dedup    *Deduplicator
+	mu       sync.Mutex
+	ctx      context.Context
+	cancel   context.CancelFunc
+	active   sync.WaitGroup
+	done     chan struct{}
+	turns    chan struct{}
+	commands chan struct{}
+	notices  chan struct{}
+}
+
+func NewAdapterRuntime(name, raw string, config any, deps AdapterDeps) (*AdapterRuntime, error) {
+	if err := json.Unmarshal([]byte(raw), config); err != nil {
+		return nil, PublicConnectionError("Invalid message platform configuration.")
+	}
+	policy, err := ParseAccessPolicy(raw)
+	if err != nil {
+		return nil, PublicConnectionError("Invalid message platform access policy.")
+	}
+	return &AdapterRuntime{
+		Deps: deps, Policy: policy, name: name, dedup: NewDeduplicator(0, 0),
+		turns: make(chan struct{}, 8), commands: make(chan struct{}, 8), notices: make(chan struct{}, 2),
+	}, nil
+}
+
+func (a *AdapterRuntime) Platform() string { return a.name }
+
+func (a *AdapterRuntime) Start(ctx context.Context) error {
+	return a.StartWorker(ctx, nil)
+}
+
+// StartWorker runs the transport for the lifetime of the adapter.
+func (a *AdapterRuntime) StartWorker(ctx context.Context, run func(context.Context)) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if a.ctx != nil {
+		return PublicConnectionError("Message platform has already started.")
+	}
+	a.ctx, a.cancel = context.WithCancel(ctx)
+	a.done = make(chan struct{})
+	if run != nil {
+		a.active.Add(1)
+		go func() {
+			defer a.active.Done()
+			run(a.ctx)
+		}()
+	}
+	go func() {
+		<-a.ctx.Done()
+		// Synchronize with launch so no jobs are added after waiting begins.
+		a.mu.Lock()
+		a.mu.Unlock()
+		a.active.Wait()
+		close(a.done)
+	}()
+	return nil
+}
+
+func (a *AdapterRuntime) Stop(ctx context.Context) error {
+	a.mu.Lock()
+	cancel, done := a.cancel, a.done
+	a.mu.Unlock()
+	if cancel == nil {
+		return nil
+	}
+	cancel()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (a *AdapterRuntime) Connected(err error) {
+	if a.Deps.ReportConnection != nil {
+		a.Deps.ReportConnection(err)
+	}
+}
+
+// Seen keys include the room because some providers issue IDs scoped to a room.
+func (a *AdapterRuntime) Seen(chat, id string) bool {
+	return id != "" && a.dedup.Seen(chat+"\x00"+id)
+}
+
+func (a *AdapterRuntime) launch(slots chan struct{}, job func(context.Context)) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ctx == nil || a.ctx.Err() != nil {
+		return false
+	}
+	select {
+	case slots <- struct{}{}:
+	default:
+		return false
+	}
+	a.active.Add(1)
+	go func() {
+		defer a.active.Done()
+		defer func() { <-slots }()
+		job(a.ctx)
+	}()
+	return true
+}
+
+// Dispatch accepts a normalized message and optionally loads attachments inside a turn slot.
+func (a *AdapterRuntime) Dispatch(message InboundMessage, sender ContextualSender, prepare func(context.Context, *InboundMessage) error) {
+	a.dispatch(message, sender, prepare, false)
+}
+
+// TryDispatch returns false when a durable source should keep the message
+// pending and retry later because all turn slots are busy or shutdown began.
+func (a *AdapterRuntime) TryDispatch(message InboundMessage, sender ContextualSender) bool {
+	return a.dispatch(message, sender, nil, true)
+}
+
+func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSender, prepare func(context.Context, *InboundMessage) error, retry bool) bool {
+	if a.Deps.Dispatcher == nil || message.ChatID == "" || message.SenderID == "" || !a.Policy.Allows(message) {
+		return true
+	}
+	message.Platform = a.name
+	if !retry && a.Seen(message.ChatID, message.MessageID) {
+		return true
+	}
+	slots := a.turns
+	if _, approval := ApprovalCommand(message.Text); approval {
+		slots = a.commands
+	}
+	if a.launch(slots, func(ctx context.Context) {
+		if retry && a.Seen(message.ChatID, message.MessageID) {
+			return
+		}
+		task, cancel := context.WithTimeout(ctx, dispatchTimeout)
+		defer cancel()
+		if prepare != nil {
+			if err := prepare(task, &message); err != nil {
+				a.notice(ctx, message, sender, "Some attachments could not be processed.")
+			}
+		}
+		if err := a.Deps.Dispatcher.HandleInbound(task, message, sender); err != nil {
+			a.notice(ctx, message, sender, "Failed to process the message. Please try again later.")
+		}
+	}) {
+		return true
+	}
+	if !retry {
+		a.launch(a.notices, func(ctx context.Context) {
+			a.notice(ctx, message, sender, "System is busy. Please try again later.")
+		})
+	}
+	return false
+}
+
+func (a *AdapterRuntime) notice(ctx context.Context, message InboundMessage, sender ContextualSender, text string) {
+	if ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
+	defer cancel()
+	_ = sender.SendTextWithContext(ctx, message.ChatID, text, message.Metadata)
+}
+
+// Approve runs independently of turn slots so a waiting turn can always be resumed.
+func (a *AdapterRuntime) Approve(chat, sender, id, data string) {
+	if chat == "" || sender == "" || data == "" || a.Deps.Dispatcher == nil || !a.Policy.AllowsSender(sender) {
+		return
+	}
+	if !a.Seen(chat, id) {
+		_, _ = a.Deps.Dispatcher.HandleApprovalCallback(a.name, chat, data)
+	}
+}
+
+// Control schedules protocol acknowledgments independently of chat turns.
+func (a *AdapterRuntime) Control(job func(context.Context)) {
+	a.launch(a.commands, func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
+		defer cancel()
+		job(ctx)
+	})
+}
+
+// AdapterSender supplies the plain and context-aware sender entry points.
+type AdapterSender struct {
+	Send        func(context.Context, string, string, map[string]string) error
+	SendButtons func(context.Context, string, string, string, string, map[string]string) error
+}
+
+func (s AdapterSender) SendText(chat, text string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return s.SendTextWithContext(ctx, chat, text, nil)
+}
+
+func (s AdapterSender) SendTextWithContext(ctx context.Context, chat, text string, meta map[string]string) error {
+	return s.Send(ctx, chat, text, meta)
+}
+
+func (s AdapterSender) SendApprovalKeyboard(chat, text, approve, reject string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return s.SendApprovalWithContext(ctx, chat, text, approve, reject, nil)
+}
+
+func (s AdapterSender) SendApprovalWithContext(ctx context.Context, chat, text, approve, reject string, meta map[string]string) error {
+	if s.SendButtons != nil {
+		return s.SendButtons(ctx, chat, text, approve, reject, meta)
+	}
+	return s.SendTextWithContext(ctx, chat, text+"\nReply /approve to approve or /deny to reject.", meta)
+}
+
+func WebhookMethod(w http.ResponseWriter, r *http.Request, methods ...string) bool {
+	for _, method := range methods {
+		if r.Method == method {
+			return true
+		}
+		w.Header().Add("Allow", method)
+	}
+	http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	return false
+}

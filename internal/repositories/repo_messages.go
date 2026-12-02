@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slimebot/internal/apperrors"
-	llmsvc "slimebot/internal/services/llm"
 	"strings"
 	"time"
 
@@ -38,7 +37,7 @@ func decodeMessageAttachments(raw string) []domain.MessageAttachment {
 	return items
 }
 
-func encodeTokenUsage(usage *llmsvc.TokenUsage) string {
+func encodeTokenUsage(usage *domain.TokenUsage) string {
 	if usage == nil || usage.IsZero() {
 		return ""
 	}
@@ -49,11 +48,11 @@ func encodeTokenUsage(usage *llmsvc.TokenUsage) string {
 	return string(data)
 }
 
-func decodeTokenUsage(raw string) *llmsvc.TokenUsage {
+func decodeTokenUsage(raw string) *domain.TokenUsage {
 	if raw == "" {
 		return nil
 	}
-	var usage llmsvc.TokenUsage
+	var usage domain.TokenUsage
 	if err := json.Unmarshal([]byte(raw), &usage); err != nil || usage.IsZero() {
 		return nil
 	}
@@ -68,9 +67,6 @@ func normalizeMessages(items []domain.Message) {
 }
 
 func (r *Repository) ListSessionMessagesPage(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) ([]domain.Message, bool, error) {
-	if limit <= 0 {
-		limit = 10
-	}
 	fetchLimit := limit + 1
 
 	base := r.dbWithContext(ctx).Where("session_id = ?", sessionID)
@@ -152,10 +148,36 @@ func (r *Repository) ListAllSessionMessages(ctx context.Context, sessionID strin
 	return messages, nil
 }
 
+func (r *Repository) ListSessionUserMessages(ctx context.Context, sessionID string) ([]domain.Message, error) {
+	var messages []domain.Message
+	err := r.dbWithContext(ctx).
+		Select("id, session_id, role, content, attachments_json, seq, created_at").
+		Where("session_id = ? AND role = ?", sessionID, "user").
+		Order("created_at asc, seq asc").
+		Find(&messages).
+		Error
+	if err != nil {
+		return nil, err
+	}
+	normalizeMessages(messages)
+	return messages, nil
+}
+
 func (r *Repository) AddMessageWithInput(ctx context.Context, input domain.AddMessageInput) (*domain.Message, error) {
+	var message *domain.Message
+	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		message, err = addMessage(tx, input)
+		return err
+	})
+	return message, err
+}
+
+func addMessage(tx *gorm.DB, input domain.AddMessageInput) (*domain.Message, error) {
 	message := &domain.Message{
 		ID:                uuid.NewString(),
 		SessionID:         input.SessionID,
+		RequestID:         input.RequestID,
 		Role:              input.Role,
 		Content:           input.Content,
 		IsInterrupted:     input.IsInterrupted,
@@ -168,37 +190,33 @@ func (r *Repository) AddMessageWithInput(ctx context.Context, input domain.AddMe
 	if !input.CreatedAt.IsZero() {
 		message.CreatedAt = input.CreatedAt
 	}
-	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var last domain.Message
-		if err := tx.Model(&domain.Message{}).
-			Select("seq").
-			Where("session_id = ?", input.SessionID).
-			Order("seq desc").
-			Limit(1).
-			Take(&last).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		message.Seq = last.Seq + 1
-		if err := tx.Create(message).Error; err != nil {
-			return err
-		}
+	var last domain.Message
+	if err := tx.Model(&domain.Message{}).
+		Select("seq").
+		Where("session_id = ?", input.SessionID).
+		Order("seq desc").
+		Limit(1).
+		Take(&last).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return message, err
+	}
+	message.Seq = last.Seq + 1
+	if err := tx.Create(message).Error; err != nil {
+		return message, err
+	}
+	// Acknowledged steering is UI history until the active run appends it to
+	// the model context. An interrupted run imports any remaining input later.
+	if !input.IsSteering {
 		if err := bumpContextHistory(tx, input.SessionID); err != nil {
-			return err
+			return message, err
 		}
-		return tx.Model(&domain.Session{}).
-			Where("id = ?", input.SessionID).
-			Update("updated_at", time.Now()).
-			Error
-	})
+	}
+	err := tx.Model(&domain.Session{}).Where("id = ?", input.SessionID).Update("updated_at", time.Now()).Error
 	return message, err
 }
 
 func (r *Repository) UpdateUserMessageAndPruneAfter(ctx context.Context, sessionID, messageID, content string) (*domain.Message, error) {
 	trimmedSessionID := strings.TrimSpace(sessionID)
 	trimmedMessageID := strings.TrimSpace(messageID)
-	if trimmedSessionID == "" || trimmedMessageID == "" {
-		return nil, fmt.Errorf("message edit: %w", apperrors.ErrInvalidInput)
-	}
 	var updated domain.Message
 	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var target domain.Message

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"runtime"
 	"strings"
@@ -107,6 +108,33 @@ func waitBackgroundWorkers(t *testing.T, s *ChatService) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("background continuation did not finish")
+	}
+}
+
+func TestBackgroundResumePersistsWhenEventSinkFails(t *testing.T) {
+	service, sessionID, modelID, _, end, delivered := backgroundFixture(t, &backgroundCaptureProvider{})
+	end()
+	close(delivered)
+	ctx := context.Background()
+	wake := backgroundWake{
+		options: backgroundOptions{sessionID: sessionID, modelID: modelID, approval: constants.ApprovalModeStandard},
+		event:   tools.ProcessCompletion{ID: "background-test", Status: "completed", Output: "process output"},
+	}
+	pushErr := fmt.Errorf("background viewer disconnected")
+	result, err := service.resumeBackground(ctx, wake, AgentCallbacks{
+		OnTurnStarted:    func(string) error { return pushErr },
+		OnToolCallResult: func(ToolCallResult) error { return pushErr },
+	})
+	if err != nil || !result.PushFailed || result.PushError != pushErr.Error() || !strings.Contains(result.Answer, "<!-- TOOL_CALL:") {
+		t.Fatalf("background completion = %+v, %v", result, err)
+	}
+	history, err := service.store.ListAllSessionMessages(ctx, sessionID, -1)
+	if err != nil || len(history) != 3 || history[2].RequestID == "" || history[2].Content != result.Answer {
+		t.Fatalf("background history = %+v, %v", history, err)
+	}
+	tools, err := service.store.ListSessionToolCallRecordsByAssistantMessageIDs(ctx, sessionID, []string{history[2].ID})
+	if err != nil || len(tools) != 1 || tools[0].Output != wake.event.Output || tools[0].Status != constants.ToolCallStatusCompleted {
+		t.Fatalf("background tool records = %+v, %v", tools, err)
 	}
 }
 
@@ -253,25 +281,38 @@ func TestBackgroundApprovalNeverUpgrades(t *testing.T) {
 	}
 }
 
+func readBackgroundTestEvent(t *testing.T, payload any) BackgroundDoneEvent {
+	t.Helper()
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event BackgroundDoneEvent
+	if err := json.Unmarshal(data, &event); err != nil {
+		t.Fatal(err)
+	}
+	return event
+}
+
 func TestBackgroundReplayAndSubscriberLifecycle(t *testing.T) {
 	p := &backgroundCaptureProvider{}
 	s, sid, _, _, _, _ := backgroundFixture(t, p)
 	b := s.backgrounds()
-	b.publish(sid, map[string]any{"type": "start", "sessionId": sid, "turnId": "wake", "background": true})
-	b.publish(sid, map[string]any{"type": "chunk", "sessionId": sid, "content": "partial"})
+	b.publish(sid, BackgroundStartEvent{Type: "start", SessionID: sid, TurnID: "wake", Background: true})
+	b.publish(sid, json.RawMessage(`{"type":"chunk","content":"partial"}`))
 	events, unsubscribe := s.SubscribeSessionEvents(sid)
 	defer unsubscribe()
 	for _, kind := range []string{"background_tasks", "start", "chunk"} {
 		select {
 		case event := <-events:
-			if event.(map[string]any)["type"] != kind {
+			if readBackgroundTestEvent(t, event).Type != kind {
 				t.Fatal(event)
 			}
 		case <-time.After(time.Second):
 			t.Fatal("missing replay")
 		}
 	}
-	b.publish(sid, map[string]any{"type": "done", "sessionId": sid})
+	b.publish(sid, BackgroundDoneEvent{Type: "done", SessionID: sid})
 	other, stop := s.SubscribeSessionEvents(sid)
 	defer stop()
 	<-other
@@ -341,16 +382,15 @@ func TestBackgroundExecFlowsThroughAgentAndPersistsContinuation(t *testing.T) {
 	for {
 		select {
 		case event := <-events:
-			if data, ok := event.(map[string]any); ok {
-				if data["type"] == "error" {
-					t.Fatal(data)
+			data := readBackgroundTestEvent(t, event)
+			switch data.Type {
+			case "error":
+				t.Fatal(event)
+			case "done":
+				if !strings.Contains(data.Answer, "background completed") {
+					t.Fatal(event)
 				}
-				if data["type"] == "done" {
-					if !strings.Contains(data["answer"].(string), "background completed") {
-						t.Fatal(data)
-					}
-					return
-				}
+				return
 			}
 		case <-deadline:
 			t.Fatal("command finished without waking the agent")
@@ -375,13 +415,11 @@ func TestBackgroundPreparationFailureDoesNotFailPreviousReply(t *testing.T) {
 	for {
 		select {
 		case value := <-events:
-			if data, ok := value.(map[string]any); ok {
-				if data["type"] == "error" || data["type"] == "start" {
-					t.Fatal("preparation failure affected a completed reply")
-				}
-				if data["type"] == "background_error" {
-					found = true
-				}
+			switch readBackgroundTestEvent(t, value).Type {
+			case "error", "start":
+				t.Fatal("preparation failure affected a completed reply")
+			case "background_error":
+				found = true
 			}
 		default:
 			if !found {

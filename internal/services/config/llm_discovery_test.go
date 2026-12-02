@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"slimebot/internal/repositories"
@@ -141,5 +142,206 @@ func TestProviderKeyCanBeRetainedOrExplicitlyCleared(t *testing.T) {
 	cleared, err := repo.GetLLMConfigByID(ctx, model.ID)
 	if err != nil || cleared.APIKey != "no-key-required" {
 		t.Fatalf("key was not cleared for keyless endpoint: %+v, %v", cleared, err)
+	}
+}
+
+func TestDiscoverGeminiModelsFiltersAndPaginates(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/gemini/models" || r.URL.Query().Get("pageSize") != "200" ||
+			r.Header.Get("X-Goog-Api-Key") != "secret" || r.Header.Get("X-Custom") != "custom" {
+			t.Errorf("unexpected Gemini request: %s %#v", r.URL, r.Header)
+		}
+		switch r.URL.Query().Get("pageToken") {
+		case "":
+			fmt.Fprint(w, `{"models":[{"name":"models/gemini","displayName":"Gemini","inputTokenLimit":1048576,"supportedGenerationMethods":["generateContent"]},{"name":"models/embedding","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"next"}`)
+		case "next":
+			fmt.Fprint(w, `{"models":[{"name":"models/second"}]}`)
+		default:
+			t.Errorf("unexpected page: %s", r.URL)
+		}
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "discover_gemini"))
+	svc := NewLLMConfigService(repo)
+	provider, err := svc.CreateProvider(ctx, LLMProviderInput{Name: "Gemini", PresetID: "google", BaseURL: server.URL + "/gemini", APIKey: "secret", Headers: map[string]string{"x-custom": "custom"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models, err := svc.DiscoverModels(ctx, provider.ID)
+	if err != nil || len(models) != 2 || models[0].ID != "gemini" || models[0].Name != "Gemini" || models[0].ContextSize != 1048576 || models[0].Thinking == nil || models[1].ID != "second" {
+		t.Fatalf("discovered = %+v, %v", models, err)
+	}
+}
+
+func TestDiscoverAzurePrefersDeploymentsAndFallsBack(t *testing.T) {
+	for _, deploymentsSupported := range []bool{true, false} {
+		t.Run(fmt.Sprint(deploymentsSupported), func(t *testing.T) {
+			var paths []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.RequestURI())
+				if r.Header.Get("Api-Key") != "secret" || r.Header.Get("Authorization") != "" {
+					t.Errorf("unexpected Azure headers: %#v", r.Header)
+				}
+				switch r.URL.Path {
+				case "/openai/deployments":
+					if deploymentsSupported {
+						fmt.Fprint(w, `{"data":[{"id":"deployment"}]}`)
+					} else {
+						w.WriteHeader(http.StatusNotFound)
+					}
+				case "/openai/v1/models":
+					fmt.Fprint(w, `{"data":[{"id":"model"}]}`)
+				default:
+					t.Errorf("unexpected path %q", r.URL.Path)
+				}
+			}))
+			defer server.Close()
+
+			ctx := context.Background()
+			svc := NewLLMConfigService(repositories.New(repositories.NewSQLiteDBTest(t, "discover_azure")))
+			provider, err := svc.CreateProvider(ctx, LLMProviderInput{Name: "Azure", PresetID: "azure", BaseURL: server.URL + "/openai/v1", APIKey: "secret"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			models, err := svc.DiscoverModels(ctx, provider.ID)
+			wantID := "deployment"
+			wantPaths := []string{"/openai/deployments?api-version=2022-12-01"}
+			if !deploymentsSupported {
+				wantID = "model"
+				wantPaths = append(wantPaths, "/openai/v1/models")
+			}
+			if err != nil || len(models) != 1 || models[0].ID != wantID || !slices.Equal(paths, wantPaths) {
+				t.Fatalf("found %+v via %v: %v", models, paths, err)
+			}
+		})
+	}
+}
+
+func TestDiscoverPresetCuratedRegionsAndModelPrefix(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		fmt.Fprint(w, `{"data":[{"id":"other"},{"id":"cline-pass/remote"},{"id":"cline-pass/glm-5.3","context_length":90000}]}`)
+	}))
+	defer server.Close()
+	ctx := context.Background()
+	svc := NewLLMConfigService(repositories.New(repositories.NewSQLiteDBTest(t, "discover_curated")))
+	for _, tc := range []struct {
+		preset, region, model string
+		calls, contextSize    int
+	}{
+		{"volcengine", "coding", "ark-code-latest", 0, 0},
+		{"volcengine", "api", "other", 1, 0},
+		{"clinepass", "", "cline-pass/glm-5.3", 2, 90000},
+	} {
+		p, err := svc.CreateProvider(ctx, LLMProviderInput{Name: tc.preset, PresetID: tc.preset, RegionID: tc.region, BaseURL: server.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		items, err := svc.DiscoverModels(ctx, p.ID)
+		if err != nil || calls != tc.calls || !slices.ContainsFunc(items, func(m DiscoveredModel) bool { return m.ID == tc.model && m.ContextSize == tc.contextSize }) {
+			t.Fatalf("%s/%s returned %+v with %d requests: %v", tc.preset, tc.region, items, calls, err)
+		}
+		if tc.preset == "clinepass" && (slices.ContainsFunc(items, func(m DiscoveredModel) bool { return m.ID == "other" }) ||
+			!slices.ContainsFunc(items, func(m DiscoveredModel) bool { return m.ID == "cline-pass/remote" })) {
+			t.Fatalf("unexpected ClinePass models: %+v", items)
+		}
+	}
+}
+
+func TestProviderPresetUpdatesHydrateModelsAndKeepSecret(t *testing.T) {
+	ctx := context.Background()
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "provider_metadata"))
+	svc := NewLLMConfigService(repo)
+	provider, err := svc.CreateProvider(ctx, LLMProviderInput{Name: "Google", PresetID: "google", BaseURL: "https://generativelanguage.googleapis.com/", APIKey: "secret", Headers: map[string]string{" x-route ": "original"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider.Protocol != "gemini" || provider.Icon != "gemini-color" || provider.BaseURL != "https://generativelanguage.googleapis.com/v1beta" || provider.Headers["X-Route"] != "original" {
+		t.Fatalf("provider was not normalized: %+v", provider)
+	}
+	model, err := svc.Create(ctx, LLMConfigInput{ProviderID: provider.ID, Name: "Test", Model: "gemini-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := LLMProviderInput{Name: "Azure", PresetID: "azure", Icon: "azureai-color", BaseURL: "https://my-resource.cognitiveservices.azure.com/openai/deployments/old/chat/completions?api-version=2022-12-01", Headers: map[string]string{"x-route": "updated"}}
+	if err := svc.UpdateProvider(ctx, provider.ID, update); err != nil {
+		t.Fatal(err)
+	}
+	newModel, err := repo.GetLLMConfigByID(ctx, model.ID)
+	if err != nil || newModel.Provider != "openai" || newModel.ProviderPresetID != "azure" || newModel.ProviderIcon != "azureai-color" ||
+		newModel.ProviderHeaders["X-Route"] != "updated" || newModel.APIKey != "secret" || newModel.BaseURL != "https://my-resource.cognitiveservices.azure.com/openai/v1" {
+		t.Fatalf("unexpected model after update: %+v, %v", newModel, err)
+	}
+	items, err := svc.List(ctx)
+	if err != nil || len(items) != 1 || items[0].ProviderIcon != newModel.ProviderIcon || items[0].ProviderHeaders["X-Route"] != "updated" {
+		t.Fatalf("unexpected list: %+v, %v", items, err)
+	}
+	update.Headers["x-route"] = "evil\r\nX-Other: nope"
+	if err := svc.UpdateProvider(ctx, provider.ID, update); err == nil {
+		t.Fatal("accepted header injection")
+	}
+	item, err := repo.GetLLMProvider(ctx, provider.ID)
+	if err != nil || item.Headers["X-Route"] != "updated" {
+		t.Fatalf("invalid update changed the provider: %+v, %v", item, err)
+	}
+}
+
+func TestProviderShorthandAndKeylessAnthropic(t *testing.T) {
+	for _, tc := range []struct {
+		input   LLMProviderInput
+		baseURL string
+	}{
+		{LLMProviderInput{Name: "Azure", PresetID: "azure", BaseURL: "resource"}, "https://resource.openai.azure.com/openai/v1"},
+		{LLMProviderInput{Name: "Ollama", PresetID: "ollama", Protocol: "anthropic"}, "http://localhost:11434"},
+		{LLMProviderInput{Name: "Local", Protocol: "anthropic", BaseURL: "http://[::1]:8000"}, "http://[::1]:8000"},
+	} {
+		provider, err := buildProvider(tc.input)
+		if err != nil || provider.BaseURL != tc.baseURL {
+			t.Errorf("%s provider = %+v, %v", tc.input.Name, provider, err)
+		}
+	}
+	if _, err := buildProvider(LLMProviderInput{Name: "Anthropic", PresetID: "anthropic"}); err == nil {
+		t.Error("accepted missing key for hosted Anthropic provider")
+	}
+}
+
+func TestDiscoveryAndSavedModelProjectCatalogCapabilities(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"glm-5.3"}]}`))
+	}))
+	defer server.Close()
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "thinking_catalog"))
+	svc := NewLLMConfigService(repo)
+	provider, err := svc.CreateProvider(t.Context(), LLMProviderInput{Name: "Zhipu", PresetID: "zhipu", RegionID: "coding", BaseURL: server.URL, APIKey: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	discovered, err := svc.DiscoverModels(t.Context(), provider.ID)
+	if err != nil || len(discovered) != 1 || discovered[0].ContextSize <= 0 || discovered[0].Thinking == nil || discovered[0].Thinking.CanDisable {
+		t.Fatalf("discovery did not borrow GLM capability/context: %+v, %v", discovered, err)
+	}
+	// The GLM 5.3 protocol override includes medium alongside the catalog levels.
+	wantLevels := []string{"low", "medium", "high", "max"}
+	if !slices.Equal(discovered[0].Thinking.Levels, wantLevels) {
+		t.Fatalf("discovered thinking levels = %v, want %v", discovered[0].Thinking.Levels, wantLevels)
+	}
+	created, err := svc.Create(t.Context(), LLMConfigCreateInput{Name: "GLM", ProviderID: provider.ID, Model: "glm-5.3"})
+	if err != nil || created.Thinking == nil || created.ProviderRegionID != "coding" {
+		t.Fatalf("created=%+v err=%v", created, err)
+	}
+	listed, err := svc.List(t.Context())
+	if err != nil || len(listed) != 1 || listed[0].ProviderRegionID != "coding" || listed[0].Thinking == nil || listed[0].Thinking.CanDisable {
+		t.Fatalf("listed=%+v err=%v", listed, err)
+	}
+	got, err := svc.Get(t.Context(), created.ID)
+	if err != nil || got.Thinking == nil || got.ProviderRegionID != "coding" {
+		t.Fatalf("get=%+v err=%v", got, err)
+	}
+	if !slices.Equal(got.Thinking.Levels, wantLevels) {
+		t.Fatalf("saved model thinking levels = %v, want %v", got.Thinking.Levels, wantLevels)
 	}
 }

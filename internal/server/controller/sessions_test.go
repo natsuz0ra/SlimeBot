@@ -16,7 +16,7 @@ import (
 )
 
 func TestCreateSession_ReturnsBadRequestForMalformedJSON(t *testing.T) {
-	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "/sessions", bytes.NewBufferString(`{"name":`))
 	req.Header.Set("Content-Type", "application/json")
@@ -51,6 +51,10 @@ func (s sessionServiceStub) RenameByUser(ctx context.Context, id, name string) e
 
 func (s sessionServiceStub) Delete(ctx context.Context, id string) error {
 	return nil
+}
+
+func (s sessionServiceStub) GetHistoryNav(context.Context, string) ([]sessionsvc.HistoryNavItem, error) {
+	return []sessionsvc.HistoryNavItem{}, nil
 }
 
 func (s sessionServiceStub) GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (sessionsvc.MessageHistoryPage, error) {
@@ -165,10 +169,10 @@ func TestListMessages_ReturnsReplyTimingForAssistantMessages(t *testing.T) {
 	sessionID := "session-1"
 	userAt := time.Date(2026, 4, 29, 1, 2, 3, 0, time.UTC)
 	assistantAt := userAt.Add(2500 * time.Millisecond)
-	controller := NewHTTPController(nil, sessionServiceStub{messages: []domain.Message{
+	controller := NewHTTPController(sessionServiceStub{messages: []domain.Message{
 		{ID: "user-1", SessionID: sessionID, Role: "user", Content: "hello", CreatedAt: userAt, Seq: 1},
 		{ID: "assistant-1", SessionID: sessionID, Role: "assistant", Content: "hi", CreatedAt: assistantAt, Seq: 2},
-	}}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	}}, nil, nil, nil, nil, nil, nil, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/sessions/"+sessionID+"/messages", nil)
 	routeCtx := chi.NewRouteContext()
@@ -192,11 +196,11 @@ func TestListMessages_ReturnsReplyTimingForAssistantMessages(t *testing.T) {
 }
 
 func TestListMessagesReturnsTeamHistoryCollections(t *testing.T) {
-	controller := NewHTTPController(nil, sessionServiceStub{
+	controller := NewHTTPController(sessionServiceStub{
 		messages:    []domain.Message{{ID: "assistant-1", SessionID: "session-1", Role: "assistant", Content: "answer"}},
 		teamRuns:    []domain.TeamRun{{ID: "team-1", SessionID: "session-1", RequestID: "request-1", Status: domain.TeamRunStatusSucceeded}},
 		teamMembers: []domain.TeamMemberRun{{ID: "member-1", TeamRunID: "team-1", ToolCallID: "tool-1", Status: domain.TeamMemberRunStatusSucceeded}},
-	}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	}, nil, nil, nil, nil, nil, nil, nil, nil)
 	req := httptest.NewRequest(http.MethodGet, "/sessions/session-1/messages", nil)
 	routeCtx := chi.NewRouteContext()
 	routeCtx.URLParams.Add("id", "session-1")
@@ -222,7 +226,7 @@ func TestListMessages_NormalizesInterruptedOpenToolAndThinkingHistory(t *testing
 	assistantID := "assistant-1"
 	assistantIDPtr := assistantID
 	assistantAt := time.Date(2026, 4, 29, 1, 2, 3, 0, time.UTC)
-	controller := NewHTTPController(nil, sessionServiceStub{
+	controller := NewHTTPController(sessionServiceStub{
 		messages: []domain.Message{{
 			ID:            assistantID,
 			SessionID:     sessionID,
@@ -251,7 +255,7 @@ func TestListMessages_NormalizesInterruptedOpenToolAndThinkingHistory(t *testing
 			AssistantMessageID: &assistantIDPtr,
 			StartedAt:          assistantAt,
 		}},
-	}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	}, nil, nil, nil, nil, nil, nil, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/sessions/"+sessionID+"/messages", nil)
 	routeCtx := chi.NewRouteContext()
@@ -282,7 +286,7 @@ func (s sessionServiceStub) Search(ctx context.Context, query, scope string, lim
 }
 
 func TestSearchChatsRejectsInvalidQuery(t *testing.T) {
-	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	controller := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	for _, query := range []string{"scope=unknown", "offset=-1", "limit=0", "offset=oops", "q=" + strings.Repeat("a", 101)} {
 		response := httptest.NewRecorder()
 		controller.SearchChats(NewChiContext(response, httptest.NewRequest(http.MethodGet, "/sessions/search?"+query, nil)))

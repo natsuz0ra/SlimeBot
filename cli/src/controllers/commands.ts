@@ -42,7 +42,7 @@ export interface CliCommandHandlers {
   checkpoint?: (input: string) => Promise<void>;
   compactContext?: () => Promise<void>;
   showContext?: () => Promise<void>;
-  usage?: (input: string) => Promise<void>;
+  usage?: () => Promise<void>;
   privacy?: (input: string) => Promise<void>;
   resetMemory: (target: string) => Promise<void>;
   loadUpdate: () => Promise<void>;
@@ -81,8 +81,8 @@ export async function runCliCommand(raw: string, handlers: CliCommandHandlers): 
     else handlers.unknownCommand(cmd);
     return;
   }
-  if (cmd === "/usage" || cmd.startsWith("/usage ")) {
-    if (handlers.usage) await handlers.usage(cmd.slice(6).trim());
+  if (cmd === "/usage") {
+    if (handlers.usage) await handlers.usage();
     else handlers.unknownCommand(cmd);
     return;
   }

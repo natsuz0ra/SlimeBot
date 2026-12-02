@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { mdiAlertCircleOutline, mdiCheckCircleOutline, mdiDownload, mdiOpenInNew, mdiRefresh } from '@mdi/js'
+import { CircleAlert, CircleCheck, Download, ExternalLink, RefreshCw } from 'lucide-vue-next'
 
-import MdiIcon from '@/components/ui/MdiIcon.vue'
 import { updateAPI } from '@/api/update'
 import type { UpdateCheckResult, UpdateJobStatus } from '@/types/update'
-import { isUpdateJobActive, normalizeUpdateJob, updateJobProgressPercent, updateJobStatusLabelKey, updatePhaseTone } from '@/utils/updateStatus'
+import { isUpdateJobActive, normalizeUpdateJob, selectLocalizedReleaseNotes, updateJobProgressPercent, updateJobStatusLabelKey, updatePhaseTone } from '@/utils/updateStatus'
 import { renderMarkdown } from '@/utils/markdown'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const isDesktop = Boolean(window.slimebotDesktop)
 const emit = defineEmits<{
   updateCheckLoaded: [result: UpdateCheckResult]
@@ -28,7 +27,7 @@ const hasActiveUpdateJob = computed(() => isUpdateJobActive(job.value.phase))
 const shouldShowTerminalJob = computed(() => job.value.phase === 'ready' || (!hasUpdate.value && (job.value.phase === 'succeeded' || job.value.phase === 'failed')))
 const canApplyUpdate = computed(() => Boolean(checkResult.value?.canApply) && !checking.value && !applying.value && !hasActiveUpdateJob.value)
 const releaseNotes = computed(() => {
-  const notes = checkResult.value?.releaseNotes?.trim() || ''
+  const notes = selectLocalizedReleaseNotes(checkResult.value?.releaseNotes || '', locale.value)
   if (!notes) return ''
   return renderMarkdown(notes)
 })
@@ -39,9 +38,9 @@ const statusTone = computed(() => {
   return updatePhaseTone(job.value.phase)
 })
 const statusIcon = computed(() => {
-  if (statusTone.value === 'success') return mdiCheckCircleOutline
-  if (statusTone.value === 'danger') return mdiAlertCircleOutline
-  return mdiRefresh
+  if (statusTone.value === 'success') return CircleCheck
+  if (statusTone.value === 'danger') return CircleAlert
+  return RefreshCw
 })
 const statusText = computed(() => {
   if (errorMessage.value) return errorMessage.value
@@ -95,7 +94,7 @@ const primaryActionLabel = computed(() => {
   if (hasUpdate.value) return applying.value ? t('updateApplying') : job.value.phase === 'ready' ? t('updateInstallRestart') : t('downloadUpdate')
   return checking.value ? t('updateChecking') : t('checkUpdate')
 })
-const primaryActionIcon = computed(() => hasUpdate.value ? mdiDownload : mdiRefresh)
+const primaryActionIcon = computed(() => hasUpdate.value ? Download : RefreshCw)
 const showManualCommand = computed(() => Boolean(manualHint.value || (checkResult.value && hasUpdate.value && !checkResult.value.canApply)))
 const releaseSummaryVisible = computed(() => Boolean(releaseNotes.value))
 
@@ -189,7 +188,7 @@ onUnmounted(stopPolling)
           </div>
 
           <span class="update-status-pill" :data-tone="statusTone">
-            <MdiIcon :path="statusIcon" :size="15" />
+            <component :is="statusIcon" :size="15" :stroke-width="1.75" aria-hidden="true" />
             <span>{{ statusText }}</span>
           </span>
         </div>
@@ -208,7 +207,7 @@ onUnmounted(stopPolling)
             :disabled="hasUpdate ? !canApplyUpdate : checking || applying"
             @click="runPrimaryUpdateAction"
           >
-            <MdiIcon :path="primaryActionIcon" :size="15" />
+            <component :is="primaryActionIcon" :size="15" :stroke-width="1.75" aria-hidden="true" />
             <span>{{ primaryActionLabel }}</span>
           </button>
         </div>
@@ -232,7 +231,7 @@ onUnmounted(stopPolling)
         >
           <span>{{ t('updateReleasePage') }}</span>
           <strong>
-            <MdiIcon :path="mdiOpenInNew" :size="15" />
+            <ExternalLink :size="15" :stroke-width="1.75" aria-hidden="true" />
             {{ t('open') }}
           </strong>
         </a>

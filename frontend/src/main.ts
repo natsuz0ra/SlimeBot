@@ -1,4 +1,6 @@
 import { createApp } from 'vue'
+import '@fontsource-variable/geist'
+import '@fontsource-variable/jetbrains-mono'
 import './styles/index.css'
 import App from './App.vue'
 

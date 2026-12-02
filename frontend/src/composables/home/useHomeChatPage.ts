@@ -104,6 +104,12 @@ export function useHomeChatPage() {
   })
 
   watch(
+    () => [sessionActions.currentSession.value?.id, sessionActions.currentSession.value?.acpAgentId] as const,
+    ([sessionId, agentId]) => modelState.applySessionAgent(agentId, Boolean(sessionId)),
+    { immediate: true },
+  )
+
+  watch(
     () => store.currentSessionId,
     (id) => {
       if (sessionActions.route.name === 'tasks') return
@@ -129,16 +135,23 @@ export function useHomeChatPage() {
 
   const models = reactive({
     modelOptions: modelState.modelOptions,
+    acpAgents: modelState.acpAgents,
+    selectedACPConfig: modelState.selectedACPConfig,
+    externalEngine: modelState.externalEngine,
+    engineCount: modelState.engineCount,
     selectedModelId: modelState.selectedModelId,
     modelSelectOptions: modelState.modelSelectOptions,
+    engineSelectOptions: modelState.engineSelectOptions,
     thinkingLevel: modelState.thinkingLevel,
     thinkingSelectOptions: modelState.thinkingSelectOptions,
+    thinkingStatus: modelState.thinkingStatus,
     subagentModelId: modelState.subagentModelId,
     subagentModelSelectOptions: modelState.subagentModelSelectOptions,
     refreshModelOptions: modelState.refreshModelOptions,
     onModelChange: modelState.onModelChange,
     onThinkingLevelChange: modelState.onThinkingLevelChange,
     onSubagentModelChange: modelState.onSubagentModelChange,
+    applySessionAgent: modelState.applySessionAgent,
   })
 
   const sessions = reactive({
@@ -161,6 +174,8 @@ export function useHomeChatPage() {
   const composer = reactive({
     inputValue: uiState.inputValue,
     pendingFiles: uiState.pendingFiles,
+    promptSuggestion: computed(() => store.promptSuggestion),
+    clearPromptSuggestion: store.clearPromptSuggestion,
     sendDisabled,
     stopDisabled,
     currentSessionPlanConfirmationVisible,

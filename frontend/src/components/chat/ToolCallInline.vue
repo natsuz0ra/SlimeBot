@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { CHAT_CONTEXT_KEY } from '@/composables/chat/useChatContext'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import FileToolDisplay from '@/components/chat/FileToolDisplay.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
@@ -14,6 +15,7 @@ import LightweightToolGroup from '@/components/chat/LightweightToolGroup.vue'
 
 const props = withDefaults(defineProps<{
   item: ToolCallItem
+  messageId?: string
   nestedTools?: ToolCallItem[]
 }>(), {
   nestedTools: () => [],
@@ -25,6 +27,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const openAgentDetails = inject(CHAT_CONTEXT_KEY, undefined)?.openAgentDetails
 const expanded = ref(false)
 const subagentTimelineExpanded = ref(false)
 const { toolIcon, toolLabel, toolCommandLabel, toolSummary } = useToolCallDisplay(() => props.item, (key) => t(key))
@@ -48,6 +51,13 @@ const statusIcon = computed(() => {
 const showPendingLabel = computed(() => props.item.status === 'pending')
 
 const isRunSubagent = computed(() => props.item.toolName === 'run_subagent')
+const spawnedAgentId = computed(() => {
+  if (props.item.toolName !== 'spawn_agent' || !props.item.output) return
+  try {
+    const agent = JSON.parse(props.item.output)
+    if (typeof agent.id === 'string') return agent.id
+  } catch { /* A pending call may have no JSON output yet. */ }
+})
 const isFileToolCall = computed(() => isFileTool(props.item))
 const paramsDisplay = computed(() => {
   if (isFileToolCall.value) return []
@@ -188,6 +198,9 @@ function toggleSubagentTimeline() {
           <path d="M4 6l4 4 4-4" />
         </svg>
       </button>
+
+    <button v-if="openAgentDetails && (isRunSubagent || item.toolName === 'spawn_agent')" type="button"
+      class="inline-agent-link" @click="openAgentDetails(spawnedAgentId, isRunSubagent && messageId ? { messageId, toolCallId: item.toolCallId } : undefined)">{{ t('desktopAgentDetails') }}</button>
 
     <Transition name="inline-expand">
       <div v-if="expanded" class="inline-tool-detail">
@@ -351,12 +364,16 @@ function toggleSubagentTimeline() {
 </template>
 
 <style scoped>
+.inline-agent-link { margin: 0 8px 5px; padding: 2px 6px; color: var(--sb-brand); border-radius: 5px; font-size: 12px; }
+.inline-agent-link:hover { background: var(--bg-hover); }
 .inline-tool {
   border-radius: 8px;
   border: 1px solid var(--tool-card-border, rgba(100, 116, 139, 0.15));
   background:
     linear-gradient(90deg, var(--tool-section-bg, rgba(99, 102, 241, 0.04)), transparent),
-    var(--card-bg);
+    var(--glass-card);
+  backdrop-filter: var(--glass-blur-l2);
+  box-shadow: var(--glass-rim);
   overflow: hidden;
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }

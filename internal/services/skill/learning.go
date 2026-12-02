@@ -34,9 +34,6 @@ func NewLearningService(factory *llmsvc.Factory, runtime *SkillRuntimeService) *
 // Learn performs one explicit, single-turn create/update flow. Automatic
 // candidate detection belongs to the caller and is intentionally not done here.
 func (s *LearningService) Learn(ctx context.Context, input LearningInput) (*domain.Skill, error) {
-	if s == nil || s.factory == nil || s.runtime == nil {
-		return nil, fmt.Errorf("skill learning service is unavailable")
-	}
 	transcript, err := s.protectedTranscript(ctx, input)
 	if err != nil {
 		return nil, err
@@ -107,9 +104,9 @@ func (s *LearningService) protectedTranscript(ctx context.Context, input Learnin
 }
 
 func (s *LearningService) generate(ctx context.Context, model llmsvc.ModelRuntimeConfig, target, current, transcript string) (string, error) {
-	provider := s.factory.GetProvider(model.Provider)
-	if provider == nil {
-		return "", fmt.Errorf("skill learning provider is unavailable")
+	provider, err := s.factory.ResolveProvider(model.Provider)
+	if err != nil {
+		return "", err
 	}
 	catalog, _, err := s.runtime.BuildCatalogPrompt()
 	if err != nil {

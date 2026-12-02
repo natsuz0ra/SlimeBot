@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { ref, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { mdiChevronDown, mdiConsoleLine } from '@mdi/js'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
+import { ChevronDown, Terminal } from 'lucide-vue-next'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { scheduleAPI, type TaskRunStatus } from '@/api/schedule'
 import type { SessionHistoryPayload } from '@/api/chat'
 import { renderMarkdown } from '@/utils/markdown'
+import { useMarkdownCodeCopy } from '@/composables/chat/useMarkdownCodeCopy'
 
 const props = defineProps<{ runId: string; runStatus: TaskRunStatus }>()
 const { t } = useI18n()
+const { handleMarkdownClick, handleMarkdownError } = useMarkdownCodeCopy()
 const expanded = ref(false)
 const history = ref<SessionHistoryPayload | null>(null)
 const loading = ref(false)
@@ -51,7 +52,7 @@ onUnmounted(() => request?.abort())
 <template>
   <section class="run-timeline">
     <button type="button" class="run-timeline-toggle" :aria-expanded="expanded" @click="toggle">
-      <MdiIcon :path="mdiConsoleLine" :size="17" /><span>{{ t('scheduleExecutionTimeline') }}</span><MdiIcon :path="mdiChevronDown" :size="16" :class="{ rotated: expanded }" />
+      <Terminal :size="16" :stroke-width="1.75" aria-hidden="true" /><span>{{ t('scheduleExecutionTimeline') }}</span><ChevronDown :size="16" :stroke-width="1.75" :class="{ rotated: expanded }" aria-hidden="true" />
     </button>
     <div v-if="expanded" class="run-timeline-body">
       <div v-if="failed" class="run-timeline-error" role="alert"><span>{{ t('scheduleTimelineFailed') }}</span><button type="button" @click="load()">{{ t('scheduleRetry') }}</button></div>
@@ -68,7 +69,13 @@ onUnmounted(() => request?.abort())
             <template v-if="tool.output || tool.error"><h5>{{ t('scheduleToolOutput') }}</h5><pre>{{ tool.error || tool.output }}</pre></template>
           </details>
         </div>
-        <div v-if="message.content" class="bubble-markdown" v-html="renderMarkdown(message.content)" />
+        <div
+          v-if="message.content"
+          class="bubble-markdown"
+          v-html="renderMarkdown(message.content, { sessionId: message.sessionId })"
+          @click="handleMarkdownClick"
+          @error.capture="handleMarkdownError"
+        />
       </article>
       <div v-if="loading" class="run-timeline-loading" role="status"><LoadingSpinner size-class="w-4 h-4" />{{ t('scheduleLoading') }}</div>
       <p v-else-if="history && !history.messages.length">{{ t(runStatus === 'running' ? 'scheduleRunningHint' : 'scheduleNoSteps') }}</p>
@@ -85,7 +92,7 @@ onUnmounted(() => request?.abort())
 .run-step { border-left: 2px solid var(--primary-alpha-20); padding: 0 0 16px 14px; margin: 10px 0 15px; min-width: 0; }
 .run-step h4 { color: var(--text-primary); margin: 0 0 10px; font-size: 12px; }
 .run-step-tools { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
-.run-step-detail { border: 1px solid var(--card-border); border-radius: 8px; padding: 10px; background: var(--primary-alpha-04); }
+.run-step-detail { border: 1px solid var(--card-border); border-radius: 8px; padding: 10px; background: var(--bg-subtle); }
 summary { cursor: pointer; overflow-wrap: anywhere; }
 summary > span:last-child { color: var(--schedule-muted); float: right; margin-left: 8px; }
 summary > span.run-tool-error { color: var(--schedule-danger); }

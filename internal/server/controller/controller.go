@@ -3,10 +3,12 @@ package controller
 import (
 	"context"
 	"mime/multipart"
-	"slimebot/internal/domain"
+	"sync"
 	"time"
 
-	"slimebot/internal/auth"
+	acpclient "slimebot/internal/acp/client"
+	"slimebot/internal/domain"
+	"slimebot/internal/platforms"
 	agentssvc "slimebot/internal/services/agents"
 	chatsvc "slimebot/internal/services/chat"
 	configsvc "slimebot/internal/services/config"
@@ -16,14 +18,9 @@ import (
 	sessionsvc "slimebot/internal/services/session"
 	settingssvc "slimebot/internal/services/settings"
 	subagentsvc "slimebot/internal/services/subagent"
+	"slimebot/internal/services/terminal"
 	"slimebot/internal/updater"
 )
-
-type authService interface {
-	VerifyLogin(ctx context.Context, username, password string) (bool, error)
-	MustChangePassword(ctx context.Context) (bool, error)
-	UpdateAccount(ctx context.Context, username, oldPassword, newPassword string) error
-}
 
 type sessionService interface {
 	Get(ctx context.Context, id string) (*domain.Session, error)
@@ -33,6 +30,7 @@ type sessionService interface {
 	RenameByUser(ctx context.Context, id, name string) error
 	Delete(ctx context.Context, id string) error
 	GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (sessionsvc.MessageHistoryPage, error)
+	GetHistoryNav(ctx context.Context, sessionID string) ([]sessionsvc.HistoryNavItem, error)
 }
 
 type settingsService interface {
@@ -75,6 +73,7 @@ type mcpConfigService interface {
 
 type messagePlatformConfigService interface {
 	List(ctx context.Context) ([]domain.MessagePlatformConfig, error)
+	Get(ctx context.Context, id string) (*domain.MessagePlatformConfig, error)
 	Create(ctx context.Context, input configsvc.MessagePlatformConfigInput) (*domain.MessagePlatformConfig, error)
 	Update(ctx context.Context, id string, input configsvc.MessagePlatformConfigInput) error
 	Delete(ctx context.Context, id string) error
@@ -108,33 +107,42 @@ type updateService interface {
 
 // HTTPController wires REST handlers and request/response shaping.
 type HTTPController struct {
-	skillPackage    skillPackageService
-	skillRuntime    skillRuntimeService
-	chatUploads     chatUploadService
-	settings        settingsService
-	memory          memoryService
-	agents          agentsInstructionsService
-	auth            authService
-	sessions        sessionService
-	llmConfigs      llmConfigService
-	mcpConfigs      mcpConfigService
-	platforms       messagePlatformConfigService
-	plans           planService
-	chatUsage       chatContextUsageService
-	schedule        *schedulesvc.Service
-	cooperative     *subagentsvc.Service
-	update          updateService
-	privacy         *privacysvc.Service
-	backgroundTasks backgroundTaskService
-	taskCenter      taskCenterService
-	usage           usageService
-	checkpoints     fileCheckpointService
-	tokenManager    *auth.TokenManager
+	acpConfigs       *configsvc.ACPConfigService
+	acpClient        *acpclient.Manager
+	resetACP         func(context.Context, string) error
+	sessionWorkbench sessionWorkbenchService
+	terminal         *terminal.Manager
+	terminalSettings terminalSettings
+	skillPackage     skillPackageService
+	skillRuntime     skillRuntimeService
+	chatUploads      chatUploadService
+	settings         settingsService
+	memory           memoryService
+	agents           agentsInstructionsService
+	sessions         sessionService
+	llmConfigs       llmConfigService
+	mcpConfigs       mcpConfigService
+	platforms        messagePlatformConfigService
+	platformManager  *platforms.Manager
+	platformConfigMu sync.Mutex
+	plans            planService
+	chatUsage        chatContextUsageService
+	schedule         *schedulesvc.Service
+	cooperative      *subagentsvc.Service
+	update           updateService
+	privacy          *privacysvc.Service
+	backgroundTasks  backgroundTaskService
+	taskCenter       taskCenterService
+	usage            usageService
+	checkpoints      fileCheckpointService
+}
+
+func (h *HTTPController) SetPlatformManager(manager *platforms.Manager) {
+	h.platformManager = manager
 }
 
 // NewHTTPController constructs the HTTP controller with injected services.
 func NewHTTPController(
-	authService authService,
 	sessionsService sessionService,
 	settingsService settingsService,
 	llmConfigsService llmConfigService,
@@ -144,20 +152,17 @@ func NewHTTPController(
 	skillPackage skillPackageService,
 	skillRuntime skillRuntimeService,
 	chatUploads chatUploadService,
-	tokenManager *auth.TokenManager,
 ) *HTTPController {
 	return &HTTPController{
 		skillPackage: skillPackage,
 		skillRuntime: skillRuntime,
 		chatUploads:  chatUploads,
 		settings:     settingsService,
-		auth:         authService,
 		sessions:     sessionsService,
 		llmConfigs:   llmConfigsService,
 		mcpConfigs:   mcpConfigsService,
 		platforms:    platformsService,
 		plans:        plansService,
-		tokenManager: tokenManager,
 	}
 }
 

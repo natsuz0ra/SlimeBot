@@ -38,7 +38,10 @@ func RunDesktopHost(input io.Reader, output io.Writer) error {
 	if err := runtime.EnsureAndLoadEnv(); err != nil {
 		return err
 	}
-	cfg := desktopConfig(startup.Token)
+	cfg, err := config.LoadValidated()
+	if err != nil {
+		return err
+	}
 	instance, err := NewDesktop(cfg, startup.Token)
 	if err != nil {
 		return err
@@ -62,11 +65,4 @@ func RunDesktopHost(input io.Reader, output io.Writer) error {
 	}()
 	<-ctx.Done()
 	return nil
-}
-
-func desktopConfig(token string) config.Config {
-	cfg := config.Load()
-	cfg.Frontend = ""
-	cfg.JWTSecret = token
-	return cfg
 }

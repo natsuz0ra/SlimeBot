@@ -12,11 +12,11 @@ import (
 )
 
 // buildAnthropicMessages converts ChatMessage slices to Anthropic system blocks and messages.
-func buildAnthropicMessages(messages []llmsvc.ChatMessage) ([]anthropic.TextBlockParam, []anthropic.MessageParam) {
+func buildAnthropicMessages(messages []llmsvc.ChatMessage, deepSeek bool) ([]anthropic.TextBlockParam, []anthropic.MessageParam) {
 	var systemBlocks []anthropic.TextBlockParam
 	var apiMessages []anthropic.MessageParam
 
-	for _, msg := range messages {
+	for i, msg := range messages {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
 		content := msg.Content
 
@@ -42,7 +42,12 @@ func buildAnthropicMessages(messages []llmsvc.ChatMessage) ([]anthropic.TextBloc
 			))
 
 		case "assistant":
-			blocks := buildAssistantBlocks(msg)
+			blocks := buildAssistantBlocks(msg, deepSeek)
+			if deepSeek && (len(msg.ToolCalls) > 0 || i > 0 && strings.EqualFold(messages[i-1].Role, "tool")) &&
+				(len(blocks) == 0 || blocks[0].OfThinking == nil) {
+				placeholder := anthropic.ContentBlockParamUnion{OfThinking: &anthropic.ThinkingBlockParam{Thinking: " ", Signature: ""}}
+				blocks = append([]anthropic.ContentBlockParamUnion{placeholder}, blocks...)
+			}
 			if len(blocks) > 0 {
 				apiMessages = append(apiMessages, anthropic.NewAssistantMessage(blocks...))
 			} else if content != "" {
@@ -66,12 +71,14 @@ func buildAnthropicMessages(messages []llmsvc.ChatMessage) ([]anthropic.TextBloc
 }
 
 // buildAssistantBlocks builds assistant message content blocks (text + tool_use).
-func buildAssistantBlocks(msg llmsvc.ChatMessage) []anthropic.ContentBlockParamUnion {
+func buildAssistantBlocks(msg llmsvc.ChatMessage, deepSeek bool) []anthropic.ContentBlockParamUnion {
 	var blocks []anthropic.ContentBlockParamUnion
 
 	for _, tb := range msg.ThinkingBlocks {
 		if strings.TrimSpace(tb.RedactedData) != "" {
-			blocks = append(blocks, anthropic.NewRedactedThinkingBlock(tb.RedactedData))
+			if !deepSeek {
+				blocks = append(blocks, anthropic.NewRedactedThinkingBlock(tb.RedactedData))
+			}
 			continue
 		}
 		if strings.TrimSpace(tb.Thinking) != "" {
@@ -164,10 +171,7 @@ func buildContentParts(parts []llmsvc.ChatMessageContentPart) []anthropic.Conten
 			}
 
 		case llmsvc.ChatMessageContentPartTypeAudio, llmsvc.ChatMessageContentPartTypeFile:
-			text := buildFallbackTextForPart(part)
-			if text != "" {
-				result = append(result, anthropic.NewTextBlock(text))
-			}
+			result = append(result, anthropic.NewTextBlock(buildFallbackTextForPart(part)))
 		}
 	}
 	return result

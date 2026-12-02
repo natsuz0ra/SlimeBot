@@ -159,14 +159,10 @@ mkdir -p "$HOME/.slimebot"
 if [ ! -f "$HOME/.slimebot/config.cfg" ]; then
   "$INSTALL_DIR/bin/slimebot" help >/dev/null
   cat > "$HOME/.slimebot/config.cfg" <<'EOF'
-SERVER_PORT=6247
-FRONTEND_PORT=7391
 DB_PATH=~/.slimebot/storage/data.db
 SKILLS_ROOT=~/.slimebot/skills
 CHAT_UPLOAD_ROOT=~/.slimebot/storage/chat_uploads
 WEB_SEARCH_API_KEY=YOUR_TAVILY_API_KEY
-JWT_SECRET=CHANGE_ME_TO_A_RANDOM_SECRET
-JWT_EXPIRE=21600
 EOF
 fi
 
@@ -179,4 +175,3 @@ if [ "$PATH_WAS_CONFIGURED" -eq 1 ]; then
 elif ! command -v slimebot >/dev/null 2>&1; then
   echo "If your shell cannot find slimebot, run: export PATH=\"$SHIM_DIR:\$PATH\""
 fi
-echo "Before starting the web service, set JWT_SECRET in $HOME/.slimebot/config.cfg"

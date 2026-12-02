@@ -1,38 +1,32 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  mdiChevronDown,
-  mdiCalendarClockOutline,
-  mdiCogOutline,
-  mdiDotsHorizontal,
-  mdiMagnify,
-  mdiFolderOutline,
-  mdiMessageTextOutline,
-  mdiSlack,
-  mdiWechat,
-  mdiPlus,
-  mdiWeatherNight,
-  mdiWeatherSunny,
-} from '@mdi/js'
+import { CalendarClock, ChevronDown, CircleArrowUp, Folder, MessageSquareText, Moon, PanelLeftClose, Pin, Plus, Search, SlidersHorizontal, Sun } from 'lucide-vue-next'
 import type { SessionItem } from '@/api/chat'
-import MdiIcon from '@/components/ui/MdiIcon.vue'
+import PlatformIcon from '@/components/ui/PlatformIcon.vue'
 import AppLogo from '@/components/ui/AppLogo.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import SidebarDirectoryFilter, { type DirectoryFilterOption } from '@/components/home/SidebarDirectoryFilter.vue'
+import SidebarSessionRow from '@/components/home/SidebarSessionRow.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import { useChatStore } from '@/stores/chat'
-import { groupSessionsByDirectory, type SessionGroup } from '@/utils/sessionGroups'
+import { buildSidebarSessionGroups, type SessionGroup } from '@/utils/sessionGroups'
 import { isMessagePlatformSessionId, listPlatformSessions, platformFromSessionId, platformSessionName } from '@/utils/messagePlatformSessions'
-import { detectMacPlatform, formatShortcutKeys } from '@/utils/shortcuts'
+import { detectMacPlatform, formatShortcutKeys, searchShortcutKeys } from '@/utils/shortcuts'
+import { useResizablePanel } from '@/composables/home/useResizablePanel'
+import type { MessagePlatformConfig } from '@/types/settings'
 
 const INITIAL_GROUP_SESSION_COUNT = 6
 
 const props = defineProps<{
   tasksActive?: boolean
   sessions: SessionItem[]
+  configuredPlatforms: MessagePlatformConfig[]
   currentSessionId?: string
   isDark: boolean
   hasUpdateNotice: boolean
+  updateAvailable?: boolean
+  updateLatestVersion?: string
   setSidebarListRef: (el: unknown) => void
 }>()
 
@@ -40,7 +34,9 @@ const emit = defineEmits<{
   createSession: [workingDirectory?: string]
   pickSession: [sessionId: string]
   toggleSessionMenu: [sessionId: string, event: MouseEvent]
+  toggleSidebar: []
   toggleTheme: []
+  quickUpdate: []
   openSettings: []
   openSearch: []
   openTasks: []
@@ -53,21 +49,45 @@ const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDeskto
 const newChatShortcut = isDesktop
   ? formatShortcutKeys(isMac, { mac: '⌘N', other: 'Ctrl+N' })
   : formatShortcutKeys(isMac, { mac: '⌘⇧O', other: 'Ctrl+Shift+O' })
-const searchShortcut = formatShortcutKeys(isMac, { mac: '⌘K', other: 'Ctrl+K' })
+const searchShortcut = searchShortcutKeys(isMac)
 const settingsShortcut = formatShortcutKeys(isMac, { mac: '⌘,', other: 'Ctrl+,' })
 
 const collapsed = ref<string[]>([])
 const platformCollapsed = ref(false)
 const groupSessionLimits = ref<Record<string, number>>({})
-const groupedSessions = computed(() => groupSessionsByDirectory(props.sessions.filter((session) => !isMessagePlatformSessionId(session.id)), t('workspaceUnclassified')))
-const platformSessions = computed(() => listPlatformSessions(props.sessions))
-function platformIcon(id: string) {
-  switch (platformFromSessionId(id)) {
-    case 'slack': return mdiSlack
-    case 'wechat': return mdiWechat
-    default: return mdiMessageTextOutline
-  }
-}
+const pinnedCollapsed = ref(false)
+const directoryFilter = ref('all')
+const nonPlatformSessions = computed(() => props.sessions.filter(session => !isMessagePlatformSessionId(session.id)))
+const sidebarGroups = computed(() => buildSidebarSessionGroups(
+  nonPlatformSessions.value,
+  t('workspaceUnclassified'),
+  directoryFilter.value === 'all' ? undefined : directoryFilter.value.slice(4),
+))
+const directoryOptions = computed<DirectoryFilterOption[]>(() => [
+  { value: 'all', label: t('sessionAllDirectories'), count: nonPlatformSessions.value.length, isAll: true },
+  ...sidebarGroups.value.directories.map(group => ({
+    value: `dir:${group.path}`,
+    label: group.name,
+    path: group.path || undefined,
+    count: group.sessions.length,
+  })),
+])
+watch(directoryOptions, options => {
+  if (!options.some(option => option.value === directoryFilter.value)) directoryFilter.value = 'all'
+})
+const platformSessions = computed(() => listPlatformSessions(props.sessions, props.configuredPlatforms))
+const {
+  width: sidebarWidth,
+  resizing: sidebarResizing,
+  startResize: startSidebarResize,
+  resetWidth: resetSidebarWidth,
+} = useResizablePanel({
+  storageKey: 'slimebot:sidebar-width',
+  defaultWidth: 222,
+  minWidth: 190,
+  maxWidth: () => (typeof window === 'undefined' ? 420 : Math.min(440, Math.round(window.innerWidth * 0.4))),
+  edge: 'right',
+})
 
 function sessionLimit(path: string) {
   return groupSessionLimits.value[path] || INITIAL_GROUP_SESSION_COUNT
@@ -102,55 +122,95 @@ function toggleGroup(path: string) {
 </script>
 
 <template>
-  <aside class="sidebar-panel absolute inset-y-0 left-0 w-64 flex flex-col z-30">
-    <div class="sidebar-header flex items-center justify-between px-3.5 h-12">
-      <div class="flex items-center gap-2 min-w-0">
-        <AppLogo :size="24" />
-        <span class="sb-text-primary text-[15px] font-semibold brand-tech-font truncate">SlimeBot</span>
-      </div>
-
-      <div class="flex items-center gap-1 flex-shrink-0">
+  <aside
+    class="sidebar-panel relative flex flex-col z-30"
+    :class="{ 'sidebar-panel--resizing': sidebarResizing }"
+    :style="{ '--sidebar-width': `${sidebarWidth}px` }"
+  >
+    <div class="sidebar-header desktop-drag flex shrink-0 items-center justify-between px-2.5 h-10">
+      <div class="flex items-center gap-1.5 min-w-0">
         <button
           type="button"
-          class="sb-text-muted w-8 h-8 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
-          :aria-label="t('newChat')"
-          :title="`${t('newChat')} (${newChatShortcut})`"
+          class="sidebar-header-btn sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg transition-colors duration-150 cursor-pointer"
+          :aria-label="t('scheduleToggleSidebar')"
+          :title="t('scheduleToggleSidebar')"
+          @click="emit('toggleSidebar')"
+        >
+          <PanelLeftClose :size="17" :stroke-width="1.75" aria-hidden="true" />
+        </button>
+        <AppLogo :size="20" />
+        <span class="sb-text-primary text-[15px] font-semibold brand-tech-font sidebar-brand-name truncate">SlimeBot</span>
+      </div>
+
+      <div class="flex items-center gap-0.5 flex-shrink-0">
+        <button
+          type="button"
+          class="sidebar-header-btn sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
+          :aria-label="t('shortcutNewChat')"
+          :title="`${t('shortcutNewChat')} (${newChatShortcut})`"
           @click="emit('createSession')"
         >
-          <MdiIcon :path="mdiPlus" :size="20" class="group-hover:scale-110 transition-transform duration-150" />
+          <Plus :size="18" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
         </button>
         <button
           type="button"
-          class="sb-text-muted w-8 h-8 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
+          class="sidebar-header-btn sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
           :aria-label="t('chatSearch')"
           :title="`${t('chatSearch')} (${searchShortcut})`"
           @click="emit('openSearch')"
         >
-          <MdiIcon :path="mdiMagnify" :size="20" class="group-hover:scale-110 transition-transform duration-150" />
+          <Search :size="17" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
         </button>
       </div>
     </div>
 
-    <nav class="sidebar-primary-nav" :aria-label="t('scheduleNavigation')">
+    <nav class="sidebar-primary-nav motion-cascade" :aria-label="t('scheduleNavigation')">
       <button type="button" class="sidebar-task-link" :class="{ active: tasksActive }" :aria-current="tasksActive ? 'page' : undefined" @click="emit('openTasks')">
-        <MdiIcon :path="mdiCalendarClockOutline" :size="19" />
+        <CalendarClock :size="19" :stroke-width="1.75" aria-hidden="true" />
         <span>{{ t('scheduleSettings') }}</span>
       </button>
     </nav>
     <div :ref="setSidebarListRef" class="scroll-area flex-1 overflow-y-auto py-2 px-1">
-      <section class="mb-1 px-0.5">
+      <div v-if="directoryOptions.length > 2 || directoryFilter !== 'all'" class="px-1 pb-2">
+        <SidebarDirectoryFilter
+          v-model="directoryFilter"
+          :options="directoryOptions"
+          :label="t('sessionAllDirectories')"
+          :clear-label="t('sessionClearDirectoryFilter')"
+        />
+      </div>
+      <section v-if="sidebarGroups.pinnedSessions.length" class="motion-cascade mb-1 border-b border-[var(--border-subtle)] pb-1">
+        <button
+          type="button" class="workspace-group flex h-9 w-full items-center gap-1.5 rounded-lg px-2 text-left text-sm font-semibold cursor-pointer"
+          :aria-expanded="!pinnedCollapsed" @click="pinnedCollapsed = !pinnedCollapsed"
+        >
+          <ChevronDown :size="13" :stroke-width="1.75" :class="pinnedCollapsed ? '-rotate-90' : ''" aria-hidden="true" />
+          <Pin :size="14" :stroke-width="1.75" aria-hidden="true" />
+          {{ t('sessionPinned') }} <span class="sb-text-muted ml-1 text-xs">{{ sidebarGroups.pinnedSessions.length }}</span>
+        </button>
+        <div class="desktop-accordion" :data-collapsed="pinnedCollapsed" :inert="pinnedCollapsed">
+          <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
+          <SidebarSessionRow
+            v-for="item in sidebarGroups.pinnedSessions" :key="item.id" :item="item" :active="item.id === currentSessionId"
+            @pick="emit('pickSession', item.id)" @menu="emit('toggleSessionMenu', item.id, $event)"
+          />
+          </div>
+        </div>
+      </section>
+      <section v-if="directoryFilter === 'all'" class="motion-cascade mb-1 px-0.5">
         <button
           type="button"
           class="workspace-group flex h-9 w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-semibold cursor-pointer"
           :aria-expanded="!platformCollapsed"
           @click="platformCollapsed = !platformCollapsed"
         >
-          <MdiIcon :path="mdiChevronDown" :size="13" class="flex-shrink-0 transition-transform duration-150" :class="platformCollapsed ? '-rotate-90' : ''" />
-          <MdiIcon :path="mdiMessageTextOutline" :size="18" class="flex-shrink-0" />
+          <ChevronDown :size="13" :stroke-width="1.75" class="flex-shrink-0 transition-transform duration-150" :class="platformCollapsed ? '-rotate-90' : ''" aria-hidden="true" />
+          <MessageSquareText :size="18" :stroke-width="1.75" class="flex-shrink-0" aria-hidden="true" />
           <TruncationTooltip inherit-group :text="t('messagePlatformSession')" wrapper-class="min-w-0 flex-1" content-class="text-sm font-semibold" />
           <span class="platform-badge rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-none">IM</span>
         </button>
-        <div v-if="!platformCollapsed" class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
+        <div class="desktop-accordion" :data-collapsed="platformCollapsed" :inert="platformCollapsed">
+          <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
           <div
             v-for="item in platformSessions"
             :key="item.id"
@@ -164,15 +224,15 @@ function toggleGroup(path: string) {
               @click="emit('pickSession', item.id)"
             >
               <span v-if="item.id === currentSessionId" class="session-active-indicator absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full" />
-              <img v-if="platformFromSessionId(item.id) === 'telegram'" src="/im_icon/telegram.svg" alt="" class="mr-2 h-4 w-4 flex-shrink-0" />
-              <MdiIcon v-else :path="platformIcon(item.id)" :size="16" class="mr-2 flex-shrink-0" />
-              <TruncationTooltip inherit-group :text="platformSessionName(item.id, t('telegram'))" wrapper-class="min-w-0 flex-1" content-class="text-sm" />
+              <PlatformIcon :platform="platformFromSessionId(item.id)" :size="16" class="mr-2" />
+              <TruncationTooltip inherit-group :text="platformSessionName(item.id, t)" wrapper-class="min-w-0 flex-1" content-class="text-sm" />
             </button>
+          </div>
           </div>
         </div>
       </section>
 
-      <section v-for="group in groupedSessions" :key="group.path || 'unclassified'" class="mb-1">
+      <section v-for="(group, index) in sidebarGroups.directoryGroups" :style="{ '--reveal-index': index + 2 }" :key="group.path || 'unclassified'" class="motion-cascade mb-1">
         <div class="group flex items-center gap-1 px-0.5 min-w-0">
           <button
             type="button"
@@ -181,8 +241,8 @@ function toggleGroup(path: string) {
             :aria-expanded="isGroupExpanded(group.path)"
             @click="toggleGroup(group.path)"
           >
-            <MdiIcon :path="mdiChevronDown" :size="13" class="flex-shrink-0 transition-transform duration-150" :class="!isGroupExpanded(group.path) ? '-rotate-90' : ''" />
-            <MdiIcon :path="mdiFolderOutline" :size="18" class="flex-shrink-0" />
+            <ChevronDown :size="13" :stroke-width="1.75" class="flex-shrink-0 transition-transform duration-150" :class="!isGroupExpanded(group.path) ? '-rotate-90' : ''" aria-hidden="true" />
+            <Folder :size="18" :stroke-width="1.75" class="flex-shrink-0" aria-hidden="true" />
             <span class="min-w-0 truncate">{{ group.name }}</span>
           </button>
           <button
@@ -192,54 +252,28 @@ function toggleGroup(path: string) {
             :title="t('workspaceNewChat')"
             :aria-label="t('workspaceNewChat')"
             @click="emit('createSession', group.path)"
-          ><MdiIcon :path="mdiPlus" :size="15" /></button>
+          ><Plus :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
         </div>
-        <div v-if="isGroupExpanded(group.path)" class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
-          <div
-            v-for="item in visibleSessions(group)"
-            :key="item.id"
-            class="workspace-session-row group group/tip relative flex h-9 min-w-0 items-center rounded-lg"
-            :class="item.id === currentSessionId ? 'workspace-session-row-active' : ''"
-          >
-            <button
-              type="button"
-              class="workspace-session-main relative flex h-full min-w-0 flex-1 items-center rounded-lg px-2 pr-9 text-left cursor-pointer"
-              :aria-current="item.id === currentSessionId ? 'page' : undefined"
-              @click="emit('pickSession', item.id)"
-            >
-              <span v-if="item.id === currentSessionId" class="session-active-indicator absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full" />
-              <TruncationTooltip inherit-group :text="item.name" wrapper-class="min-w-0 flex-1" content-class="text-sm" />
-            </button>
-            <span
-              v-if="store.runningSessionIds.has(item.id) || store.unreadSessionIds.has(item.id)"
-              class="session-activity absolute right-2.5 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center pointer-events-none"
-              role="img"
-              :aria-label="t(store.runningSessionIds.has(item.id) ? 'sessionRunning' : 'sessionUnread')"
-              :title="t(store.runningSessionIds.has(item.id) ? 'sessionRunning' : 'sessionUnread')"
-            >
-              <LoadingSpinner v-if="store.runningSessionIds.has(item.id)" size-class="w-3.5 h-3.5" class="session-running-spinner" aria-hidden="true" />
-              <span v-else class="session-unread-dot h-1.5 w-1.5 rounded-full" />
-            </span>
-            <button
-              type="button"
-              class="workspace-session-menu absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-md transition-colors duration-150 cursor-pointer flex-shrink-0"
-              :aria-label="t('sessionMenu')"
-              @click.stop="emit('toggleSessionMenu', item.id, $event as MouseEvent)"
-            ><MdiIcon :path="mdiDotsHorizontal" :size="15" /></button>
-          </div>
-          <div v-if="group.sessions.length > INITIAL_GROUP_SESSION_COUNT" class="workspace-session-actions flex items-center gap-1">
+        <div class="desktop-accordion" :data-collapsed="!isGroupExpanded(group.path)" :inert="!isGroupExpanded(group.path)">
+          <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
+          <SidebarSessionRow
+            v-for="item in visibleSessions(group)" :key="item.id" :item="item" :active="item.id === currentSessionId"
+            @pick="emit('pickSession', item.id)" @menu="emit('toggleSessionMenu', item.id, $event)"
+          />
+          <div v-if="group.sessions.length > INITIAL_GROUP_SESSION_COUNT" class="workspace-session-actions w-full">
             <button
               v-if="visibleSessions(group).length < group.sessions.length"
               type="button"
-              class="workspace-session-more rounded-md px-3 py-1 text-xs cursor-pointer"
+              class="workspace-session-more flex h-8 w-full items-center rounded-lg px-2 text-left text-xs cursor-pointer"
               @click="showMoreSessions(group)"
             >{{ t('workspaceShowMore') }}</button>
             <button
               v-else-if="sessionLimit(group.path) > INITIAL_GROUP_SESSION_COUNT"
               type="button"
-              class="workspace-session-more rounded-md px-3 py-1 text-xs cursor-pointer"
+              class="workspace-session-more flex h-8 w-full items-center rounded-lg px-2 text-left text-xs cursor-pointer"
               @click="showFewerSessions(group.path)"
             >{{ t('workspaceShowLess') }}</button>
+          </div>
           </div>
         </div>
       </section>
@@ -251,10 +285,7 @@ function toggleGroup(path: string) {
         :disabled="store.loadingMoreSessions"
         @click="store.loadMoreSessions()"
       >
-        <svg v-if="store.loadingMoreSessions" class="loading-spinner-accent animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-        </svg>
+        <LoadingSpinner v-if="store.loadingMoreSessions" size-class="size-4" />
         {{ t('workspaceLoadMoreSessions') }}
       </button>
     </div>
@@ -263,23 +294,44 @@ function toggleGroup(path: string) {
       <div class="flex items-center gap-1">
         <button
           type="button"
-          class="sb-text-muted w-9 h-9 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
-          @click="emit('toggleTheme')"
-        >
-          <MdiIcon :path="isDark ? mdiWeatherSunny : mdiWeatherNight" :size="20" />
-        </button>
-        <button
-          type="button"
-          class="settings-action-btn flex-1 flex items-center gap-2.5 px-3 h-9 rounded-xl text-sm transition-all duration-150 cursor-pointer"
+          class="settings-action-btn flex-1 min-w-0 flex items-center gap-2.5 px-3 h-9 rounded-xl text-sm transition-all duration-150 cursor-pointer"
           :title="`${t('settings')} (${settingsShortcut})`"
           @click="emit('openSettings')"
         >
-          <MdiIcon :path="mdiCogOutline" :size="19" />
-          <span class="font-medium">{{ t('settings') }}</span>
+          <SlidersHorizontal :size="19" :stroke-width="1.75" aria-hidden="true" />
+          <span class="font-medium truncate">{{ t('settings') }}</span>
           <span v-if="hasUpdateNotice" class="update-notice-dot" aria-hidden="true" />
+        </button>
+        <button
+          v-if="updateAvailable"
+          type="button"
+          class="sidebar-quick-update-btn w-8 h-8 flex items-center justify-center rounded-full transition-all duration-150 cursor-pointer flex-shrink-0"
+          :title="updateLatestVersion ? t('updateQuickActionVersion', { version: updateLatestVersion }) : t('updateQuickAction')"
+          :aria-label="updateLatestVersion ? t('updateQuickActionVersion', { version: updateLatestVersion }) : t('updateQuickAction')"
+          @click="emit('quickUpdate')"
+        >
+          <CircleArrowUp :size="18" :stroke-width="2" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sidebar-theme-btn sb-text-muted w-9 h-9 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
+          :title="t('toggleTheme')"
+          :aria-label="t('toggleTheme')"
+          @click="emit('toggleTheme')"
+        >
+          <component :is="isDark ? Sun : Moon" :size="19" :stroke-width="1.75" aria-hidden="true" />
         </button>
       </div>
     </div>
+    <div
+      class="sidebar-resize-handle"
+      :class="{ 'is-resizing': sidebarResizing }"
+      role="separator"
+      aria-orientation="vertical"
+      :aria-label="t('workspaceResize')"
+      @pointerdown="startSidebarResize($event)"
+      @dblclick="resetSidebarWidth"
+    />
   </aside>
 </template>
 
@@ -294,19 +346,6 @@ function toggleGroup(path: string) {
 .workspace-group:hover, .workspace-group:focus-visible, .workspace-group-add:hover, .workspace-group-add:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
 .workspace-group-add { color: var(--text-muted); }
 .workspace-session-list { border-color: var(--border-subtle); }
-.workspace-session-row { color: var(--text-secondary); border: 1px solid transparent; transition: background 150ms ease, color 150ms ease, border-color 150ms ease; }
-.workspace-session-row:hover, .workspace-session-row:focus-within { color: var(--text-primary); background: var(--bg-hover); }
-.workspace-session-row-active { color: var(--text-primary); background: var(--bg-active); border-color: var(--border-subtle); }
-.workspace-session-row-active:hover, .workspace-session-row-active:focus-within { background: var(--bg-active); }
-.session-running-spinner.loading-spinner-accent { color: var(--text-muted); }
-.session-unread-dot { background: var(--sb-brand); }
-@media (prefers-reduced-motion: reduce) { .session-running-spinner { animation-duration: 2.5s; } }
-.workspace-session-row-active .workspace-session-main { font-weight: 600; }
-.workspace-session-main:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
-.workspace-session-menu { color: var(--text-muted); opacity: 0; }
-.workspace-session-row:hover .workspace-session-menu, .workspace-session-menu:focus-visible { opacity: 1; }
-.workspace-session-row:hover .session-activity, .workspace-session-row:has(.workspace-session-menu:focus-visible) .session-activity { opacity: 0; }
-.workspace-session-menu:hover, .workspace-session-menu:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
 .workspace-session-more, .workspace-load-more { color: var(--text-muted); transition: background 150ms ease, color 150ms ease; }
 .workspace-session-more:hover, .workspace-session-more:focus-visible, .workspace-load-more:hover:not(:disabled), .workspace-load-more:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
 .update-notice-dot {
@@ -316,5 +355,69 @@ function toggleGroup(path: string) {
   border-radius: 999px;
   background: #ef4444;
   box-shadow: 0 0 0 2px var(--sidebar-bg);
+}
+.sidebar-quick-update-btn {
+  color: var(--tool-success-dot);
+  background: var(--tool-success-bg);
+  border: 1px solid var(--tool-success-border);
+}
+.sidebar-quick-update-btn:hover {
+  color: var(--tool-success-text);
+  background: var(--tool-success-bg-hover);
+  transform: translateY(-0.5px);
+}
+.sidebar-quick-update-btn:focus-visible,
+.sidebar-theme-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.sidebar-theme-btn:hover,
+.sidebar-header-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  z-index: 40;
+  cursor: col-resize;
+  -webkit-app-region: no-drag;
+}
+.sidebar-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 140ms ease;
+}
+.sidebar-resize-handle:hover::after,
+.sidebar-resize-handle.is-resizing::after {
+  background: var(--primary-alpha-38);
+}
+</style>
+
+<style>
+.workspace-session-row { color: var(--text-secondary); border: 1px solid transparent; transition: background 150ms ease, color 150ms ease, border-color 150ms ease; }
+.workspace-session-row:hover, .workspace-session-row:focus-within { color: var(--text-primary); background: var(--bg-hover); }
+.workspace-session-row-active { color: var(--sb-brand); background: var(--primary-alpha-08); border-color: var(--primary-alpha-18); }
+.workspace-session-row-active:hover, .workspace-session-row-active:focus-within { color: var(--sb-brand); background: var(--primary-alpha-10); }
+.session-running-spinner.loading-spinner-accent { color: var(--text-muted); }
+.session-unread-dot { background: var(--sb-brand); }
+@media (prefers-reduced-motion: reduce) { .session-running-spinner { animation-duration: 2.5s; } }
+.workspace-session-row-active .workspace-session-main { font-weight: 600; }
+.workspace-session-main:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
+.workspace-session-menu { color: var(--text-muted); opacity: 0; }
+.workspace-session-row:hover .workspace-session-menu, .workspace-session-menu:focus-visible { opacity: 1; }
+.workspace-session-row:hover .session-activity, .workspace-session-row:has(.workspace-session-menu:focus-visible) .session-activity { opacity: 0; }
+.workspace-session-menu:hover, .workspace-session-menu:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
+@media (hover: none) {
+  .workspace-session-menu { opacity: 1; }
+  .workspace-session-row .session-activity { right: 2rem; }
 }
 </style>

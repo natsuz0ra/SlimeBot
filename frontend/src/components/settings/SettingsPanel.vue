@@ -1,34 +1,34 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { mdiClose } from '@mdi/js'
+import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
 import CodeMirror from 'vue-codemirror6'
 
-import MdiIcon from '@/components/ui/MdiIcon.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import AppPasswordInput from '@/components/ui/AppPasswordInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import SettingsBasicTab from '@/components/settings/SettingsBasicTab.vue'
+import ProviderPresetDialog from '@/components/settings/ProviderPresetDialog.vue'
 import SettingsLLMTab from '@/components/settings/SettingsLLMTab.vue'
 import SettingsMCPTab from '@/components/settings/SettingsMCPTab.vue'
+import SettingsACPTab from '@/components/settings/SettingsACPTab.vue'
 import SettingsSkillsTab from '@/components/settings/SettingsSkillsTab.vue'
 import SettingsAgentsTab from '@/components/settings/SettingsAgentsTab.vue'
 import SettingsMemoryTab from '@/components/settings/SettingsMemoryTab.vue'
 import SettingsPrivacyTab from '@/components/settings/SettingsPrivacyTab.vue'
 import SettingsUsageTab from '@/components/settings/SettingsUsageTab.vue'
 import SettingsPlatformTab from '@/components/settings/SettingsPlatformTab.vue'
+import PlatformConfigDialog from '@/components/settings/PlatformConfigDialog.vue'
 import SettingsUpdateTab from '@/components/settings/SettingsUpdateTab.vue'
 import SettingsAboutTab from '@/components/settings/SettingsAboutTab.vue'
-import AccountEditDialog from '@/components/settings/AccountEditDialog.vue'
 import { llmAPI } from '@/api/llm'
 import { mcpAPI } from '@/api/mcp'
 import { settingAPI } from '@/api/settings'
 import { memoryAPI } from '@/api/memory'
 import { agentsInstructionsAPI } from '@/api/agentsInstructions'
 import { skillsAPI } from '@/api/skills'
-import { messagePlatformAPI } from '@/api/messagePlatform'
-import type { AppSettings, ApprovalMode, LLMConfig, LLMProvider, MCPConfig, MemorySnapshot, MemoryTarget, MessagePlatformConfig, ProxyTestResult, SandboxMode, SettingsTabKey, SkillItem, ThinkingLevel } from '@/types/settings'
+import type { AppSettings, ApprovalMode, LLMConfig, LLMProvider, MCPConfig, MemorySnapshot, MemoryTarget, ProxyTestResult, SandboxMode, SettingsTabKey, SkillItem, ThinkingLevel } from '@/types/settings'
 import { useToast } from '@/composables/useToast'
 import { useSettingsLLM } from '@/composables/settings/useSettingsLLM'
 import { useSettingsMCP } from '@/composables/settings/useSettingsMCP'
@@ -39,16 +39,11 @@ import { useSettingsConfirmDialog } from '@/composables/settings/useSettingsConf
 import { useSettingsWebSearch } from '@/composables/settings/useSettingsWebSearch'
 import { useLanguagePreference, type LanguageCode } from '@/composables/useLanguagePreference'
 import { createWebSandboxModeOptions, toWebSandboxMode } from '@/utils/sandboxSettings'
-import { useAuthStore } from '@/stores/auth'
-import { useChatStore } from '@/stores/chat'
-import { useRouter } from 'vue-router'
 import type { UpdateCheckResult } from '@/types/update'
 
 const emit = defineEmits<{
-  close: []
   llmChanged: []
   openSession: [sessionId: string]
-  budgetSaved: []
 }>()
 
 const props = defineProps<{
@@ -60,23 +55,21 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const toast = useToast()
-const authStore = useAuthStore()
-const chatStore = useChatStore()
-const router = useRouter()
 const { language, languageSelectOptions, savingLanguage, loadLanguage, changeLanguage } = useLanguagePreference()
 
-const settingsTabs: { key: SettingsTabKey; labelKey: string }[] = [
-  { key: 'basic', labelKey: 'basicSettings' },
-  { key: 'llm', labelKey: 'llmSettings' },
-  { key: 'mcp', labelKey: 'mcpSettings' },
-  { key: 'skills', labelKey: 'skillsSettings' },
-  { key: 'agents', labelKey: 'agentsSettings' },
-  { key: 'memory', labelKey: 'memorySettings' },
-  { key: 'privacy', labelKey: 'privacySettings' },
-  { key: 'usage', labelKey: 'usageSettings' },
-  { key: 'platform', labelKey: 'messagePlatformSettings' },
-  { key: 'update', labelKey: 'updateSettings' },
-  { key: 'about', labelKey: 'aboutSettings' },
+const settingsTabs: { key: SettingsTabKey; labelKey: string; icon: LucideIcon }[] = [
+  { key: 'basic', labelKey: 'basicSettings', icon: SlidersHorizontal },
+  { key: 'llm', labelKey: 'llmSettings', icon: Server },
+  { key: 'mcp', labelKey: 'mcpSettings', icon: Plug },
+  { key: 'acp', labelKey: 'acpSettings', icon: Terminal },
+  { key: 'skills', labelKey: 'skillsSettings', icon: Puzzle },
+  { key: 'agents', labelKey: 'agentsSettings', icon: FileText },
+  { key: 'memory', labelKey: 'memorySettings', icon: Notebook },
+  { key: 'privacy', labelKey: 'privacySettings', icon: Shield },
+  { key: 'usage', labelKey: 'usageSettings', icon: ChartNoAxesColumn },
+  { key: 'platform', labelKey: 'messagePlatformSettings', icon: MessageSquareText },
+  { key: 'update', labelKey: 'updateSettings', icon: CircleArrowDown },
+  { key: 'about', labelKey: 'aboutSettings', icon: Info },
 ]
 
 const tab = ref<SettingsTabKey>(props.initialTab || 'basic')
@@ -91,7 +84,6 @@ const llmList = ref<LLMConfig[]>([])
 const providerList = ref<LLMProvider[]>([])
 const mcpList = ref<MCPConfig[]>([])
 const skillsList = ref<SkillItem[]>([])
-const messagePlatformList = ref<MessagePlatformConfig[]>([])
 const loading = ref(false)
 const llmDialogVisible = ref(false)
 const providerDialogVisible = ref(false)
@@ -118,9 +110,6 @@ watch(proxyUrl, () => {
   proxyTestError.value = ''
 })
 const skillsFileInputRef = ref<HTMLInputElement | null>(null)
-const accountDialogVisible = ref(false)
-const messagePlatformDialogVisible = ref(false)
-const messagePlatformSubmitting = ref(false)
 const messagePlatformDefaultModel = ref('')
 watch(llmList, (models) => {
   if (messagePlatformDefaultModel.value && !models.some((model) => model.id === messagePlatformDefaultModel.value)) {
@@ -150,7 +139,6 @@ const {
   providerForm,
   providerEditingId,
   modelForm,
-  providerDialogTitleKey,
   modelDialogTitleKey,
   contextSizeDisplay,
   contextSizeManual,
@@ -238,21 +226,33 @@ const {
 } = skillsActions
 
 const {
-  messagePlatformForm,
-  telegramConfig,
+  platforms,
+  catalog: platformCatalog,
+  catalogLoading: platformCatalogLoading,
+  catalogFailed: platformCatalogFailed,
+  listLoading: platformListLoading,
+  listFailed: platformListFailed,
+  mutating: platformMutating,
+  dialogVisible: messagePlatformDialogVisible,
+  editingPlatform,
+  tests: platformTests,
+  loadCatalog: loadPlatformCatalog,
+  refreshPlatforms,
   messagePlatformModelOptions,
   messagePlatformThinkingOptions,
+  messagePlatformEffectiveThinkingLevel,
+  messagePlatformThinkingStatus,
   messagePlatformApprovalOptions,
   openMessagePlatformDialog,
   saveMessagePlatformConfig,
-  toggleTelegramEnabled,
+  togglePlatform,
+  removePlatform,
+  testPlatform,
   saveMessagePlatformDefaultModel,
   saveMessagePlatformThinkingLevel,
   saveMessagePlatformApprovalMode,
 } = useSettingsMessagePlatform({
-  messagePlatformList,
-  messagePlatformDialogVisible,
-  messagePlatformSubmitting,
+  active: () => tab.value === 'platform',
   messagePlatformDefaultModel,
   messagePlatformThinkingLevel,
   messagePlatformApprovalMode,
@@ -291,7 +291,6 @@ async function loadData() {
     const agentsInstructions = await agentsInstructionsAPI.get()
     agentsInstructionsContent.value = agentsInstructions.content
     agentsInstructionsPath.value = agentsInstructions.path
-    messagePlatformList.value = await messagePlatformAPI.list()
     await loadMemorySnapshot()
   } finally {
     loading.value = false
@@ -431,21 +430,6 @@ function deleteMemoryEntry(target: MemoryTarget, index: number) {
   })
 }
 
-function openAccountDialog() {
-  accountDialogVisible.value = true
-}
-
-function logout() {
-  chatStore.disconnectSocket({ silentConnectionNotice: true })
-  chatStore.resetToNewSession()
-  authStore.clearAuth()
-  void router.replace('/login')
-}
-
-function onAccountUpdated() {
-  accountDialogVisible.value = false
-}
-
 function deleteLLM(id: string) {
   confirmDeleteDescription.value = 'confirmDeleteItem'
   openConfirmDialog(async () => {
@@ -487,6 +471,11 @@ function deleteSkill(id: string) {
   })
 }
 
+function deletePlatform(id: string) {
+  confirmDeleteDescription.value = 'platformGateway.deleteConfirm'
+  openConfirmDialog(() => removePlatform(id))
+}
+
 function toggleSkillEnabled(id: string, enabled: boolean) {
   void setSkillEnabled(id, enabled)
 }
@@ -516,31 +505,13 @@ watch(tab, (nextTab) => {
 
 <template>
   <div class="h-full flex flex-col overflow-hidden settings-root">
-    <div class="flex items-center justify-between px-5 h-13 flex-shrink-0 settings-header">
-      <div class="flex items-center gap-2.5">
-        <div class="w-6 h-6 rounded-md flex items-center justify-center" style="background: var(--bg-subtle); border: 1px solid var(--border-default); color: var(--text-secondary)">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </div>
-        <span class="settings-title">{{ t('settings') }}</span>
-      </div>
-      <button
-        type="button"
-        class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer settings-close-btn"
-        @click="emit('close')"
-      >
-        <MdiIcon :path="mdiClose" :size="15" />
-      </button>
-    </div>
-
     <div class="flex flex-1 overflow-hidden settings-body">
       <aside class="w-44 flex-shrink-0 p-2.5 flex flex-col gap-1 overflow-y-auto settings-sidebar">
         <button
           v-for="item in settingsTabs"
           :key="item.key"
           type="button"
-          class="relative w-full text-left px-3.5 h-9 rounded-xl transition-all duration-150 cursor-pointer settings-tab flex items-center gap-2"
+          class="relative w-full shrink-0 text-left px-3.5 h-9 rounded-xl transition-colors duration-150 cursor-pointer settings-tab flex items-center gap-2"
           :class="tab === item.key ? 'settings-tab-active' : 'settings-tab-inactive'"
           @click="tab = item.key"
         >
@@ -549,6 +520,7 @@ watch(tab, (nextTab) => {
             class="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 rounded-r-full"
             style="background: var(--sb-brand)"
           />
+          <component :is="item.icon" :size="16" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
           <span class="settings-tab-label">{{ t(item.labelKey) }}</span>
           <span v-if="item.key === 'update' && hasUpdateNotice" class="update-notice-dot" aria-hidden="true" />
         </button>
@@ -579,9 +551,7 @@ watch(tab, (nextTab) => {
           :testing-proxy="testingProxy"
           :proxy-test-result="proxyTestResult"
           :proxy-test-error="proxyTestError"
-          @open-account="openAccountDialog"
           @open-web-search="openWebSearchDialog"
-          @logout="logout"
           @language-change="onLanguageChange"
           @sandbox-mode-change="onSandboxModeChange"
           @sandbox-network-change="onSandboxNetworkChange"
@@ -632,6 +602,8 @@ watch(tab, (nextTab) => {
           @edit="openMCPEditDialog"
           @delete="deleteMCP"
         />
+
+        <SettingsACPTab v-if="tab === 'acp'" @changed="emit('llmChanged')" />
 
         <SettingsSkillsTab
           v-if="tab === 'skills'"
@@ -686,17 +658,27 @@ watch(tab, (nextTab) => {
           v-if="tab === 'platform'"
           :message-platform-default-model="messagePlatformDefaultModel"
           :message-platform-model-options="messagePlatformModelOptions"
-          :message-platform-thinking-level="messagePlatformThinkingLevel"
+          :message-platform-thinking-level="messagePlatformEffectiveThinkingLevel"
+          :message-platform-thinking-status="messagePlatformThinkingStatus"
           :message-platform-thinking-options="messagePlatformThinkingOptions"
           :message-platform-approval-mode="messagePlatformApprovalMode"
           :message-platform-approval-options="messagePlatformApprovalOptions"
           :llm-rows-empty="llmRows.length === 0"
-          :telegram-config="telegramConfig"
+          :platforms="platforms"
+          :catalog="platformCatalog"
+          :loading="platformListLoading"
+          :failed="platformListFailed"
+          :mutating="platformMutating"
+          :tests="platformTests"
           @update:message-platform-default-model="saveMessagePlatformDefaultModel($event)"
           @update:message-platform-thinking-level="saveMessagePlatformThinkingLevel($event)"
           @update:message-platform-approval-mode="saveMessagePlatformApprovalMode($event)"
-          @toggle-telegram="toggleTelegramEnabled"
-          @open-bind="openMessagePlatformDialog"
+          @add="openMessagePlatformDialog()"
+          @edit="openMessagePlatformDialog"
+          @toggle="togglePlatform"
+          @test="testPlatform"
+          @remove="deletePlatform"
+          @retry="refreshPlatforms(true)"
         />
 
         <SettingsUpdateTab v-if="tab === 'update'" @update-check-loaded="props.setUpdateCheckResult" />
@@ -705,59 +687,19 @@ watch(tab, (nextTab) => {
         <SettingsUsageTab
           v-if="tab === 'usage'"
           @open-session="emit('openSession', $event)"
-          @budget-saved="emit('budgetSaved')"
         />
         <SettingsAboutTab v-if="tab === 'about'" />
       </section>
     </div>
   </div>
 
-  <AppDialog
+  <ProviderPresetDialog
     v-model:visible="providerDialogVisible"
-    :title="t(providerDialogTitleKey)"
-    :confirm-text="t('confirm')"
-    :cancel-text="t('cancel')"
-    :confirm-loading="providerSubmitting"
-    width="440px"
-    @confirm="saveProvider"
-  >
-    <div class="flex flex-col gap-4">
-      <div class="flex flex-col gap-1.5">
-        <label class="settings-dialog-label">{{ t('provider') }}</label>
-        <div class="flex gap-3">
-          <label class="flex items-center gap-1.5 cursor-pointer settings-radio-label">
-            <input type="radio" v-model="providerForm.protocol" value="openai" style="accent-color: var(--sb-brand)" />
-            {{ t('providerOpenAI') }}
-          </label>
-          <label class="flex items-center gap-1.5 cursor-pointer settings-radio-label">
-            <input type="radio" v-model="providerForm.protocol" value="anthropic" style="accent-color: var(--sb-brand)" />
-            {{ t('providerAnthropic') }}
-          </label>
-          <label class="flex items-center gap-1.5 cursor-pointer settings-radio-label">
-            <input type="radio" v-model="providerForm.protocol" value="deepseek" style="accent-color: var(--sb-brand)" />
-            {{ t('providerDeepSeek') }}
-          </label>
-        </div>
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <label for="llm-provider-name" class="settings-dialog-label">{{ t('name') }}</label>
-        <AppTextInput id="llm-provider-name" v-model="providerForm.name" />
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <label for="llm-provider-url" class="settings-dialog-label">{{ t('baseUrl') }}</label>
-        <AppTextInput id="llm-provider-url" v-model="providerForm.baseUrl" placeholder="https://api.example.com/v1" />
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <label for="llm-provider-key" class="settings-dialog-label">{{ t('apiKey') }}</label>
-        <AppPasswordInput id="llm-provider-key" v-model="providerForm.apiKey" :disabled="providerForm.clearApiKey" autocomplete="new-password" />
-        <span class="settings-item-meta">{{ t(providerEditingId ? 'providerKeyHint' : 'providerKeyOptionalHint') }}</span>
-        <label v-if="providerEditingId && providerRows.find(item => item.id === providerEditingId)?.hasApiKey" class="flex items-center gap-2 settings-radio-label cursor-pointer">
-          <input v-model="providerForm.clearApiKey" type="checkbox" style="accent-color: var(--sb-brand)" />
-          {{ t('clearProviderKey') }}
-        </label>
-      </div>
-    </div>
-  </AppDialog>
+    :initial-form="providerForm"
+    :editing-provider="providerRows.find(provider => provider.id === providerEditingId)"
+    :saving="providerSubmitting"
+    @save="saveProvider"
+  />
 
   <AppDialog
     v-model:visible="llmDialogVisible"
@@ -859,11 +801,6 @@ watch(tab, (nextTab) => {
     </div>
   </AppDialog>
 
-  <AccountEditDialog
-    v-model:visible="accountDialogVisible"
-    @success="onAccountUpdated"
-  />
-
   <AppDialog
     v-model:visible="webSearchDialogVisible"
     :title="t('webSearchSetting')"
@@ -882,23 +819,17 @@ watch(tab, (nextTab) => {
     </div>
   </AppDialog>
 
-  <AppDialog
+  <PlatformConfigDialog
     v-model:visible="messagePlatformDialogVisible"
-    :title="t('messagePlatformBindTitle')"
-    :confirm-text="t('confirm')"
-    :cancel-text="t('cancel')"
-    :confirm-loading="messagePlatformSubmitting"
-    width="480px"
-    @confirm="saveMessagePlatformConfig"
-  >
-    <div class="flex flex-col gap-3">
-      <p class="settings-item-sub">{{ t('messagePlatformBindDesc') }}</p>
-      <div class="flex flex-col gap-1.5">
-        <label class="settings-dialog-label">{{ t('botToken') }}</label>
-        <AppPasswordInput v-model="messagePlatformForm.botToken" />
-      </div>
-    </div>
-  </AppDialog>
+    :catalog="platformCatalog"
+    :configs="platforms"
+    :editing="editingPlatform"
+    :catalog-loading="platformCatalogLoading"
+    :catalog-failed="platformCatalogFailed"
+    :saving="platformMutating"
+    @retry-catalog="loadPlatformCatalog"
+    @save="saveMessagePlatformConfig"
+  />
 </template>
 
 <style>

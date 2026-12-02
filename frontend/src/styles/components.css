@@ -32,23 +32,40 @@
   border-right: 1px solid #313131 !important;
 }
 
-.settings-overlay {
-  background: var(--overlay-backdrop);
+.desktop-icon {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  transition: background 140ms ease, color 140ms ease;
 }
+.desktop-icon:hover { background: var(--bg-hover); color: var(--text-primary); }
+.desktop-icon[aria-pressed="true"] { background: var(--primary-alpha-10); color: var(--sb-brand); }
 
-.settings-modal-size {
-  max-width: min(86vw, 1080px);
-  height: min(80vh, 760px);
+.glass-card {
+  background: var(--glass-card);
+  backdrop-filter: var(--glass-blur-l2);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--glass-rim);
 }
-
-.floating-session-menu {
-  background: var(--menu-bg);
+.composer-suggestion-menu {
+  position: absolute;
+  z-index: 45;
+  inset: auto 0 calc(100% + 6px);
+  max-width: 460px;
+  overflow: hidden;
   border: 1px solid var(--menu-border);
-  box-shadow: var(--menu-shadow);
+  border-radius: 10px;
+  background: var(--glass-composer-menu);
+  backdrop-filter: var(--glass-blur-l3);
+  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
 }
-
-.settings-modal {
-  background: var(--bg-main);
-  border: 1px solid var(--card-border);
-  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.3);
+.floating-session-menu, .top-menu-glass {
+  background: var(--glass-popover);
+  backdrop-filter: var(--glass-blur-l3);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
 }

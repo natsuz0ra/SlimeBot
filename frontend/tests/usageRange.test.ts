@@ -4,8 +4,6 @@ import assert from 'node:assert/strict'
 import {
   canJumpToUsageSession,
   formatUsageRowLabel,
-  getOutputBudgetProgress,
-  isBudgetExceededError,
   resolveUsageTimeRange,
 } from '../src/utils/usageRange'
 import type { UsageSummary } from '../src/api/usage'
@@ -76,36 +74,4 @@ test('canJumpToUsageSession only allows existing ordinary chat sessions', () => 
   assert.equal(canJumpToUsageSession(makeSummary({ rootSessionId: 's1', sessionExists: true })), true)
   assert.equal(canJumpToUsageSession(makeSummary({ rootSessionId: 's1', sessionExists: false, sessionKind: 'chat' })), false)
   assert.equal(canJumpToUsageSession(makeSummary({ rootSessionId: 's1', sessionExists: true, sessionKind: 'task_run' })), false)
-})
-
-test('getOutputBudgetProgress handles unlimited, normal, warning and exceeded states', () => {
-  assert.equal(getOutputBudgetProgress(null), null)
-  assert.equal(getOutputBudgetProgress({ outputBudgetTokens: 0, outputBudgetUsed: 500 }), null)
-
-  const normal = getOutputBudgetProgress({ outputBudgetTokens: 10000, outputBudgetUsed: 5000 })
-  assert.deepEqual(normal, {
-    budget: 10000,
-    used: 5000,
-    remaining: 5000,
-    percent: 50,
-    barPercent: 50,
-    tone: 'normal',
-    exceeded: false,
-  })
-
-  const warning = getOutputBudgetProgress({ outputBudgetTokens: 10000, outputBudgetUsed: 8600 })
-  assert.equal(warning?.tone, 'warning')
-  assert.equal(warning?.percent, 86)
-  assert.equal(warning?.exceeded, false)
-
-  const exceeded = getOutputBudgetProgress({ outputBudgetTokens: 10000, outputBudgetUsed: 10200 })
-  assert.equal(exceeded?.tone, 'danger')
-  assert.equal(exceeded?.exceeded, true)
-  assert.equal(exceeded?.remaining, 0)
-  assert.equal(exceeded?.barPercent, 100)
-})
-
-test('isBudgetExceededError matches backend budget exceeded message', () => {
-  assert.equal(isBudgetExceededError('session output token budget exceeded: root=s1 budget=100 used=100 minimum=1'), true)
-  assert.equal(isBudgetExceededError('network error'), false)
 })

@@ -2,6 +2,25 @@ package domain
 
 import "context"
 
+type CompleteChatTurnInput struct {
+	SessionID        string
+	RequestID        string
+	ContextRequestID string
+	Content          string
+	Interrupted      bool
+	TokenUsage       *TokenUsage
+}
+
+type CompleteChatTurnResult struct {
+	AssistantMessage *Message
+	Deduplicated     bool
+}
+
+// ChatTurnCompleter atomically saves an assistant message and its turn records.
+type ChatTurnCompleter interface {
+	CompleteChatTurn(ctx context.Context, input CompleteChatTurnInput) (*CompleteChatTurnResult, error)
+}
+
 // ChatStore is the data access surface for the main chat flow.
 type ChatStore interface {
 	GetSessionByID(ctx context.Context, id string) (*Session, error)

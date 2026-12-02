@@ -6,6 +6,10 @@ import (
 	configsvc "slimebot/internal/services/config"
 )
 
+func (h *HTTPController) ListLLMProviderPresets(c WebContext) {
+	c.JSON(http.StatusOK, configsvc.ListProviderPresets())
+}
+
 func (h *HTTPController) ListLLMProviders(c WebContext) {
 	items, err := h.llmConfigs.ListProviders(c.Request().Context())
 	if err != nil {

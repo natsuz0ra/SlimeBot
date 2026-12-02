@@ -462,8 +462,31 @@ func (s *ChatService) runCooperativeTurn(ctx context.Context, d domain.AgentDesc
 	result := agentruntime.Result{}
 	loop := &cooperativeLoop{service: s.cooperative, caller: subagent.Caller{AgentID: d.SessionID, RootID: d.RootID, RequestID: input.RequestID, Depth: d.Depth, MaxDepth: d.MaxDepth, Profile: d.Profile, ThinkingLevel: d.ThinkingLevel, ApprovalMode: d.ApprovalMode, PlanMode: d.PlanMode}, model: model, workspace: workspace, plan: d.PlanMode}
 	var thinking strings.Builder
+	activeThinkingID := ""
+	finishActiveThinking := func(endCtx context.Context) {
+		if activeThinkingID == "" {
+			return
+		}
+		_ = s.store.FinishThinking(endCtx, domain.ThinkingFinishRecordInput{SessionID: d.SessionID, RequestID: t.ID, ThinkingID: activeThinkingID, FinishedAt: time.Now()})
+		activeThinkingID = ""
+	}
 	cb := AgentCallbacks{
-		OnThinkingChunk: func(chunk string, _ ThinkingEventMeta) error { thinking.WriteString(chunk); return nil },
+		OnThinkingStart: func(_ ThinkingEventMeta) error {
+			finishActiveThinking(ctx)
+			activeThinkingID = uuid.NewString()
+			return s.store.UpsertThinkingStart(ctx, domain.ThinkingStartRecordInput{SessionID: d.SessionID, RequestID: t.ID, ThinkingID: activeThinkingID, StartedAt: time.Now()})
+		},
+		OnThinkingChunk: func(chunk string, _ ThinkingEventMeta) error {
+			thinking.WriteString(chunk)
+			if activeThinkingID != "" {
+				_ = s.store.AppendThinkingChunk(ctx, domain.ThinkingChunkRecordInput{SessionID: d.SessionID, RequestID: t.ID, ThinkingID: activeThinkingID, Chunk: chunk})
+			}
+			return nil
+		},
+		OnThinkingDone: func(_ ThinkingEventMeta) error {
+			finishActiveThinking(ctx)
+			return nil
+		},
 		OnToolCallStart: func(req ApprovalRequest) error {
 			now := time.Now()
 			if store, ok := s.cooperative.Store.(interface {
@@ -475,7 +498,7 @@ func (s *ChatService) runCooperativeTurn(ctx context.Context, d domain.AgentDesc
 			return s.store.UpsertToolCallStart(ctx, domain.ToolCallStartRecordInput{SessionID: d.SessionID, RequestID: t.ID, ToolCallID: req.ToolCallID, ToolName: req.ToolName, Command: req.Command, Params: req.Params, Status: "executing", StartedAt: now})
 		},
 		OnToolCallResult: func(x ToolCallResult) error {
-			return s.store.UpdateToolCallResult(context.WithoutCancel(ctx), domain.ToolCallResultRecordInput{SessionID: d.SessionID, RequestID: t.ID, ToolCallID: x.ToolCallID, Status: x.Status, Output: x.Output, Error: x.Error, FinishedAt: time.Now()})
+			return s.store.UpdateToolCallResult(context.WithoutCancel(ctx), domain.ToolCallResultRecordInput{SessionID: d.SessionID, RequestID: t.ID, ToolCallID: x.ToolCallID, Status: x.Status, Output: x.Output, Error: x.Error, Metadata: x.Metadata, FinishedAt: time.Now()})
 		},
 	}
 	cb = s.cooperativeApprovals(ctx, loop.caller, t.ID, cb)
@@ -537,12 +560,14 @@ func (s *ChatService) runCooperativeTurn(ctx context.Context, d domain.AgentDesc
 			}
 		}
 	}
+	finishActiveThinking(finishCtx)
 	m, saveErr := s.store.AddMessageWithInput(finishCtx, domain.AddMessageInput{SessionID: d.SessionID, Role: "assistant", Content: result.Answer, IsInterrupted: runErr != nil})
 	if saveErr == nil {
 		if cs, ok := s.store.(contextsvc.Store); ok {
 			_ = cs.BindContextRequest(finishCtx, d.SessionID, t.ID, m.ID)
 		}
 		_ = s.store.BindToolCallsToAssistantMessage(finishCtx, d.SessionID, t.ID, m.ID)
+		_ = s.store.BindThinkingRecordsToAssistantMessage(finishCtx, d.SessionID, t.ID, m.ID)
 	} else if runErr == nil {
 		runErr = saveErr
 	}
@@ -740,9 +765,6 @@ func (s *ChatService) waitChatTurns(ctx context.Context, session string) error {
 }
 
 func (s *ChatService) validateCooperativeWorkspace(ctx context.Context, workspace, command string) (string, error) {
-	if strings.TrimSpace(command) == "" || len(command) > 4096 {
-		return "", errors.New("validation command required")
-	}
 	basePolicy, err := s.resolveSandboxPolicy(ctx, workspace)
 	if err != nil {
 		return "", err

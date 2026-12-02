@@ -33,6 +33,45 @@ test("createInitialState initializes empty input value", () => {
 	assert.equal(state.sessionName, "");
 });
 
+test("socket disconnect settles active chat, thinking, tools, and approval UI", () => {
+  let state = reduce(initState(), { type: "STREAM_START" });
+  state = reduce(state, { type: "THINKING_START" });
+  state = reduce(state, { type: "THINKING_CHUNK", chunk: "still thinking" });
+  state = reduce(state, {
+    type: "UPSERT_TOOL_ENTRY",
+    entry: { kind: "tool", toolCallId: "call-1", status: "executing", content: "" },
+  });
+  state = reduce(state, { type: "THINKING_START", parentToolCallId: "call-1", subagentRunId: "worker" });
+  state = reduce(state, { type: "STREAM_CHUNK", chunk: "partial answer" });
+  state = reduce(state, {
+    type: "ADD_PENDING_APPROVAL",
+    item: { toolCallId: "approval", toolName: "exec", command: "run", params: {} },
+  });
+  state = reduce(state, { type: "SET_QA", toolCallId: "question", questions: [] });
+
+  state = reduce(state, { type: "SOCKET_DISCONNECTED" });
+  assert.equal(state.streaming, false);
+  assert.equal(state.assistantWaiting, false);
+  assert.equal(state.liveAssistant, "");
+  assert.equal(state.turnStartedAt, undefined);
+  assert.equal(state.view, "chat");
+  assert.deepEqual(state.pendingApprovals, []);
+  assert.equal(state.qaToolCallId, "");
+  assert.equal(state.timeline[0].thinkingDone, true);
+  assert.equal(state.timeline[1].subagentThinkings?.at(-1)?.thinkingDone, true);
+  assert.equal(state.timeline[1].status, "error");
+  assert.deepEqual(state.timeline[2], { kind: "assistant", content: "partial answer" });
+  assert.match(state.timeline[3].content, /connection interrupted/i);
+
+  state = reduce(state, {
+    type: "LOAD_HISTORY",
+    afterReconnect: true,
+    entries: [{ kind: "tool", toolCallId: "call-1", status: "executing", content: "" }],
+  });
+  assert.equal(state.timeline[0].status, "error");
+  assert.match(state.timeline[1].content, /reconnected/i);
+});
+
 test("Team reducer accepts member events before team_start and updates terminal state", () => {
 	let state = reduce(initState(), {
 		type: "UPSERT_TEAM_MEMBER",
@@ -820,9 +859,23 @@ test("tagged subagent thinking updates parent tool instead of global timeline", 
 	});
 
 	assert.deepEqual(state.timeline.map((entry) => entry.kind), ["tool"]);
-	assert.equal(state.timeline[0].subagentThinking?.content, "child reasoning");
-	assert.equal(state.timeline[0].subagentThinking?.thinkingDone, true);
-	assert.equal(state.timeline[0].subagentThinking?.thinkingDurationMs, 400);
+	assert.equal(state.timeline[0].subagentThinkings?.at(-1)?.content, "child reasoning");
+	assert.equal(state.timeline[0].subagentThinkings?.at(-1)?.thinkingDone, true);
+	assert.equal(state.timeline[0].subagentThinkings?.at(-1)?.thinkingDurationMs, 400);
+
+	state = reduce(state, {
+		type: "THINKING_START", parentToolCallId: "parent-tool", subagentRunId: "sub-run", startedAt: 1_500,
+	});
+	state = reduce(state, {
+		type: "THINKING_CHUNK", parentToolCallId: "parent-tool", subagentRunId: "sub-run", chunk: "follow-up reasoning",
+	});
+	state = reduce(state, {
+		type: "THINKING_DONE", parentToolCallId: "parent-tool", subagentRunId: "sub-run", finishedAt: 1_750,
+	});
+	assert.deepEqual(
+		state.timeline[0].subagentThinkings?.map(({ content, thinkingDurationMs }) => [content, thinkingDurationMs]),
+		[["child reasoning", 400], ["follow-up reasoning", 250]],
+	);
 });
 
 test("SUBAGENT_DONE closes open subagent thinking and marks failed parent tool", () => {
@@ -836,11 +889,11 @@ test("SUBAGENT_DONE closes open subagent thinking and marks failed parent tool",
 			toolName: "run_subagent",
 			command: "delegate",
 			status: "executing",
-			subagentThinking: {
+			subagentThinkings: [{
 				content: "child reasoning",
 				thinkingDone: false,
 				thinkingStartedAt: 1_000,
-			},
+			}],
 		}],
 	};
 
@@ -853,8 +906,8 @@ test("SUBAGENT_DONE closes open subagent thinking and marks failed parent tool",
 
 	assert.equal(state.timeline[0].status, "error");
 	assert.equal(state.timeline[0].error, "context canceled");
-	assert.equal(state.timeline[0].subagentThinking?.thinkingDone, true);
-	assert.equal(state.timeline[0].subagentThinking?.thinkingDurationMs, 500);
+	assert.equal(state.timeline[0].subagentThinkings?.at(-1)?.thinkingDone, true);
+	assert.equal(state.timeline[0].subagentThinkings?.at(-1)?.thinkingDurationMs, 500);
 });
 
 test("STREAM_DONE closes open subagent thinking and open tool states", () => {
@@ -868,11 +921,11 @@ test("STREAM_DONE closes open subagent thinking and open tool states", () => {
 			toolName: "run_subagent",
 			command: "delegate",
 			status: "executing",
-			subagentThinking: {
+			subagentThinkings: [{
 				content: "child reasoning",
 				thinkingDone: false,
 				thinkingStartedAt: 1_000,
-			},
+			}],
 		}],
 	};
 
@@ -880,7 +933,7 @@ test("STREAM_DONE closes open subagent thinking and open tool states", () => {
 
 	assert.equal(next.timeline[0].status, "error");
 	assert.equal(next.timeline[0].error, "Execution cancelled.");
-	assert.equal(next.timeline[0].subagentThinking?.thinkingDone, true);
+	assert.equal(next.timeline[0].subagentThinkings?.at(-1)?.thinkingDone, true);
 });
 
 test("STREAM_DONE keeps final assistant when previous timeline already has a plan", () => {
@@ -1030,4 +1083,39 @@ test("PLAN_BODY updates visible plan content without entering plan-confirm view"
 	assert.equal(state.pendingPlanId, "");
 	assert.equal(state.pendingPlanContent, "");
 	assert.deepEqual(state.timeline.map((entry) => entry.kind), ["plan"]);
+});
+
+test("provider presets prefill Gemini and switch to the selected protocol endpoint", () => {
+  const state = reduce(initState(), {
+    type: "SET_PROVIDER_EDITOR_VIEW",
+    preset: {
+      id: "google", name: "Google Gemini", icon: "gemini-color", kind: "vendor", protocol: "gemini",
+      endpoints: { gemini: "https://example.test/v1beta", openai: "https://example.test/v1beta/openai" },
+      regions: [{
+        id: "default", name: "Default",
+        endpoints: { gemini: "https://example.test/v1beta", openai: "https://example.test/v1beta/openai" },
+      }],
+    },
+  });
+  assert.equal(state.modelEditorName, "Google Gemini");
+  assert.equal(state.modelEditorProvider, "gemini");
+  assert.equal(state.modelEditorBaseUrl, "https://example.test/v1beta");
+  assert.equal(state.modelEditorFocusIndex, 3);
+  assert.deepEqual(state.providerEditorMetadata, { presetId: "google", icon: "gemini-color", regionId: "default" });
+  assert.equal(reduce(state, { type: "SET_MODEL_EDITOR_PROVIDER", provider: "openai" }).modelEditorBaseUrl, "https://example.test/v1beta/openai");
+  const custom = reduce(state, { type: "SET_PROVIDER_EDITOR_VIEW" });
+  assert.deepEqual(custom.providerEditorMetadata, {});
+  assert.equal(custom.providerEditorEndpoints, undefined);
+});
+
+test("editing a provider retains its branding and authentication metadata", () => {
+  const provider = {
+    id: "one", name: "Relay", protocol: "anthropic" as const, baseUrl: "https://example.test", hasApiKey: true,
+    presetId: "openrouter", icon: "github", regionId: "us", authHeader: "bearer" as const, headers: { "X-Route": "route" },
+  };
+  const state = reduce(initState(), { type: "SET_PROVIDER_EDITOR", provider });
+  assert.equal(state.modelEditorApiKey, "");
+  assert.deepEqual(state.providerEditorMetadata, {
+    presetId: "openrouter", icon: "github", regionId: "us", authHeader: "bearer", headers: { "X-Route": "route" },
+  });
 });

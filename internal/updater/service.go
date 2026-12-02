@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +20,9 @@ type ServiceOptions struct {
 	CurrentVersion string
 	Repo           string
 	APIBaseURL     string
+	WebBaseURL     string
+	GitHubToken    string
+	CheckTTL       time.Duration
 	HTTPClient     *http.Client
 	GOOS           string
 	GOARCH         string
@@ -33,11 +34,14 @@ type Service struct {
 	currentVersion string
 	repo           string
 	apiBaseURL     string
+	webBaseURL     string
+	githubToken    string
 	httpClient     *http.Client
 	goos           string
 	goarch         string
 	status         *StatusStore
 	helperStarter  func(ctx context.Context, opts HelperOptions) error
+	releaseCache   *releaseCache
 }
 
 func NewService(opts ServiceOptions) *Service {
@@ -49,9 +53,14 @@ func NewService(opts ServiceOptions) *Service {
 		repo = DefaultRepo
 	}
 	apiBaseURL := strings.TrimRight(strings.TrimSpace(opts.APIBaseURL), "/")
+	webBaseURL := strings.TrimRight(strings.TrimSpace(opts.WebBaseURL), "/")
 	if apiBaseURL == "" {
-		apiBaseURL = "https://api.github.com"
+		apiBaseURL = defaultGitHubAPIURL
+		if webBaseURL == "" {
+			webBaseURL = "https://github.com"
+		}
 	}
+	token := githubToken(opts.GitHubToken)
 	client := opts.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 20 * time.Second}
@@ -72,15 +81,19 @@ func NewService(opts ServiceOptions) *Service {
 	if helperStarter == nil {
 		helperStarter = StartHelperProcess
 	}
+	cacheKey := releaseCacheKey(repo, apiBaseURL, webBaseURL, goos, goarch, token)
 	return &Service{
 		currentVersion: strings.TrimSpace(opts.CurrentVersion),
 		repo:           repo,
 		apiBaseURL:     apiBaseURL,
+		webBaseURL:     webBaseURL,
+		githubToken:    token,
 		httpClient:     client,
 		goos:           goos,
 		goarch:         goarch,
 		status:         NewStatusStore(statusPath),
 		helperStarter:  helperStarter,
+		releaseCache:   newReleaseCache(statusPath, cacheKey, opts.CheckTTL),
 	}
 }
 
@@ -96,11 +109,11 @@ func ManualUpdateHint(version string) string {
 	return fmt.Sprintf("slimebot update --version %s", trimmed)
 }
 
-func (s *Service) Check(ctx context.Context, _ bool) (CheckResult, error) {
+func (s *Service) Check(ctx context.Context, force bool) (CheckResult, error) {
 	if fakeUpdateEnabled() {
 		return s.fakeCheck(), nil
 	}
-	release, err := s.fetchLatestRelease(ctx)
+	release, err := s.checkLatestRelease(ctx, force)
 	if err != nil {
 		return CheckResult{}, err
 	}
@@ -190,6 +203,7 @@ func (s *Service) Apply(ctx context.Context, req ApplyRequest) (JobStatus, error
 		StatusPath:    s.status.Path(),
 		ParentPID:     os.Getpid(),
 		Current:       current,
+		GitHubToken:   s.githubToken,
 	}); err != nil {
 		failed := status
 		failed.Phase = PhaseFailed
@@ -218,13 +232,11 @@ func StartHelperProcess(_ context.Context, opts HelperOptions) error {
 	}
 	cmd := exec.Command(exe, args...)
 	cmd.Env = os.Environ()
+	if opts.GitHubToken != "" {
+		cmd.Env = append(cmd.Env, githubTokenEnv+"="+opts.GitHubToken)
+	}
 	detachProcess(cmd)
 	return cmd.Start()
-}
-
-func (s *Service) fetchLatestRelease(ctx context.Context) (Release, error) {
-	endpoint := fmt.Sprintf("%s/repos/%s/releases/latest", s.apiBaseURL, strings.Trim(s.repo, "/"))
-	return s.fetchRelease(ctx, endpoint)
 }
 
 func fakeUpdateEnabled() bool {
@@ -305,35 +317,4 @@ func (s *Service) runFakeUpdate(current string, target string) {
 	write(JobStatus{Phase: PhaseRestarting, Message: "Restarting SlimeBot service"})
 	time.Sleep(900 * time.Millisecond)
 	write(JobStatus{Phase: PhaseSucceeded, Message: "Update installed successfully"})
-}
-
-func (s *Service) fetchReleaseByTag(ctx context.Context, tag string) (Release, error) {
-	trimmed := strings.TrimSpace(tag)
-	if trimmed == "" {
-		return Release{}, fmt.Errorf("release tag is empty")
-	}
-	endpoint := fmt.Sprintf("%s/repos/%s/releases/tags/%s", s.apiBaseURL, strings.Trim(s.repo, "/"), url.PathEscape(trimmed))
-	return s.fetchRelease(ctx, endpoint)
-}
-
-func (s *Service) fetchRelease(ctx context.Context, endpoint string) (Release, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return Release{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "SlimeBot-Updater")
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return Release{}, err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if err != nil {
-		return Release{}, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Release{}, fmt.Errorf("release check failed: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
-	}
-	return ParseLatestRelease(data)
 }

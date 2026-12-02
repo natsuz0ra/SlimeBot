@@ -1,9 +1,12 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 
+	"slimebot/internal/logging"
 	"slimebot/internal/updater"
 )
 
@@ -11,7 +14,12 @@ func (h *HTTPController) GetUpdateCheck(c WebContext) {
 	force := strings.TrimSpace(c.Request().URL.Query().Get("force")) == "1"
 	result, err := h.update.Check(c.Request().Context(), force)
 	if err != nil {
-		jsonInternalError(c, err)
+		logging.Warn("update_check_failed", "err", err)
+		status := http.StatusInternalServerError
+		if errors.Is(err, context.DeadlineExceeded) {
+			status = http.StatusGatewayTimeout
+		}
+		jsonError(c, status, "Could not check for SlimeBot updates on GitHub. Try again later.")
 		return
 	}
 	c.JSON(http.StatusOK, result)

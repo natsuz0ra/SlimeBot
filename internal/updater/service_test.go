@@ -90,6 +90,7 @@ func TestServiceApplyStartsHelperWithTarget(t *testing.T) {
 	service := NewService(ServiceOptions{
 		CurrentVersion: "v1.26.1",
 		Repo:           "example/SlimeBot",
+		GitHubToken:    "test-helper-token",
 		StatusPath:     t.TempDir() + "/update-status.json",
 		HelperStarter: func(_ context.Context, opts HelperOptions) error {
 			helper = opts
@@ -106,6 +107,9 @@ func TestServiceApplyStartsHelperWithTarget(t *testing.T) {
 	}
 	if helper.TargetVersion != "v1.26.2" || helper.Repo != "example/SlimeBot" {
 		t.Fatalf("unexpected helper opts: %+v", helper)
+	}
+	if helper.GitHubToken != "test-helper-token" {
+		t.Fatal("GitHub token was not passed to the helper")
 	}
 	stored, err := service.Status(context.Background())
 	if err != nil {

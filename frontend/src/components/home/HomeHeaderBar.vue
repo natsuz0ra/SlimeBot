@@ -4,6 +4,8 @@ import { ChevronDown, Download, Folder, History, PanelLeftOpen, Pencil, Pin, Pin
 import { useI18n } from 'vue-i18n'
 import type { SessionItem } from '@/api/chat'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
+import PlatformIcon from '@/components/ui/PlatformIcon.vue'
+import { platformFromSessionId } from '@/utils/messagePlatformSessions'
 import { workspaceDirectoryName } from '@/utils/sessionGroups'
 
 const props = defineProps<{
@@ -33,6 +35,7 @@ const { t } = useI18n()
 const titleButton = ref<HTMLButtonElement>()
 const effectiveWorkingDirectory = computed(() => props.currentSession?.workingDirectory?.trim() || props.workingDirectory?.trim() || '')
 const projectName = computed(() => workspaceDirectoryName(effectiveWorkingDirectory.value))
+const platform = computed(() => platformFromSessionId(props.currentSession?.id))
 
 function toggleTopMenu() {
   emit('update:topMenuVisible', !props.topMenuVisible)
@@ -89,6 +92,7 @@ function onClearPrivacyClick() {
           class="group/tip flex min-w-0 items-center gap-1.5 px-2 py-1 rounded-lg transition-colors duration-150 cursor-pointer max-w-full header-title-btn"
           @click.stop="toggleTopMenu"
         >
+          <PlatformIcon v-if="platform" :platform="platform" :size="15" />
           <TruncationTooltip
             inherit-group
             :text="currentSession.name"
@@ -111,6 +115,7 @@ function onClearPrivacyClick() {
             @click.stop
           >
             <button
+              v-if="!platform"
               type="button"
               class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
               @click="dismissTopMenu(); emit('pinCurrent')"
@@ -153,6 +158,7 @@ function onClearPrivacyClick() {
               <span>{{ t('checkpoints.title') }}</span>
             </button>
             <button
+              v-if="!platform"
               type="button"
               class="w-full flex items-center gap-2.5 px-3 h-9 text-sm text-left transition-colors duration-150 cursor-pointer menu-item"
               @click="onClearPrivacyClick"
@@ -175,13 +181,13 @@ function onClearPrivacyClick() {
         v-else-if="currentSession"
         class="group/tip flex min-w-0 items-center gap-1.5 px-3 py-1.5 rounded-xl max-w-[260px]"
       >
+        <PlatformIcon v-if="platform" :platform="platform" :size="15" />
         <TruncationTooltip
           inherit-group
           :text="currentSession.name"
           wrapper-class="min-w-0 flex-1"
           content-class="sb-text-primary text-sm font-semibold"
         />
-        <span class="text-[10px] px-1.5 py-0.5 rounded-md platform-badge">IM</span>
       </div>
       <span v-else-if="projectName" class="sb-text-primary text-sm font-semibold truncate px-1">
         {{ t('newSession') }}

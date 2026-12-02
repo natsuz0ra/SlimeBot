@@ -30,6 +30,10 @@ export const useChatStore = defineStore('chat', () => {
 
   function setDraftWorkingDirectory(path: string) {
     if (currentSessionId.value || creatingSession.value) return
+    rememberDraftWorkingDirectory(path)
+  }
+
+  function rememberDraftWorkingDirectory(path: string) {
     draftWorkingDirectory.value = path
     if (path) window.localStorage.setItem('slimebot:last-working-directory', path)
     else window.localStorage.removeItem('slimebot:last-working-directory')
@@ -265,7 +269,8 @@ export const useChatStore = defineStore('chat', () => {
     draftRuntime.value = createSessionRuntime()
     currentSessionId.value = undefined
     if (socketEnabled) connectSocket()
-    draftWorkingDirectory.value = workingDirectory ?? window.localStorage.getItem('slimebot:last-working-directory') ?? ''
+    if (workingDirectory !== undefined) rememberDraftWorkingDirectory(workingDirectory)
+    else draftWorkingDirectory.value = window.localStorage.getItem('slimebot:last-working-directory') ?? ''
     messages.value = []
     clearContextUsage()
     resetSessionRuntimeState()

@@ -2,6 +2,7 @@ import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
 import MarkdownIt from 'markdown-it'
 import { isShellLanguage } from './terminalLink'
+import { decodeFileUrlToPath, parseLocalFileLink } from './localFileLink'
 
 function escapeHtml(value: string): string {
   return value
@@ -21,24 +22,6 @@ export interface ResolvedMarkdownImage {
   src: string
   originalSrc: string
   isLocal: boolean
-}
-
-function decodeFileUrlToPath(rawUrl: string): string | null {
-  try {
-    const parsed = new URL(rawUrl)
-    if (parsed.protocol !== 'file:') return null
-    let pathname = decodeURIComponent(parsed.pathname)
-    // Convert /C:/path/to/file.png -> C:/path/to/file.png on Windows file URLs.
-    if (/^\/[a-zA-Z]:\//.test(pathname)) {
-      pathname = pathname.slice(1)
-    }
-    if (parsed.host && parsed.host !== 'localhost') {
-      return `//${parsed.host}${pathname}`
-    }
-    return pathname
-  } catch {
-    return null
-  }
 }
 
 export function resolveMarkdownImageSrc(rawSrc: string, sessionId?: string): ResolvedMarkdownImage | null {
@@ -142,6 +125,8 @@ const md = new MarkdownIt({
     return highlightCode(code, language, false)
   },
 })
+const defaultValidateLink = md.validateLink
+md.validateLink = url => defaultValidateLink(url) || (/^file:\/\//i.test(url) && !!parseLocalFileLink(url))
 
 interface MarkdownRenderEnv {
   codeCopyButton?: boolean
@@ -157,8 +142,19 @@ const defaultLinkOpenRule =
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const linkToken = tokens[idx]
   if (linkToken) {
-    linkToken.attrSet('target', '_blank')
-    linkToken.attrSet('rel', 'noopener noreferrer nofollow')
+    const localFile = parseLocalFileLink(linkToken.attrGet('href') ?? '')
+    if (localFile) {
+      const { path, lineStart, lineEnd } = localFile
+      linkToken.attrSet('href', '#')
+      linkToken.attrJoin('class', 'markdown-file-link')
+      linkToken.attrSet('data-local-file-path', path)
+      if (lineStart !== undefined) linkToken.attrSet('data-line-start', String(lineStart))
+      if (lineEnd !== undefined) linkToken.attrSet('data-line-end', String(lineEnd))
+      linkToken.attrSet('title', path + (lineStart === undefined ? '' : ':' + lineStart) + (lineEnd === undefined ? '' : '-' + lineEnd))
+    } else {
+      linkToken.attrSet('target', '_blank')
+      linkToken.attrSet('rel', 'noopener noreferrer nofollow')
+    }
   }
   return defaultLinkOpenRule(tokens, idx, options, env, self)
 }
@@ -206,10 +202,10 @@ md.renderer.rules.fence = (tokens, idx, _options, env: MarkdownRenderEnv) => {
 }
 
 /**
- * Normalizes Windows local image paths inside Markdown image syntax (e.g. ![alt](C:\a\b.png))
+ * Normalizes Windows paths in Markdown link and image destinations
  * and Hermes-style standalone `MEDIA:<path>` lines outside fenced code blocks.
  */
-function preprocessMarkdownImages(text: string): string {
+function preprocessMarkdownPaths(text: string): string {
   const lines = text.split('\n')
   let inFence = false
   let fenceChar = ''
@@ -243,12 +239,15 @@ function preprocessMarkdownImages(text: string): string {
       }
     }
 
-    if (line.includes('![') && line.includes('\\')) {
+    if (line.includes('](') && line.includes('\\')) {
       lines[i] = line.replace(
-        /!\[([^\]]*)\]\(([a-zA-Z]:\\[^)\n]+|\.{1,2}\\[^)\n]+)\)/g,
-        (_match, altText: string, rawPath: string) => {
-          const normalized = rawPath.trim().replace(/\\/g, '/')
-          return `![${altText}](<${normalized}>)`
+        /(?<!\x60)(\x60+)(?!\x60)[^\n]*?(?<!\x60)\1(?!\x60)|(!?\[[^\]\n]*\]\()\s*((?:[a-zA-Z]:|[\w.-]+)\\(?:[^()\n]|\([^()\n]*\))+)\)/g,
+        (match, _backticks: string | undefined, label: string | undefined, destination: string | undefined) => {
+          if (!label || !destination) return match
+          const title = /\s+(?:"[^"]*"|'[^']*')\s*$/.exec(destination)
+          const path = (title ? destination.slice(0, title.index) : destination).trim()
+          const normalized = path.replace(/\\/g, '/').replace(/</g, '%3C').replace(/>/g, '%3E')
+          return `${label}<${normalized}>${title?.[0] ?? ''})`
         },
       )
     }
@@ -289,6 +288,9 @@ function sanitizeHtml(raw: string): string {
       'data-image-src',
       'data-image-alt',
       'data-image-original',
+      'data-local-file-path',
+      'data-line-start',
+      'data-line-end',
     ],
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|\/api\/sessions\/|data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
   })
@@ -299,7 +301,7 @@ export function renderMarkdown(content: string, options: MarkdownRenderEnv = {})
   const cacheKey = `${options.codeCopyButton ? '1' : '0'}|${options.streaming ? '1' : '0'}|${options.terminalLabel ?? ''}|${options.sessionId ?? ''}\0${source}`
   const cached = lruGet(renderCache, cacheKey)
   if (cached !== undefined) return cached
-  const prepared = preprocessCJKEmphasis(preprocessMarkdownImages(source))
+  const prepared = preprocessCJKEmphasis(preprocessMarkdownPaths(source))
   const raw = md.render(prepared, options)
   const sanitized = sanitizeHtml(raw)
   lruSet(renderCache, cacheKey, sanitized, RENDER_CACHE_LIMIT)

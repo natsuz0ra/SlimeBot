@@ -59,6 +59,9 @@ const terminalSettings = ref<TerminalStatus>()
 const shellDraft = ref('')
 const savingTerminal = ref(false)
 const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDesktop?.getCloseBehavior)
+const desktopPlatform = typeof window !== 'undefined' ? window.slimebotDesktop?.platform : undefined
+const isWindows = desktopPlatform ? desktopPlatform === 'win32' : typeof navigator !== 'undefined' &&
+  (/^win/i.test(navigator.platform) || /\bWindows\b/i.test(navigator.userAgent))
 const closeBehavior = ref<'ask' | 'tray' | 'quit'>('ask')
 const savingCloseBehavior = ref(false)
 const closeBehaviorOptions = computed<SelectOption[]>(() => [
@@ -229,6 +232,7 @@ onMounted(() => {
         <span>{{ t('sandboxNetwork') }}</span>
         <ToggleSwitch :model-value="sandboxNetworkEnabled" @update:model-value="emit('sandboxNetworkChange', $event)" />
       </div>
+      <p v-if="isWindows" class="settings-item-sub mt-2">{{ t('sandboxWindowsHint') }}</p>
     </div>
     <section v-if="terminalSettings" class="settings-card px-4 py-3.5 rounded-xl mt-2">
       <div class="flex items-center justify-between gap-3">

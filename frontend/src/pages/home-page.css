@@ -37,6 +37,7 @@
 .messages-section {
   background: var(--bg-main);
   overflow-anchor: none;
+  scrollbar-gutter: stable both-edges;
 }
 
 .composer-footer {
@@ -95,12 +96,6 @@
 
 .textarea-primary {
   color: var(--text-primary);
-}
-
-.platform-badge {
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-default);
 }
 
 .header-title-btn:hover {

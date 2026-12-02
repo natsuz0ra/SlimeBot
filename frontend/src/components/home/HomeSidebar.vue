@@ -1,27 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CalendarClock, ChevronDown, CircleArrowUp, Folder, MessageSquareText, Moon, PanelLeftClose, Pin, Plus, Search, SlidersHorizontal, Sun } from 'lucide-vue-next'
+import { CalendarClock, ChevronDown, ChevronUp, CircleArrowUp, Folder, MessageSquareText, Moon, PanelLeftClose, Pin, Plus, Search, SlidersHorizontal, SquarePen, Sun } from 'lucide-vue-next'
 import type { SessionItem } from '@/api/chat'
 import PlatformIcon from '@/components/ui/PlatformIcon.vue'
 import AppLogo from '@/components/ui/AppLogo.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import SidebarDirectoryFilter, { type DirectoryFilterOption } from '@/components/home/SidebarDirectoryFilter.vue'
 import SidebarSessionRow from '@/components/home/SidebarSessionRow.vue'
-import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import { useChatStore } from '@/stores/chat'
 import { buildSidebarSessionGroups, type SessionGroup } from '@/utils/sessionGroups'
-import { isMessagePlatformSessionId, listPlatformSessions, platformFromSessionId, platformSessionName } from '@/utils/messagePlatformSessions'
+import { groupPlatformSessions, isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import { detectMacPlatform, formatShortcutKeys, searchShortcutKeys } from '@/utils/shortcuts'
 import { useResizablePanel } from '@/composables/home/useResizablePanel'
-import type { MessagePlatformConfig } from '@/types/settings'
 
 const INITIAL_GROUP_SESSION_COUNT = 6
 
 const props = defineProps<{
   tasksActive?: boolean
   sessions: SessionItem[]
-  configuredPlatforms: MessagePlatformConfig[]
   currentSessionId?: string
   isDark: boolean
   hasUpdateNotice: boolean
@@ -53,15 +50,18 @@ const searchShortcut = searchShortcutKeys(isMac)
 const settingsShortcut = formatShortcutKeys(isMac, { mac: '⌘,', other: 'Ctrl+,' })
 
 const collapsed = ref<string[]>([])
-const platformCollapsed = ref(false)
+const platformCollapsed = ref(true)
+const expandedPlatforms = ref<string[]>([])
+const expandedPlatformSessions = ref(new Set<string>())
 const groupSessionLimits = ref<Record<string, number>>({})
 const pinnedCollapsed = ref(false)
 const directoryFilter = ref('all')
+const filteredDirectory = computed(() => directoryFilter.value.startsWith('dir:') ? directoryFilter.value.slice(4) : undefined)
 const nonPlatformSessions = computed(() => props.sessions.filter(session => !isMessagePlatformSessionId(session.id)))
 const sidebarGroups = computed(() => buildSidebarSessionGroups(
   nonPlatformSessions.value,
   t('workspaceUnclassified'),
-  directoryFilter.value === 'all' ? undefined : directoryFilter.value.slice(4),
+  filteredDirectory.value,
 ))
 const directoryOptions = computed<DirectoryFilterOption[]>(() => [
   { value: 'all', label: t('sessionAllDirectories'), count: nonPlatformSessions.value.length, isAll: true },
@@ -75,7 +75,8 @@ const directoryOptions = computed<DirectoryFilterOption[]>(() => [
 watch(directoryOptions, options => {
   if (!options.some(option => option.value === directoryFilter.value)) directoryFilter.value = 'all'
 })
-const platformSessions = computed(() => listPlatformSessions(props.sessions, props.configuredPlatforms))
+const platformGroups = computed(() => groupPlatformSessions(props.sessions, t))
+const totalPlatformSessionCount = computed(() => platformGroups.value.reduce((sum, group) => sum + group.sessions.length, 0))
 const {
   width: sidebarWidth,
   resizing: sidebarResizing,
@@ -119,6 +120,23 @@ function toggleGroup(path: string) {
   }
 }
 
+function isPlatformExpanded(platform: string) {
+  return expandedPlatforms.value.includes(platform)
+}
+
+function togglePlatformGroup(platform: string) {
+  if (isPlatformExpanded(platform)) {
+    expandedPlatforms.value = expandedPlatforms.value.filter((item) => item !== platform)
+    expandedPlatformSessions.value.delete(platform)
+  } else {
+    expandedPlatforms.value = [...expandedPlatforms.value, platform]
+  }
+}
+
+function togglePlatformSessions(platform: string) {
+  if (!expandedPlatformSessions.value.delete(platform)) expandedPlatformSessions.value.add(platform)
+}
+
 </script>
 
 <template>
@@ -148,7 +166,7 @@ function toggleGroup(path: string) {
           class="sidebar-header-btn sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
           :aria-label="t('shortcutNewChat')"
           :title="`${t('shortcutNewChat')} (${newChatShortcut})`"
-          @click="emit('createSession')"
+          @click="emit('createSession', filteredDirectory || undefined)"
         >
           <Plus :size="18" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
         </button>
@@ -197,43 +215,8 @@ function toggleGroup(path: string) {
           </div>
         </div>
       </section>
-      <section v-if="directoryFilter === 'all'" class="motion-cascade mb-1 px-0.5">
-        <button
-          type="button"
-          class="workspace-group flex h-9 w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-semibold cursor-pointer"
-          :aria-expanded="!platformCollapsed"
-          @click="platformCollapsed = !platformCollapsed"
-        >
-          <ChevronDown :size="13" :stroke-width="1.75" class="flex-shrink-0 transition-transform duration-150" :class="platformCollapsed ? '-rotate-90' : ''" aria-hidden="true" />
-          <MessageSquareText :size="18" :stroke-width="1.75" class="flex-shrink-0" aria-hidden="true" />
-          <TruncationTooltip inherit-group :text="t('messagePlatformSession')" wrapper-class="min-w-0 flex-1" content-class="text-sm font-semibold" />
-          <span class="platform-badge rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-none">IM</span>
-        </button>
-        <div class="desktop-accordion" :data-collapsed="platformCollapsed" :inert="platformCollapsed">
-          <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
-          <div
-            v-for="item in platformSessions"
-            :key="item.id"
-            class="workspace-session-row group group/tip relative flex h-9 min-w-0 items-center rounded-lg"
-            :class="item.id === currentSessionId ? 'workspace-session-row-active' : ''"
-          >
-            <button
-              type="button"
-              class="workspace-session-main relative flex h-full min-w-0 flex-1 items-center rounded-lg px-2 text-left text-sm cursor-pointer"
-              :aria-current="item.id === currentSessionId ? 'page' : undefined"
-              @click="emit('pickSession', item.id)"
-            >
-              <span v-if="item.id === currentSessionId" class="session-active-indicator absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full" />
-              <PlatformIcon :platform="platformFromSessionId(item.id)" :size="16" class="mr-2" />
-              <TruncationTooltip inherit-group :text="platformSessionName(item.id, t, item.name)" wrapper-class="min-w-0 flex-1" content-class="text-sm" />
-            </button>
-          </div>
-          </div>
-        </div>
-      </section>
-
       <section v-for="(group, index) in sidebarGroups.directoryGroups" :style="{ '--reveal-index': index + 2 }" :key="group.path || 'unclassified'" class="motion-cascade mb-1">
-        <div class="group flex items-center gap-1 px-0.5 min-w-0">
+        <div class="flex items-center gap-1 px-0.5 min-w-0">
           <button
             type="button"
             class="workspace-group flex h-9 flex-1 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-semibold cursor-pointer"
@@ -248,11 +231,11 @@ function toggleGroup(path: string) {
           <button
             v-if="group.path"
             type="button"
-            class="workspace-group-add w-6 h-6 flex-shrink-0 flex items-center justify-center rounded-md cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+            class="workspace-group-add flex h-7 w-7 shrink-0 items-center justify-center rounded-md opacity-65 transition-colors hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
             :title="t('workspaceNewChat')"
             :aria-label="t('workspaceNewChat')"
-            @click="emit('createSession', group.path)"
-          ><Plus :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+            @click.stop="emit('createSession', group.path)"
+          ><SquarePen :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
         </div>
         <div class="desktop-accordion" :data-collapsed="!isGroupExpanded(group.path)" :inert="!isGroupExpanded(group.path)">
           <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
@@ -289,6 +272,57 @@ function toggleGroup(path: string) {
         {{ t('workspaceLoadMoreSessions') }}
       </button>
     </div>
+
+    <section v-if="platformGroups.length" class="platform-dock shrink-0">
+      <div class="px-2 py-1.5">
+        <button
+          type="button"
+          class="platform-dock-trigger flex h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-3 text-left text-sm transition-all duration-150 cursor-pointer"
+          :aria-expanded="!platformCollapsed"
+          @click="platformCollapsed = !platformCollapsed"
+        >
+          <MessageSquareText :size="18" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+          <span class="min-w-0 flex-1 truncate font-medium">{{ t('messagePlatformSettings') }}</span>
+          <span class="platform-dock-count shrink-0 text-xs font-medium">{{ totalPlatformSessionCount }}</span>
+          <ChevronUp :size="14" :stroke-width="1.75" class="shrink-0 transition-transform duration-150" :class="platformCollapsed ? '' : 'rotate-180'" aria-hidden="true" />
+        </button>
+      </div>
+      <div class="desktop-accordion" :data-collapsed="platformCollapsed" :inert="platformCollapsed">
+        <div class="min-w-0">
+          <div class="platform-dock-panel scroll-area max-h-[42vh] overflow-y-auto px-1 py-1.5">
+            <div v-for="group in platformGroups" :key="group.platform" class="px-0.5">
+              <button
+                type="button"
+                class="workspace-group flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-semibold cursor-pointer"
+                :title="group.label"
+                :aria-expanded="isPlatformExpanded(group.platform)"
+                @click="togglePlatformGroup(group.platform)"
+              >
+                <ChevronDown :size="12" :stroke-width="1.75" class="shrink-0 transition-transform duration-150" :class="!isPlatformExpanded(group.platform) ? '-rotate-90' : ''" aria-hidden="true" />
+                <PlatformIcon :platform="group.platform" :size="15" />
+                <span class="min-w-0 truncate">{{ group.label }}</span>
+                <span class="sb-text-muted ml-auto shrink-0 px-1 text-xs font-medium">{{ group.sessions.length }}</span>
+              </button>
+              <div class="desktop-accordion" :data-collapsed="!isPlatformExpanded(group.platform)" :inert="!isPlatformExpanded(group.platform)">
+                <div class="workspace-session-list ml-3.5 mt-0.5 space-y-0.5 border-l pl-2">
+                  <SidebarSessionRow
+                    v-for="item in expandedPlatformSessions.has(group.platform) ? group.sessions : group.sessions.slice(0, INITIAL_GROUP_SESSION_COUNT)"
+                    :key="item.id" :item="item" :active="item.id === currentSessionId"
+                    @pick="emit('pickSession', item.id)" @menu="emit('toggleSessionMenu', item.id, $event)"
+                  />
+                  <button
+                    v-if="group.sessions.length > INITIAL_GROUP_SESSION_COUNT"
+                    type="button"
+                    class="workspace-session-more flex h-8 w-full items-center rounded-lg px-2 text-left text-xs cursor-pointer"
+                    @click="togglePlatformSessions(group.platform)"
+                  >{{ t(expandedPlatformSessions.has(group.platform) ? 'workspaceShowLess' : 'workspaceShowMore') }}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <div class="sidebar-footer p-2">
       <div class="flex items-center gap-1">
@@ -343,8 +377,15 @@ function toggleGroup(path: string) {
 .sidebar-task-link:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
 
 .workspace-group { color: var(--text-primary); transition: background 150ms ease, color 150ms ease; }
-.workspace-group:hover, .workspace-group:focus-visible, .workspace-group-add:hover, .workspace-group-add:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
+.workspace-group:hover, .workspace-group:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
 .workspace-group-add { color: var(--text-muted); }
+.workspace-group-add:hover, .workspace-group-add:focus-visible { color: var(--sb-brand); background: var(--bg-hover); }
+.workspace-group-add:focus-visible, .platform-dock-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.platform-dock { border-top: 1px solid var(--sidebar-border); }
+.platform-dock-panel { border-top: 1px solid var(--border-subtle); }
+.platform-dock-trigger { color: var(--text-secondary); }
+.platform-dock-trigger:hover, .platform-dock-trigger:focus-visible { background: var(--bg-hover); color: var(--text-primary); }
+.platform-dock-count { color: var(--text-muted); }
 .workspace-session-list { border-color: var(--border-subtle); }
 .workspace-session-more, .workspace-load-more { color: var(--text-muted); transition: background 150ms ease, color 150ms ease; }
 .workspace-session-more:hover, .workspace-session-more:focus-visible, .workspace-load-more:hover:not(:disabled), .workspace-load-more:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
@@ -413,11 +454,12 @@ function toggleGroup(path: string) {
 .workspace-session-row-active .workspace-session-main { font-weight: 600; }
 .workspace-session-main:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
 .workspace-session-menu { color: var(--text-muted); opacity: 0; }
-.workspace-session-row:hover .workspace-session-menu, .workspace-session-menu:focus-visible { opacity: 1; }
-.workspace-session-row:hover .session-activity, .workspace-session-row:has(.workspace-session-menu:focus-visible) .session-activity { opacity: 0; }
+.workspace-session-row:hover .workspace-session-menu, .workspace-session-row:focus-within .workspace-session-menu { opacity: 1; }
+.workspace-session-row--with-menu:hover .session-activity, .workspace-session-row--with-menu:focus-within .session-activity { opacity: 0; }
 .workspace-session-menu:hover, .workspace-session-menu:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
 @media (hover: none) {
   .workspace-session-menu { opacity: 1; }
-  .workspace-session-row .session-activity { right: 2rem; }
+  .workspace-session-row--with-menu .session-activity { right: 2rem; }
+  .workspace-session-row--with-menu:hover .session-activity, .workspace-session-row--with-menu:focus-within .session-activity { opacity: 1; }
 }
 </style>

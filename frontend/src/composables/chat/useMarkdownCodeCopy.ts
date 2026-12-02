@@ -8,10 +8,18 @@ import { CHAT_CONTEXT_KEY } from './useChatContext'
 export function useMarkdownCodeCopy() {
   const { t } = useI18n()
   const toast = useToast()
-  const sendToTerminal = inject(CHAT_CONTEXT_KEY, undefined)?.sendToTerminal
+  const ctx = inject(CHAT_CONTEXT_KEY, undefined)
+  const sendToTerminal = ctx?.sendToTerminal
 
   async function handleMarkdownClick(event: MouseEvent) {
     const target = event.target instanceof Element ? event.target : null
+    const localFileLink = target?.closest<HTMLAnchorElement>('a.markdown-file-link[data-local-file-path]')
+    if (localFileLink) {
+      event.preventDefault()
+      const { localFilePath, lineStart, lineEnd } = localFileLink.dataset
+      if (localFilePath) ctx?.openWorkspaceFile?.(localFilePath, lineStart ? Number(lineStart) : undefined, lineEnd ? Number(lineEnd) : undefined)
+      return
+    }
     const image = target?.closest<HTMLImageElement>('img.markdown-image')
     if (image) {
       const frame = image.closest<HTMLElement>('.markdown-image-frame')

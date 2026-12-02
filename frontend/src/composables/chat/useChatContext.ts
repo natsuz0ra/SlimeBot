@@ -9,6 +9,7 @@ export interface ToolCallLocation {
 
 export interface ChatMessageContext {
   openWorkspaceDiff?: (path: string) => void
+  openWorkspaceFile?: (path: string, lineStart?: number, lineEnd?: number) => void
   openAgentDetails?: (id?: string, tool?: ToolCallLocation) => void
   sendToTerminal?: (code: string, language: string) => void
   waiting: ComputedRef<boolean>

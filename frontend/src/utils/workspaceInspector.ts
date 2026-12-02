@@ -1,7 +1,9 @@
 import type { WorkspaceGitChange, WorkspaceGitStatus } from '../api/workspace'
+import type { LocalFileTarget } from './localFileLink'
 
 export type InspectorTab = 'diff' | 'agents' | 'files' | 'launcher'
 export type InspectorAction = InspectorTab | 'terminal' | 'checkpoints'
+export type WorkspaceFileRequest = LocalFileTarget & { nonce: number }
 
 export const launcherShortcuts: Readonly<Record<string, InspectorAction>> = {
   d: 'diff', a: 'agents', f: 'files', t: 'terminal', c: 'checkpoints',
@@ -42,9 +44,39 @@ export function inspectionState(railVisible: boolean, tab: InspectorTab | null, 
 }
 
 export function resolveWorkspacePath(directory: string, path: string, caseInsensitive = false) {
-  const normalize = (value: string) => caseInsensitive ? value.replace(/\\/g, '/').toLowerCase() : value
-  const prefix = normalize(directory).replace(/\/+$/, '') + '/'
-  const normalized = normalize(path)
-  if (normalized.startsWith(prefix)) return (caseInsensitive ? path.replace(/\\/g, '/') : path).slice(prefix.length)
-  return (caseInsensitive ? path.replace(/\\/g, '/') : path).replace(/^\.\//, '')
+  const windowsPath = isWindowsWorkspacePath(directory)
+  const normalize = (value: string) => caseInsensitive || windowsPath ? value.toLowerCase() : value
+
+  function splitPath(value: string) {
+    const source = windowsPath || caseInsensitive ? value.replace(/\\/g, '/') : value
+    const volume = source.startsWith('//') && (windowsPath || caseInsensitive)
+      ? /^\/\/[^/]+\/[^/]+/.exec(source)?.[0]
+      : /^(?:[a-z]:)?\//i.exec(source)?.[0]
+    if (source.startsWith('//') && (!volume || volume === '/')) return
+    const relative = source.slice(volume?.length ?? 0)
+    if (/[:\\\x00-\x1f\x7f]/.test(relative)) return
+    const parts: string[] = []
+    for (const part of relative.split('/')) {
+      if (!part || part === '.') continue
+      if (part === '..') {
+        if (parts.pop() === undefined) return
+      } else {
+        parts.push(part)
+      }
+    }
+    return { volume, parts }
+  }
+
+  const root = splitPath(directory)
+  const target = splitPath(path)
+  if (!root?.volume || !target?.parts.length) return
+  if (!target.volume) return target.parts.join('/')
+  if (normalize(root.volume) !== normalize(target.volume)) return
+  if (root.parts.length >= target.parts.length) return
+  if (!root.parts.every((part, index) => normalize(part) === normalize(target.parts[index]!))) return
+  return target.parts.slice(root.parts.length).join('/')
+}
+
+export function isWindowsWorkspacePath(path: string) {
+  return /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(path)
 }

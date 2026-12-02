@@ -74,6 +74,16 @@ async function select(store: ReturnType<typeof useChatStore>, id: string) {
   return socket
 }
 
+test('starting a draft from a project remembers that directory for the next draft', () => {
+  const store = useChatStore()
+  localStorage.setItem('slimebot:last-working-directory', 'G:/previous-project')
+  store.resetToNewSession('G:/current-project')
+  assert.equal(store.currentWorkingDirectory, 'G:/current-project')
+  assert.equal(localStorage.getItem('slimebot:last-working-directory'), 'G:/current-project')
+  store.resetToNewSession()
+  assert.equal(store.currentWorkingDirectory, 'G:/current-project')
+})
+
 test('manual context compaction stays with its session while navigating', async () => {
   const store = useChatStore()
   await select(store, 'a')

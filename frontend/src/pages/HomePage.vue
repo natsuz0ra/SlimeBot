@@ -41,7 +41,8 @@ import { skillsAPI } from '@/api/skills'
 import { updateAPI } from '@/api/update'
 import { sessionAPI, type HistoryNavItem, type SessionItem } from '@/api/chat'
 import { checkpointAPI } from '@/api/checkpoints'
-import { inspectionState, resolveWorkspacePath, type InspectorAction, type InspectorTab } from '@/utils/workspaceInspector'
+import { inspectionState, resolveWorkspacePath, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
+import { canManageSession, isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
 import { workspaceAPI, type WorkspaceGitStatus } from '@/api/workspace'
@@ -175,6 +176,8 @@ const focusedAgent = ref<{ id: string }>()
 const selectedTool = ref<ToolCallLocation>()
 const directAgentTool = computed(() => selectedTool.value && tools.getReplyToolItem(selectedTool.value.messageId, selectedTool.value.toolCallId))
 const requestedPath = ref('')
+const requestedFile = ref<WorkspaceFileRequest>()
+let fileRequestNonce = 0
 const agentSummary = ref<{ agents: { id: string; title: string; status: string; activity: string }[]; active: number; approvals: number }>({
   agents: [], active: 0, approvals: 0,
 })
@@ -195,6 +198,7 @@ async function refreshWorkspace() {
 function onBranchSwitched(id: string, branch: string) {
   if (id === store.currentSessionId && gitStatus.value) {
     requestedPath.value = ''
+    requestedFile.value = undefined
     gitStatus.value = { ...gitStatus.value, branch, changes: [], truncated: false }
   }
   void refreshWorkspace()
@@ -228,7 +232,8 @@ function openInspector(action: InspectorAction, focus?: string) {
     openCheckpoints()
     return
   }
-  if (action === 'diff') requestedPath.value = focus ? resolveWorkspacePath(workspaceDirectory.value, focus, platform === 'win32') : ''
+  if (action !== 'files') requestedFile.value = undefined
+  if (action === 'diff') requestedPath.value = focus ? resolveWorkspacePath(workspaceDirectory.value, focus, platform === 'win32') ?? '' : ''
   if (action === 'agents') {
     focusedAgent.value = focus ? { id: focus } : undefined
     selectedTool.value = undefined
@@ -237,8 +242,23 @@ function openInspector(action: InspectorAction, focus?: string) {
   if (action === 'diff') void refreshGitStatus()
 }
 
+function openWorkspaceFile(path: string, lineStart?: number, lineEnd?: number) {
+  if (!store.currentSessionId || !workspaceDirectory.value) {
+    toast.warning(t('slashNeedsWorkspace'))
+    return
+  }
+  const relativePath = resolveWorkspacePath(workspaceDirectory.value, path, platform === 'win32')
+  if (!relativePath) {
+    toast.warning(t('workspaceFileOutsideWorkspace'))
+    return
+  }
+  requestedFile.value = { path: relativePath, lineStart, lineEnd, nonce: ++fileRequestNonce }
+  openInspector('files')
+}
+
 async function closeInspector() {
   inspectorTab.value = null
+  requestedFile.value = undefined
   inspectorWide.value = false
   railVisible.value = true
   await nextTick()
@@ -286,7 +306,7 @@ async function changeWorkspaceDirectory() {
     if (!path) return
     const selected = await sessionAPI.validateWorkingDirectory(path)
     if (sessionId !== store.currentSessionId || isTasksWorkspace.value) return
-    if (sessionId) await sessions.createSession(selected.path)
+    if (sessionId) await createSession(selected.path)
     else store.setDraftWorkingDirectory(selected.path)
   } catch {
     toast.error(t('workspaceInvalid'))
@@ -313,6 +333,7 @@ async function refreshGitStatus() {
 
 watch([() => store.currentSessionId, workspaceDirectory, isTasksWorkspace], () => {
   requestedPath.value = ''
+  requestedFile.value = undefined
   focusedAgent.value = undefined
   selectedTool.value = undefined
   agentSummary.value = { agents: [], active: 0, approvals: 0 }
@@ -378,7 +399,7 @@ watch(() => ui.settingsVisible, async visible => {
 
 async function toggleSessionPin(session: SessionItem) {
   sessions.activeSessionMenu = null
-  if (pinning.has(session.id)) return
+  if (isMessagePlatformSessionId(session.id) || pinning.has(session.id)) return
   pinning.add(session.id)
   try { await store.setSessionPinned(session.id, !session.isPinned) }
   catch { toast.error(t('sessionPinFailed')) }
@@ -387,8 +408,8 @@ async function toggleSessionPin(session: SessionItem) {
 
 function showSessionExport(session?: SessionItem) {
   sessions.activeSessionMenu = null
-  if (session) exportSession.value = session
-  else toast.warning(t('slashNeedsSession'))
+  if (!session) toast.warning(t('slashNeedsSession'))
+  else if (canManageSession(session.id)) exportSession.value = session
 }
 
 function runSlashAction(command: WorkspaceCommand) {
@@ -486,6 +507,11 @@ async function openTasks() {
   ui.topMenuVisible = false
   sessions.activeSessionMenu = null
   await router.push('/tasks')
+}
+async function createSession(workingDirectory?: string) {
+  await sessions.createSession(workingDirectory)
+  await nextTick()
+  composerRef.value?.focus()
 }
 async function pickChat(id: string) {
   await sessions.pickSession(id)
@@ -622,6 +648,7 @@ const {
 
 provideChatContext({
   sendToTerminal,
+  openWorkspaceFile,
   openWorkspaceDiff: path => openInspector('diff', path),
   openAgentDetails: (id, tool) => {
     openInspector('agents', id)
@@ -687,7 +714,7 @@ const { isMac, isDesktop } = useHomeShortcuts({
         searchVisible.value = !searchVisible.value
         break
       case 'new-session':
-        void sessions.createSession().then(() => nextTick(() => composerRef.value?.focus()))
+        void createSession()
         break
       case 'toggle-sidebar':
         toggleLeftSidebar()
@@ -791,7 +818,6 @@ onUnmounted(() => {
         <HomeSidebar
           v-if="layout.sidebar"
           :sessions="store.sessions"
-          :configured-platforms="configuredPlatforms"
           :current-session-id="isTasksWorkspace ? undefined : store.currentSessionId"
           :tasks-active="isTasksWorkspace"
           :is-dark="isDark"
@@ -799,7 +825,7 @@ onUnmounted(() => {
           :update-available="hasUpdateAvailable"
           :update-latest-version="updateLatestVersion"
           :set-sidebar-list-ref="sessions.setSidebarListRef"
-          @create-session="sessions.createSession"
+          @create-session="createSession"
           @pick-session="pickChat"
           @toggle-session-menu="ui.toggleSessionMenu"
           @toggle-sidebar="toggleLeftSidebar"
@@ -1073,7 +1099,8 @@ onUnmounted(() => {
             <template #workspace>
               <WorkspaceDrawer v-if="store.currentSessionId && workspaceDirectory"
                 :session-id="store.currentSessionId" :directory="workspaceDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"
-                :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed" :requested-path="requestedPath"
+                :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed"
+                :requested-path="requestedPath" :requested-file="requestedFile"
                 :can-quote="!sessions.isMessagePlatformSession" :can-checkpoint="Boolean(checkpointSession)"
                 @refresh="refreshWorkspace" @quote="quoteWorkspacePath" @checkpoints="openCheckpoints"
               />
@@ -1101,12 +1128,13 @@ onUnmounted(() => {
     <!-- ───── Floating session menu ───── -->
     <Transition name="session-menu-pop">
       <div
-        v-if="sessions.activeSessionMenu && floatingSession"
+        v-if="sessions.activeSessionMenu && floatingSession && canManageSession(floatingSession.id)"
         class="floating-session-menu fixed z-[80] w-40 rounded-xl py-1 overflow-hidden"
         :style="{ left: `${sessions.activeSessionMenu.x}px`, top: `${sessions.activeSessionMenu.y}px` }"
         @click.stop
       >
         <button
+          v-if="!isMessagePlatformSessionId(floatingSession.id)"
           type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
           @click="toggleSessionPin(floatingSession)"
         >

@@ -44,7 +44,6 @@ import type { UpdateCheckResult } from '@/types/update'
 const emit = defineEmits<{
   llmChanged: []
   openSession: [sessionId: string]
-  budgetSaved: []
 }>()
 
 const props = defineProps<{
@@ -512,7 +511,7 @@ watch(tab, (nextTab) => {
           v-for="item in settingsTabs"
           :key="item.key"
           type="button"
-          class="relative w-full text-left px-3.5 h-9 rounded-xl transition-colors duration-150 cursor-pointer settings-tab flex items-center gap-2"
+          class="relative w-full shrink-0 text-left px-3.5 h-9 rounded-xl transition-colors duration-150 cursor-pointer settings-tab flex items-center gap-2"
           :class="tab === item.key ? 'settings-tab-active' : 'settings-tab-inactive'"
           @click="tab = item.key"
         >
@@ -688,7 +687,6 @@ watch(tab, (nextTab) => {
         <SettingsUsageTab
           v-if="tab === 'usage'"
           @open-session="emit('openSession', $event)"
-          @budget-saved="emit('budgetSaved')"
         />
         <SettingsAboutTab v-if="tab === 'about'" />
       </section>

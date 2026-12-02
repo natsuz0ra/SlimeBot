@@ -36,6 +36,7 @@ export interface MessageItem {
   seq?: number
   isInterrupted?: boolean
   isStopPlaceholder?: boolean
+  steeringTurnId?: string
   attachments?: MessageAttachmentItem[]
   createdAt: string
 }

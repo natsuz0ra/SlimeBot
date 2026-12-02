@@ -6,14 +6,20 @@ export interface SessionGroup {
   sessions: SessionItem[]
 }
 
+export function workspaceDirectoryName(path?: string): string {
+  const trimmed = path?.trim() ?? ''
+  if (!trimmed) return ''
+  const clean = trimmed.replace(/[\\/]+$/, '') || trimmed
+  return clean.split(/[\\/]/).filter(Boolean).pop() || clean
+}
+
 export function groupSessionsByDirectory(sessions: SessionItem[], unclassifiedLabel: string, excludedId = ''): SessionGroup[] {
   const groups = new Map<string, SessionGroup>()
   for (const session of sessions) {
     if (session.id === excludedId) continue
     const path = session.workingDirectory || ''
     if (!groups.has(path)) {
-      const clean = path.replace(/[\\/]+$/, '') || path
-      const name = path ? clean.split(/[\\/]/).filter(Boolean).pop() || clean : unclassifiedLabel
+      const name = workspaceDirectoryName(path) || unclassifiedLabel
       groups.set(path, { path, name, sessions: [] })
     }
     groups.get(path)!.sessions.push(session)

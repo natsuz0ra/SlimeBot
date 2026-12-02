@@ -88,3 +88,13 @@ test('markdown links omit underline and images render with safe sources and ligh
   assert.equal(resolveMarkdownImageSrc('javascript:alert(1)', 'sess-1'), null)
   assert.equal(resolveMarkdownImageSrc('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', 'sess-1'), null)
 })
+
+test('renderMarkdown skips auto-highlight on unlabeled fences during streaming and highlights once settled', () => {
+  const source = '```\nfunction add(a, b) { return a + b }\n```'
+  const streamingHtml = renderMarkdown(source, { streaming: true })
+  const settledHtml = renderMarkdown(source, { streaming: false })
+
+  assert.match(streamingHtml, /<span class="hljs">function add\(a, b\) \{ return a \+ b \}\n<\/span>/)
+  assert.doesNotMatch(streamingHtml, /class="hljs-[a-z-]+/)
+  assert.match(settledHtml, /class="hljs-[a-z-]+/)
+})

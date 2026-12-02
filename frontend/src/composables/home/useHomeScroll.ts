@@ -29,6 +29,8 @@ export function useHomeScroll(options: {
   const scrollHandlers = new Map<HTMLElement, () => void>()
   let messagesResizeObserver: ResizeObserver | null = null
   let observedMessagesContent: Element | null = null
+  let scrollQueued = false
+  let scrollQueuedForce = false
 
   const showScrollToBottom = computed(() => !isEmptySession.value && (!autoStickToBottom.value || store.hasNewerHistory))
 
@@ -157,8 +159,14 @@ export function useHomeScroll(options: {
   }
 
   function queueScrollMessagesToBottom(force = false) {
+    if (force) scrollQueuedForce = true
+    if (scrollQueued) return
+    scrollQueued = true
     void nextTick(() => {
-      scrollMessagesToBottom(force)
+      const shouldForce = scrollQueuedForce
+      scrollQueued = false
+      scrollQueuedForce = false
+      scrollMessagesToBottom(shouldForce)
     })
   }
 
@@ -241,6 +249,14 @@ export function useHomeScroll(options: {
 
   function scrollToActionTargetInContainer(el: HTMLElement, target: HTMLElement) {
     if (!canMeasureTarget(target)) return false
+    const group = target.closest<HTMLElement>('[data-reply-tool-scroll]')
+    if (group) {
+      const groupRect = group.getBoundingClientRect()
+      const targetRect = target.getBoundingClientRect()
+      if (targetRect.top < groupRect.top || targetRect.bottom > groupRect.bottom) {
+        group.scrollTop += targetRect.top - groupRect.top
+      }
+    }
     alignActionTargetToTop(el, target)
     return true
   }

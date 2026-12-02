@@ -75,9 +75,75 @@ function comparableTimeline(batch: AssistantReplyBatch) {
     if (entry.kind === 'thinking') {
       return [{ kind: entry.kind, content: entry.content, done: entry.done, durationMs: entry.durationMs }]
     }
+    if (entry.kind === 'steering') return [{ kind: entry.kind, messageId: entry.messageId }]
     return [{ kind: entry.kind, content: entry.content }]
   })
 }
+
+test('steering anchors an existing user bubble when applied and survives the final projection', () => {
+  const deps = testDeps()
+  const sessionId = 'session-consistency'
+  let state = createEmptyChatRuntimeState()
+  const reduce = (event: Parameters<typeof reduceChatRuntimeEvent>[1]) => {
+    state = reduceChatRuntimeEvent(state, event, deps)
+  }
+  reduce({ type: 'start', sessionId, meta: { turnId: 'turn-1' } })
+  reduce({ type: 'chunk', chunk: 'Earlier progress.' })
+  const data = { messageId: 'steered-1', submissionId: 'input-1', turnId: 'turn-1', content: 'Please continue with tests.' }
+  reduce({ type: 'steering', sessionId, data })
+  assert.deepEqual(state.replyBatches[0]!.timeline.map(entry => entry.kind), ['text'])
+  assert.equal(state.messages.find(message => message.id === data.messageId)?.steeringTurnId, 'turn-1')
+  reduce({ type: 'steering_applied', sessionId, data })
+  reduce({ type: 'steering', sessionId, data })
+  reduce({ type: 'chunk', chunk: 'The tests passed.' })
+  const expected = ['text', 'steering', 'text']
+  assert.deepEqual(state.replyBatches[0]!.timeline.map(entry => entry.kind), expected)
+  const finalTextId = state.replyBatches[0]!.timeline.at(-1)?.id
+  reduce({ type: 'done', sessionId, answer: 'Earlier progress.\n<!-- STEERING:steered-1 -->\nThe tests passed.' })
+  assert.deepEqual(state.replyBatches[0]!.timeline.map(entry => entry.kind), expected)
+  assert.equal(state.replyBatches[0]!.timeline.at(-1)?.id, finalTextId)
+  assert.equal(state.messages.filter(message => message.id === 'steered-1').length, 1)
+})
+
+test('consecutive guidance remains ordered after an interrupted turn and ignores stale applied events', () => {
+  const deps = testDeps()
+  const sessionId = 'session-consistency'
+  const first = { messageId: 'first', submissionId: 'input-1', turnId: 'turn-1', content: 'Check the tests.' }
+  const second = { ...first, messageId: 'second', submissionId: 'input-2', content: 'Start with the fast ones.' }
+  const queued = { ...first, messageId: 'queued', submissionId: 'input-3' }
+  let state = reduceChatRuntimeEvent(createEmptyChatRuntimeState(), { type: 'start', sessionId, meta: { turnId: 'turn-1' } }, deps)
+  const reduce = (event: Parameters<typeof reduceChatRuntimeEvent>[1]) => {
+    state = reduceChatRuntimeEvent(state, event, deps)
+  }
+  reduce({ type: 'chunk', chunk: 'Checking the code.' })
+  reduce({ type: 'steering_applied', sessionId, data: first })
+  reduce({ type: 'steering', sessionId, data: first })
+  reduce({ type: 'steering', sessionId, data: second })
+  reduce({ type: 'steering_applied', sessionId, data: second })
+  reduce({ type: 'steering_applied', sessionId, data: second })
+  reduce({ type: 'steering', sessionId, data: queued })
+  const expected = [
+    { kind: 'text', content: 'Checking the code.' },
+    { kind: 'steering', messageId: 'first' },
+    { kind: 'steering', messageId: 'second' },
+  ]
+  assert.deepEqual(comparableTimeline(state.replyBatches[0]!), expected)
+  const answer = 'Checking the code.\n<!-- STEERING:first -->\n<!-- STEERING:second -->\n<!-- STEERING:second -->'
+  reduce({ type: 'done', sessionId, answer, meta: { isInterrupted: true } })
+  const assistant = state.messages.find(message => message.role === 'assistant')!
+  const history = buildReplyBatchesFromHistory(sessionId, {
+    messages: [...state.messages.filter(message => message.role === 'user'), { ...assistant, content: answer }],
+    toolCallsByAssistantMessageId: {},
+  })
+  assert.deepEqual(comparableTimeline(state.replyBatches[0]!), expected)
+  assert.deepEqual(comparableTimeline(history[0]!), expected)
+  assert.deepEqual(state.messages.filter(message => message.role === 'user').map(message => message.id), ['first', 'second', 'queued'])
+
+  reduce({ type: 'start', sessionId, meta: { turnId: 'turn-2' } })
+  const beforeStale = state
+  reduce({ type: 'steering_applied', sessionId, data: { ...first, messageId: 'stale' } })
+  assert.equal(state, beforeStale)
+})
 
 test('runtime reducer settles thinking, tool, subagent, plan and completion state', () => {
   const state = reduceFixtureEvents()

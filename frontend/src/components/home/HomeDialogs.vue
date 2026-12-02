@@ -96,23 +96,20 @@ const shortcutHelpItems = computed(() => getShortcutHelpItems(Boolean(props.isMa
 </template>
 
 <style scoped>
-.shortcuts-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .shortcut-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  padding: 6px 2px;
+  min-block-size: 50px;
+  padding: 7px 2px;
   font-size: 13px;
+  line-height: 17px;
+  border-bottom: 1px solid transparent;
 }
 
-.shortcut-row + .shortcut-row {
-  border-top: 1px solid var(--card-border);
+.shortcut-row:not(:last-child) {
+  border-bottom-color: var(--card-border);
 }
 
 .shortcut-label {
@@ -120,7 +117,7 @@ const shortcutHelpItems = computed(() => getShortcutHelpItems(Boolean(props.isMa
 }
 
 .shortcut-kbd {
-  flex-shrink: 0;
+  justify-self: end;
   padding: 3px 8px;
   border-radius: 6px;
   border: 1px solid var(--input-border);
@@ -129,6 +126,7 @@ const shortcutHelpItems = computed(() => getShortcutHelpItems(Boolean(props.isMa
   font-family: inherit;
   font-size: 12px;
   font-weight: 600;
+  line-height: 18px;
   white-space: nowrap;
 }
 </style>

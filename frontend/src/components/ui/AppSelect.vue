@@ -92,7 +92,10 @@ function select(value: string) {
 
 function onOptionKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' || event.key === 'Tab') {
-    if (event.key === 'Escape') event.preventDefault()
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+    }
     closeDropdown()
     triggerRef.value?.focus()
     return
@@ -205,12 +208,9 @@ onUnmounted(() => {
               ]"
               @click="select(opt.value)"
             >
-              <span
-                class="w-1.5 h-1.5 rounded-full flex-shrink-0 transition-all duration-150"
-                :class="opt.value === modelValue ? 'select-option-dot--active' : 'bg-transparent'"
-              />
+              <span class="min-w-0 flex-1">{{ opt.label }}</span>
               <ProviderIcon v-if="opt.icon || opt.providerProtocol" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
-              {{ opt.label }}
+              <span v-if="opt.value === modelValue" class="select-option-dot w-1.5 h-1.5 rounded-full flex-shrink-0" aria-hidden="true" />
             </button>
           </template>
         </div>
@@ -220,7 +220,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.select-option-dot--active {
+.select-option-dot {
   background: var(--sb-brand);
 }
 .select-trigger {

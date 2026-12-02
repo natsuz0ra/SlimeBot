@@ -71,20 +71,20 @@
 }
 
 .motion-cascade {
-  animation: desktop-cascade 210ms var(--ease-out-expo) both;
+  animation: desktop-cascade 210ms var(--ease-out-expo) backwards;
   animation-delay: calc(min(var(--reveal-index, 0), 8) * 24ms);
 }
 
-:where(.composer-submenu, .composer-menu-body, .floating-session-menu, .slash-options > div) > button {
+:where(.floating-session-menu, .slash-options > div) > button {
   animation: desktop-rise 190ms var(--ease-out-expo) both;
 }
-:where(.composer-submenu, .composer-menu-body, .floating-session-menu, .slash-options > div) > button:nth-last-child(n + 2) { animation-delay: 20ms; }
-:where(.composer-submenu, .composer-menu-body, .floating-session-menu, .slash-options > div) > button:nth-last-child(n + 3) { animation-delay: 40ms; }
-:where(.composer-submenu, .composer-menu-body, .floating-session-menu, .slash-options > div) > button:nth-last-child(n + 4) { animation-delay: 60ms; }
-:where(.composer-submenu, .composer-menu-body, .floating-session-menu, .slash-options > div) > button:nth-last-child(n + 5) { animation-delay: 80ms; }
-:where(.composer-submenu, .composer-menu-body, .floating-session-menu, .slash-options > div) > button:nth-last-child(n + 6) { animation-delay: 100ms; }
-:where(.composer-submenu, .composer-menu-body, .floating-session-menu, .slash-options > div) > button:nth-last-child(n + 7) { animation-delay: 120ms; }
-:where(.composer-submenu, .composer-menu-body, .floating-session-menu, .slash-options > div) > button:nth-last-child(n + 8) { animation-delay: 140ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 2) { animation-delay: 20ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 3) { animation-delay: 40ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 4) { animation-delay: 60ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 5) { animation-delay: 80ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 6) { animation-delay: 100ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 7) { animation-delay: 120ms; }
+:where(.floating-session-menu, .slash-options > div) > button:nth-last-child(n + 8) { animation-delay: 140ms; }
 
 .desktop-accordion {
   display: grid;
@@ -95,7 +95,7 @@
 .desktop-accordion > div { min-height: 0; overflow: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
-  .motion-cascade, :where(.composer-submenu, .composer-menu-body, .floating-session-menu, .slash-options > div) > button { animation: none; }
+  .motion-cascade, :where(.floating-session-menu, .slash-options > div) > button { animation: none; }
   .desktop-accordion, .desktop-theme-switch::after, .inspector, .sidebar-enter-active, .sidebar-leave-active,
   .utility-rail-enter-active, .utility-rail-leave-active { transition: none !important; }
 }

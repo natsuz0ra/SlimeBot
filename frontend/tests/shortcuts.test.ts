@@ -39,6 +39,10 @@ test('terminal toggle uses the physical Backquote key while other shortcuts stay
 })
 
 test('resolveHomeShortcut matches platform modifiers for search, sidebar, settings, help and new chat', () => {
+  assert.equal(resolveHomeShortcut({ key: 'f', ctrlKey: true }, baseContext()), 'open-search')
+  assert.equal(resolveHomeShortcut({ key: 'f', metaKey: true }, baseContext({ isMac: true })), 'open-search')
+  assert.equal(resolveHomeShortcut({ key: 'f', ctrlKey: true }, baseContext({ hasModalOpen: true, searchVisible: true })), 'open-search')
+  assert.equal(resolveHomeShortcut({ key: 'f', ctrlKey: true }, baseContext({ hasModalOpen: true, settingsVisible: true })), null)
   assert.equal(resolveHomeShortcut({ key: 'k', ctrlKey: true }, baseContext()), 'toggle-search')
   assert.equal(resolveHomeShortcut({ key: 'k', metaKey: true }, baseContext({ isMac: true })), 'toggle-search')
   assert.equal(resolveHomeShortcut({ key: 'k', metaKey: true }, baseContext({ isMac: false })), null)
@@ -82,10 +86,10 @@ test('resolveHomeShortcut scopes Shift+Tab to composer and guards Esc stop-strea
 
 test('getShortcutHelpItems adapts labels to macOS and Desktop', () => {
   const macDesktop = getShortcutHelpItems(true, true)
-  assert.equal(macDesktop.find((item) => item.action === 'toggle-search')?.keys, '⌘K')
+  assert.equal(macDesktop.find((item) => item.action === 'toggle-search')?.keys, '⌘F / ⌘K')
   assert.equal(macDesktop.find((item) => item.action === 'new-session')?.keys, '⌘N / ⌘⇧O')
 
   const winWeb = getShortcutHelpItems(false, false)
-  assert.equal(winWeb.find((item) => item.action === 'toggle-search')?.keys, 'Ctrl+K')
+  assert.equal(winWeb.find((item) => item.action === 'toggle-search')?.keys, 'Ctrl+F / Ctrl+K')
   assert.equal(winWeb.find((item) => item.action === 'new-session')?.keys, 'Ctrl+Shift+O')
 })

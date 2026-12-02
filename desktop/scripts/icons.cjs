@@ -20,7 +20,8 @@ const trayColorSvg = Buffer.from(
     .replace(/<ellipse[^>]*filter="url\(#slimeShadow\)"[^>]*\/>/, ''),
 )
 
-writeFileSync(path.join(output, 'icon.png'), render(appSvg, 1024))
+const taskbarSvg = Buffer.from(appSvg.toString('utf8').replace('viewBox="0 0 100 100"', 'viewBox="8 7 84 84"'))
+writeFileSync(path.join(output, 'icon.png'), render(taskbarSvg, 1024))
 writeFileSync(path.join(output, 'tray.png'), render(trayColorSvg, 64))
 const traySvg = readFileSync(path.join(output, 'trayTemplate.svg'))
 writeFileSync(path.join(output, 'trayTemplate.png'), render(traySvg, 22))
@@ -37,7 +38,7 @@ writeFileSync(path.join(output, 'tray-quit-dark.png'), render(trayMenuSvg(quitPa
 writeFileSync(path.join(output, 'tray-quit-light.png'), render(trayMenuSvg(quitPaths, '#f87171'), 32))
 
 const sizes = [16, 24, 32, 48, 64, 256]
-const images = sizes.map(size => render(appSvg, size))
+const images = sizes.map(size => render(taskbarSvg, size))
 const header = Buffer.alloc(6 + sizes.length * 16)
 header.writeUInt16LE(1, 2)
 header.writeUInt16LE(sizes.length, 4)

@@ -28,6 +28,7 @@ import { copyTextToClipboard } from '@/utils/clipboard'
 const props = defineProps<{
   item: MessageItem
 }>()
+defineSlots<{ steering?: (props: { messageId: string }) => unknown }>()
 
 const ctx = useChatContext()
 const { t } = useI18n()
@@ -273,7 +274,9 @@ function handleEditKeydown(event: KeyboardEvent) {
             : '',
         ]"
       >
-        <AssistantMessageBody v-if="item.role === 'assistant'" :item="item" />
+        <AssistantMessageBody v-if="item.role === 'assistant'" :item="item">
+          <template #steering="guidance"><slot name="steering" v-bind="guidance" /></template>
+        </AssistantMessageBody>
         <template v-else>
           <div
             class="user-bubble-content"

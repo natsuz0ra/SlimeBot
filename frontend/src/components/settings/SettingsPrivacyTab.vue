@@ -51,6 +51,10 @@ const actionOptions = computed(() => [
   { value: 'warn', label: t('privacyWarn') },
   { value: 'block', label: t('privacyBlock') },
 ])
+const mappingStorageOptions = computed(() => [
+  { value: 'memory', label: t('privacyMappingMemory') },
+  { value: 'encrypted', label: t('privacyMappingEncrypted') },
+])
 const progress = computed(() => model.value?.totalBytes ? Math.min(100, Math.round(model.value.downloadedBytes * 100 / model.value.totalBytes)) : 0)
 
 function message(err: unknown) {
@@ -213,13 +217,16 @@ onUnmounted(() => {
           <span class="privacy-badge privacy-mapping-status" role="status">{{ mappingModeLabel }}</span>
         </div>
         <div class="privacy-mapping-fields">
-          <label class="privacy-field">
+          <div class="privacy-field">
             <span>{{ t('privacyMappingStorage') }}</span>
-            <select v-model="config.mappingPersistence">
-              <option :value="false">{{ t('privacyMappingMemory') }}</option>
-              <option :value="true">{{ t('privacyMappingEncrypted') }}</option>
-            </select>
-          </label>
+            <AppSelect
+              :model-value="config.mappingPersistence ? 'encrypted' : 'memory'"
+              :options="mappingStorageOptions"
+              :aria-label="t('privacyMappingStorage')"
+              block
+              @update:model-value="config.mappingPersistence = $event === 'encrypted'"
+            />
+          </div>
           <label class="privacy-field">
             <span>{{ t('privacyMappingTTL') }}</span>
             <input v-model.number="mappingTTL" type="number" min="1" :max="maxMappingTTL" step="1" required
@@ -350,7 +357,7 @@ onUnmounted(() => {
 .privacy-primary { background: var(--sb-brand); border-color: var(--sb-brand); color: #fff; }
 .privacy-primary:hover:not(:disabled) { background: var(--sb-brand); filter: brightness(.95); }
 .privacy-button:disabled { opacity: .45; cursor: default; }
-.privacy-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
+.privacy-button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
 .privacy-kind-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px 24px; margin-top: 18px; }
 .privacy-kind-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
 .privacy-kind-row label, .privacy-inline label, .privacy-provider-list label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
@@ -397,10 +404,10 @@ input[type=checkbox] { accent-color: var(--sb-brand); width: 15px; height: 15px;
 }
 .privacy-two-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
 .privacy-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 13px; }
-.privacy-field textarea, .privacy-field input:not([type=range]), .privacy-field select { width: 100%; padding: 10px 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--text-primary); font: inherit; line-height: 1.6; }
+.privacy-field textarea, .privacy-field input:not([type=range]) { width: 100%; padding: 10px 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--text-primary); font: inherit; line-height: 1.6; }
 .privacy-mapping-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; column-gap: 18px; row-gap: 6px; }
 .privacy-mapping-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px 20px; margin: 14px 0 8px; }
-.privacy-mapping-fields input, .privacy-mapping-fields select { min-height: 40px; box-sizing: border-box; }
+.privacy-mapping-fields input, .privacy-mapping-fields :deep(.select-trigger) { min-height: 40px; }
 .privacy-mapping-status { max-width: 100%; overflow-wrap: anywhere; }
 .privacy-mapping-hints { border-top: 1px solid var(--card-border); margin-top: 12px; padding-top: 8px; overflow-wrap: anywhere; }
 .privacy-field textarea { resize: vertical; min-height: 90px; }

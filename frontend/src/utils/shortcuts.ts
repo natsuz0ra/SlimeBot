@@ -29,6 +29,7 @@ export interface ShortcutContext {
 }
 
 export type ShortcutAction =
+  | 'open-search'
   | 'toggle-search'
   | 'new-session'
   | 'toggle-sidebar'
@@ -48,6 +49,10 @@ export function formatShortcutKeys(isMac: boolean, keys: { mac: string; other: s
   return isMac ? keys.mac : keys.other
 }
 
+export function searchShortcutKeys(isMac: boolean): string {
+  return formatShortcutKeys(isMac, { mac: '⌘F / ⌘K', other: 'Ctrl+F / Ctrl+K' })
+}
+
 export interface ShortcutHelpItem {
   action: Exclude<ShortcutAction, null>
   labelKey: string
@@ -60,7 +65,7 @@ export function getShortcutHelpItems(isMac: boolean, isDesktop: boolean): Shortc
     : formatShortcutKeys(isMac, { mac: '⌘⇧O', other: 'Ctrl+Shift+O' })
   return [
     { action: 'toggle-terminal', labelKey: 'terminalTitle', keys: formatShortcutKeys(isMac, { mac: '⌘`', other: 'Ctrl+`' }) },
-    { action: 'toggle-search', labelKey: 'shortcutSearch', keys: formatShortcutKeys(isMac, { mac: '⌘K', other: 'Ctrl+K' }) },
+    { action: 'toggle-search', labelKey: 'shortcutSearch', keys: searchShortcutKeys(isMac) },
     { action: 'new-session', labelKey: 'shortcutNewChat', keys: newChatKeys },
     { action: 'toggle-sidebar', labelKey: 'shortcutToggleSidebar', keys: formatShortcutKeys(isMac, { mac: '⌘B', other: 'Ctrl+B' }) },
     { action: 'toggle-settings', labelKey: 'shortcutOpenSettings', keys: formatShortcutKeys(isMac, { mac: '⌘,', other: 'Ctrl+,' }) },
@@ -84,10 +89,12 @@ export function resolveHomeShortcut(event: ShortcutEventLike, context: ShortcutC
   if (context.inTerminal) return terminalKey && !context.hasModalOpen && !context.isTasksWorkspace ? 'toggle-terminal' : null
 
   const isSearchKey = mod && !alt && !shift && key === 'k'
+  const isFindKey = mod && !alt && !shift && key === 'f'
   const isSettingsKey = mod && !alt && !shift && (key === ',' || code === 'Comma')
   const isHelpKey = mod && !alt && !shift && (key === '/' || code === 'Slash')
 
   if (context.searchVisible) {
+    if (isFindKey) return 'open-search'
     return isSearchKey ? 'toggle-search' : null
   }
   if (context.settingsVisible) {
@@ -101,6 +108,7 @@ export function resolveHomeShortcut(event: ShortcutEventLike, context: ShortcutC
   }
   if (terminalKey && !context.isTasksWorkspace) return 'toggle-terminal'
 
+  if (isFindKey) return 'open-search'
   if (isSearchKey) return 'toggle-search'
   if (isSettingsKey) return 'toggle-settings'
   if (isHelpKey) return 'toggle-shortcuts-help'

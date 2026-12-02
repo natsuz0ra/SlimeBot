@@ -81,28 +81,65 @@ export function resolveMarkdownImageSrc(rawSrc: string, sessionId?: string): Res
   }
 }
 
+const HIGHLIGHT_CACHE_LIMIT = 256
+const RENDER_CACHE_LIMIT = 64
+const highlightCache = new Map<string, string>()
+const renderCache = new Map<string, string>()
+
+function lruGet(cache: Map<string, string>, key: string): string | undefined {
+  const value = cache.get(key)
+  if (value === undefined) return undefined
+  cache.delete(key)
+  cache.set(key, value)
+  return value
+}
+
+function lruSet(cache: Map<string, string>, key: string, value: string, limit: number) {
+  if (cache.has(key)) cache.delete(key)
+  else if (cache.size >= limit) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(key, value)
+}
+
+function highlightCode(code: string, language: string, streaming = false): string {
+  if (language && hljs.getLanguage(language)) {
+    const cacheKey = `${language}\0${code}`
+    const cached = lruGet(highlightCache, cacheKey)
+    if (cached !== undefined) return cached
+    try {
+      const highlighted = `<span class="hljs">${hljs.highlight(code, { language, ignoreIllegals: true }).value}</span>`
+      lruSet(highlightCache, cacheKey, highlighted, HIGHLIGHT_CACHE_LIMIT)
+      return highlighted
+    } catch {
+      return `<span class="hljs">${escapeHtml(code)}</span>`
+    }
+  }
+
+  // Skip expensive multi-language auto-detection while an unlabeled fence is actively streaming.
+  if (streaming) {
+    return `<span class="hljs">${escapeHtml(code)}</span>`
+  }
+
+  const cacheKey = `\0auto\0${code}`
+  const cached = lruGet(highlightCache, cacheKey)
+  if (cached !== undefined) return cached
+  try {
+    const highlighted = `<span class="hljs">${hljs.highlightAuto(code).value}</span>`
+    lruSet(highlightCache, cacheKey, highlighted, HIGHLIGHT_CACHE_LIMIT)
+    return highlighted
+  } catch {
+    return `<span class="hljs">${escapeHtml(code)}</span>`
+  }
+}
+
 const md = new MarkdownIt({
   html: false,
   linkify: true,
   breaks: false,
   highlight(code, language) {
-    if (language && hljs.getLanguage(language)) {
-      try {
-        const highlighted = hljs.highlight(code, {
-          language,
-          ignoreIllegals: true,
-        }).value
-        return `<span class="hljs">${highlighted}</span>`
-      } catch {
-        return `<span class="hljs">${escapeHtml(code)}</span>`
-      }
-    }
-
-    try {
-      return `<span class="hljs">${hljs.highlightAuto(code).value}</span>`
-    } catch {
-      return `<span class="hljs">${escapeHtml(code)}</span>`
-    }
+    return highlightCode(code, language, false)
   },
 })
 
@@ -110,6 +147,7 @@ interface MarkdownRenderEnv {
   codeCopyButton?: boolean
   terminalLabel?: string
   sessionId?: string
+  streaming?: boolean
 }
 
 const defaultLinkOpenRule =
@@ -147,13 +185,13 @@ md.renderer.rules.image = (tokens, idx, _options, env: MarkdownRenderEnv) => {
   return `<span class="markdown-image-frame" data-image-src="${escapeHtml(resolved.src)}" data-image-alt="${altAttr}" data-image-original="${escapeHtml(resolved.originalSrc)}"><img class="markdown-image" src="${escapeHtml(resolved.src)}" alt="${altAttr}"${titleAttr} loading="lazy" decoding="async" referrerpolicy="no-referrer" />${captionHtml}</span>`
 }
 
-md.renderer.rules.fence = (tokens, idx, options, env: MarkdownRenderEnv) => {
+md.renderer.rules.fence = (tokens, idx, _options, env: MarkdownRenderEnv) => {
   const token = tokens[idx]
   const code = token?.content ?? ''
   const info = token?.info ? md.utils.unescapeAll(token.info).trim() : ''
   const language = info ? (info.split(/\s+/g)[0] ?? '') : ''
   const languageClass = language ? ` class="language-${escapeHtml(language)}"` : ''
-  const highlighted = options.highlight ? options.highlight(code, language, '') : escapeHtml(code)
+  const highlighted = highlightCode(code, language, Boolean(env?.streaming))
   const codeMarkup = `<pre><code${languageClass}>${highlighted}</code></pre>`
 
   if (!env.codeCopyButton) return codeMarkup
@@ -257,7 +295,13 @@ function sanitizeHtml(raw: string): string {
 }
 
 export function renderMarkdown(content: string, options: MarkdownRenderEnv = {}): string {
-  const prepared = preprocessCJKEmphasis(preprocessMarkdownImages(content || ''))
+  const source = content || ''
+  const cacheKey = `${options.codeCopyButton ? '1' : '0'}|${options.streaming ? '1' : '0'}|${options.terminalLabel ?? ''}|${options.sessionId ?? ''}\0${source}`
+  const cached = lruGet(renderCache, cacheKey)
+  if (cached !== undefined) return cached
+  const prepared = preprocessCJKEmphasis(preprocessMarkdownImages(source))
   const raw = md.render(prepared, options)
-  return sanitizeHtml(raw)
+  const sanitized = sanitizeHtml(raw)
+  lruSet(renderCache, cacheKey, sanitized, RENDER_CACHE_LIMIT)
+  return sanitized
 }

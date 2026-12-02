@@ -11,7 +11,6 @@ import { getBatchApprovalToolCallIds } from '@/utils/toolApprovals'
 import { materializeStoppedMessages } from '@/utils/chatMessages'
 import { findLatestEditableUserMessageId } from '@/utils/messageEditing'
 import { createClientId } from '@/utils/uuid'
-import { isBudgetExceededError } from '@/utils/usageRange'
 import { useToast } from '@/composables/useToast'
 import {
   reduceChatRuntimeEvent,
@@ -50,6 +49,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const runtimeTodoNote = ref('')
   const runtimeTodoUpdatedAt = ref<number>()
   const todoPanelOpen = ref(false)
+  const promptSuggestion = ref('')
   const contextUsage = ref<ContextUsageData | null>(null)
   const contextCompacting = ref(false)
   const toast = useToast()
@@ -65,8 +65,44 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const pendingQuestions = ref<ChatRuntimeState['pendingQuestions']>(null)
 
   const ws = new ChatSocket()
+  let bufferedChunk = ''
+  let bufferedChunkFrame: number | null = null
+
+  function clearBufferedChunk() {
+    if (bufferedChunkFrame !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(bufferedChunkFrame)
+    }
+    bufferedChunkFrame = null
+    bufferedChunk = ''
+  }
+
+  function flushBufferedChunk() {
+    if (bufferedChunkFrame !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(bufferedChunkFrame)
+      bufferedChunkFrame = null
+    }
+    if (!bufferedChunk) return
+    const pending = bufferedChunk
+    bufferedChunk = ''
+    applyRuntimeEvent({ type: 'chunk', chunk: pending })
+  }
+
+  function queueChunk(chunk: string) {
+    if (!chunk) return
+    if (typeof requestAnimationFrame !== 'function') {
+      applyRuntimeEvent({ type: 'chunk', chunk })
+      return
+    }
+    bufferedChunk += chunk
+    if (bufferedChunkFrame !== null) return
+    bufferedChunkFrame = requestAnimationFrame(() => {
+      bufferedChunkFrame = null
+      flushBufferedChunk()
+    })
+  }
 
   function resetSessionRuntimeState() {
+    clearBufferedChunk()
     backgroundTurnBatches.clear()
     replyBatches.value = []
     currentBatchId.value = ''
@@ -75,6 +111,11 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     pendingQuestions.value = null
     pendingEditMessageId.value = ''
     clearRuntimeTodos()
+    clearPromptSuggestion()
+  }
+
+  function clearPromptSuggestion() {
+    promptSuggestion.value = ''
   }
 
   function clearContextUsage() {
@@ -148,10 +189,11 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   function applyRuntimeTodoUpdate(update: TodoUpdateData, sessionId?: string) {
     if (!sessionId || sessionId !== currentSessionId.value) return
+    const wasEmpty = runtimeTodos.value.length === 0
     runtimeTodos.value = update.items.map((item) => ({ ...item }))
     runtimeTodoNote.value = update.note || ''
     runtimeTodoUpdatedAt.value = parseSocketTimestamp(update.updatedAt)
-    todoPanelOpen.value = runtimeTodos.value.length > 0
+    if (wasEmpty || runtimeTodos.value.length === 0) todoPanelOpen.value = runtimeTodos.value.length > 0
   }
 
   function toggleTodoPanel() {
@@ -204,7 +246,6 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   function formatAssistantError(rawError: string) {
-    if (isBudgetExceededError(rawError)) return i18n.global.t('usageBudgetExceededError') as string
     const safeError = rawError?.trim() || 'unknown error'
     return i18n.global.t('assistantReplyFailed', { error: safeError }) as string
   }
@@ -275,6 +316,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   function applyRuntimeEvent(event: ChatRuntimeEvent): boolean {
+    if (event.type !== 'chunk' && bufferedChunk) flushBufferedChunk()
     const previous = runtimeState()
     const next = reduceChatRuntimeEvent(previous, event, reducerDeps)
     if (next === previous) return false
@@ -299,6 +341,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         const knownBatch = knownBatchId ? replyBatches.value.find(batch => batch.id === knownBatchId) : undefined
         const reuseBatchId = knownBatch && messages.value.some(message => message.id === knownBatch.assistantMessageId) ? knownBatchId : undefined
         applyRuntimeEvent({ type: 'start', sessionId, meta, reuseBatchId })
+        clearPromptSuggestion()
         if (!reuseBatchId) clearRuntimeTodos()
         if (meta?.background && meta.turnId) backgroundTurnBatches.set(meta.turnId, currentBatchId.value)
       },
@@ -325,20 +368,29 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         }
         applyRuntimeEvent({ type: 'steering', sessionId, data })
       },
+      onSteeringApplied: (data, sessionId) => {
+        if (sessionId && sessionId === currentSessionId.value) applyRuntimeEvent({ type: 'steering_applied', sessionId, data })
+      },
       onMessageEdited: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
         if (applyRuntimeEvent({ type: 'message_edited', data })) {
           clearContextUsage()
           clearRuntimeTodos()
+          clearPromptSuggestion()
         }
       },
       onChunk: (chunk, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
-        applyRuntimeEvent({ type: 'chunk', chunk })
+        queueChunk(chunk)
       },
       onSessionTitle: (title, sessionId) => {
         if (!sessionId || !title) return
         callbacks.onTitle(sessionId, title)
+      },
+      onPromptSuggestion: (suggestion, sessionId) => {
+        if (!sessionId || sessionId !== currentSessionId.value) return
+        if (waiting.value || pendingPlanConfirmation.value) return
+        promptSuggestion.value = suggestion.trim()
       },
       onDone: async (sessionId, answer, meta) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
@@ -357,6 +409,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         if (!sessionId || sessionId !== currentSessionId.value) return
         clearActiveBackgroundTurn()
         applyRuntimeEvent({ type: 'error', sessionId, error })
+        clearPromptSuggestion()
         connectionError.value = error
         callbacks.onCompleted(sessionId)
       },
@@ -458,14 +511,15 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   function closeSocket() {
+    flushBufferedChunk()
     connectionRequested = false
     ws.close()
   }
 
   return {
     sessionId: currentSessionId, ws, connectSocket, closeSocket,
-    messages, historyNavItems, activeTurnId, backgroundTaskCount, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
-    resetSessionRuntimeState, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
+    messages, historyNavItems, activeTurnId, backgroundTaskCount, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
+    resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,
   }
 }

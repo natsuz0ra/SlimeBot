@@ -18,7 +18,7 @@ Top-level navigation:
 ├─ cli/                      # React + Ink terminal app
 ├─ desktop/                  # Electron window, tray, updater, and installers
 ├─ shared/
-│  └─ chat-protocol/         # WebSocket contracts, golden fixtures, and history projection
+│  └─ chat-protocol/         # Chat contracts, golden fixtures, history projection, and shared composer helpers
 ├─ prompts/                  # Embedded prompts and templates
 ├─ scripts/                  # Release packaging and install scripts
 ├─ third_party/              # Third-party runtime binaries copied into release packages
@@ -99,12 +99,12 @@ internal/
 │  ├─ schedule/              # Scheduled chat task CRUD and scheduler
 │  ├─ session/               # Session lifecycle/state
 │  ├─ settings/              # User/system settings
-│  ├─ skill/                 # Skill loading/execution
+│  ├─ skill/                 # Skill catalogs, activation, and bundled SlimeBot guidance in builtin/
 │  ├─ subagent/              # Persistent agents, scoped messaging, task DAG/CAS, and artifact acceptance
 │  ├─ terminal/              # Interactive PTY sessions, replay, and process lifecycle
 │  ├─ team/                  # Legacy Agent Team history and compatibility records
-│  ├─ usage/                 # Provider-reported token accounting and session output budgets
-│  └─ workspace/             # Read-only session file previews and Git status/diffs
+│  ├─ usage/                 # Provider-reported token accounting and usage summaries
+│  └─ workspace/             # Session file previews, Git status/diffs, and local branch switching
 ├─ tools/                    # Tool implementations
 ├─ updater/                  # Release update checking/apply helper
 └─ version/                  # Build/version metadata
@@ -168,6 +168,8 @@ Quick index (feature -> first place to inspect):
 - Shared chat wire contract and history timeline: `internal/server/ws/events.go`, `shared/chat-protocol/` (Vue and CLI decoding, projection, and cross-surface golden fixtures)
 - Integrated terminal: `internal/services/terminal/`, `internal/server/controller/terminal.go`, `internal/server/ws/terminal.go`, `frontend/src/components/chat/TerminalDrawer.vue`
 - Read-only workspace browser: `internal/services/workspace/`, `internal/server/controller/workspace.go`, `frontend/src/components/chat/WorkspaceDrawer.vue`
+- Workspace branch switching: `internal/services/workspace/branches.go`, `internal/server/controller/workspace.go`, `frontend/src/components/home/WorkspaceBranchPicker.vue`
+- System prompt and built-in SlimeBot skill: `prompts/system_prompt.md`, `internal/services/chat/service_context.go`, `internal/services/skill/builtin/slimebot/SKILL.md`
 - ACP agent mode (`slimebot acp`): `internal/acp/agent/`, `internal/app/acp.go`, stdout reserved for JSON-RPC (logs redirected to stderr in `cmd/server/main.go`)
 - External ACP agents: `internal/acp/client/`, `internal/services/chat/acp.go`, `internal/services/config/acp_config.go`, `internal/repositories/repo_acp_configs.go`, `internal/server/controller/acp_configs.go`, `internal/command/command.go`
 - Desktop ACP settings and external engine picker: `frontend/src/components/settings/SettingsACPTab.vue`, `frontend/src/api/acp.ts`, `frontend/src/utils/acp.ts`, `frontend/src/composables/home/useHomeModelSelector.ts`
@@ -178,6 +180,7 @@ Quick index (feature -> first place to inspect):
 - Turn tool execution: `internal/services/chat/tool_dispatcher.go`, `internal/services/chat/special_tool_handlers.go`, `internal/tools/runtime_context.go` (per-turn dependencies, tool batches, approvals, and special handlers)
 - Nested subagent execution: `internal/services/chat/agent_run_subagent.go` (shared executor contract and team lifecycle for cooperative and direct execution)
 - Active-turn steering: `internal/services/chat/steering.go`, `internal/services/chat/agent.go`, `AGENT-FLOW.md`
+- Desktop assistant reply grouping and todo progress: `frontend/src/utils/replyActivity.ts`, `frontend/src/components/chat/AssistantMessageBody.vue`, `frontend/src/components/chat/TodoPanel.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
 - Desktop conversation history navigation: `frontend/src/components/chat/ChatHistoryNav.vue`, `frontend/src/composables/home/useHomeScroll.ts`
 - Conversation pinning and export: `internal/repositories/repo_sessions.go`, `internal/services/session/export.go`, `internal/server/controller/session_export.go`, `frontend/src/components/chat/SessionExportDialog.vue`
 - Desktop slash commands for workbench actions and enabled skills: `frontend/src/components/chat/SlashCommandMenu.vue`, `frontend/src/utils/slashCommands.ts`
@@ -189,10 +192,11 @@ Quick index (feature -> first place to inspect):
 - Long-term memory store/service: `internal/services/memory/`, `internal/tools/memory.go`
 - Scheduled tasks and execution history: `internal/services/schedule/`, `internal/tools/schedule.go`, `internal/app/schedule_runner.go`, `internal/server/controller/scheduled_tasks.go` (claim/completion use atomic store transactions)
 - Home scheduled task workspace: `frontend/src/components/home/ScheduledTasksWorkspace.vue`, `frontend/src/components/home/TaskRunTimeline.vue`, `frontend/src/api/schedule.ts` (sidebar entry and `/tasks` route; execution contexts are excluded from ordinary chats)
-- Unified task center: `internal/app/task_center.go`, `internal/server/controller/task_center.go`, `frontend/src/api/taskCenter.ts` (background commands, subagents and scheduled runs in the `/tasks` overview)
-- Token usage summaries and output budgets: `internal/services/usage/`, `internal/services/llm/request_observer.go`, `internal/repositories/repo_usage.go`, `frontend/src/components/settings/SettingsUsageTab.vue`
+- Task center API: `internal/app/task_center.go`, `internal/server/controller/task_center.go` (background commands, subagents and scheduled runs)
+- Workspace file mentions: `internal/services/workspace/search.go`, `shared/chat-protocol/fileMentions.ts`, `frontend/src/components/chat/ChatComposer.vue`, `cli/src/hooks/useFileMentions.ts`
+- Token usage summaries and cache hit rates: `internal/services/usage/`, `internal/services/llm/request_observer.go`, `internal/repositories/repo_usage.go`, `frontend/src/components/settings/SettingsUsageTab.vue`
 - Persistent subagents and collaboration: `internal/services/subagent/`, `internal/runtime/agent/`, `internal/runtime/workspace/`, `internal/services/chat/cooperative.go`, `internal/server/controller/cooperative.go` (hidden sessions, durable inbox, budgets, isolated worker artifacts, validation and recoverable integration)
-- Desktop collaboration workspace: `frontend/src/components/chat/CooperativePanel.vue`, `frontend/src/api/cooperative.ts` (agents, shared task board, artifacts and pending approvals; available in chat and scheduled run details)
+- Desktop collaboration workspace: `frontend/src/components/chat/CooperativePanel.vue`, `frontend/src/api/cooperative.ts` (agents, shared task board, artifacts and pending approvals in chat)
 - CLI collaboration: `cli/src/components/CooperativeView.tsx`, `/agents` routing in `cli/src/controllers/commands.ts` and `cli/src/app.tsx`
 - Legacy Agent Team compatibility: `internal/services/team/`, `internal/services/chat/team_runtime.go`
 - Tool implementations: `internal/tools/`

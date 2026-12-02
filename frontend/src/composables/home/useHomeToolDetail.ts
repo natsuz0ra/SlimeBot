@@ -3,6 +3,7 @@ import type { ToolCallItem } from '@/api/chat'
 import { useChatStore } from '@/stores/chat'
 import type { ToolTimelineEntry } from '@/types/chat'
 import { getCollapsedReplyTimeline, hasCollapsibleReplyContent } from '@/utils/replyBatchBuilder'
+import { isTodoUpdateTool, omitTodoUpdateTimeline } from '@/utils/replyActivity'
 
 export function useHomeToolDetail(options: {
   t: (key: string, params?: Record<string, unknown>) => string
@@ -19,7 +20,7 @@ export function useHomeToolDetail(options: {
   }
 
   function topLevelToolCalls(batch: { toolCalls: ToolCallItem[] }) {
-    return batch.toolCalls.filter((tc) => !tc.parentToolCallId)
+    return batch.toolCalls.filter((tc) => !tc.parentToolCallId && !isTodoUpdateTool(tc))
   }
 
   function getReplyToolCount(messageId: string) {
@@ -80,27 +81,30 @@ export function useHomeToolDetail(options: {
   }
 
   function getReplyToolCalls(messageId: string): ToolCallItem[] {
-    return findReplyBatchByMessageId(messageId)?.toolCalls || []
+    return findReplyBatchByMessageId(messageId)?.toolCalls.filter(tool => !isTodoUpdateTool(tool)) || []
   }
 
   function getReplyTimeline(messageId: string) {
-    return findReplyBatchByMessageId(messageId)?.timeline || []
+    const batch = findReplyBatchByMessageId(messageId)
+    return batch ? omitTodoUpdateTimeline(batch.timeline, batch.toolCalls) : []
   }
 
   function getVisibleReplyTimeline(messageId: string) {
     const batch = findReplyBatchByMessageId(messageId)
     if (!batch) return []
-    return batch.collapsed ? getCollapsedReplyTimeline(batch.timeline) : batch.timeline
+    const timeline = getReplyTimeline(messageId)
+    return batch.collapsed ? getCollapsedReplyTimeline(timeline) : timeline
   }
 
   function getReplyToolItem(messageId: string, toolCallId: string) {
-    return getReplyToolCalls(messageId).find((item) => item.toolCallId === toolCallId)
+    const tool = findReplyBatchByMessageId(messageId)?.toolCalls.find(item => item.toolCallId === toolCallId)
+    return tool && !isTodoUpdateTool(tool) ? tool : undefined
   }
 
   function getSubagentChildTools(messageId: string, parentToolCallId: string) {
     const batch = findReplyBatchByMessageId(messageId)
     if (!batch) return []
-    return batch.toolCalls.filter((tc) => tc.parentToolCallId === parentToolCallId)
+    return batch.toolCalls.filter(tool => tool.parentToolCallId === parentToolCallId && !isTodoUpdateTool(tool))
   }
 
   function shouldShowInlineToolCall(messageId: string, toolCallId: string) {
@@ -133,7 +137,7 @@ export function useHomeToolDetail(options: {
   function shouldShowReplyCollapseBar(messageId: string) {
     const batch = findReplyBatchByMessageId(messageId)
     if (!batch) return false
-    return batch.teamRuns.length > 0 || hasCollapsibleReplyContent(batch.timeline, batch.toolCalls)
+    return batch.teamRuns.length > 0 || hasCollapsibleReplyContent(getReplyTimeline(messageId), getReplyToolCalls(messageId))
   }
 
   function isEmptyPlaceholder(messageId: string) {
@@ -141,24 +145,25 @@ export function useHomeToolDetail(options: {
     if (!batch) return false
     if (batch.collapsed) return false
     const msg = store.messages.find((m) => m.id === messageId)
-    return !!msg && msg.content === '' && batch.timeline.length === 0
+    return !!msg && msg.content === '' && getReplyTimeline(messageId).length === 0
   }
 
   function openToolDetail(messageId: string) {
     const batch = findReplyBatchByMessageId(messageId)
-    if (!batch || batch.toolCalls.length === 0) return
+    if (!batch || getReplyToolCalls(messageId).length === 0) return
     toolDetailBatchId.value = batch.id
     toolDetailVisible.value = true
   }
 
   const toolDetailItems = computed(() => {
-    return store.replyBatches.find((batch) => batch.id === toolDetailBatchId.value)?.toolCalls || []
+    return store.replyBatches.find((batch) => batch.id === toolDetailBatchId.value)?.toolCalls.filter(tool => !isTodoUpdateTool(tool)) || []
   })
   const toolDetailTimeline = computed(() => {
-    return store.replyBatches.find((batch) => batch.id === toolDetailBatchId.value)?.timeline || []
+    const batch = store.replyBatches.find((batch) => batch.id === toolDetailBatchId.value)
+    return batch ? omitTodoUpdateTimeline(batch.timeline, batch.toolCalls) : []
   })
   const toolDetailToolTimeline = computed(() => {
-    return toolDetailTimeline.value.filter((entry): entry is ToolTimelineEntry => entry.kind !== 'text' && entry.kind !== 'plan')
+    return toolDetailTimeline.value.filter((entry): entry is ToolTimelineEntry => entry.kind === 'thinking' || 'toolCallId' in entry)
   })
 
   return {

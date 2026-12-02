@@ -144,7 +144,7 @@ test('approval and plan prompts align timeline targets before falling back to bo
   assert.match(toolCallInlineSource, /data-pending-tool-call-id/)
   assert.match(planBlockSource, /data-plan-block="true"/)
   assert.match(planBlockSource, /:data-plan-block-active="activeTarget \? 'true' : undefined"/)
-  assert.match(assistantBodySource, /:active-target="currentSessionHasPendingPlanConfirmation && index === lastReadyPlanIndex"/)
+  assert.match(assistantBodySource, /:active-target="currentSessionHasPendingPlanConfirmation && row.entry.id === lastReadyPlanId"/)
 })
 
 test('approval prompts wait for expansion before forcing scroll to bottom', () => {
@@ -330,8 +330,8 @@ test('AssistantMessageBody renders the parent reply collapse bar and visible tim
 
   assert.match(assistantBodySource, /reply-collapse-bar/)
   assert.match(assistantBodySource, /<TransitionGroup[\s\S]*name="reply-segment"[\s\S]*tag="div"[\s\S]*class="assistant-reply-timeline"/)
-  assert.match(assistantBodySource, /getCollapsedReplyTimeline/)
-  assert.match(assistantBodySource, /buildLightweightToolTimelineRows/)
+  assert.match(assistantBodySource, /splitReplyActivity/)
+  assert.match(assistantBodySource, /segment\.needsApproval/)
   assert.match(assistantBodySource, /v-for="\((row, index|row,\s*index)\) in renderedRows"/)
   assert.match(assistantBodySource, /assistant-reply-segment--first-visible/)
   assert.match(assistantBodySource, /assistant-reply-segment-inner/)

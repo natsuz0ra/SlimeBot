@@ -139,7 +139,7 @@ watch(() => props.activeId, () => {
   position: absolute;
   z-index: 5;
   inset-inline-start: 6px;
-  inset-block: 0;
+  inset-block: 0 var(--chat-composer-height, 0px);
   height: max-content;
   margin-block: auto;
   width: 36px;

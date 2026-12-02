@@ -3,6 +3,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { mdiAccountGroupOutline, mdiChevronRight, mdiClose, mdiStopCircleOutline, mdiSourceBranch, mdiSendOutline, mdiAlertCircleOutline, mdiClipboardCheckOutline, mdiFileDocumentOutline, mdiPlus, mdiArrowRight, mdiRobotOutline, mdiClockOutline } from '@mdi/js'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import { ownsModalKeyboard, modalFocusableElements } from '@/utils/dialogFocus'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import { Users } from 'lucide-vue-next'
@@ -24,6 +25,15 @@ const tab = ref<'agents' | 'tasks' | 'artifacts'>('agents')
 const selected = ref('')
 const message = ref('')
 const delivery = ref('steer')
+const deliveryOptions = computed(() => [
+  { value: 'steer', label: text('补充当前任务', 'Steer current work') },
+  { value: 'queue', label: text('加入下一轮', 'Queue next turn') },
+])
+const ownerOptions = computed(() => [
+  { value: '', label: text('未分派', 'Unassigned') },
+  ...(props.sessionId ? [{ value: props.sessionId, label: text('主代理', 'Lead agent') }] : []),
+  ...snapshot.value.agents.filter(agent => agent.mode === 'continuable').map(agent => ({ value: agent.id, label: agent.title })),
+])
 const busy = ref(false)
 const error = ref('')
 const diff = ref('')
@@ -157,8 +167,7 @@ async function createTask() {
   const epoch = generation, session = props.sessionId
   await act(async () => { await cooperativeAPI.task(session, { action: 'create', title: taskTitle.value.trim(), description: taskDescription.value }); if (epoch === generation) { taskTitle.value = ''; taskDescription.value = ''; creatingTask.value = false } })
 }
-async function reassign(taskId: string, revision: number, event: Event) {
-  const ownerId = (event.target as HTMLSelectElement).value
+async function reassign(taskId: string, revision: number, ownerId: string) {
   if (ownerId) await act(() => cooperativeAPI.task(props.sessionId!, { action: 'reassign', taskId, expectedRevision: revision, ownerId }))
 }
 async function send() {
@@ -309,10 +318,7 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
               <form v-if="agent.mode === 'continuable'" class="coop-followup" @submit.prevent="send">
                 <textarea id="cooperative-message" v-model="message" rows="2" :placeholder="text('补充要求，或向此代理继续追问…', 'Add details or ask this agent a follow-up…')" :disabled="busy" />
                 <div class="coop-composer-actions">
-                  <select v-model="delivery" :aria-label="text('投递方式', 'Delivery')">
-                    <option value="steer">{{ text('补充当前任务', 'Steer current work') }}</option>
-                    <option value="queue">{{ text('加入下一轮', 'Queue next turn') }}</option>
-                  </select>
+                  <AppSelect v-model="delivery" :options="deliveryOptions" size="xs" :aria-label="text('投递方式', 'Delivery')" />
                   <button class="coop-primary" type="submit" :disabled="busy || !message.trim()">
                     <MdiIcon :path="mdiSendOutline" :size="14" />{{ text('发送', 'Send') }}
                   </button>
@@ -334,7 +340,10 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
                 <p v-if="task.acceptance" class="coop-secondary">{{ text('验收', 'Acceptance') }} · {{ task.acceptance }}</p>
                 <p v-for="dep in dependencies(task.dependencies)" :key="dep" class="coop-dependency"><MdiIcon :path="mdiSourceBranch" :size="14" />{{ snapshot.tasks.find(t => t.id === dep)?.title || dep }}</p>
                 <div v-if="['completed', 'canceled'].includes(task.status)" class="coop-owner-static"><MdiIcon :path="mdiRobotOutline" :size="15" />{{ ownerLabel(task.ownerId) }}</div>
-                <label v-else class="coop-owner"><span>{{ text('负责人', 'Owner') }}</span><select :value="task.ownerId || ''" :disabled="busy" @change="reassign(task.id, task.revision, $event)"><option value="">{{ text('未分派', 'Unassigned') }}</option><option :value="sessionId">{{ text('主代理', 'Lead agent') }}</option><option v-for="member in snapshot.agents.filter(a => a.mode === 'continuable')" :key="member.id" :value="member.id">{{ member.title }}</option></select></label>
+                <div v-else class="coop-owner">
+                  <span>{{ text('负责人', 'Owner') }}</span>
+                  <AppSelect :model-value="task.ownerId || ''" :options="ownerOptions" :disabled="busy" :aria-label="text('负责人', 'Owner')" block @update:model-value="reassign(task.id, task.revision, $event)" />
+                </div>
                 <details v-if="task.result" class="coop-task-details"><summary>{{ text('查看结果', 'View result') }}</summary><p>{{ task.result }}</p></details>
                 <div class="coop-task-actions"><button v-if="['needs_attention', 'completed', 'canceled'].includes(task.status)" :disabled="busy" @click="act(() => cooperativeAPI.task(sessionId!, { action: 'reopen', taskId: task.id, expectedRevision: task.revision }))">{{ text('重新打开', 'Reopen') }}</button><button v-if="!['completed', 'canceled'].includes(task.status)" class="coop-text-button" :disabled="busy" @click="act(() => cooperativeAPI.task(sessionId!, { action: 'cancel', taskId: task.id, expectedRevision: task.revision }))">{{ text('取消任务', 'Cancel task') }}</button></div>
               </article>
@@ -439,14 +448,13 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
 .coop-history { border-left: 2px solid var(--card-border); padding: 6px 0 6px 12px; margin-top: 12px; }
 .coop-followup { margin-top: 24px; padding: 15px; border: 1px solid var(--input-border); border-radius: 12px; background: var(--input-bg); }
 .coop-followup label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 10px; }
-.coop-panel input, .coop-panel textarea, .coop-panel select { font: inherit; color: var(--text-primary); background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 8px; padding: 9px 10px; max-width: 100%; }
-.coop-panel input:focus, .coop-panel textarea:focus, .coop-panel select:focus { outline: none; border-color: var(--color-primary); box-shadow: var(--focus-ring-shadow); }
+.coop-panel input, .coop-panel textarea { font: inherit; color: var(--text-primary); background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 8px; padding: 9px 10px; max-width: 100%; }
+.coop-panel input:focus, .coop-panel textarea:focus { outline: none; border-color: var(--color-primary); box-shadow: var(--focus-ring-shadow); }
 .coop-panel input::placeholder, .coop-panel textarea::placeholder { color: var(--text-muted); }
 .coop-panel textarea { width: 100%; resize: vertical; line-height: 1.65; }
 .coop-followup textarea { padding: 0; border: none; border-radius: 0; background: transparent; box-shadow: none; }
 .coop-followup:focus-within { border-color: var(--color-primary); box-shadow: var(--focus-ring-shadow); }
 .coop-composer-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; }
-.coop-composer-actions select { font-size: 11px; border-color: transparent; background: var(--primary-alpha-06); padding: 6px 8px; }
 .coop-collection { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 28px; }
 .coop-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
 .coop-section-heading h3 { font-size: 15px; font-weight: 600; margin: 0; }
@@ -467,7 +475,7 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
 .coop-secondary, .coop-dependency { font-size: 11px; color: var(--text-secondary); margin: 8px 0; line-height: 1.6; }
 .coop-dependency { display: flex; align-items: center; gap: 5px; }
 .coop-owner { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--text-secondary); margin: 14px 0; }
-.coop-owner select { width: 100%; font-size: 11px; padding: 7px; }
+.coop-owner :deep(.select-trigger) { padding: 7px; font-size: 11px; }
 .coop-owner-static { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); margin: 15px 0; }
 .coop-task-actions { display: flex; gap: 7px; flex-wrap: wrap; justify-content: flex-end; margin-top: 14px; }
 .coop-task-card .coop-task-actions { justify-content: flex-start; border-top: 1px solid var(--card-border); padding-top: 12px; }
@@ -504,7 +512,6 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
 .coop-settings summary { cursor: pointer; display: flex; align-items: center; gap: 6px; min-height: 28px; list-style: none; }
 .coop-settings summary::-webkit-details-marker { display: none; }
 .coop-settings label { position: absolute; bottom: calc(100% + 16px); left: 0; padding: 16px; border: 1px solid var(--card-border); border-radius: 12px; box-shadow: var(--page-card-shadow); background: var(--bg-main); display: flex; align-items: center; gap: 15px; white-space: nowrap; font-size: 12px; }
-.coop-settings select { padding: 5px 8px; }
 .coop-usage { display: flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; flex-wrap: wrap; justify-content: flex-end; }
 .coop-usage strong { color: var(--text-primary); font-weight: 600; }
 @keyframes coop-enter { from { opacity: .5; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }

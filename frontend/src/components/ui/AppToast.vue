@@ -31,12 +31,12 @@ function iconClass(type: ToastItem['type']) {
 
 <template>
   <Teleport to="body">
-    <div class="fixed top-4 right-4 z-[9999] flex flex-col gap-2 pointer-events-none" style="min-width: 280px; max-width: 400px">
+    <div class="toast-stack flex flex-col gap-2" role="status">
       <TransitionGroup name="toast">
         <div
           v-for="item in toastState.items"
           :key="item.id"
-          class="toast-item flex items-start gap-3 px-4 py-3.5 pointer-events-auto"
+          class="toast-item flex items-start gap-3 px-4 py-3.5"
           :class="typeClass(item.type)"
         >
           <div class="toast-icon-wrap flex-shrink-0 w-7 h-7 rounded-lg flex items-center justify-center mt-0.5" :class="iconClass(item.type)">
@@ -52,6 +52,16 @@ function iconClass(type: ToastItem['type']) {
 </template>
 
 <style scoped>
+.toast-stack {
+  position: fixed;
+  inset-block-start: max(16px, calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px) + 8px));
+  inset-inline-end: 16px;
+  z-index: 100000;
+  min-inline-size: min(280px, calc(100vw - 32px));
+  max-inline-size: min(400px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
 .toast-item {
   border-radius: 14px;
   backdrop-filter: blur(16px);

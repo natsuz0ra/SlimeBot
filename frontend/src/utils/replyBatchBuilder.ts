@@ -1,38 +1,12 @@
 import type { SessionHistoryPayload, SessionHistoryReplyTimingItem, SessionHistoryThinkingItem, SessionHistoryToolCallItem, ToolCallItem } from '@/api/chat'
+import type { ReplyTimelineEntry } from '@/types/chat'
 import { isOpenToolStatus, parseChatTimestamp as parseTimestamp, projectChatHistory } from '../../../shared/chat-protocol/timeline.js'
 import { createClientId } from './uuid'
 import { buildAgentTeamsFromHistory, type AgentTeamRun } from './agentTeam'
 
 export { normalizeToolStatus } from '../../../shared/chat-protocol/timeline.js'
 
-export type AssistantReplyTimelineItem =
-  | {
-      id: string
-      kind: 'tool_start'
-      toolCallId: string
-    }
-  | {
-      id: string
-      kind: 'tool_result'
-      toolCallId: string
-    }
-  | {
-      id: string
-      kind: 'text'
-      content: string
-    }
-  | {
-      id: string
-      kind: 'notice'
-      content: string
-    }
-  | {
-      id: string
-      kind: 'plan'
-      content: string
-      generating?: boolean
-    }
-  | { id: string; kind: 'thinking'; content: string; done: boolean; durationMs?: number; startedAt?: number }
+export type AssistantReplyTimelineItem = ReplyTimelineEntry
 
 export interface AssistantReplyBatch {
   id: string
@@ -139,6 +113,8 @@ function adaptTimeline<T extends { toolCallId: string }>(
         if (isOpenToolStatus(status)) return [start]
         return [start, { id: id + ':result', kind: 'tool_result', toolCallId }]
       }
+      case 'steering':
+        return [{ id: entry.id, kind: 'steering', messageId: entry.messageId }]
       default:
         return [{ id, kind: entry.kind, content: entry.content }]
     }

@@ -147,7 +147,7 @@ function refresh() {
   }
 }
 
-watch(() => props.sessionId, () => {
+watch([() => props.sessionId, () => props.status?.branch], () => {
   clearFiles()
   clearPreview()
   if (props.tab === 'files') void loadFolder('')

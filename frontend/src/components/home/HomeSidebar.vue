@@ -12,7 +12,7 @@ import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import { useChatStore } from '@/stores/chat'
 import { buildSidebarSessionGroups, type SessionGroup } from '@/utils/sessionGroups'
 import { isMessagePlatformSessionId, listPlatformSessions, platformFromSessionId, platformSessionName } from '@/utils/messagePlatformSessions'
-import { detectMacPlatform, formatShortcutKeys } from '@/utils/shortcuts'
+import { detectMacPlatform, formatShortcutKeys, searchShortcutKeys } from '@/utils/shortcuts'
 import { useResizablePanel } from '@/composables/home/useResizablePanel'
 import type { MessagePlatformConfig } from '@/types/settings'
 
@@ -49,7 +49,7 @@ const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDeskto
 const newChatShortcut = isDesktop
   ? formatShortcutKeys(isMac, { mac: '⌘N', other: 'Ctrl+N' })
   : formatShortcutKeys(isMac, { mac: '⌘⇧O', other: 'Ctrl+Shift+O' })
-const searchShortcut = formatShortcutKeys(isMac, { mac: '⌘K', other: 'Ctrl+K' })
+const searchShortcut = searchShortcutKeys(isMac)
 const settingsShortcut = formatShortcutKeys(isMac, { mac: '⌘,', other: 'Ctrl+,' })
 
 const collapsed = ref<string[]>([])

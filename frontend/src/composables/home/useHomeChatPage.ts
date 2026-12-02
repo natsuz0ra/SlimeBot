@@ -174,6 +174,8 @@ export function useHomeChatPage() {
   const composer = reactive({
     inputValue: uiState.inputValue,
     pendingFiles: uiState.pendingFiles,
+    promptSuggestion: computed(() => store.promptSuggestion),
+    clearPromptSuggestion: store.clearPromptSuggestion,
     sendDisabled,
     stopDisabled,
     currentSessionPlanConfirmationVisible,

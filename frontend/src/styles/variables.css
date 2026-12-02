@@ -89,6 +89,8 @@
   --glass-titlebar: rgba(255, 255, 255, .78);
   --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, .72), transparent 40%);
   --glass-card: rgba(255, 255, 255, .84);
+  --glass-composer: rgba(255, 255, 255, .88);
+  --glass-composer-menu: color-mix(in srgb, var(--menu-bg) 72%, var(--glass-popover));
   --glass-inspector: rgba(251, 251, 253, .90);
   --glass-popover: rgba(255, 255, 255, .88);
   --glass-modal: rgba(255, 255, 255, .92);
@@ -251,6 +253,7 @@
   --glass-titlebar: rgba(19, 19, 23, .74);
   --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, .04), transparent 38%);
   --glass-card: rgba(27, 27, 33, .72);
+  --glass-composer: rgba(27, 27, 33, .88);
   --glass-inspector: rgba(19, 19, 24, .86);
   --glass-popover: rgba(28, 28, 36, .86);
   --glass-modal: rgba(23, 23, 29, .90);

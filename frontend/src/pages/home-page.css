@@ -32,14 +32,22 @@
 .desktop-direct-agent { padding: 10px; overflow: auto; flex: 1; min-height: 0; }
 .desktop-panel-empty { padding: 12px; color: var(--text-secondary); font-size: 12px; }
 
+.tasks-workspace-scroll { scrollbar-gutter: stable both-edges; }
+
 .messages-section {
   background: var(--bg-main);
   overflow-anchor: none;
 }
 
 .composer-footer {
-  background: var(--bg-main);
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 21;
+  pointer-events: none;
 }
+
+.composer-footer > div { pointer-events: auto; }
+.chat-content-scroll .scroll-bottom-anchor { bottom: calc(var(--chat-composer-height, 0px) + 12px); }
 
 .chat-content-shell {
   position: relative;

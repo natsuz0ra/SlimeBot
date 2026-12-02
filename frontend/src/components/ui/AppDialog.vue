@@ -271,8 +271,8 @@ onUnmounted(() => {
 .dialog-fade-leave-active {
   transition: opacity 180ms ease-out;
 }
-.dialog-fade-enter-active .dialog-panel,
-.dialog-fade-leave-active .dialog-panel {
+.dialog-fade-enter-active .dialog-panel:not(.dialog-settings-panel),
+.dialog-fade-leave-active .dialog-panel:not(.dialog-settings-panel) {
   will-change: transform, opacity;
   transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease-out;
 }
@@ -280,13 +280,14 @@ onUnmounted(() => {
 .dialog-fade-leave-to {
   opacity: 0;
 }
-.dialog-fade-enter-from .dialog-panel,
-.dialog-fade-leave-to .dialog-panel {
+.dialog-fade-enter-from .dialog-panel:not(.dialog-settings-panel),
+.dialog-fade-leave-to .dialog-panel:not(.dialog-settings-panel) {
   transform: translateY(8px) scale(.97);
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .dialog-fade-enter-active, .dialog-fade-leave-active,
-  .dialog-fade-enter-active .dialog-panel, .dialog-fade-leave-active .dialog-panel { transition: none; }
+  .dialog-fade-enter-active .dialog-panel:not(.dialog-settings-panel),
+  .dialog-fade-leave-active .dialog-panel:not(.dialog-settings-panel) { transition: none; }
 }
 </style>

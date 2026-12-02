@@ -176,6 +176,7 @@ export const useChatStore = defineStore('chat', () => {
   const runtimeTodoNote = bindRuntimeRef((runtime) => runtime.runtimeTodoNote)
   const runtimeTodoUpdatedAt = bindRuntimeRef((runtime) => runtime.runtimeTodoUpdatedAt)
   const todoPanelOpen = bindRuntimeRef((runtime) => runtime.todoPanelOpen)
+  const promptSuggestion = bindRuntimeRef((runtime) => runtime.promptSuggestion)
   const contextUsage = bindRuntimeRef((runtime) => runtime.contextUsage)
   const contextCompacting = bindRuntimeRef((runtime) => runtime.contextCompacting)
   const replyBatches = bindRuntimeRef((runtime) => runtime.replyBatches)
@@ -187,6 +188,7 @@ export const useChatStore = defineStore('chat', () => {
   const pendingApprovalToolCallIds = computed(() => activeRuntime.value.pendingApprovalToolCallIds.value)
   const latestEditableUserMessageId = computed(() => activeRuntime.value.latestEditableUserMessageId.value)
   const resetSessionRuntimeState = (...args: Parameters<ReturnType<typeof createSessionRuntime>['resetSessionRuntimeState']>) => activeRuntime.value.resetSessionRuntimeState(...args)
+  const clearPromptSuggestion = (...args: Parameters<ReturnType<typeof createSessionRuntime>['clearPromptSuggestion']>) => activeRuntime.value.clearPromptSuggestion(...args)
   const clearContextUsage = (...args: Parameters<ReturnType<typeof createSessionRuntime>['clearContextUsage']>) => activeRuntime.value.clearContextUsage(...args)
   const refreshContextUsage = (...args: Parameters<ReturnType<typeof createSessionRuntime>['refreshContextUsage']>) => activeRuntime.value.refreshContextUsage(...args)
   const compactContext = (...args: Parameters<ReturnType<typeof createSessionRuntime>['compactContext']>) => activeRuntime.value.compactContext(...args)
@@ -486,6 +488,7 @@ export const useChatStore = defineStore('chat', () => {
       return false
     }
     const usePlanMode = planMode.value
+    runtime.clearPromptSuggestion()
     runtime.waiting.value = true
     unreadSessionIds.value.delete(sessionId)
     try {
@@ -531,6 +534,7 @@ export const useChatStore = defineStore('chat', () => {
       return false
     }
     setSessionACPBinding(sessionId, acpAgentId)
+    activeRuntime.value.clearPromptSuggestion()
     pendingEditMessageId.value = messageId
     waiting.value = true
     streamingStarted.value = false
@@ -632,6 +636,7 @@ export const useChatStore = defineStore('chat', () => {
       createdAt: new Date().toISOString(),
     })
     if (activeRuntime.value.ws.sendPlanApprove(planId, sessionId, modelId, visibleContent)) {
+      activeRuntime.value.clearPromptSuggestion()
       waiting.value = true
       unreadSessionIds.value.delete(sessionId)
       pendingPlanConfirmation.value = null
@@ -723,6 +728,8 @@ export const useChatStore = defineStore('chat', () => {
     runtimeTodoNote,
     runtimeTodoUpdatedAt,
     todoPanelOpen,
+    promptSuggestion,
+    clearPromptSuggestion,
     contextUsage,
     contextCompacting,
     refreshContextUsage,

@@ -31,16 +31,15 @@ test('chat socket and store wire runtime todo updates outside history', () => {
 test('HomePage mounts the runtime todo panel outside message history', () => {
   const homeSource = readFileSync(resolve(import.meta.dirname, '../src/pages/HomePage.vue'), 'utf8')
   const panelSource = readFileSync(resolve(import.meta.dirname, '../src/components/chat/TodoPanel.vue'), 'utf8')
+  const railSource = readFileSync(resolve(import.meta.dirname, '../src/components/home/WorkspaceUtilityRail.vue'), 'utf8')
 
   assert.match(homeSource, /import TodoPanel from '@\/components\/chat\/TodoPanel\.vue'/)
-  assert.match(homeSource, /<TodoPanel[\s\S]*:items="store\.runtimeTodos"[\s\S]*@toggle="store\.toggleTodoPanel"/)
-  assert.match(panelSource, /todo-panel--open/)
-  assert.match(panelSource, /symbolFor\(item\.status\)/)
-  assert.match(panelSource, /max-height:\s*calc\(100% - 184px\)/)
-  assert.doesNotMatch(panelSource, /bottom:\s*112px/)
-  assert.doesNotMatch(panelSource, /^\s*height:\s*100%;/m)
-  assert.match(panelSource, /^\s*max-height:\s*100%;/m)
-  assert.match(panelSource, /overflow-y:\s*auto/)
+  assert.match(homeSource, /<WorkspaceUtilityRail[\s\S]*<template #progress>[\s\S]*<TodoPanel :items="store\.runtimeTodos"[\s\S]*@toggle="store\.toggleTodoPanel"/)
+  assert.match(railSource, /desktopNoAgents[\s\S]*<slot name="progress"/)
+  assert.match(panelSource, /:aria-expanded="open"/)
+  assert.match(panelSource, /icons\[item\.status\]/)
+  assert.match(panelSource, /completed.*items\.length/)
+  assert.doesNotMatch(panelSource, /position:\s*absolute/)
   assert.match(panelSource, /\.todo-panel-item--completed\s+\.todo-panel-text\s*{[\s\S]*text-decoration:\s*line-through/)
 })
 

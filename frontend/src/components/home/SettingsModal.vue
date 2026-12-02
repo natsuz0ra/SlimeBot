@@ -16,7 +16,6 @@ const emit = defineEmits<{
   'update:visible': [visible: boolean]
   refreshModelOptions: []
   openSession: [sessionId: string]
-  budgetSaved: []
 }>()
 const { t } = useI18n()
 </script>
@@ -31,7 +30,6 @@ const { t } = useI18n()
       :initial-tab="initialTab"
       @llm-changed="emit('refreshModelOptions')"
       @open-session="emit('openSession', $event)"
-      @budget-saved="emit('budgetSaved')"
     />
   </AppDialog>
 </template>

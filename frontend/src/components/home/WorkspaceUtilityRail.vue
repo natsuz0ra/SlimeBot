@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Code2, FileDiff, FolderOpen, FolderPlus, GitBranch, History, Plus, Users } from 'lucide-vue-next'
+import { Code2, FileDiff, FolderOpen, FolderPlus, History, Plus, Users } from 'lucide-vue-next'
+import WorkspaceBranchPicker from '@/components/home/WorkspaceBranchPicker.vue'
 import type { WorkspaceGitStatus } from '@/api/workspace'
 import { cooperativeStatus } from '@/utils/cooperative'
 import { workspaceLineTotals } from '@/utils/workspaceInspector'
 
 const props = defineProps<{
   directory: string
-  existingSession: boolean
+  sessionId?: string
+  branchBusy?: boolean
   git?: WorkspaceGitStatus
   gitFailed: boolean
   checkpointCount?: number
@@ -20,6 +22,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   folder: []; changeDirectory: []; editor: []; launcher: []; diff: []; checkpoints: []; agents: [id?: string]
   resizeStart: [event: PointerEvent]; resizeReset: []
+  branchSwitched: [sessionId: string, branch: string]
 }>()
 const { t, locale } = useI18n()
 const english = computed(() => locale.value.startsWith('en'))
@@ -28,7 +31,7 @@ const totals = computed(() => workspaceLineTotals(props.git))
 </script>
 
 <template>
-  <aside class="utility-rail sb-scrollbar" :class="{ 'utility-rail--resizing': resizing }" :aria-label="t('desktopUtilityRail')">
+  <aside class="utility-rail" :class="{ 'utility-rail--resizing': resizing }" :aria-label="t('desktopUtilityRail')">
     <div
       class="utility-rail-resize-handle"
       :class="{ 'is-resizing': resizing }"
@@ -45,8 +48,8 @@ const totals = computed(() => workspaceLineTotals(props.git))
           <span class="utility-row-icon" aria-hidden="true"><FolderOpen :size="15" /></span>
           <span class="utility-row-label truncate">{{ name || t('desktopChooseDirectory') }}</span>
         </button>
-        <button v-if="directory" type="button" class="desktop-icon" :aria-label="t(existingSession ? 'desktopDirectoryForNewChat' : 'desktopChooseDirectory')"
-          :title="t(existingSession ? 'desktopDirectoryForNewChat' : 'desktopChooseDirectory')" @click="emit('changeDirectory')"><FolderPlus :size="14" /></button>
+        <button v-if="directory" type="button" class="desktop-icon" :aria-label="t(sessionId ? 'desktopDirectoryForNewChat' : 'desktopChooseDirectory')"
+          :title="t(sessionId ? 'desktopDirectoryForNewChat' : 'desktopChooseDirectory')" @click="emit('changeDirectory')"><FolderPlus :size="14" /></button>
       </div>
       <button type="button" class="utility-row" :disabled="!directory" @click="emit('editor')">
         <span class="utility-row-icon" aria-hidden="true"><Code2 :size="15" class="utility-editor" /></span>
@@ -57,10 +60,8 @@ const totals = computed(() => workspaceLineTotals(props.git))
         <span class="utility-row-label truncate">{{ t('desktopOpenInspector') }}</span>
       </button>
       <hr>
-      <div class="utility-row utility-branch" :title="git?.branch">
-        <span class="utility-row-icon" aria-hidden="true"><GitBranch :size="15" /></span>
-        <code class="utility-row-label utility-row-code truncate">{{ git?.branch || (gitFailed ? t('workspaceLoadFailed') : '—') }}</code>
-      </div>
+      <WorkspaceBranchPicker :session-id="sessionId" :branch="git?.branch || (gitFailed ? t('workspaceLoadFailed') : '—')"
+        :available="Boolean(git?.isRepo && !gitFailed)" :busy="branchBusy" @switched="(id, branch) => emit('branchSwitched', id, branch)" />
       <button type="button" class="utility-row" :disabled="!canCheckpoint" @click="emit('checkpoints')">
         <span class="utility-row-icon" aria-hidden="true"><History :size="15" /></span>
         <span class="utility-row-label grow truncate">{{ t('checkpoints.title') }}</span>
@@ -87,11 +88,13 @@ const totals = computed(() => workspaceLineTotals(props.git))
       </button>
       <p v-if="!agents.length" class="utility-empty">{{ t('desktopNoAgents') }}</p>
     </section>
+    <slot name="progress" />
   </aside>
 </template>
 
 <style scoped>
-.utility-rail { position: absolute; top: 0; right: 12px; z-index: 12; width: var(--utility-rail-width, 206px); max-height: 100%; padding: 12px 2px 12px 6px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; pointer-events: none; }
+.utility-rail { position: absolute; top: 0; right: 12px; z-index: 12; width: var(--utility-rail-width, 206px); max-height: 100%; padding: 12px 2px 12px 6px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; pointer-events: none; }
+.utility-rail::-webkit-scrollbar { display: none; }
 .utility-rail--resizing { transition: none !important; }
 .utility-rail-resize-handle { position: absolute; top: 12px; left: 0; bottom: 12px; width: 7px; z-index: 14; cursor: col-resize; pointer-events: auto; }
 .utility-rail-resize-handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; border-radius: 999px; background: transparent; transition: background 140ms ease; }
@@ -103,12 +106,11 @@ const totals = computed(() => workspaceLineTotals(props.git))
 .utility-row-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex-shrink: 0; color: var(--text-muted); }
 .utility-row-icon svg { display: block; flex-shrink: 0; }
 .utility-row-label { min-width: 0; line-height: 1.25; }
-.utility-row-code { font-family: var(--font-mono); font-size: 12px; }
 .utility-row-value { flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; line-height: 1; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .utility-row .utility-editor { color: var(--sb-brand); }
 .utility-row:disabled { opacity: .55; cursor: default; }
 button.utility-row:not(:disabled):hover, .utility-agent:hover { background: var(--bg-hover); }
-.utility-branch, .utility-empty, .utility-agent small { color: var(--text-secondary); }
+.utility-empty, .utility-agent small { color: var(--text-secondary); }
 .utility-empty { padding: 1px 8px 5px; font-size: 11px; }
 .utility-stats { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; font-family: var(--font-mono); font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; }
 .utility-stats span:first-child { color: var(--tool-success-text); }

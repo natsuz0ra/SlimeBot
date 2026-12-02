@@ -1,173 +1,61 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { mdiChevronRight, mdiFormatListChecks } from '@mdi/js'
-
-import MdiIcon from '@/components/ui/MdiIcon.vue'
+import { computed, useId } from 'vue'
+import { Check, ChevronRight, Circle, CircleDot, ListTodo } from 'lucide-vue-next'
+import { useI18n } from 'vue-i18n'
 import type { RuntimeTodoItem } from '@/api/chatSocket'
 
-const props = defineProps<{
-  items: RuntimeTodoItem[]
-  open: boolean
-  note?: string
-}>()
-
-const emit = defineEmits<{
-  toggle: []
-}>()
-
-const visible = computed(() => props.items.length > 0)
-
-function symbolFor(status: RuntimeTodoItem['status']) {
-  if (status === 'completed') return '✔'
-  if (status === 'in_progress') return '◼'
-  return '◻'
-}
+const props = defineProps<{ items: RuntimeTodoItem[]; open: boolean; note?: string }>()
+const emit = defineEmits<{ toggle: [] }>()
+const { t } = useI18n()
+const listId = useId()
+const completed = computed(() => props.items.filter(item => item.status === 'completed').length)
+const icons = { pending: Circle, in_progress: CircleDot, completed: Check }
+const statusKeys = { pending: 'replyTodoPending', in_progress: 'replyTodoWorking', completed: 'replyTodoDone' } as const
 </script>
 
 <template>
-  <Transition name="todo-panel-shell">
-    <aside
-      v-if="visible"
-      class="todo-panel"
-      :class="{ 'todo-panel--open': open }"
-      aria-label="Runtime todo list"
-    >
-      <button
-        type="button"
-        class="todo-panel-toggle"
-        :aria-label="open ? 'Hide todo list' : 'Show todo list'"
-        @click="emit('toggle')"
-      >
-        <MdiIcon v-if="open" :path="mdiChevronRight" :size="18" />
-        <MdiIcon v-else :path="mdiFormatListChecks" :size="18" />
-      </button>
-
-      <div class="todo-panel-body">
-        <div class="todo-panel-head">
-          <MdiIcon :path="mdiFormatListChecks" :size="17" />
-          <span>Todo</span>
-        </div>
-        <p v-if="note" class="todo-panel-note">{{ note }}</p>
-        <ul class="todo-panel-list">
-          <li
-            v-for="item in items"
-            :key="item.id"
-            class="todo-panel-item"
-            :class="`todo-panel-item--${item.status}`"
-          >
-            <span class="todo-panel-mark">{{ symbolFor(item.status) }}</span>
-            <span class="todo-panel-text">{{ item.content }}</span>
-          </li>
-        </ul>
-      </div>
-    </aside>
-  </Transition>
+  <section v-if="items.length" class="todo-panel glass-card" :aria-label="t('toolTodo')">
+    <button type="button" class="todo-panel-toggle" :aria-expanded="open" :aria-controls="open ? listId : undefined" @click="emit('toggle')">
+      <ListTodo :size="16" aria-hidden="true" />
+      <span>{{ t('toolTodo') }}</span>
+      <code :aria-label="t('replyTodoProgress', { completed, total: items.length })">{{ completed }}/{{ items.length }}</code>
+      <ChevronRight :size="13" class="todo-panel-chevron" aria-hidden="true" />
+    </button>
+    <div v-if="open" :id="listId" class="todo-panel-body">
+      <div class="todo-progress" aria-hidden="true"><div :style="{ width: `${completed / items.length * 100}%` }" /></div>
+      <p v-if="note" class="todo-panel-note">{{ note }}</p>
+      <ul class="todo-panel-list">
+        <li v-for="item in items" :key="item.id" class="todo-panel-item" :class="`todo-panel-item--${item.status}`">
+          <component :is="icons[item.status]" :size="13" aria-hidden="true" />
+          <span class="sr-only">{{ t(statusKeys[item.status]) }}</span>
+          <span class="todo-panel-text">{{ item.content }}</span>
+        </li>
+      </ul>
+    </div>
+  </section>
 </template>
 
 <style scoped>
-.todo-panel {
-  position: absolute;
-  top: 72px;
-  right: 0;
-  z-index: 35;
-  width: min(320px, calc(100vw - 32px));
-  max-height: calc(100% - 184px);
-  transform: translateX(calc(100% - 42px));
-  transition: transform 180ms ease;
-  pointer-events: none;
-}
-
-.todo-panel--open {
-  transform: translateX(0);
-}
-
-.todo-panel-toggle {
-  position: absolute;
-  left: 0;
-  top: 18px;
-  width: 42px;
-  height: 42px;
-  border: 1px solid var(--card-border);
-  border-right: 0;
-  border-radius: 10px 0 0 10px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-primary);
-  background: var(--menu-bg);
-  box-shadow: var(--floating-elevation-shadow);
-  cursor: pointer;
-  pointer-events: auto;
-}
-
-.todo-panel-body {
-  max-height: 100%;
-  margin-left: 42px;
-  padding: 14px 14px 16px;
-  border: 1px solid var(--card-border);
-  border-right: 0;
-  border-radius: 10px 0 0 10px;
-  background: var(--menu-bg);
-  box-shadow: var(--floating-elevation-shadow);
-  pointer-events: auto;
-  overflow-y: auto;
-}
-
-.todo-panel-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.todo-panel-note {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-muted);
-}
-
-.todo-panel-list {
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.todo-panel-item {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  gap: 8px;
-  align-items: start;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--text-primary);
-}
-
-.todo-panel-mark {
-  font-weight: 700;
-  color: var(--text-muted);
-}
-
-.todo-panel-item--completed .todo-panel-mark {
-  color: #16a34a;
-}
-
-.todo-panel-item--in_progress .todo-panel-mark {
-  color: var(--tool-running-dot);
-}
-
-.todo-panel-item--completed .todo-panel-text {
-  color: var(--text-muted);
-  text-decoration: line-through;
-}
-
-.todo-panel-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
+.todo-panel { flex: 0 0 auto; min-width: 0; padding: 6px; border-radius: 12px; pointer-events: auto; }
+.todo-panel-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 6px 8px; border-radius: 7px; color: var(--text-secondary); font-size: 12px; text-align: left; cursor: pointer; }
+.todo-panel-toggle:hover { background: var(--bg-hover); }
+.todo-panel-toggle:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
+.todo-panel-toggle > span { flex: 1; }
+.todo-panel-toggle svg { flex-shrink: 0; color: var(--text-muted); }
+.todo-panel-toggle code { font: 11px var(--font-mono); }
+.todo-panel-chevron { transition: transform 150ms ease; }
+.todo-panel-toggle[aria-expanded='true'] .todo-panel-chevron { transform: rotate(90deg); }
+.todo-panel-body { padding: 3px 8px 6px; }
+.todo-progress { margin: 2px 0 8px; height: 3px; overflow: hidden; border-radius: 4px; background: var(--bg-hover); }
+.todo-progress > div { height: 100%; border-radius: inherit; background: var(--sb-brand); transition: width 180ms ease; }
+.todo-panel-note { margin: 0 0 6px; color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
+.todo-panel-list { display: flex; flex-direction: column; gap: 6px; }
+.todo-panel-item { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 7px; color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
+.todo-panel-item svg { margin-top: 2px; color: var(--text-muted); }
+.todo-panel-item--in_progress { color: var(--text-primary); }
+.todo-panel-item--in_progress svg { color: var(--sb-brand); }
+.todo-panel-item--completed svg { color: var(--tool-success-dot); }
+.todo-panel-item--completed .todo-panel-text { color: var(--text-muted); text-decoration: line-through; }
+.todo-panel-text { min-width: 0; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .todo-panel-chevron, .todo-progress > div { transition: none; } }
 </style>

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { ChevronDown, Download, History, PanelLeftOpen, Pencil, Pin, PinOff, RotateCcw, ShieldOff, Trash2 } from 'lucide-vue-next'
+import { computed, ref } from 'vue'
+import { ChevronDown, Download, Folder, History, PanelLeftOpen, Pencil, Pin, PinOff, RotateCcw, ShieldOff, Trash2 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import type { SessionItem } from '@/api/chat'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
+import { workspaceDirectoryName } from '@/utils/sessionGroups'
 
 const props = defineProps<{
   currentSession?: SessionItem
+  workingDirectory?: string
   canManageCurrentSession: boolean
   topMenuVisible: boolean
   sidebarOpen?: boolean
@@ -29,6 +31,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const titleButton = ref<HTMLButtonElement>()
+const effectiveWorkingDirectory = computed(() => props.currentSession?.workingDirectory?.trim() || props.workingDirectory?.trim() || '')
+const projectName = computed(() => workspaceDirectoryName(effectiveWorkingDirectory.value))
 
 function toggleTopMenu() {
   emit('update:topMenuVisible', !props.topMenuVisible)
@@ -70,12 +74,19 @@ function onClearPrivacyClick() {
     </button>
 
     <div class="min-w-0 flex flex-1 items-center gap-1.5">
+      <template v-if="projectName">
+        <span class="header-project-crumb" :title="effectiveWorkingDirectory">
+          <Folder :size="14" :stroke-width="1.75" class="header-project-icon" aria-hidden="true" />
+          <span class="truncate">{{ projectName }}</span>
+        </span>
+        <span class="header-crumb-sep" aria-hidden="true">/</span>
+      </template>
       <div v-if="currentSession && canManageCurrentSession" class="relative flex min-w-0 max-w-full items-center">
         <button
           ref="titleButton"
           type="button"
           :aria-expanded="topMenuVisible"
-          class="group/tip flex min-w-0 items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors duration-150 cursor-pointer max-w-full header-title-btn"
+          class="group/tip flex min-w-0 items-center gap-1.5 px-2 py-1 rounded-lg transition-colors duration-150 cursor-pointer max-w-full header-title-btn"
           @click.stop="toggleTopMenu"
         >
           <TruncationTooltip
@@ -172,6 +183,9 @@ function onClearPrivacyClick() {
         />
         <span class="text-[10px] px-1.5 py-0.5 rounded-md platform-badge">IM</span>
       </div>
+      <span v-else-if="projectName" class="sb-text-primary text-sm font-semibold truncate px-1">
+        {{ t('newSession') }}
+      </span>
       <span v-if="acpAgentName" class="acp-header-badge" :title="t('acpStatusHint')">ACP · {{ acpAgentName }}</span>
     </div>
 
@@ -190,6 +204,33 @@ function onClearPrivacyClick() {
 </template>
 
 <style scoped>
+.header-project-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 180px;
+  flex-shrink: 1;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.header-project-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.header-crumb-sep {
+  flex-shrink: 0;
+  margin: 0 2px;
+  color: var(--text-muted);
+  font-size: 13px;
+  opacity: 0.65;
+  user-select: none;
+}
+
 .acp-header-badge {
   display: inline-flex;
   flex-shrink: 0;

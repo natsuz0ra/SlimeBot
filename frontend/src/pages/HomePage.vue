@@ -62,6 +62,15 @@ const searchVisible = ref(false)
 const shortcutsHelpVisible = ref(false)
 const settingsInitialTab = ref<SettingsTabKey>('basic')
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
+const composerFooterRef = ref<HTMLElement | null>(null)
+const composerFooterHeight = ref(0)
+watch(composerFooterRef, (footer, _, onCleanup) => {
+  composerFooterHeight.value = footer?.offsetHeight ?? 0
+  if (!footer) return
+  const observer = new ResizeObserver(() => { composerFooterHeight.value = footer.offsetHeight })
+  observer.observe(footer)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 const terminalRef = ref<InstanceType<typeof TerminalDrawer>>()
 const terminal = useTerminalStore()
 const dragDepth = ref(0)
@@ -181,6 +190,14 @@ let checkpointRequest: AbortController | undefined
 
 async function refreshWorkspace() {
   await Promise.all([refreshGitStatus(), refreshCheckpointCount()])
+}
+
+function onBranchSwitched(id: string, branch: string) {
+  if (id === store.currentSessionId && gitStatus.value) {
+    requestedPath.value = ''
+    gitStatus.value = { ...gitStatus.value, branch, changes: [], truncated: false }
+  }
+  void refreshWorkspace()
 }
 
 async function refreshCheckpointCount() {
@@ -497,11 +514,6 @@ async function openSessionFromSettings(sessionId: string) {
   ui.settingsVisible = false
   await pickChat(sessionId)
 }
-function onUsageBudgetSaved() {
-  if (models.selectedModelId) {
-    void store.refreshContextUsage(models.selectedModelId)
-  }
-}
 function hasFileTransfer(event: DragEvent): boolean {
   const types = event.dataTransfer?.types
   if (!types) return false
@@ -662,6 +674,9 @@ const { isMac, isDesktop } = useHomeShortcuts({
   isMessagePlatformSession: () => sessions.isMessagePlatformSession,
   onAction: (action) => {
     switch (action) {
+      case 'open-search':
+        searchVisible.value = true
+        break
       case 'toggle-search':
         searchVisible.value = !searchVisible.value
         break
@@ -750,7 +765,7 @@ onUnmounted(() => {
   </AppDialog>
   <p class="sr-only" role="status">{{ announcePrivacyMappingCleared ? t('sessionPrivacyDestroyed') : '' }}</p>
   <div
-    class="page-shell h-screen w-screen flex overflow-hidden transition-colors duration-200"
+    class="page-shell h-full w-full flex overflow-hidden transition-colors duration-200"
     :class="{
       'desktop-windows': platform === 'win32',
       'desktop-mac': platform === 'darwin',
@@ -803,12 +818,13 @@ onUnmounted(() => {
           <CalendarClock :size="17" :stroke-width="1.75" class="sb-text-muted" aria-hidden="true" />
           <span class="sb-text-primary text-sm font-semibold">{{ t('scheduleSettings') }}</span>
         </header>
-        <div v-if="isTasksWorkspace" class="sb-scrollbar flex-1 min-h-0 overflow-y-auto">
+        <div v-if="isTasksWorkspace" class="tasks-workspace-scroll sb-scrollbar flex-1 min-h-0 overflow-y-auto">
           <ScheduledTasksWorkspace :model-options="models.modelSelectOptions" :models="models.modelOptions" :initial-working-directory="store.currentWorkingDirectory" />
         </div>
         <template v-else>
         <HomeHeaderBar
           :current-session="sessions.currentSession"
+          :working-directory="workspaceDirectory"
           :can-manage-current-session="sessions.canManageCurrentSession"
           :top-menu-visible="ui.topMenuVisible"
           :sidebar-open="layout.sidebar"
@@ -847,6 +863,7 @@ onUnmounted(() => {
         <div
           v-show="!(terminal.isOpen && terminal.isMaximized)"
           class="chat-content-shell relative"
+          :style="{ '--chat-composer-height': `${composerFooterHeight}px` }"
           :class="[
             playChatContentSwitch ? 'chat-content-shell--switching' : '',
             chatContentSwitchDirection === 'backward'
@@ -910,7 +927,8 @@ onUnmounted(() => {
                   :pending-files="composer.pendingFiles"
                   :context-usage="null"
                 :context-compacting="store.contextCompacting"
-                  :placeholder="t('inputPlaceholder')"
+                  :placeholder="t('inputPlaceholder', { mention: '@' })"
+                  :session-id="store.currentSessionId || ''"
                   :working-directory="store.currentWorkingDirectory"
                   :workspace-editable="!store.currentSessionId && !store.creatingSession"
                   :plan-mode="composer.planMode"
@@ -923,7 +941,6 @@ onUnmounted(() => {
                   @stop="composer.stopMessage"
                 @stop-background="store.stopBackgroundTasks"
                   @compact-context="store.compactContext(models.selectedModelId)"
-                  @open-usage-settings="openSettings('usage')"
                   @files-change="composer.onSelectFiles"
                   @remove-file="composer.removePendingFile"
                   @model-change="models.onModelChange"
@@ -962,7 +979,8 @@ onUnmounted(() => {
           <!-- Footer composer -->
           <footer
             v-if="!sessions.isMessagePlatformSession"
-            class="composer-footer flex-shrink-0 px-4 py-3"
+            ref="composerFooterRef"
+            class="composer-footer px-4 py-3"
           >
             <div class="max-w-[760px] mx-auto">
               <ChatComposer
@@ -983,7 +1001,8 @@ onUnmounted(() => {
                 :pending-files="composer.pendingFiles"
                 :context-usage="models.externalEngine || store.messages.length === 0 ? null : store.contextUsage"
                 :context-compacting="store.contextCompacting"
-                :placeholder="t('inputPlaceholder')"
+                :placeholder="t('inputPlaceholder', { mention: '@' })"
+                :session-id="store.currentSessionId || ''"
                 :working-directory="store.currentWorkingDirectory"
                 :workspace-editable="!store.currentSessionId && !store.creatingSession"
                 :plan-mode="composer.planMode"
@@ -991,12 +1010,13 @@ onUnmounted(() => {
                 :plan-confirmation-visible="composer.currentSessionPlanConfirmationVisible"
                 :slash-commands="slashCommands"
                 :external-engine="models.externalEngine"
+                :prompt-suggestion="composer.promptSuggestion"
                 @slash-action="runSlashAction"
+                @dismiss-prompt-suggestion="composer.clearPromptSuggestion"
                 @send="composer.sendMessage"
                 @stop="composer.stopMessage"
                 @stop-background="store.stopBackgroundTasks"
                 @compact-context="store.compactContext(models.selectedModelId)"
-                @open-usage-settings="openSettings('usage')"
                 @files-change="composer.onSelectFiles"
                 @remove-file="composer.removePendingFile"
                 @model-change="models.onModelChange"
@@ -1022,23 +1042,22 @@ onUnmounted(() => {
           @error="terminalError"
           @staged="toast.success(t('terminalStaged'))"
         />
-        <TodoPanel
-          :items="store.runtimeTodos"
-          :note="store.runtimeTodoNote"
-          :open="store.todoPanelOpen"
-          @toggle="store.toggleTodoPanel"
-        />
           </div>
           <Transition name="utility-rail">
             <WorkspaceUtilityRail v-if="layout.rail"
-              :directory="workspaceDirectory" :existing-session="Boolean(store.currentSessionId)" :git="gitStatus" :git-failed="gitFailed"
+              :directory="workspaceDirectory" :session-id="store.currentSessionId || undefined" :git="gitStatus" :git-failed="gitFailed"
+              :branch-busy="store.waiting || store.backgroundTaskCount > 0" @branch-switched="onBranchSwitched"
               :checkpoint-count="checkpointCount" :can-checkpoint="Boolean(checkpointSession)"
               :agents="agentSummary.agents" :active-agents="agentSummary.active" :resizing="utilityRailResizing"
               @folder="openDesktopDirectory()" @change-directory="changeWorkspaceDirectory"
               @editor="openDesktopDirectory(true)" @launcher="openInspector('launcher')"
               @diff="openInspector('diff')" @checkpoints="openCheckpoints" @agents="openInspector('agents', $event)"
               @resize-start="startUtilityRailResize($event)" @resize-reset="resetUtilityRailWidth"
-            />
+            >
+              <template #progress>
+                <TodoPanel :items="store.runtimeTodos" :note="store.runtimeTodoNote" :open="store.todoPanelOpen" @toggle="store.toggleTodoPanel" />
+              </template>
+            </WorkspaceUtilityRail>
           </Transition>
           <WorkspaceInspector :tab="inspectorTab" :wide="inspectorWide" :changes="gitStatus?.changes.length"
             :truncated="gitStatus?.truncated" :active-agents="agentSummary.active" :pending-approvals="agentSummary.approvals"
@@ -1128,7 +1147,6 @@ onUnmounted(() => {
       :set-update-check-result="setUpdateCheckResult"
       @refresh-model-options="models.refreshModelOptions"
       @open-session="openSessionFromSettings"
-      @budget-saved="onUsageBudgetSaved"
     />
 
     <HomeDialogs

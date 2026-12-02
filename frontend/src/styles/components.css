@@ -51,6 +51,18 @@
   border: 1px solid var(--border-default);
   box-shadow: var(--glass-rim);
 }
+.composer-suggestion-menu {
+  position: absolute;
+  z-index: 45;
+  inset: auto 0 calc(100% + 6px);
+  max-width: 460px;
+  overflow: hidden;
+  border: 1px solid var(--menu-border);
+  border-radius: 10px;
+  background: var(--glass-composer-menu);
+  backdrop-filter: var(--glass-blur-l3);
+  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
+}
 .floating-session-menu, .top-menu-glass {
   background: var(--glass-popover);
   backdrop-filter: var(--glass-blur-l3);

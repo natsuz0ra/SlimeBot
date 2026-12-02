@@ -68,7 +68,7 @@ export interface ChatRuntimeState {
 export type ChatRuntimeEvent =
   | { type: 'start'; sessionId: string; meta?: ChatStartData; reuseBatchId?: string }
   | { type: 'chunk'; chunk: string }
-  | { type: 'steering'; sessionId: string; data: SteeringData }
+  | { type: 'steering' | 'steering_applied'; sessionId: string; data: SteeringData }
   | { type: 'message_edited'; data: MessageEditedData }
   | { type: 'done'; sessionId: string; answer?: string; meta?: ChatDoneData }
   | { type: 'error'; sessionId: string; error: string }
@@ -168,6 +168,14 @@ function buildLiveThinkingHistory(content: string, timeline: AssistantReplyTimel
   }))
 }
 
+function lastReplyText(timeline: AssistantReplyTimelineItem[]) {
+  for (let index = timeline.length - 1; index >= 0; index--) {
+    const entry = timeline[index]
+    if (entry?.kind === 'text' && entry.content.trim()) return entry
+  }
+  return undefined
+}
+
 function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { type: 'start' }>, deps: ChatRuntimeReducerDeps): ChatRuntimeState {
   if (event.reuseBatchId) {
     const existing = state.replyBatches.find(batch => batch.id === event.reuseBatchId)
@@ -241,7 +249,12 @@ function reduceDone(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { 
         next.assistantErrorIds.delete(assistant.id)
       }
       const liveThinking = buildLiveThinkingHistory(finalAnswer, batch.timeline)
-      batch.timeline = buildInterleavedTimeline(batch.toolCalls, finalAnswer, liveThinking)
+      const timeline = buildInterleavedTimeline(batch.toolCalls, finalAnswer, liveThinking)
+      const liveText = lastReplyText(batch.timeline)
+      const savedText = lastReplyText(timeline)
+      // Reuse the streamed answer node when switching to the persisted timeline.
+      if (liveText && savedText && liveText.content.trim() === savedText.content.trim()) savedText.id = liveText.id
+      batch.timeline = timeline
     }
     finalizeReplyBatchTiming(batch, finishedAt, event.meta?.durationMs)
   }
@@ -283,21 +296,7 @@ function reduceError(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
     assistant.content = errorMessage
     next.assistantErrorIds.add(assistant.id)
   }
-  const textEntry: AssistantReplyTimelineItem = { id: deps.createId(), kind: 'text', content: errorMessage }
-  const timeline: AssistantReplyTimelineItem[] = []
-  let inserted = false
-  for (const entry of batch.timeline) {
-    if (entry.kind === 'text') {
-      if (!inserted) {
-        timeline.push(textEntry)
-        inserted = true
-      }
-    } else {
-      timeline.push(entry)
-    }
-  }
-  if (!inserted) timeline.push(textEntry)
-  batch.timeline = timeline
+  batch.timeline.push({ id: deps.createId(), kind: 'notice', content: errorMessage })
   finalizeReplyBatchTiming(batch, deps.now())
   next.currentBatchId = ''
   return next
@@ -418,18 +417,32 @@ export function reduceChatRuntimeEvent(
         appendTextChunkToBatch(batch, event.chunk)
         next.streamingStarted = true
       })
-    case 'steering': {
-      if (!event.data.messageId || state.messages.some(message => message.id === event.data.messageId)) return state
+    case 'steering':
+    case 'steering_applied': {
+      const id = event.data.messageId
+      if (!id) return state
+      const targetsActiveTurn = Boolean(state.currentBatchId && state.activeTurnId && state.activeTurnId === event.data.turnId)
+      const applied = event.type === 'steering_applied'
+      if (applied && !targetsActiveTurn) return state
+      const known = state.messages.some(message => message.id === id)
+      if (!applied && known) return state
       const next = mutableState(state)
       const batch = currentBatch(next)
-      const index = batch ? next.messages.findIndex(message => message.id === batch.assistantMessageId) : -1
-      next.messages.splice(index < 0 ? next.messages.length : index, 0, {
-        id: event.data.messageId,
-        sessionId: event.sessionId,
-        role: 'user',
-        content: event.data.content || '',
-        createdAt: event.data.createdAt || new Date(deps.now()).toISOString(),
-      })
+      if (!known) {
+        const index = targetsActiveTurn && batch ? next.messages.findIndex(message => message.id === batch.assistantMessageId) : -1
+        next.messages.splice(index < 0 ? next.messages.length : index, 0, {
+          id,
+          sessionId: event.sessionId,
+          role: 'user',
+          content: event.data.content || '',
+          createdAt: event.data.createdAt || new Date(deps.now()).toISOString(),
+          ...(targetsActiveTurn && !applied ? { steeringTurnId: event.data.turnId } : {}),
+        })
+      }
+      if (applied && batch && !batch.timeline.some(entry => entry.kind === 'steering' && entry.messageId === id)) {
+        finishOpenThinkingEntries(batch, deps.now())
+        batch.timeline.push({ id: `steering:${id}`, kind: 'steering', messageId: id })
+      }
       return next
     }
     case 'message_edited':

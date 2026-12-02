@@ -9,6 +9,7 @@ import ToolExecutionDetailDialog from '@/components/chat/ToolExecutionDetailDial
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { CHAT_CONTEXT_KEY, provideChatContext } from '@/composables/chat/useChatContext'
 import { buildReplyBatchesFromHistory, getCollapsedReplyTimeline, hasCollapsibleReplyContent, type AssistantReplyBatch } from '@/utils/replyBatchBuilder'
+import { isTodoUpdateTool, omitTodoUpdateTimeline } from '@/utils/replyActivity'
 import { materializeStoppedMessages } from '@/utils/chatMessages'
 
 const props = defineProps<{
@@ -91,13 +92,15 @@ function getReplyToolSummary(messageId: string) {
 }
 
 function getReplyTimeline(messageId: string) {
-  return findBatch(messageId)?.timeline || []
+  const batch = findBatch(messageId)
+  return batch ? omitTodoUpdateTimeline(batch.timeline, batch.toolCalls) : []
 }
 
 function getVisibleReplyTimeline(messageId: string) {
   const batch = findBatch(messageId)
   if (!batch) return []
-  return batch.collapsed ? getCollapsedReplyTimeline(batch.timeline) : batch.timeline
+  const timeline = getReplyTimeline(messageId)
+  return batch.collapsed ? getCollapsedReplyTimeline(timeline) : timeline
 }
 
 function getReplyToolItem(messageId: string, toolCallId: string) {
@@ -105,7 +108,7 @@ function getReplyToolItem(messageId: string, toolCallId: string) {
 }
 
 function getSubagentChildTools(messageId: string, parentToolCallId: string) {
-  return findBatch(messageId)?.toolCalls.filter(tc => tc.parentToolCallId === parentToolCallId) || []
+  return findBatch(messageId)?.toolCalls.filter(tc => tc.parentToolCallId === parentToolCallId && !isTodoUpdateTool(tc)) || []
 }
 
 function shouldShowInlineToolCall(messageId: string, toolCallId: string) {
@@ -154,11 +157,12 @@ function openToolDetail(messageId: string) {
   toolDetailVisible.value = true
 }
 
-const toolDetailItems = computed(() => replyBatches.value.find(b => b.id === toolDetailBatchId.value)?.toolCalls || [])
-const toolDetailToolTimeline = computed<ToolTimelineEntry[]>(() =>
-  (replyBatches.value.find(b => b.id === toolDetailBatchId.value)?.timeline || [])
-    .filter((entry): entry is ToolTimelineEntry => entry.kind !== 'text' && entry.kind !== 'plan'),
-)
+const toolDetailItems = computed(() => replyBatches.value.find(b => b.id === toolDetailBatchId.value)?.toolCalls.filter(tool => !isTodoUpdateTool(tool)) || [])
+const toolDetailToolTimeline = computed<ToolTimelineEntry[]>(() => {
+  const batch = replyBatches.value.find(b => b.id === toolDetailBatchId.value)
+  return (batch ? omitTodoUpdateTimeline(batch.timeline, batch.toolCalls) : [])
+    .filter((entry): entry is ToolTimelineEntry => entry.kind === 'thinking' || 'toolCallId' in entry)
+})
 
 provideChatContext({
   sendToTerminal: parentChatContext?.sendToTerminal,

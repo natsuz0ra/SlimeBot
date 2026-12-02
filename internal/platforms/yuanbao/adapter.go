@@ -72,7 +72,7 @@ func NewRuntimeAdapter(raw string, deps platforms.AdapterDeps) (platforms.Runtim
 func appVersion() string {
 	value := strings.TrimPrefix(version.Info().Version, "v")
 	if value == "dev" {
-		return "1.37.0"
+		return "2.0.0"
 	}
 	return value
 }

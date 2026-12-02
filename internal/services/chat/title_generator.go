@@ -126,9 +126,12 @@ func (g *titleGenerator) markAttempted(sessionID string) {
 	defer g.mu.Unlock()
 	g.attempted[sessionID] = titleAttemptCompleted
 	if len(g.attempted) > 4096 {
-		// Evict half to prevent unbounded growth.
+		// Completed attempts are backed by the title lock and first-turn check.
 		i := 0
-		for id := range g.attempted {
+		for id, status := range g.attempted {
+			if status != titleAttemptCompleted || id == sessionID {
+				continue
+			}
 			delete(g.attempted, id)
 			i++
 			if i >= 2048 {
@@ -136,14 +139,6 @@ func (g *titleGenerator) markAttempted(sessionID string) {
 			}
 		}
 	}
-}
-
-// hasBeenAttempted returns true if title generation is already running or completed for this session.
-func (g *titleGenerator) hasBeenAttempted(sessionID string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	_, ok := g.attempted[sessionID]
-	return ok
 }
 
 // beginAttempt marks title generation as in-flight. It returns false if another
@@ -158,22 +153,23 @@ func (g *titleGenerator) beginAttempt(sessionID string) bool {
 	return true
 }
 
-// finishAttempt records the final attempt state. Failed attempts are released so
-// a later turn can retry; successful attempts remain completed.
-func (g *titleGenerator) finishAttempt(sessionID string, completed bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if completed {
-		g.attempted[sessionID] = titleAttemptCompleted
-		return
+func isFirstTitleTurn(messages []llmsvc.ChatMessage) bool {
+	seenUser := false
+	for _, message := range messages {
+		switch message.Role {
+		case "user":
+			if seenUser {
+				return false
+			}
+			seenUser = true
+		case "assistant", "tool":
+			return false
+		}
 	}
-	if g.attempted[sessionID] == titleAttemptInFlight {
-		delete(g.attempted, sessionID)
-	}
+	return true
 }
 
-// maybeGenerateTitleAsync launches a background goroutine to generate a title
-// when the session is still in its initial state and the title is not locked.
+// maybeGenerateTitleAsync runs in the background from the first-turn caller.
 func (s *ChatService) maybeGenerateTitleAsync(
 	session *domain.Session,
 	modelConfig llmsvc.ModelRuntimeConfig,
@@ -189,18 +185,8 @@ func (s *ChatService) maybeGenerateTitleAsync(
 		logging.Info("title_generation_skipped", "session", session.ID, "reason", "generator_unavailable")
 		return
 	}
-	if s.titleGen.hasBeenAttempted(session.ID) {
-		logging.Info("title_generation_skipped", "session", session.ID, "reason", "already_attempted")
-		return
-	}
 	if !isInitialSessionName(session.Name) {
 		logging.Info("title_generation_skipped", "session", session.ID, "reason", "non_initial_name", "name", session.Name)
-		return
-	}
-
-	userMsg := userContent
-	if strings.TrimSpace(userMsg) == "" {
-		logging.Info("title_generation_skipped", "session", session.ID, "reason", "empty_user_message")
 		return
 	}
 
@@ -211,31 +197,35 @@ func (s *ChatService) maybeGenerateTitleAsync(
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(llmsvc.WithPrivacyScope(context.Background(), sid, "", "title"), titleTimeout)
-	defer cancel()
+	defer gen.markAttempted(sid)
 
-	title, err := gen.generate(ctx, modelConfig, userMsg)
-	if err != nil {
-		gen.finishAttempt(sid, false)
-		logging.Info("title_generation_failed", "session", sid, "error", err.Error())
-		return
+	var title string
+	if strings.TrimSpace(userContent) != "" {
+		ctx, cancel := context.WithTimeout(llmsvc.WithPrivacyScope(context.Background(), sid, "", "title"), titleTimeout)
+		generated, err := gen.generate(ctx, modelConfig, userContent)
+		cancel()
+		if err != nil {
+			logging.Info("title_generation_failed", "session", sid, "error", err.Error())
+		}
+		title = generated
 	}
 	if title == "" {
-		gen.finishAttempt(sid, false)
-		logging.Info("title_generation_skipped", "session", sid, "reason", "empty_generated_title")
-		return
+		// Keep user text out of the title when generation or privacy processing fails.
+		title = session.Name
+	} else {
+		title = applyTitlePrefix(titlePrefix, title)
 	}
-	title = applyTitlePrefix(titlePrefix, title)
 
+	// A generation timeout must not prevent the title from being locked.
+	ctx, cancel := context.WithTimeout(context.Background(), titleTimeout)
+	defer cancel()
 	updated, err := gen.store.UpdateSessionTitle(ctx, sid, title)
 	if err != nil {
-		gen.finishAttempt(sid, false)
 		logging.Info("title_persist_failed", "session", sid, "error", err.Error())
 		return
 	}
-	gen.finishAttempt(sid, updated)
-	logging.Info("title_generation_persisted", "session", sid, "updated", updated, "title", title)
-	if updated && onTitleGenerated != nil {
+	logging.Info("title_generation_persisted", "session", sid, "updated", updated)
+	if updated && title != session.Name && onTitleGenerated != nil {
 		onTitleGenerated(sid, title)
 	}
 }

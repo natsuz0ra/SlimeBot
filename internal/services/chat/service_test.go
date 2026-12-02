@@ -412,7 +412,7 @@ func TestHandleChatStream_PlanModeDoesNotSavePlanBodyWithoutSubmitTool(t *testin
 	}
 }
 
-func TestHandleChatStream_StartsTitleGenerationBeforeAssistantChunk(t *testing.T) {
+func TestHandleChatStream_DoesNotWaitForTitleGeneration(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
 	session, err := repo.CreateSession(ctx, "New Chat")
@@ -430,21 +430,45 @@ func TestHandleChatStream_StartsTitleGenerationBeforeAssistantChunk(t *testing.T
 		t.Fatalf("create model failed: %v", err)
 	}
 
-	provider := &earlyTitleProvider{titleStarted: make(chan struct{})}
+	provider := &earlyTitleProvider{titleStarted: make(chan struct{}), releaseTitle: make(chan struct{})}
+	releaseTitle := sync.OnceFunc(func() { close(provider.releaseTitle) })
+	defer releaseTitle()
 	svc := NewChatService(repo, nil, llmsvc.NewFactory(provider), nil, nil)
 
-	_, err = svc.HandleChatStream(ctx, session.ID, "request-1", "用户消息", "", model.ID, nil, "off", false, "", "", AgentCallbacks{
-		OnChunk: func(string) error { return nil },
-	})
-	if err != nil {
-		t.Fatalf("HandleChatStream failed: %v", err)
+	titleGenerated := make(chan string, 1)
+	turnDone := make(chan error, 1)
+	go func() {
+		_, err := svc.HandleChatStream(ctx, session.ID, "request-1", "用户消息", "", model.ID, nil, "off", false, "", "", AgentCallbacks{
+			OnTitleGenerated: func(_, title string) { titleGenerated <- title },
+		})
+		turnDone <- err
+	}()
+	select {
+	case <-provider.titleStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("title request did not start")
+	}
+	select {
+	case err := <-turnDone:
+		if err != nil {
+			t.Fatalf("HandleChatStream failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("chat stream waited for the blocked title request")
 	}
 
-	provider.mu.Lock()
-	got := strings.Join(provider.events, ",")
-	provider.mu.Unlock()
-	if got != "title_call,chunk" {
-		t.Fatalf("events = %q, want title_call,chunk", got)
+	releaseTitle()
+	select {
+	case title := <-titleGenerated:
+		if title != "自动标题" {
+			t.Fatalf("unexpected title %q", title)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the background title")
+	}
+	reloaded, err := repo.GetSessionByID(ctx, session.ID)
+	if err != nil || !reloaded.IsTitleLocked || reloaded.Name != "自动标题" {
+		t.Fatalf("title was not persisted and locked: %+v, %v", reloaded, err)
 	}
 }
 
@@ -1059,30 +1083,22 @@ func (p *fakePlanTextProvider) StreamChatWithTools(
 
 type earlyTitleProvider struct {
 	titleStarted chan struct{}
-
-	mu     sync.Mutex
-	events []string
-}
-
-func (p *earlyTitleProvider) record(event string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.events = append(p.events, event)
+	releaseTitle chan struct{}
 }
 
 func (p *earlyTitleProvider) StreamChatWithTools(
-	_ context.Context,
+	ctx context.Context,
 	_ llmsvc.ModelRuntimeConfig,
 	messages []llmsvc.ChatMessage,
 	_ []llmsvc.ToolDef,
 	callbacks llmsvc.StreamCallbacks,
 ) (*llmsvc.StreamResult, error) {
 	if len(messages) > 0 && messages[0].Content == titleSystemPrompt {
-		p.record("title_call")
+		close(p.titleStarted)
 		select {
-		case <-p.titleStarted:
-		default:
-			close(p.titleStarted)
+		case <-p.releaseTitle:
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 		if callbacks.OnChunk != nil {
 			if err := callbacks.OnChunk(`{"title":"自动标题"}`); err != nil {
@@ -1092,11 +1108,6 @@ func (p *earlyTitleProvider) StreamChatWithTools(
 		return &llmsvc.StreamResult{Type: llmsvc.StreamResultText}, nil
 	}
 
-	select {
-	case <-p.titleStarted:
-	case <-time.After(200 * time.Millisecond):
-	}
-	p.record("chunk")
 	if callbacks.OnChunk != nil {
 		if err := callbacks.OnChunk("answer"); err != nil {
 			return nil, err
@@ -1307,11 +1318,6 @@ func TestMaybeGenerateTitleAsync_SkipsWhenPreconditionsFail(t *testing.T) {
 			session:     &domain.Session{ID: "sid-4", Name: "我的会话"},
 			userContent: "用户消息",
 		},
-		{
-			name:        "empty user message",
-			session:     &domain.Session{ID: "sid-5", Name: "New Chat"},
-			userContent: "   ",
-		},
 	}
 
 	for _, tt := range tests {
@@ -1330,11 +1336,6 @@ func TestMaybeGenerateTitleAsync_SkipsWhenPreconditionsFail(t *testing.T) {
 				called <- struct{}{}
 			})
 
-			select {
-			case <-store.done:
-				t.Fatalf("UpdateSessionTitle should not be called for case %q", tt.name)
-			case <-time.After(150 * time.Millisecond):
-			}
 			select {
 			case <-called:
 				t.Fatalf("callback should not be called for case %q", tt.name)
@@ -1399,27 +1400,6 @@ func (p *fakeTitleProvider) StreamChatWithTools(
 	return &llmsvc.StreamResult{Type: llmsvc.StreamResultText}, nil
 }
 
-func TestMaybeGenerateTitleAsync_IgnoresGenerationError(t *testing.T) {
-	store := &stubTitleUpdateStore{updated: true, done: make(chan struct{})}
-	svc := &ChatService{titleGen: newTitleGenerator(llmsvc.NewFactory(&fakeTitleProvider{err: fmt.Errorf("boom")}), store)}
-	called := make(chan struct{}, 1)
-
-	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-7", Name: "New Chat"}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "", func(string, string) {
-		called <- struct{}{}
-	})
-
-	select {
-	case <-store.done:
-		t.Fatal("UpdateSessionTitle should not be called on generation error")
-	case <-time.After(150 * time.Millisecond):
-	}
-	select {
-	case <-called:
-		t.Fatal("callback should not be called on generation error")
-	default:
-	}
-}
-
 func TestMaybeGenerateTitleAsync_IgnoresPersistError(t *testing.T) {
 	store := &stubTitleUpdateStore{updated: true, err: fmt.Errorf("persist failed"), done: make(chan struct{})}
 	svc := &ChatService{titleGen: newTitleGenerator(llmsvc.NewFactory(&fakeTitleProvider{title: `{"title":"自动标题"}`}), store)}
@@ -1458,29 +1438,80 @@ func TestMaybeGenerateTitleAsync_UsesOnlyUserMessageForInitialTitle(t *testing.T
 	}
 }
 
-func TestMaybeGenerateTitleAsync_RetriesAfterGenerationError(t *testing.T) {
-	store := &stubTitleUpdateStore{updated: true, done: make(chan struct{})}
-	provider := &fakeTitleProvider{err: fmt.Errorf("boom")}
-	svc := &ChatService{titleGen: newTitleGenerator(llmsvc.NewFactory(provider), store)}
-	session := &domain.Session{ID: "sid-10", Name: "New Chat"}
-
-	svc.maybeGenerateTitleAsync(session, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "", func(string, string) {})
-	time.Sleep(150 * time.Millisecond)
-
-	provider.err = nil
-	provider.title = `{"title":"重试标题"}`
-	svc.maybeGenerateTitleAsync(session, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "", func(string, string) {})
-
-	select {
-	case <-store.done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for retry title persistence")
+func TestMaybeGenerateTitleAsync_LocksOriginalNameAndNeverRetries(t *testing.T) {
+	for _, tt := range []struct {
+		name, input, title string
+		generationError    error
+		wantCalls          int
+	}{
+		{"provider error", "user message", "", fmt.Errorf("provider failed"), 1},
+		{"empty title", "user message", `{"title":" "}`, nil, 1},
+		{"empty user text", " ", "", nil, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &stubTitleUpdateStore{updated: true}
+			provider := &fakeTitleProvider{title: tt.title, err: tt.generationError}
+			svc := &ChatService{titleGen: newTitleGenerator(llmsvc.NewFactory(provider), store)}
+			session := &domain.Session{ID: "sid-10", Name: "New Chat"}
+			cfg := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}
+			callback := func(string, string) { t.Error("unchanged title was published") }
+			svc.maybeGenerateTitleAsync(session, cfg, tt.input, "prefix", callback)
+			provider.err = nil
+			provider.title = `{"title":"retry"}`
+			svc.maybeGenerateTitleAsync(session, cfg, "later turn", "", callback)
+			calls, _, title := store.snapshot()
+			if calls != 1 || title != session.Name || provider.calls != tt.wantCalls {
+				t.Fatalf("updates = %d, title = %q, generation attempts = %d", calls, title, provider.calls)
+			}
+		})
 	}
-	if provider.calls < 2 {
-		t.Fatalf("expected retry after generation error, got %d call(s)", provider.calls)
+}
+
+func TestIsFirstTitleTurn(t *testing.T) {
+	for _, tt := range []struct {
+		roles []string
+		first bool
+	}{
+		{[]string{"system", "developer"}, true},
+		{[]string{"system", "user"}, true},
+		{[]string{"system", "user", "user"}, false},
+		{[]string{"assistant", "user"}, false},
+		{[]string{"tool", "user"}, false},
+	} {
+		var messages []llmsvc.ChatMessage
+		for _, role := range tt.roles {
+			messages = append(messages, llmsvc.ChatMessage{Role: role})
+		}
+		if got := isFirstTitleTurn(messages); got != tt.first {
+			t.Errorf("%v: first turn = %v, want %v", tt.roles, got, tt.first)
+		}
 	}
-	_, _, name := store.snapshot()
-	if name != "重试标题" {
-		t.Fatalf("persisted title = %q, want 重试标题", name)
+}
+
+type storedModelForValidation struct {
+	domain.ChatStore
+	model domain.LLMConfig
+}
+
+func (s storedModelForValidation) GetLLMConfigByID(context.Context, string) (*domain.LLMConfig, error) {
+	return &s.model, nil
+}
+
+func TestResolveLLMConfigAllowsKeylessPresets(t *testing.T) {
+	for _, tt := range []struct {
+		preset, key string
+		allowed     bool
+	}{
+		{"opencode-zen", "", true},
+		{"opencode-zen", llmsvc.NoAPIKey, true},
+		{"kilo", "", true},
+		{"opencode-go", "", false},
+		{"opencode-go", "test-key", true},
+	} {
+		cfg := domain.LLMConfig{Name: "test", BaseURL: "https://example.test/v1", Model: "test-model", ProviderPresetID: tt.preset, APIKey: tt.key}
+		svc := &ChatService{store: storedModelForValidation{model: cfg}}
+		if _, err := svc.ResolveLLMConfig(t.Context(), "test-id"); (err == nil) != tt.allowed {
+			t.Errorf("preset %q with key %q: error = %v, allowed = %v", tt.preset, tt.key, err, tt.allowed)
+		}
 	}
 }

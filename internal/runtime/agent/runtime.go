@@ -65,7 +65,7 @@ func (r *Runtime) BeginRoot(ctx context.Context, session, request string) (conte
 		deadline = d
 	}
 	rootCtx, cancel := context.WithDeadline(ctx, deadline)
-	if err := r.Store.PutAgentRoot(ctx, &domain.AgentRootRequest{ID: request, SessionID: session, Status: "running", Budget: 1000000, Deadline: deadline}); err != nil {
+	if err := r.Store.PutAgentRoot(ctx, &domain.AgentRootRequest{ID: request, SessionID: session, Status: "running", Budget: 0, Deadline: deadline}); err != nil {
 		cancel()
 		return nil, err
 	}

@@ -509,12 +509,8 @@ func (a *AgentService) RunAgentLoop(
 		if err := ctx.Err(); err != nil {
 			return finalAnswer.String(), err
 		}
-		limit := opts.MaxIterations
-		if limit <= 0 {
-			limit = constants.AgentMaxIterations
-		}
-		if i >= limit {
-			return finalAnswer.String(), fmt.Errorf("agent loop reached max iterations (%d)", limit)
+		if opts.MaxIterations > 0 && i >= opts.MaxIterations {
+			return finalAnswer.String(), fmt.Errorf("agent loop reached max iterations (%d)", opts.MaxIterations)
 		}
 		if opts.Cooperative != nil {
 			relays, err := opts.Cooperative.relays(ctx, false)

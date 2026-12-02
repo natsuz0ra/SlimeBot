@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -203,8 +204,12 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	if state.contextCompacted && events.OnContextCompacted != nil {
 		_ = events.OnContextCompacted(state.contextUsage)
 	}
-	if localContext && req.EditMessageID == "" {
-		s.maybeGenerateTitleAsync(state.session, state.modelConfig, state.userContent, events.TitlePrefix, events.OnTitleGenerated)
+	if localContext && req.EditMessageID == "" && !state.session.IsTitleLocked &&
+		isInitialSessionName(state.session.Name) && !state.contextUsage.IsCompacted && isFirstTitleTurn(state.contextMessages) {
+		session := *state.session
+		model := state.modelConfig
+		model.Headers = maps.Clone(model.Headers)
+		go s.maybeGenerateTitleAsync(&session, model, state.userContent, events.TitlePrefix, events.OnTitleGenerated)
 	}
 	// Keep the root live until its assistant message is persisted.
 	var interrupted bool

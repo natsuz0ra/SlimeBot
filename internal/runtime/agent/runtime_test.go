@@ -131,13 +131,10 @@ func TestRootBudgetAndCAS(t *testing.T) {
 	repo, r := fixture(t, nil)
 	ctx := context.Background()
 	_, _ = r.BeginRoot(ctx, "root", "request")
-	if e := repo.ReserveAgentBudget(ctx, "request", 1000001); !errors.Is(e, domain.ErrAgentBudget) {
-		t.Fatal(e)
+	if e := repo.ReserveAgentBudget(ctx, "request", 1000001); e != nil {
+		t.Fatalf("expected unlimited default budget, got %v", e)
 	}
-	if e := repo.ReserveAgentBudget(ctx, "request", 100); e != nil {
-		t.Fatal(e)
-	}
-	if e := repo.SettleAgentBudget(ctx, "request", 100, 75); e != nil {
+	if e := repo.SettleAgentBudget(ctx, "request", 1000001, 75); e != nil {
 		t.Fatal(e)
 	}
 	root, _ := repo.GetAgentRoot(ctx, "request")
@@ -146,6 +143,12 @@ func TestRootBudgetAndCAS(t *testing.T) {
 	}
 	if e := repo.SettleAgentBudget(ctx, "request", 100, 75); !errors.Is(e, domain.ErrAgentConflict) {
 		t.Fatal(e)
+	}
+	if e := repo.PutAgentRoot(ctx, &domain.AgentRootRequest{ID: "capped", SessionID: "root-capped", Status: "running", Budget: 100}); e != nil {
+		t.Fatal(e)
+	}
+	if e := repo.ReserveAgentBudget(ctx, "capped", 101); !errors.Is(e, domain.ErrAgentBudget) {
+		t.Fatalf("expected explicit budget cap error, got %v", e)
 	}
 }
 

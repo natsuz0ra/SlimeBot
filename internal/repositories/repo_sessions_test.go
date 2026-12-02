@@ -2,14 +2,15 @@ package repositories
 
 import (
 	"context"
-	"slimebot/internal/domain"
 	"testing"
 	"time"
+
+	"slimebot/internal/domain"
 
 	"github.com/google/uuid"
 )
 
-func TestUpdateSessionTitle_UpdatesOnlyWhenUnlockedAndChanged(t *testing.T) {
+func TestUpdateSessionTitle_LocksTheSessionOnTheFirstUpdate(t *testing.T) {
 	repo := New(NewSQLiteDBTest(t, "repo_sessions_update_title"))
 	ctx := context.Background()
 
@@ -30,16 +31,16 @@ func TestUpdateSessionTitle_UpdatesOnlyWhenUnlockedAndChanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload session failed: %v", err)
 	}
-	if reloaded == nil || reloaded.Name != "新的标题" {
+	if reloaded == nil || reloaded.Name != "新的标题" || !reloaded.IsTitleLocked {
 		t.Fatalf("unexpected session title after update: %+v", reloaded)
 	}
 
-	updated, err = repo.UpdateSessionTitle(ctx, session.ID, "新的标题")
+	updated, err = repo.UpdateSessionTitle(ctx, session.ID, "第二个标题")
 	if err != nil {
-		t.Fatalf("update title with same value failed: %v", err)
+		t.Fatalf("second generated title update failed: %v", err)
 	}
 	if updated {
-		t.Fatal("expected same title update to report false")
+		t.Fatal("expected second generated title update to report false")
 	}
 
 	if err := repo.RenameSessionByUser(context.Background(), session.ID, "用户标题"); err != nil {
@@ -62,12 +63,31 @@ func TestUpdateSessionTitle_UpdatesOnlyWhenUnlockedAndChanged(t *testing.T) {
 	}
 }
 
+func TestUpdateSessionTitle_LocksAnUnchangedInitialTitle(t *testing.T) {
+	repo := New(NewSQLiteDBTest(t, "repo_sessions_lock_initial_title"))
+	ctx := t.Context()
+	session, err := repo.CreateSession(ctx, "New Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := repo.UpdateSessionTitle(ctx, session.ID, session.Name); err != nil || !updated {
+		t.Fatalf("locking initial title: updated=%v, err=%v", updated, err)
+	}
+	got, err := repo.GetSessionByID(ctx, session.ID)
+	if err != nil || got.Name != "New Chat" || !got.IsTitleLocked {
+		t.Fatalf("unexpected locked session: %+v, %v", got, err)
+	}
+}
+
 func TestDeleteSession_DeletesSessionAndRelatedRecords(t *testing.T) {
 	repo := New(NewSQLiteDBTest(t, "repo_sessions_delete_ok"))
 	sessionID := uuid.NewString()
 
 	if _, err := repo.CreateSessionWithID(context.Background(), sessionID, "to-delete"); err != nil {
 		t.Fatalf("create session failed: %v", err)
+	}
+	if err := repo.db.Create(&domain.PlatformSession{SessionID: sessionID, Conversation: "test-platform", Active: true}).Error; err != nil {
+		t.Fatalf("create platform binding: %v", err)
 	}
 	if err := repo.db.Create(&domain.Message{
 		ID:        uuid.NewString(),
@@ -120,6 +140,10 @@ func TestDeleteSession_DeletesSessionAndRelatedRecords(t *testing.T) {
 	if toolCallCount != 0 {
 		t.Fatalf("expected tool calls deleted, count=%d", toolCallCount)
 	}
+	var platformCount int64
+	if err := repo.db.Model(&domain.PlatformSession{}).Where("session_id = ?", sessionID).Count(&platformCount).Error; err != nil || platformCount != 0 {
+		t.Fatalf("expected platform binding deleted, count=%d, error=%v", platformCount, err)
+	}
 }
 
 func TestDeleteSession_RollsBackWhenToolCallDeleteFails(t *testing.T) {
@@ -128,6 +152,9 @@ func TestDeleteSession_RollsBackWhenToolCallDeleteFails(t *testing.T) {
 
 	if _, err := repo.CreateSessionWithID(context.Background(), sessionID, "rollback-case"); err != nil {
 		t.Fatalf("create session failed: %v", err)
+	}
+	if err := repo.db.Create(&domain.PlatformSession{SessionID: sessionID, Conversation: "test-platform", Active: true}).Error; err != nil {
+		t.Fatalf("create platform binding: %v", err)
 	}
 	if err := repo.db.Create(&domain.Message{
 		ID:        uuid.NewString(),
@@ -173,6 +200,10 @@ END;
 	}
 	if sessionCount != 1 {
 		t.Fatalf("expected session rollback to keep row, count=%d", sessionCount)
+	}
+	var platformCount int64
+	if err := repo.db.Model(&domain.PlatformSession{}).Where("session_id = ?", sessionID).Count(&platformCount).Error; err != nil || platformCount != 1 {
+		t.Fatalf("expected platform binding rollback, count=%d, error=%v", platformCount, err)
 	}
 
 	var messageCount int64

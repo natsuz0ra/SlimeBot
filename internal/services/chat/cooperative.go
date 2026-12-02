@@ -502,7 +502,7 @@ func (s *ChatService) runCooperativeTurn(ctx context.Context, d domain.AgentDesc
 		},
 	}
 	cb = s.cooperativeApprovals(ctx, loop.caller, t.ID, cb)
-	answer, runErr := s.agent.RunAgentLoop(ctx, model, d.SessionID, messages, mcp, map[string]struct{}{}, cb, AgentLoopOptions{Depth: d.Depth, MaxIterations: 40, ApprovalMode: d.ApprovalMode, PlanMode: d.PlanMode, SandboxPolicy: policy, AllowedToolFunctions: allowed, ContextRun: run, Cooperative: loop, OnProviderUsage: func(u llm.TokenUsage) error {
+	answer, runErr := s.agent.RunAgentLoop(ctx, model, d.SessionID, messages, mcp, map[string]struct{}{}, cb, AgentLoopOptions{Depth: d.Depth, ApprovalMode: d.ApprovalMode, PlanMode: d.PlanMode, SandboxPolicy: policy, AllowedToolFunctions: allowed, ContextRun: run, Cooperative: loop, OnProviderUsage: func(u llm.TokenUsage) error {
 		result.Input += u.InputContextTokens(model.Provider)
 		result.Output += u.OutputTokens
 		return nil

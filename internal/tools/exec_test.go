@@ -8,10 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	sandboxpolicy "slimebot/internal/sandbox"
 	"strings"
 	"testing"
 	"time"
+
+	sandboxpolicy "slimebot/internal/sandbox"
 )
 
 func TestBuildExecInvocationRequiresCommand(t *testing.T) {
@@ -272,6 +273,56 @@ func TestExecRunBackgroundRegistersManagedProcess(t *testing.T) {
 	}
 	if _, ok := manager.Stop(out.ProcessID); !ok {
 		t.Fatalf("expected process to stop: %s", out.ProcessID)
+	}
+}
+
+func TestExecRunWindowsHostFallbackRequiresAndPreservesApproval(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows")
+	}
+	for _, mode := range []sandboxpolicy.Mode{sandboxpolicy.ModeReadOnly, sandboxpolicy.ModeWorkspaceWrite, sandboxpolicy.ModeDangerFullAccess} {
+		t.Run(string(mode), func(t *testing.T) {
+			dir := t.TempDir()
+			policy, err := sandboxpolicy.NewPolicy(sandboxpolicy.Config{Mode: mode, CWD: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			manager := NewProcessManager()
+			ctx := WithProcessManager(sandboxpolicy.WithPolicy(t.Context(), policy), manager)
+			args := map[string]any{"command": "echo approved", "shell": "cmd", "description": "Verify fallback", "working_directory": dir}
+			tool := &execTool{}
+			if _, err := tool.run(ctx, args); err == nil || !strings.Contains(err.Error(), "requires approval") {
+				t.Fatalf("expected approval error, got %v", err)
+			}
+			approved := sandboxpolicy.WithEscalationGrant(ctx)
+			res, err := tool.run(approved, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := parseExecOutput(t, res.Output)
+			if out.SandboxMode != "windows-host-approved" || out.ExitCode != 0 || strings.TrimSpace(out.Stdout) != "approved" {
+				t.Fatalf("unexpected command output: %+v", out)
+			}
+			args["background"] = true
+			res, err = tool.run(approved, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = parseExecOutput(t, res.Output)
+			if !out.Background || out.SandboxMode != "windows-host-approved" {
+				t.Fatalf("unexpected background payload: %+v", out)
+			}
+			manager.mu.Lock()
+			spec := manager.specs[out.ProcessID]
+			manager.mu.Unlock()
+			if spec.SandboxMode != string(sandboxpolicy.ModeDangerFullAccess) || len(spec.WritableRoots) != 0 {
+				t.Fatalf("managed host process should be treated as having unrestricted writes: %+v", spec)
+			}
+			result, done, err := manager.Wait(t.Context(), out.ProcessID, 5*time.Second)
+			if err != nil || !done || result.Error != "" || result.ExitCode != 0 || strings.TrimSpace(result.Stdout) != "approved" {
+				t.Fatalf("background execution lost approval: %+v, done=%v, err=%v", result, done, err)
+			}
+		})
 	}
 }
 

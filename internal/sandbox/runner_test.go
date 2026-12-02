@@ -108,3 +108,38 @@ func TestRunCommandDangerFullAccessNetworkDisabledDoesNotUseBareHostCommand(t *t
 		t.Fatalf("run command: %v", err)
 	}
 }
+
+func TestRunCommandWindowsHostFallback(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows")
+	}
+	workingDir := t.TempDir()
+	deniedDir := t.TempDir()
+	req := CommandRequest{CommandName: "cmd.exe", CommandArgs: []string{"/d", "/c", "echo approved"}, Dir: workingDir}
+	for _, mode := range []Mode{ModeReadOnly, ModeWorkspaceWrite, ModeDangerFullAccess} {
+		t.Run(string(mode), func(t *testing.T) {
+			policy, err := NewPolicy(Config{Mode: mode, CWD: workingDir, DenyPaths: []string{deniedDir}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode != ModeDangerFullAccess {
+				if _, err := RunCommand(t.Context(), policy, req); err == nil || !strings.Contains(err.Error(), "explicit approval") {
+					t.Fatalf("expected explicit approval error, got %v", err)
+				}
+				denied := req
+				denied.Dir = deniedDir
+				if _, err := RunCommand(WithEscalationGrant(t.Context()), policy, denied); err == nil || !strings.Contains(err.Error(), "read denied") {
+					t.Fatalf("expected approved call to respect denied directories, got %v", err)
+				}
+			}
+			ctx := t.Context()
+			if mode != ModeDangerFullAccess {
+				ctx = WithEscalationGrant(ctx)
+			}
+			result, err := RunCommand(ctx, policy, req)
+			if err != nil || result.ExitCode != 0 || strings.TrimSpace(string(result.Stdout)) != "approved" {
+				t.Fatalf("host execution failed: %+v, %v", result, err)
+			}
+		})
+	}
+}

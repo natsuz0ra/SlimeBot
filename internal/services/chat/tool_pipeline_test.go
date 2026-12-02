@@ -4,12 +4,16 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"slimebot/internal/constants"
 	"slimebot/internal/mcp"
+	"slimebot/internal/sandbox"
+	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
+	"slimebot/internal/tools"
 )
 
 func TestResolveToolInvocation_ActivateSkill(t *testing.T) {
@@ -298,8 +302,64 @@ func TestApplyParamApprovalPolicy_RequiredApprovalForcesManual(t *testing.T) {
 	if !got.requiresApproval {
 		t.Fatal("required_approval should force approval")
 	}
+	if !got.escalationGrant {
+		t.Fatal("explicit approval must carry an escalation grant")
+	}
 	if got.approvalPolicy != toolApprovalPolicyManual {
 		t.Fatalf("approval policy = %s, want manual", got.approvalPolicy)
+	}
+}
+
+func TestDispatchWindowsHostFallbackApproval(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows")
+	}
+	root := t.TempDir()
+	policy, err := sandbox.NewPolicy(sandbox.Config{Mode: sandbox.ModeWorkspaceWrite, CWD: root, Network: sandbox.NetworkPolicy{Enabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, mode, wantStatus string
+		approve, wantWait      bool
+	}{
+		{"approved", constants.ApprovalModeStandard, constants.ToolCallStatusCompleted, true, true},
+		{"denied", constants.ApprovalModeStandard, constants.ToolCallStatusRejected, false, true},
+		{"auto-review requires a user", constants.ApprovalModeAutoReview, constants.ToolCallStatusCompleted, true, true},
+		{"auto approval", constants.ApprovalModeAuto, constants.ToolCallStatusCompleted, false, false},
+		{"unattended schedule", constants.ApprovalModeScheduledAuto, constants.ToolCallStatusCompleted, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var started ApprovalRequest
+			var result ToolCallResult
+			waited := false
+			dispatcher := ToolDispatcher{
+				contextRun: contextsvc.Ephemeral(nil, nil),
+				runtime:    tools.TurnToolRuntime{SandboxPolicy: policy},
+				callbacks: AgentCallbacks{
+					OnToolCallStart: func(req ApprovalRequest) error { started = req; return nil },
+					WaitApproval: func(_ context.Context, id string) (*ApprovalResponse, error) {
+						waited = true
+						return &ApprovalResponse{ToolCallID: id, Approved: tt.approve}, nil
+					},
+					OnToolCallResult: func(out ToolCallResult) error { result = out; return nil },
+				},
+			}
+			ctx := sandbox.WithWorkingDirectory(t.Context(), root)
+			call := llmsvc.ToolCallInfo{ID: "exec-1", Name: "exec__run", Arguments: `{"command":"echo approved","shell":"cmd","description":"Verify Windows fallback"}`}
+			if _, err := dispatcher.dispatch(ctx, AgentLoopOptions{ApprovalMode: tt.mode}, nil, []llmsvc.ToolCallInfo{call}); err != nil {
+				t.Fatal(err)
+			}
+			if waited != tt.wantWait || started.RequiresApproval != tt.wantWait || result.Status != tt.wantStatus {
+				t.Fatalf("start=%+v, waited=%v, result=%+v", started, waited, result)
+			}
+			if tt.wantWait && !strings.Contains(started.Preamble, "without sandbox isolation") {
+				t.Fatalf("approval did not explain the host fallback: %+v", started)
+			}
+			if result.Status == constants.ToolCallStatusCompleted && !strings.Contains(result.Output, "windows-host-approved") {
+				t.Fatalf("expected an audited host execution: %+v", result)
+			}
+		})
 	}
 }
 

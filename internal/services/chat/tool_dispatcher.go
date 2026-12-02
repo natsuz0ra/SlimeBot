@@ -114,6 +114,11 @@ func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc
 	if err != nil {
 		return b.rejectCall(ctx, call, "failed to parse arguments: "+err.Error())
 	}
+	policy := b.runtime.SandboxPolicy
+	if policy == nil {
+		policy, _ = sandbox.FromContext(ctx)
+	}
+	resolved = applyWindowsHostApproval(resolved, b.opts.ApprovalMode, sandbox.NeedsWindowsHostFallback(policy))
 	invocation := toolInvocation{call: call, resolvedToolInvocation: applyParamApprovalPolicy(resolved, params), params: params}
 	switch {
 	case call.Name == constants.ActivateSkillTool && b.runtime.SkillRuntime != nil:
@@ -218,6 +223,9 @@ func (b *toolCallBatch) enqueue(ctx context.Context, index int, invocation toolI
 			if isSubagent {
 				return b.executeSubagent(ctx, invocation, runner)
 			}
+			if invocation.escalationGrant && !invocation.requiresApproval {
+				ctx = sandbox.WithEscalationGrant(ctx)
+			}
 			return b.executeOrdinary(ctx, invocation)
 		},
 	})
@@ -231,6 +239,9 @@ func (i toolInvocation) startRequest() ApprovalRequest {
 	}
 	if i.approvalPolicy == toolApprovalPolicyAutoReview {
 		request.ReviewStatus = string(ApprovalReviewStatusReviewing)
+	}
+	if i.windowsHost && i.requiresApproval {
+		request.Preamble = "Windows will run this command on the host without sandbox isolation."
 	}
 	return request
 }
@@ -247,7 +258,7 @@ func (b *toolCallBatch) awaitApproval(ctx context.Context, invocation toolInvoca
 	if approved {
 		return approvalDecision{
 			approved:        true,
-			escalationGrant: strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", invocation.params["sandbox_permissions"])), "required_approval"),
+			escalationGrant: invocation.escalationGrant,
 		}
 	}
 	status := constants.ToolCallStatusRejected

@@ -32,17 +32,21 @@ type CommandResult struct {
 var lookPath = exec.LookPath
 var commandContext = exec.CommandContext
 
+// NeedsWindowsHostFallback reports whether the command policy requires sandbox
+// support that is unavailable on Windows.
+func NeedsWindowsHostFallback(policy *Policy) bool {
+	return runtime.GOOS == "windows" && policy != nil &&
+		(policy.Mode() != ModeDangerFullAccess || !policy.Network().Enabled)
+}
+
 func RunCommand(ctx context.Context, policy *Policy, req CommandRequest) (CommandResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if policy == nil || (policy.Mode() == ModeDangerFullAccess && policy.Network().Enabled) {
+	if policy == nil || (policy.Mode() == ModeDangerFullAccess && (policy.Network().Enabled || NeedsWindowsHostFallback(policy))) {
 		return runHostCommand(ctx, req.CommandName, req.CommandArgs, req.Dir, req.Env, req.Timeout, req.MaxOutputBytes)
 	}
 	if policy.Mode() == ModeDangerFullAccess {
-		if runtime.GOOS == "windows" {
-			return CommandResult{}, fmt.Errorf("network-only sandbox execution is unsupported on windows")
-		}
 		commandName, commandArgs, err := buildNetworkOnlySandboxedCommand(req)
 		if err != nil {
 			return CommandResult{}, err
@@ -52,8 +56,11 @@ func RunCommand(ctx context.Context, policy *Policy, req CommandRequest) (Comman
 	if err := policy.CheckRead(req.Dir); err != nil {
 		return CommandResult{}, err
 	}
-	if runtime.GOOS == "windows" {
-		return CommandResult{}, fmt.Errorf("sandbox execution is unsupported on windows; use %s with explicit approval to run without sandbox", ModeDangerFullAccess)
+	if NeedsWindowsHostFallback(policy) {
+		if !HasEscalationGrant(ctx) {
+			return CommandResult{}, errors.New("sandbox execution is unsupported on windows; explicit approval is required to run on the host")
+		}
+		return runHostCommand(ctx, req.CommandName, req.CommandArgs, req.Dir, req.Env, req.Timeout, req.MaxOutputBytes)
 	}
 	commandName, commandArgs, err := buildSandboxedCommand(policy, req)
 	if err != nil {

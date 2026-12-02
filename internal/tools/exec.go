@@ -123,13 +123,18 @@ func (e *execTool) run(ctx context.Context, params map[string]any) (*ExecuteResu
 	if err != nil {
 		return nil, err
 	}
-	if cfg.sandboxPermissions == execSandboxPermissionsReqApproval && !sandboxpolicy.HasEscalationGrant(ctx) {
+	policy, _ := sandboxpolicy.FromContext(ctx)
+	windowsHost := sandboxpolicy.NeedsWindowsHostFallback(policy)
+	granted := sandboxpolicy.HasEscalationGrant(ctx)
+	if (cfg.sandboxPermissions == execSandboxPermissionsReqApproval || windowsHost) && !granted {
 		return nil, fmt.Errorf("sandbox escalation requires approval before execution")
 	}
-	policy, _ := sandboxpolicy.FromContext(ctx)
 	sandboxMode := string(sandboxpolicy.ModeDangerFullAccess)
 	if policy != nil {
 		sandboxMode = string(policy.Mode())
+	}
+	if windowsHost {
+		sandboxMode = "windows-host-approved"
 	}
 	observer, autoWake := BackgroundObserverFromContext(ctx)
 	if autoWake && paramStringTrim(params, "timeout_ms") == "" {
@@ -138,7 +143,15 @@ func (e *execTool) run(ctx context.Context, params map[string]any) (*ExecuteResu
 	if cfg.background || autoWake {
 		manager := processManagerFromContext(ctx)
 		spec := ProcessSpec{Shell: invocation.shell, WorkingDirectory: invocation.workingDirectory, SandboxMode: sandboxMode, TimeoutMs: cfg.timeoutMs, AutoWake: autoWake && !observer.AutoWakeDisabled, WritableRoots: policy.WritableRoots()}
+		if windowsHost {
+			// Checkpoints must account for writes outside the workspace by a host process.
+			spec.SandboxMode = string(sandboxpolicy.ModeDangerFullAccess)
+			spec.WritableRoots = nil
+		}
 		processID := manager.StartWithSpec(cfg.command, spec, func(runCtx context.Context) processRunResult {
+			if granted {
+				runCtx = sandboxpolicy.WithEscalationGrant(runCtx)
+			}
 			start := time.Now()
 			result, runErr := sandboxpolicy.RunCommand(runCtx, policy, sandboxpolicy.CommandRequest{
 				MaxOutputBytes: constants.ExecMaxOutputBytes,

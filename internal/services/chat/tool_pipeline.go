@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slimebot/internal/domain"
-	"slimebot/internal/logging"
-	"slimebot/internal/sandbox"
 	"strings"
 
 	"slimebot/internal/constants"
+	"slimebot/internal/domain"
+	"slimebot/internal/logging"
 	"slimebot/internal/mcp"
+	"slimebot/internal/sandbox"
 	llmsvc "slimebot/internal/services/llm"
 	"slimebot/internal/tools"
 )
@@ -23,6 +23,8 @@ type resolvedToolInvocation struct {
 	modelFuncName    string
 	requiresApproval bool
 	approvalPolicy   toolApprovalPolicy
+	escalationGrant  bool
+	windowsHost      bool
 }
 
 type toolApprovalPolicy string
@@ -82,9 +84,26 @@ func resolveToolInvocation(tc llmsvc.ToolCallInfo, mcpToolMeta map[string]mcp.To
 }
 
 func applyParamApprovalPolicy(invocation resolvedToolInvocation, params map[string]any) resolvedToolInvocation {
-	if invocation.toolName == constants.ExecToolName && strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", params["sandbox_permissions"])), "required_approval") {
+	if invocation.isExecRun() && strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", params["sandbox_permissions"])), "required_approval") {
 		invocation.requiresApproval = true
 		invocation.approvalPolicy = toolApprovalPolicyManual
+		invocation.escalationGrant = true
+	}
+	return invocation
+}
+
+func (invocation resolvedToolInvocation) isExecRun() bool {
+	return !invocation.isMCP && invocation.toolName == constants.ExecToolName && invocation.command == "run"
+}
+
+func applyWindowsHostApproval(invocation resolvedToolInvocation, approvalMode string, needsFallback bool) resolvedToolInvocation {
+	if needsFallback && invocation.isExecRun() {
+		invocation.windowsHost = true
+		invocation.escalationGrant = true
+		if approvalMode != constants.ApprovalModeAuto && approvalMode != constants.ApprovalModeScheduledAuto {
+			invocation.requiresApproval = true
+			invocation.approvalPolicy = toolApprovalPolicyManual
+		}
 	}
 	return invocation
 }
@@ -151,8 +170,12 @@ func waitApprovalIfNeeded(
 	approvalCtx, cancel := context.WithTimeout(ctx, constants.AgentApprovalTimeout)
 	defer cancel()
 
-	approval, err := callbacks.WaitApproval(approvalCtx, tc.ID)
-	if err != nil {
+	var approval *ApprovalResponse
+	var err error
+	if callbacks.WaitApproval != nil {
+		approval, err = callbacks.WaitApproval(approvalCtx, tc.ID)
+	}
+	if err != nil || approval == nil {
 		notifyToolResult(callbacks, ToolCallResult{
 			ToolCallID:       tc.ID,
 			ToolName:         invocation.toolName,

@@ -1,8 +1,8 @@
 const platformIconColors = {
-  feishu: '#3370ff',
-  dingtalk: '#1677ff',
-  wecom: '#2787f5',
-  wecom_callback: '#2787f5',
+  feishu: null,
+  dingtalk: null,
+  wecom: null,
+  wecom_callback: null,
   weixin: '#07a64d',
   qqbot: '#1688e8',
   yuanbao: null,

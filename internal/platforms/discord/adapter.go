@@ -268,14 +268,18 @@ func (a *adapter) interaction(raw []byte) {
 		a.nativeCommand(e, sender)
 		return
 	}
-	if e.Type != 3 || e.Data.Component != 2 || !strings.HasPrefix(e.Data.CustomID, "ap:") && !strings.HasPrefix(e.Data.CustomID, "rj:") {
+	if e.Type != 3 || e.Data.Component != 2 {
+		return
+	}
+	if platforms.IsCommandChoice(e.Data.CustomID) {
+		a.commandChoice(e, sender)
+		return
+	}
+	if !strings.HasPrefix(e.Data.CustomID, "ap:") && !strings.HasPrefix(e.Data.CustomID, "rj:") {
 		return
 	}
 	a.Control(func(ctx context.Context) {
-		ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-		defer cancel()
-		endpoint := a.api + "/interactions/" + url.PathEscape(e.ID) + "/" + url.PathEscape(e.Token) + "/callback"
-		_ = platforms.PlatformJSON(ctx, a.client, http.MethodPost, endpoint, nil, map[string]int{"type": 6}, nil)
+		_ = a.ackInteraction(ctx, e, 6, "")
 		a.Approve(e.Channel, sender.ID, "button:"+e.ID, e.Data.CustomID)
 	})
 }
@@ -300,17 +304,22 @@ func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject strin
 	if len(chunks) > 0 {
 		text = chunks[len(chunks)-1]
 	}
-	button := func(label, id string, style int) any {
-		return map[string]any{"type": 2, "label": label, "style": style, "custom_id": id}
-	}
-	components := []any{map[string]any{"type": 1, "components": []any{button("Approve", approve, 3), button("Reject", reject, 4)}}}
+	components := []any{map[string]any{"type": 1, "components": []any{discordButton("Approve", approve, 3), discordButton("Reject", reject, 4)}}}
 	return a.deliver(ctx, chat, text, components)
 }
 
 func (a *adapter) deliver(ctx context.Context, chat, text string, components []any) error {
+	return platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.api+"/channels/"+url.PathEscape(chat)+"/messages", a.auth(), discordMessagePayload(text, components), nil)
+}
+
+func discordButton(label, id string, style int) map[string]any {
+	return map[string]any{"type": 2, "label": label, "style": style, "custom_id": id}
+}
+
+func discordMessagePayload(text string, components []any) map[string]any {
 	payload := map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}}
-	if len(components) > 0 {
+	if components != nil {
 		payload["components"] = components
 	}
-	return platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.api+"/channels/"+url.PathEscape(chat)+"/messages", a.auth(), payload, nil)
+	return payload
 }

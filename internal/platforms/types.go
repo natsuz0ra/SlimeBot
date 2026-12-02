@@ -57,7 +57,20 @@ type CommandButton struct {
 }
 
 type CommandMenuSender interface {
+	// Empty buttons complete an existing menu interaction.
 	SendCommandMenu(ctx context.Context, chatID string, text string, buttons [][]CommandButton, metadata map[string]string) error
+}
+
+type platformUsageReader interface {
+	Summary(context.Context, domain.UsageQuery) ([]domain.UsageSummary, error)
+}
+
+type platformContextCompactor interface {
+	CompactContext(context.Context, string, string) (chatsvc.ContextCompactionResult, error)
+}
+
+type platformTurnSteerer interface {
+	SteerSession(context.Context, string, string, string) (chatsvc.SteeringMessage, error)
 }
 
 // Start returns when the adapter is ready. Its context stays valid until shutdown.

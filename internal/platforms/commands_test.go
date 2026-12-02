@@ -12,12 +12,15 @@ import (
 	"slimebot/internal/domain"
 	"slimebot/internal/repositories"
 	chatsvc "slimebot/internal/services/chat"
+	usagesvc "slimebot/internal/services/usage"
 )
 
 type commandChat struct {
 	captureAttachmentChatService
-	started chan chatsvc.ChatTurnRequest
-	stopped chan string
+	started   chan chatsvc.ChatTurnRequest
+	stopped   chan string
+	steered   chan [2]string
+	compacted chan [2]string
 }
 
 func (c *commandChat) RunTurn(ctx context.Context, req chatsvc.ChatTurnRequest, _ chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
@@ -30,6 +33,16 @@ func (c *commandChat) RunTurn(ctx context.Context, req chatsvc.ChatTurnRequest, 
 }
 
 func (c *commandChat) StopPlatformWork(id string) { c.stopped <- id }
+
+func (c *commandChat) SteerSession(_ context.Context, sessionID, _, content string) (chatsvc.SteeringMessage, error) {
+	c.steered <- [2]string{sessionID, content}
+	return chatsvc.SteeringMessage{}, nil
+}
+
+func (c *commandChat) CompactContext(_ context.Context, sessionID, modelID string) (chatsvc.ContextCompactionResult, error) {
+	c.compacted <- [2]string{sessionID, modelID}
+	return chatsvc.ContextCompactionResult{Compacted: true}, nil
+}
 
 type commandModels []domain.LLMConfig
 
@@ -54,7 +67,8 @@ func testCommandDispatcher(t *testing.T) (*Dispatcher, *commandChat, *repositori
 	t.Helper()
 	repo := repositories.New(repositories.NewSQLiteDBTest(t, "platform_commands"))
 	t.Cleanup(func() { _ = repo.Close() })
-	chat := &commandChat{started: make(chan chatsvc.ChatTurnRequest, 8), stopped: make(chan string, 2)}
+	chat := &commandChat{started: make(chan chatsvc.ChatTurnRequest, 8), stopped: make(chan string, 2),
+		steered: make(chan [2]string, 1), compacted: make(chan [2]string, 1)}
 	thinking := &domain.ThinkingCapability{Mode: "levels", CanDisable: true}
 	models := commandModels{{ID: "mock-model-id", Name: "Default", Thinking: thinking, Provider: "openai"}, {ID: "other", Name: "Other Model", Thinking: thinking, Provider: "anthropic"}}
 	return NewSessionDispatcher(chat, NewApprovalBroker(), repo, models, commandSkills{}), chat, repo
@@ -106,6 +120,12 @@ func TestPlatformCommandsIsolateThreadsAndRestoreSessions(t *testing.T) {
 	if second.SessionID == first.SessionID || second.ModelID == first.ModelID || second.Content != "/usr/bin" {
 		t.Fatalf("other thread turn = %+v", second)
 	}
+	if session, err := repo.GetSessionByID(t.Context(), second.SessionID); err != nil || session.Name != "New Chat" || session.IsTitleLocked {
+		t.Fatalf("auto-created session = %+v, err = %v", session, err)
+	}
+	if session, err := repo.GetSessionByID(t.Context(), first.SessionID); err != nil || session.Name != "First Thread" || !session.IsTitleLocked {
+		t.Fatalf("explicitly named session = %+v, err = %v", session, err)
+	}
 	if reply := dispatchCommand(t, d, other, "/resume First Thread"); !strings.Contains(reply, "missing or ambiguous") {
 		t.Fatal(reply)
 	}
@@ -132,6 +152,12 @@ func TestPlatformStopAndApprovalsAreScoped(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() { ended <- d.HandleInbound(t.Context(), thread, &contextualTestSender{}) }()
 	first := <-chat.started
+	if reply := dispatchCommand(t, d, thread, "/steer Focus on the logs"); !strings.Contains(reply, "Guidance added") {
+		t.Fatal(reply)
+	}
+	if got := <-chat.steered; got != [2]string{first.SessionID, "Focus on the logs"} {
+		t.Fatalf("steering = %q", got)
+	}
 	if reply := dispatchCommand(t, d, other, "/stop"); !strings.Contains(reply, "No active session") {
 		t.Fatal(reply)
 	}
@@ -171,9 +197,87 @@ type menuTestSender struct {
 	buttons [][]CommandButton
 }
 
-func (s *menuTestSender) SendCommandMenu(_ context.Context, _, _ string, buttons [][]CommandButton, _ map[string]string) error {
+func (s *menuTestSender) SendCommandMenu(_ context.Context, _, text string, buttons [][]CommandButton, _ map[string]string) error {
 	s.buttons = buttons
+	if len(buttons) == 0 {
+		s.items = append(s.items, text)
+	}
 	return nil
+}
+
+func TestPlatformSessionTitleUsageAndCompactionCommands(t *testing.T) {
+	d, chat, repo := testCommandDispatcher(t)
+	d.SetUsageReader(usagesvc.NewService(repo))
+	message := InboundMessage{Platform: "qqbot", ConfigID: "bot", ChatID: "c2c:person", SenderID: "person"}
+	if reply := dispatchCommand(t, d, message, "/start"); !strings.Contains(reply, "Welcome to SlimeBot") || !strings.Contains(reply, "/resume") {
+		t.Fatal(reply)
+	}
+	if reply := dispatchCommand(t, d, message, "/title"); reply != "No active session." {
+		t.Fatal(reply)
+	}
+	if reply := dispatchCommand(t, d, message, "/new"); reply != "Started a new session." {
+		t.Fatal(reply)
+	}
+	if reply := dispatchCommand(t, d, message, "/resume"); !strings.Contains(reply, "Untitled session (current)") {
+		t.Fatal(reply)
+	}
+	if reply := dispatchCommand(t, d, message, "/title Log analysis"); reply != "Current session title: Log analysis" {
+		t.Fatal(reply)
+	}
+	if reply := dispatchCommand(t, d, message, "/title"); reply != "Current session title: Log analysis" {
+		t.Fatal(reply)
+	}
+	entry, err := repo.ActivePlatformSession(t.Context(), message.conversationKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session, err := repo.GetSessionByID(t.Context(), entry.SessionID); err != nil || !session.IsTitleLocked {
+		t.Fatalf("renamed session = %+v, err = %v", session, err)
+	}
+	if err := repo.RecordUsage(t.Context(), &domain.UsageRecord{ID: "request", RootSessionID: entry.SessionID,
+		Provider: "anthropic", InputTokens: 10, OutputTokens: 7, CacheReadInputTokens: 3, CacheCreationInputTokens: 2, TotalTokens: 22}); err != nil {
+		t.Fatal(err)
+	}
+	wantUsage := "Session token usage\nInput: 15\nOutput: 7\nCache read: 3\nCache write: 2\nTotal: 22\nRequests: 1"
+	if got := dispatchCommand(t, d, message, "/usage"); got != wantUsage {
+		t.Fatal(got)
+	}
+	if reply := dispatchCommand(t, d, message, "/compact"); !strings.Contains(reply, "no conversation history") {
+		t.Fatal(reply)
+	}
+	if _, err := repo.AddMessageWithInput(t.Context(), domain.AddMessageInput{SessionID: entry.SessionID, Role: "user", Content: "chat history"}); err != nil {
+		t.Fatal(err)
+	}
+	if reply := dispatchCommand(t, d, message, "/compress"); reply != "Conversation context compacted." {
+		t.Fatal(reply)
+	}
+	if got := <-chat.compacted; got != [2]string{entry.SessionID, "mock-model-id"} {
+		t.Fatalf("compaction = %q", got)
+	}
+}
+
+func TestPlatformMenuCancelInvalidatesOtherButtons(t *testing.T) {
+	d, _, repo := testCommandDispatcher(t)
+	message := InboundMessage{Platform: "telegram", ConfigID: "bot", ChatID: "chat", SenderID: "person"}
+	dispatchCommand(t, d, message, "/new Note")
+	message.Text = "/new"
+	sender := &menuTestSender{}
+	if err := d.HandleInbound(t.Context(), message, sender); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.buttons) != 1 || len(sender.buttons[0]) != 2 || sender.buttons[0][1].Label != "✕ Cancel" {
+		t.Fatalf("confirmation = %+v", sender.buttons)
+	}
+	confirm, cancel := sender.buttons[0][0].Data, sender.buttons[0][1].Data
+	if used, err := d.HandleCommandChoice(t.Context(), message, sender, cancel); !used || err != nil || len(sender.buttons) != 0 || strings.Join(sender.items, "") != "Menu closed." {
+		t.Fatalf("cancel result = %v, %v, %q; buttons = %v", used, err, sender.items, sender.buttons)
+	}
+	if used, err := d.HandleCommandChoice(t.Context(), message, sender, confirm); used || err != nil {
+		t.Fatalf("confirmation still active = %v, err = %v", used, err)
+	}
+	if entries, err := repo.ListPlatformSessions(t.Context(), message.conversationKey()); err != nil || len(entries) != 1 || entries[0].Name != "Note" {
+		t.Fatalf("sessions after cancellation = %v, err = %v", entries, err)
+	}
 }
 
 func TestCommandChoicesAreSingleUseAndBoundToSession(t *testing.T) {

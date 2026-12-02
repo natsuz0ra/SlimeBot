@@ -30,6 +30,7 @@ type Dispatcher struct {
 	sessions  domain.PlatformSessionStore
 	models    platformModelCatalog
 	skills    platformSkillCatalog
+	usage     platformUsageReader
 	stopWork  func(string)
 	mu        sync.Mutex
 	running   map[string]context.CancelFunc
@@ -48,6 +49,14 @@ type platformSessionChat interface {
 	StopPlatformWork(string)
 }
 
+type platformDispatchError struct {
+	sessionID string
+	err       error
+}
+
+func (e *platformDispatchError) Error() string { return e.err.Error() }
+func (e *platformDispatchError) Unwrap() error { return e.err }
+
 func NewDispatcher(chat platformChatService, approvals legacyApprovalBroker) *Dispatcher {
 	return &Dispatcher{
 		chat:      chat,
@@ -63,6 +72,10 @@ func NewSessionDispatcher(chat platformSessionChat, approvals ApprovalBroker, se
 	return d
 }
 
+func (d *Dispatcher) SetUsageReader(usage platformUsageReader) {
+	d.usage = usage
+}
+
 // HandleInbound is the main platform entry:
 // 1) validate inbound payload and resolve chat/session/model;
 // 2) wire AgentCallbacks for tool start, approval wait, and tool results;
@@ -71,7 +84,7 @@ func (d *Dispatcher) HandleInbound(ctx context.Context, message InboundMessage, 
 	return d.HandleInboundPrepared(ctx, message, sender, nil)
 }
 
-func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundMessage, sender OutboundSender, prepare func(context.Context, *InboundMessage) error) error {
+func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundMessage, sender OutboundSender, prepare func(context.Context, *InboundMessage) error) (err error) {
 	content := strings.TrimSpace(message.Text)
 	if content == "" && len(message.AttachmentIDs) == 0 && prepare == nil && message.choice == nil {
 		return nil
@@ -119,8 +132,13 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		return sendText("Execution has been rejected.")
 	}
 	if name, args := parseCommand(content); name != "" || message.choice != nil {
-		if name == "help" && d.sessions == nil {
-			return sendText(commandHelp(args))
+		if d.sessions == nil {
+			switch name {
+			case "help":
+				return sendText(commandHelp(args))
+			case "start":
+				return sendText(commandWelcome)
+			}
 		}
 		if d.sessions != nil {
 			result, err := d.handleCommand(ctx, message, sender, name, args, prepare != nil)
@@ -128,6 +146,9 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 				return err
 			}
 			if result.text != "" {
+				if menuSender, ok := sender.(CommandMenuSender); ok && message.choice != nil && result.handled {
+					return menuSender.SendCommandMenu(ctx, chatID, result.text, nil, message.Metadata)
+				}
 				if err := sendText(result.text); err != nil {
 					return err
 				}
@@ -168,6 +189,11 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	}
 	defer end()
 	message.SessionID = current.SessionID
+	defer func() {
+		if err != nil {
+			err = &platformDispatchError{sessionID: message.SessionID, err: err}
+		}
+	}()
 	modelID, thinkingLevel, approvalMode, err := d.turnSettings(turnCtx, current)
 	if errors.Is(err, apperrors.ErrNotFound) {
 		return sendText("No model is configured. Add a model in settings.")
@@ -228,6 +254,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 
 	// Track ask_questions toolCallIDs for auto-approval on platforms without Q&A UI.
 	askQuestionsIDs := make(map[string]string) // toolCallID -> questions JSON
+	quietToolProgress := message.Platform == "qqbot"
 
 	callbacks := chatsvc.AgentCallbacks{
 		OnChunk: func(_ string) error {
@@ -240,15 +267,21 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 				return nil
 			}
 			if req.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
+				if quietToolProgress {
+					return nil
+				}
 				return sendText("Automatic approval review is checking this tool call: " + formatToolStartSummary(req))
 			}
 			if req.RequiresApproval {
 				return sendApproval(req)
 			}
+			if quietToolProgress {
+				return nil
+			}
 			return sendText(formatToolStartSummary(req))
 		},
 		OnToolApprovalReview: func(event chatsvc.ApprovalReviewEvent) error {
-			if event.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
+			if quietToolProgress || event.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
 				return nil
 			}
 			text := fmt.Sprintf("Automatic approval review %s for %s.%s", event.ReviewStatus, event.ToolName, event.Command)
@@ -274,6 +307,9 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			return d.approvals.Wait(waitCtx, toolCallID)
 		},
 		OnToolCallResult: func(result chatsvc.ToolCallResult) error {
+			if quietToolProgress {
+				return nil
+			}
 			return sendText(formatToolResultSummary(result))
 		},
 	}
@@ -295,7 +331,11 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	if answer == "" {
 		answer = "The model returned no content."
 	}
-	for _, block := range splitFinalAnswerBlocks(answer) {
+	blocks := splitFinalAnswerBlocks(answer)
+	if quietToolProgress {
+		return sendText(strings.Join(blocks, "\n\n"))
+	}
+	for _, block := range blocks {
 		if err := sendText(block); err != nil {
 			return err
 		}

@@ -10,9 +10,13 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 
@@ -87,6 +91,132 @@ func (e PlatformHTTPError) Error() string {
 	return "Message platform API returned an unexpected HTTP status."
 }
 
+// PlatformResponseError keeps bounded provider diagnostics separate from the public error.
+type PlatformResponseError struct {
+	Status      PlatformHTTPError
+	Code        int
+	BodySnippet string
+}
+
+func (e *PlatformResponseError) Error() string {
+	if e.Status == 0 {
+		return "Message platform API rejected the request."
+	}
+	return e.Status.Error()
+}
+
+func (e *PlatformResponseError) Unwrap() error {
+	if e.Status == 0 {
+		return nil
+	}
+	return e.Status
+}
+
+var (
+	diagnosticURL        = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s<>"']+`)
+	diagnosticCredential = regexp.MustCompile(`(?i)\b(?:bearer|basic|qqbot)\s+[a-z0-9._~+/=-]+|\b(?:[a-z0-9_-]*(?:token|secret|password|api[_-]?key|authorization|cookie)[a-z0-9_-]*)\s*['"]?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}]+)|\b[a-z0-9_+/=-]{32,}`)
+)
+
+func SanitizePlatformDiagnostic(message string, secrets ...string) string {
+	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
+	for _, secret := range secrets {
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "[redacted]")
+		}
+	}
+	message = diagnosticURL.ReplaceAllString(message, "[URL]")
+	message = diagnosticCredential.ReplaceAllString(message, "[redacted]")
+	message = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, message))
+	if len(message) > 512 {
+		end := 512
+		for !utf8.RuneStart(message[end]) {
+			end--
+		}
+		message = message[:end]
+	}
+	return message
+}
+
+func platformResponseError(req *http.Request, resp *http.Response) error {
+	rejection := &PlatformResponseError{Status: PlatformHTTPError(resp.StatusCode)}
+	const readLimit = 4096
+	body, err := io.ReadAll(io.LimitReader(resp.Body, readLimit+1))
+	if err != nil || len(body) > readLimit {
+		return rejection
+	}
+	var response struct {
+		Code        json.RawMessage
+		Message     string
+		Description string
+		Error       json.RawMessage
+	}
+	message := string(body)
+	if json.Unmarshal(body, &response) == nil {
+		var number json.Number
+		_ = json.Unmarshal(response.Code, &number)
+		code, _ := number.Int64()
+		rejection.Code = int(code)
+		message = response.Message
+		if message == "" {
+			message = response.Description
+		}
+		if message == "" {
+			_ = json.Unmarshal(response.Error, &message)
+		}
+	} else if strings.HasPrefix(strings.TrimSpace(message), "<") || strings.HasPrefix(strings.TrimSpace(message), "{") {
+		return rejection
+	}
+	var secrets []string
+	for key, values := range req.Header {
+		switch key {
+		case "Accept", "Content-Type", "User-Agent":
+			continue
+		}
+		for _, value := range values {
+			secrets = append(secrets, value)
+			if _, credential, ok := strings.Cut(value, " "); ok {
+				secrets = append(secrets, credential)
+			}
+		}
+	}
+	for _, values := range req.URL.Query() {
+		secrets = append(secrets, values...)
+	}
+	if user := req.URL.User; user != nil {
+		password, _ := user.Password()
+		secrets = append(secrets, user.Username(), password)
+	}
+	for _, segment := range strings.Split(req.URL.Path, "/") {
+		if len(segment) >= 8 {
+			secrets = append(secrets, segment)
+		}
+	}
+	// Requests that put credentials in a JSON body can have them echoed in an error.
+	if req.GetBody != nil && req.Header.Get("Content-Type") == "application/json" {
+		if copy, err := req.GetBody(); err == nil {
+			var fields map[string]json.RawMessage
+			if json.NewDecoder(io.LimitReader(copy, readLimit)).Decode(&fields) == nil {
+				for key, value := range fields {
+					if diagnosticCredential.MatchString(key + "=value") {
+						var secret string
+						if json.Unmarshal(value, &secret) == nil {
+							secrets = append(secrets, secret)
+						}
+					}
+				}
+			}
+			_ = copy.Close()
+		}
+	}
+	rejection.BodySnippet = SanitizePlatformDiagnostic(message, secrets...)
+	return rejection
+}
+
 func PlatformRequest(ctx context.Context, client *http.Client, method, endpoint string, headers http.Header, body io.Reader, limit int64) ([]byte, http.Header, error) {
 	resp, err := openPlatformResponse(ctx, client, method, endpoint, headers, body)
 	if err != nil {
@@ -113,8 +243,9 @@ func openPlatformResponse(ctx context.Context, client *http.Client, method, endp
 		return nil, PublicConnectionError("Unable to reach the message platform.")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		err := platformResponseError(req, resp)
 		_ = resp.Body.Close()
-		return nil, PlatformHTTPError(resp.StatusCode)
+		return nil, err
 	}
 	return resp, nil
 }

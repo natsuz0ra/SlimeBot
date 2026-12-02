@@ -14,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"slimebot/internal/logging"
 	"slimebot/internal/platforms"
 )
 
@@ -64,6 +65,7 @@ type inboundMessage struct {
 }
 
 var botMention = regexp.MustCompile(`^<@!?[0-9]+>\s*`)
+var linkHost = regexp.MustCompile(`(?i)(?:https?://|\bwww\.)(?:\[[a-f0-9:.]+\]|[\pL\pN_-]+(?:\.[\pL\pN_-]+)*)`)
 
 func NewRuntimeAdapter(raw string, deps platforms.AdapterDeps) (platforms.RuntimeAdapter, error) {
 	a := &adapter{client: platforms.AdapterHTTPClient(15 * time.Second), api: "https://api.sgroup.qq.com", oauth: "https://bots.qq.com/app/getAppAccessToken"}
@@ -314,32 +316,72 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 	} else {
 		r = a.latest.Get(chat)
 	}
+	v2 := strings.HasPrefix(path, "/v2/")
 	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		payload := map[string]any{"content": chunk, "msg_type": 0}
-		if r != nil {
-			payload["msg_id"] = r.id
-			payload["msg_seq"] = r.sequence.Add(1)
+		err := a.deliver(ctx, path, replyPayload(chunk, r, v2))
+		var rejection *platforms.PlatformResponseError
+		if errors.As(err, &rejection) && isLinkRejection(rejection) {
+			defanged := defangLinks(chunk)
+			if defanged != chunk {
+				logging.Warn("qqbot_message_link_rejected", "chat_id", chat, "http_status", int(rejection.Status),
+					"provider_code", rejection.Code, "provider_message", rejection.BodySnippet)
+				err = a.deliver(ctx, path, replyPayload(defanged, r, v2))
+			}
 		}
-		if err := a.deliver(ctx, path, payload); err != nil {
+		if err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func replyPayload(content string, r *reply, v2 bool) map[string]any {
+	payload := map[string]any{"content": content}
+	if v2 {
+		payload["msg_type"] = 0
+	}
+	if r != nil {
+		payload["msg_id"] = r.id
+		if v2 {
+			payload["msg_seq"] = r.sequence.Add(1)
+		}
+	}
+	return payload
+}
+
+func isLinkRejection(err *platforms.PlatformResponseError) bool {
+	message := strings.ToLower(err.BodySnippet)
+	return err.Code == 40054005 || err.Code == 304003 || strings.Contains(message, "url") ||
+		strings.Contains(message, "link") || strings.Contains(message, "链接") || strings.Contains(message, "外链")
+}
+
+func defangLinks(content string) string {
+	return linkHost.ReplaceAllStringFunc(content, func(link string) string {
+		if _, host, ok := strings.Cut(link, "://"); ok {
+			link = host
+		}
+		return strings.ReplaceAll(link, ".", "[.]")
+	})
+}
+
 func (a *adapter) deliver(ctx context.Context, path string, payload any) error {
 	return a.token.RetryWithFreshToken(ctx, a.access, func(token string, _ bool) (bool, error) {
-		var response struct{ Code int }
+		var response struct {
+			Code    json.Number
+			Message string
+		}
 		err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.api+path, a.auth(token), payload, &response)
-		var status platforms.PlatformHTTPError
-		if errors.As(err, &status) && int(status) == http.StatusUnauthorized {
-			return true, platforms.PublicConnectionError("QQ Bot rejected the access token.")
-		}
 		if err != nil {
-			return false, err
+			var rejection *platforms.PlatformResponseError
+			if errors.As(err, &rejection) {
+				rejection.BodySnippet = platforms.SanitizePlatformDiagnostic(rejection.BodySnippet, a.cfg.ClientSecret)
+			}
+			var status platforms.PlatformHTTPError
+			return errors.As(err, &status) && int(status) == http.StatusUnauthorized, err
 		}
-		if response.Code != 0 {
-			return false, platforms.PublicConnectionError("QQ Bot rejected the message.")
+		if code, _ := response.Code.Int64(); code != 0 {
+			return false, &platforms.PlatformResponseError{Code: int(code),
+				BodySnippet: platforms.SanitizePlatformDiagnostic(response.Message, token, a.cfg.ClientSecret)}
 		}
 		return false, nil
 	})

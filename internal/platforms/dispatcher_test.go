@@ -340,6 +340,39 @@ func TestDispatcherHandleInbound_SendsToolSummaryAndFinalAnswer(t *testing.T) {
 	}
 }
 
+type qqbotToolProgressChat struct{ mockPlatformChatService }
+
+func (qqbotToolProgressChat) RunTurn(_ context.Context, _ chatsvc.ChatTurnRequest, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+	for _, event := range []chatsvc.ApprovalRequest{
+		{ToolCallID: "normal", ToolName: "http_request"},
+		{ToolCallID: "review", ToolName: "exec", RequiresApproval: true, ReviewStatus: string(chatsvc.ApprovalReviewStatusReviewing)},
+		{ToolCallID: "manual", ToolName: "exec", RequiresApproval: true},
+	} {
+		if err := cb.OnToolCallStart(event); err != nil {
+			return nil, err
+		}
+		if err := cb.OnToolCallResult(chatsvc.ToolCallResult{ToolCallID: event.ToolCallID, ToolName: event.ToolName}); err != nil {
+			return nil, err
+		}
+	}
+	if err := cb.OnToolApprovalReview(chatsvc.ApprovalReviewEvent{ReviewStatus: "approved"}); err != nil {
+		return nil, err
+	}
+	return &chatsvc.ChatStreamResult{Answer: "Summary\n<!-- TOOL_CALL:normal -->\nFinal answer"}, nil
+}
+
+func TestQQBotDispatcherSkipsToolProgressButSendsApprovalAndAnswer(t *testing.T) {
+	dispatcher := NewDispatcher(&qqbotToolProgressChat{}, newMockApprovalBroker())
+	sender := &mockSender{}
+	err := dispatcher.HandleInbound(t.Context(), InboundMessage{Platform: "qqbot", ChatID: "group:room", Text: "run tools"}, sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.items) != 2 || !strings.Contains(sender.items[0], "Reply /approve") || sender.items[1] != "Summary\n\nFinal answer" {
+		t.Fatalf("sent replies = %q", sender.items)
+	}
+}
+
 func TestFormatToolStartSummary_WithoutCommand(t *testing.T) {
 	got := formatToolStartSummary(chatsvc.ApprovalRequest{
 		ToolName: "http_request",

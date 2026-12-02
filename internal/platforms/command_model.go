@@ -154,7 +154,7 @@ func (d *Dispatcher) ensureCommandSession(ctx context.Context, q commandRequest)
 	if q.current.SessionID != "" {
 		return q.current, nil
 	}
-	return d.createPlatformSession(ctx, q.message, q.key, "")
+	return d.sessions.CreatePlatformSession(ctx, q.key, q.message.Platform, "")
 }
 
 func (d *Dispatcher) reasoningCommand(ctx context.Context, q commandRequest) (commandResult, error) {
@@ -225,6 +225,6 @@ func reasoningMenu(current domain.PlatformSession, text string, levels []string)
 		}
 		rows[len(rows)-1] = append(rows[len(rows)-1], commandOption{label: level, name: "reasoning", arg: level})
 	}
-	rows = append(rows, []commandOption{{label: "Keep current", name: "reasoning", arg: "keep"}})
+	rows = append(rows, []commandOption{{label: "Keep current", name: "reasoning", arg: "keep"}, cancelCommandOption})
 	return commandResult{handled: true, text: text, menu: rows, snapshot: current}
 }

@@ -3,9 +3,12 @@ package platforms
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
+
+	"slimebot/internal/logging"
 )
 
 const (
@@ -160,8 +163,11 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 		}
 		task, cancel := context.WithTimeout(ctx, dispatchTimeout)
 		defer cancel()
-		if err := a.Deps.Dispatcher.HandleInboundPrepared(task, message, sender, prepare); err != nil && task.Err() == nil {
-			a.notice(ctx, message, sender, "Failed to process the message. Please try again later.")
+		if err := a.Deps.Dispatcher.HandleInboundPrepared(task, message, sender, prepare); err != nil {
+			message.LogDispatchError(err)
+			if task.Err() == nil {
+				a.notice(ctx, message, sender, "Failed to process the message. Please try again later.")
+			}
 		}
 	}) {
 		return true
@@ -172,6 +178,20 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 		})
 	}
 	return false
+}
+
+func (message InboundMessage) LogDispatchError(err error) {
+	sessionID := message.SessionID
+	var dispatchErr *platformDispatchError
+	if errors.As(err, &dispatchErr) {
+		sessionID = dispatchErr.sessionID
+	}
+	fields := []any{"platform", message.Platform, "chat_id", message.ChatID, "session_id", sessionID, "err", err}
+	var rejection *PlatformResponseError
+	if errors.As(err, &rejection) {
+		fields = append(fields, "http_status", int(rejection.Status), "provider_code", rejection.Code, "provider_message", rejection.BodySnippet)
+	}
+	logging.Warn("platform_dispatch_failed", fields...)
 }
 
 func (a *AdapterRuntime) notice(ctx context.Context, message InboundMessage, sender ContextualSender, text string) {

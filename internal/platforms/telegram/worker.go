@@ -263,8 +263,8 @@ func (w *Worker) dispatchInboundAsync(ctx context.Context, inbound platforms.Inb
 		return sender.SendText(chatID, text)
 	}
 	if _, isApproval := platforms.ApprovalCommand(inbound.Text); isApproval {
-		if err := w.dispatchInbound(ctx, inbound, sender, nil); err != nil && ctx.Err() == nil {
-			logging.Warn("telegram_worker_approval_reply_failed", "chat_id", chatID)
+		if err := w.dispatchInbound(ctx, inbound, sender, nil); err != nil {
+			inbound.LogDispatchError(err)
 		}
 		return
 	}
@@ -288,10 +288,12 @@ func (w *Worker) dispatchInboundAsync(ctx context.Context, inbound platforms.Inb
 		defer func() { <-slots }()
 		taskCtx, cancel := context.WithTimeout(ctx, workerDispatchTimeout)
 		defer cancel()
-		if err := w.dispatchInbound(taskCtx, inbound, sender, prepare); err != nil && taskCtx.Err() == nil {
-			logging.Warn("telegram_worker_dispatch_failed", "chat_id", chatID)
-			if sendErr := sendText(ctx, "Failed to process the message. Please try again later."); sendErr != nil {
-				logging.Warn("telegram_send_text_failed", "chat_id", chatID, "err", sendErr)
+		if err := w.dispatchInbound(taskCtx, inbound, sender, prepare); err != nil {
+			inbound.LogDispatchError(err)
+			if taskCtx.Err() == nil {
+				if sendErr := sendText(ctx, "Failed to process the message. Please try again later."); sendErr != nil {
+					logging.Warn("telegram_send_text_failed", "chat_id", chatID, "err", sendErr)
+				}
 			}
 		}
 	}()

@@ -16,8 +16,19 @@ func (a *Adapter) SendCommandMenu(ctx context.Context, chatID, text string, butt
 			keyboard[i] = append(keyboard[i], map[string]string{"text": button.Label, "callback_data": button.Data})
 		}
 	}
+	markup := map[string]any{"inline_keyboard": keyboard}
+	if msgID, err := strconv.ParseInt(meta["message_id"], 10, 64); err == nil && msgID > 0 {
+		payload := telegramMessagePayload(chatID, text, nil)
+		payload["message_id"] = msgID
+		payload["reply_markup"] = markup
+		if err := a.postJSON(ctx, "editMessageText", payload); err == nil {
+			return nil
+		}
+	}
 	payload := telegramMessagePayload(chatID, text, meta)
-	payload["reply_markup"] = map[string]any{"inline_keyboard": keyboard}
+	if len(keyboard) != 0 {
+		payload["reply_markup"] = markup
+	}
 	return a.postJSON(ctx, "sendMessage", payload)
 }
 
@@ -74,10 +85,11 @@ func (w *Worker) launchControl(ctx context.Context, fn func(context.Context)) bo
 func (w *Worker) callbackMessage(query *callbackQuery) platforms.InboundMessage {
 	msg := query.Message
 	inbound := platforms.InboundMessage{Platform: w.Platform(), ConfigID: w.configID, ChatID: strconv.FormatInt(msg.Chat.ID, 10),
-		SenderID: strconv.FormatInt(query.From.ID, 10), SenderName: query.From.Username, IsGroup: msg.Chat.Type != "private", IsMentioned: true}
+		SenderID: strconv.FormatInt(query.From.ID, 10), SenderName: query.From.Username, IsGroup: msg.Chat.Type != "private", IsMentioned: true,
+		Metadata: map[string]string{"message_id": strconv.FormatInt(msg.MessageID, 10)}}
 	if msg.MessageThreadID > 0 {
 		inbound.ThreadID = strconv.FormatInt(msg.MessageThreadID, 10)
-		inbound.Metadata = map[string]string{"message_thread_id": inbound.ThreadID}
+		inbound.Metadata["message_thread_id"] = inbound.ThreadID
 	}
 	return inbound
 }
@@ -94,8 +106,11 @@ func (w *Worker) handleCommandCallback(ctx context.Context, query *callbackQuery
 		used, err := w.dispatcher.HandleCommandChoice(ctx, message, adapter, query.Data)
 		if !used {
 			_ = adapter.SendTextWithContext(ctx, message.ChatID, "This menu has expired or belongs to another user.", message.Metadata)
-		} else if err != nil && ctx.Err() == nil {
-			_ = adapter.SendTextWithContext(ctx, message.ChatID, "Could not apply this choice. Open the command again.", message.Metadata)
+		} else if err != nil {
+			message.LogDispatchError(err)
+			if ctx.Err() == nil {
+				_ = adapter.SendTextWithContext(ctx, message.ChatID, "Could not apply this choice. Open the command again.", message.Metadata)
+			}
 		}
 	}) {
 		_ = adapter.answerCallbackQuery(ctx, query.ID, "System is busy. Try again.")

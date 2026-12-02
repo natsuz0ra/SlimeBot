@@ -15,7 +15,7 @@ func TestCatalogPlatformCoverage(t *testing.T) {
 	}
 	webhooks := []string{"feishu", "wecom_callback", "whatsapp_cloud", "whatsapp", "teams", "line", "google_chat", "bluebubbles", "sms", "webhook"}
 	buttons := []string{"feishu", "telegram", "discord", "slack", "whatsapp_cloud", "line"}
-	limits := map[string]int{"wecom_callback": 2048, "weixin": 2000, "telegram": 3500, "discord": 2000, "slack": 3800,
+	limits := map[string]int{"wecom_callback": 2048, "weixin": 2000, "qqbot": 1800, "telegram": 3500, "discord": 2000, "slack": 3800,
 		"line": 4500, "email": 16000, "sms": 1500, "irc": 400, "ntfy": 3500, "webhook": 16000}
 	got := make(map[string][]string)
 	for _, spec := range Catalog() {

@@ -15,6 +15,8 @@ import (
 
 const commandChoicePrefix = "cmd:"
 
+var cancelCommandOption = commandOption{label: "✕ Cancel", name: "cancel"}
+
 type commandOption struct {
 	label, name, arg, provider string
 	page                       int
@@ -22,9 +24,9 @@ type commandOption struct {
 
 type commandChoice struct {
 	commandOption
-	key, user, sessionID string
-	revision             uint64
-	expires              time.Time
+	key, user, sessionID, menuID string
+	revision                     uint64
+	expires                      time.Time
 }
 
 func IsCommandChoice(data string) bool { return strings.HasPrefix(data, commandChoicePrefix) }
@@ -33,11 +35,12 @@ func (d *Dispatcher) issueCommandMenu(message InboundMessage, current domain.Pla
 	now := time.Now()
 	maps.DeleteFunc(d.choices, func(_ string, choice commandChoice) bool { return !now.Before(choice.expires) })
 	key := message.conversationKey()
+	menuID := uuid.NewString()
 	menu := make([][]CommandButton, len(rows))
 	for i, row := range rows {
 		for _, option := range row {
 			id := commandChoicePrefix + uuid.NewString()
-			d.choices[id] = commandChoice{commandOption: option, key: key, user: message.SenderID, sessionID: current.SessionID, revision: current.Revision, expires: now.Add(5 * time.Minute)}
+			d.choices[id] = commandChoice{commandOption: option, key: key, user: message.SenderID, sessionID: current.SessionID, menuID: menuID, revision: current.Revision, expires: now.Add(5 * time.Minute)}
 			menu[i] = append(menu[i], CommandButton{Label: menuLabel(option.label), Data: id})
 		}
 	}
@@ -56,7 +59,7 @@ func (d *Dispatcher) HandleCommandChoice(ctx context.Context, message InboundMes
 	choice, ok := d.choices[data]
 	ok = ok && choice.key == message.conversationKey() && choice.user == message.SenderID && time.Now().Before(choice.expires)
 	if ok {
-		delete(d.choices, data)
+		maps.DeleteFunc(d.choices, func(_ string, other commandChoice) bool { return other.menuID == choice.menuID })
 	}
 	d.mu.Unlock()
 	if !ok {
@@ -76,8 +79,11 @@ func pagedCommandMenu(request commandRequest, title string, options []commandOpt
 	last := max(0, (len(options)-1)/pageSize)
 	page = min(page, last)
 	var rows [][]commandOption
-	for _, option := range options[page*pageSize : min((page+1)*pageSize, len(options))] {
-		rows = append(rows, []commandOption{option})
+	for i, option := range options[page*pageSize : min((page+1)*pageSize, len(options))] {
+		if i%2 == 0 {
+			rows = append(rows, nil)
+		}
+		rows[len(rows)-1] = append(rows[len(rows)-1], option)
 	}
 	var navigation []commandOption
 	if page > 0 {
@@ -87,8 +93,8 @@ func pagedCommandMenu(request commandRequest, title string, options []commandOpt
 		navigation = append(navigation, commandOption{label: "Next ›", name: request.name, provider: provider, page: page + 1})
 	}
 	if len(navigation) != 0 {
-		rows = append(rows, navigation)
 		title += fmt.Sprintf(" (%d/%d)", page+1, last+1)
 	}
+	rows = append(rows, append(navigation, cancelCommandOption))
 	return commandResult{handled: true, text: title, menu: rows, snapshot: request.current}
 }

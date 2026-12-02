@@ -11,6 +11,9 @@ import (
 
 	"slimebot/internal/apperrors"
 	"slimebot/internal/domain"
+	chatsvc "slimebot/internal/services/chat"
+
+	"github.com/google/uuid"
 )
 
 // PlatformCommand is used by help and by native command registration.
@@ -28,6 +31,10 @@ var platformCommands = []PlatformCommand{
 	{Name: "stop", Description: "Stop work in the current session", Chinese: "停止当前会话的任务", Control: true},
 	{Name: "model", Arguments: "[model or reset]", Description: "Show or change the session model", Chinese: "查看或切换会话模型", Control: true},
 	{Name: "reasoning", Arguments: "[level]", Description: "Show or change the thinking level", Chinese: "查看或修改思考等级", Aliases: []string{"think"}, Control: true},
+	{Name: "title", Arguments: "[new title]", Description: "Show or rename the current session", Chinese: "查看或修改当前会话标题", Control: true},
+	{Name: "usage", Description: "Show token usage for the current session", Chinese: "查看当前会话的 Token 用量", Control: true},
+	{Name: "compact", Description: "Compact the current conversation context", Chinese: "压缩当前会话的上下文", Aliases: []string{"compress"}},
+	{Name: "steer", Arguments: "<text>", Description: "Send guidance to the running turn", Chinese: "向正在运行的会话发送补充指令", Control: true},
 	{Name: "retry", Description: "Retry the latest user message", Chinese: "重试最近的用户消息"},
 	{Name: "skills", Description: "List enabled skills", Chinese: "列出已启用的技能", Control: true},
 	{Name: "skill", Arguments: "<name> [task]", Description: "Use an enabled skill", Chinese: "使用已启用的技能"},
@@ -38,6 +45,10 @@ var platformCommands = []PlatformCommand{
 }
 
 func PlatformCommands() []PlatformCommand { return platformCommands }
+
+const commandWelcome = "Welcome to SlimeBot! Send a message to begin.\n" +
+	"/help · Commands\n/status · Session status\n/model · Choose a model\n" +
+	"/reasoning · Thinking level\n/new · Start a session\n/resume · Return to a session"
 
 var commandToken = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
 
@@ -104,12 +115,13 @@ func commandHelp(arg string) string {
 }
 
 type commandResult struct {
-	handled   bool
-	text      string
-	prompt    string
-	sessionID string
-	menu      [][]commandOption
-	snapshot  domain.PlatformSession
+	handled     bool
+	text        string
+	prompt      string
+	sessionID   string
+	menu        [][]commandOption
+	snapshot    domain.PlatformSession
+	afterUnlock func() (commandResult, error)
 }
 
 func commandReply(text string) commandResult { return commandResult{handled: true, text: text} }
@@ -128,6 +140,9 @@ func (q commandRequest) allowed() bool {
 }
 
 func (d *Dispatcher) handleCommand(ctx context.Context, message InboundMessage, sender OutboundSender, name, arg string, hasMedia bool) (commandResult, error) {
+	if message.choice != nil && message.choice.name == cancelCommandOption.name {
+		return commandReply("Menu closed."), nil
+	}
 	command, known := findCommand(name)
 	if !known && (hasMedia || len(message.AttachmentIDs) != 0) {
 		return commandResult{}, nil
@@ -147,7 +162,7 @@ func (d *Dispatcher) handleCommand(ctx context.Context, message InboundMessage, 
 	case "help":
 		return commandReply(commandHelp(arg)), nil
 	case "start":
-		return commandReply(""), nil
+		return commandReply(commandWelcome), nil
 	case "whoami":
 		access := "chat member"
 		if message.commandAdmin || !message.IsGroup {
@@ -163,6 +178,9 @@ func (d *Dispatcher) handleCommand(ctx context.Context, message InboundMessage, 
 		menu = d.issueCommandMenu(q.message, result.snapshot, result.menu)
 	}
 	d.mu.Unlock()
+	if err == nil && result.afterUnlock != nil {
+		return result.afterUnlock()
+	}
 	if len(menu) != 0 {
 		return commandReply(""), menuSender.SendCommandMenu(ctx, message.ChatID, result.text, menu, message.Metadata)
 	}
@@ -183,6 +201,12 @@ func (d *Dispatcher) runSessionCommand(ctx context.Context, q commandRequest) (c
 		return d.statusCommand(ctx, q)
 	case "model", "reasoning":
 		return d.modelCommand(ctx, q)
+	case "usage":
+		return d.usageCommand(ctx, q.current.SessionID)
+	case "title":
+		if q.arg == "" {
+			return d.titleCommand(ctx, q)
+		}
 	}
 	if q.name == "resume" && q.arg == "" && q.message.choice == nil {
 		return d.resumeCommand(ctx, q)
@@ -200,6 +224,9 @@ func (d *Dispatcher) runSessionCommand(ctx context.Context, q commandRequest) (c
 		d.stopWork(current.SessionID)
 		return commandReply("Stop requested for this session."), nil
 	}
+	if q.name == "steer" {
+		return d.steerCommand(ctx, q)
+	}
 	if d.running[q.key] != nil {
 		return commandReply("A reply is already running in this chat. Wait or use /stop."), nil
 	}
@@ -208,6 +235,10 @@ func (d *Dispatcher) runSessionCommand(ctx context.Context, q commandRequest) (c
 		return d.newCommand(ctx, q)
 	case "resume":
 		return d.resumeCommand(ctx, q)
+	case "title":
+		return d.titleCommand(ctx, q)
+	case "compact":
+		return d.compactCommand(ctx, q)
 	case "retry":
 		if current.SessionID == "" {
 			return commandReply("No message to retry."), nil
@@ -264,10 +295,16 @@ func (d *Dispatcher) newCommand(ctx context.Context, q commandRequest) (commandR
 	}
 	if q.buttons && q.current.SessionID != "" && !confirmed {
 		return commandResult{handled: true, text: "Start a fresh session? You can return with /resume.", snapshot: q.current,
-			menu: [][]commandOption{{{label: "Start new session", name: "new", arg: name}}}}, nil
+			menu: [][]commandOption{{{label: "Start new session", name: "new", arg: name}, cancelCommandOption}}}, nil
 	}
-	entry, err := d.createPlatformSession(ctx, q.message, q.key, name)
-	return commandReply("New session started: " + entry.SessionID), err
+	name = platformSessionName(name)
+	if _, err := d.sessions.CreatePlatformSession(ctx, q.key, q.message.Platform, name); err != nil {
+		return commandResult{}, err
+	}
+	if name != "" {
+		return commandReply("Started a new session: " + name), nil
+	}
+	return commandReply("Started a new session."), nil
 }
 
 func (d *Dispatcher) resumeCommand(ctx context.Context, q commandRequest) (commandResult, error) {
@@ -282,7 +319,7 @@ func (d *Dispatcher) resumeCommand(ctx context.Context, q commandRequest) (comma
 		if q.buttons && q.allowed() {
 			var options []commandOption
 			for _, entry := range entries {
-				label := entry.Name
+				label := platformSessionLabel(entry.Name)
 				if entry.Active {
 					label += " ✓"
 				}
@@ -292,7 +329,7 @@ func (d *Dispatcher) resumeCommand(ctx context.Context, q commandRequest) (comma
 		}
 		lines := []string{"Sessions in this chat"}
 		for i, entry := range entries[:min(len(entries), 30)] {
-			name := entry.Name
+			name := platformSessionLabel(entry.Name)
 			if entry.Active {
 				name += " (current)"
 			}
@@ -319,7 +356,109 @@ func (d *Dispatcher) resumeCommand(ctx context.Context, q commandRequest) (comma
 			return commandResult{}, err
 		}
 	}
-	return commandReply("Current session: " + entry.Name), nil
+	return commandReply("Current session: " + platformSessionLabel(entry.Name)), nil
+}
+
+func (d *Dispatcher) titleCommand(ctx context.Context, q commandRequest) (commandResult, error) {
+	if q.current.SessionID == "" {
+		return commandReply("No active session."), nil
+	}
+	titles, ok := d.sessions.(platformSessionTitles)
+	if !ok {
+		return commandReply("Session titles are unavailable."), nil
+	}
+	if q.arg != "" {
+		if err := titles.RenamePlatformSession(ctx, q.current.SessionID, platformSessionName(q.arg)); err != nil {
+			return commandResult{}, err
+		}
+	}
+	session, err := titles.GetSessionByID(ctx, q.current.SessionID)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return commandReply("No active session."), nil
+	}
+	if err != nil {
+		return commandResult{}, err
+	}
+	return commandReply("Current session title: " + session.Name), nil
+}
+
+func (d *Dispatcher) usageCommand(ctx context.Context, sessionID string) (commandResult, error) {
+	if sessionID == "" {
+		return commandReply("No active session."), nil
+	}
+	if d.usage == nil {
+		return commandReply("Token usage is unavailable."), nil
+	}
+	items, err := d.usage.Summary(ctx, domain.UsageQuery{GroupBy: domain.UsageGroupBySession, RootSessionID: sessionID})
+	if err != nil {
+		return commandResult{}, err
+	}
+	var usage domain.UsageSummary
+	if len(items) != 0 {
+		usage = items[0]
+	}
+	return commandReply(fmt.Sprintf("Session token usage\nInput: %d\nOutput: %d\nCache read: %d\nCache write: %d\nTotal: %d\nRequests: %d",
+		usage.TotalInputTokens, usage.OutputTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens, usage.TotalTokens, usage.RequestCount)), nil
+}
+
+func (d *Dispatcher) compactCommand(ctx context.Context, q commandRequest) (commandResult, error) {
+	if q.current.SessionID == "" {
+		return commandReply("No active session."), nil
+	}
+	compactor, ok := d.chat.(platformContextCompactor)
+	if !ok {
+		return commandReply("Context compaction is unavailable."), nil
+	}
+	if _, err := d.sessions.LatestPlatformUserMessage(ctx, q.current.SessionID); err != nil {
+		if errors.Is(err, apperrors.ErrNotFound) {
+			return commandReply("There is no conversation history to compact yet."), nil
+		}
+		return commandResult{}, err
+	}
+	model, err := d.platformModel(ctx, q.current)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return commandReply("No model is configured. Add a model in settings."), nil
+	}
+	if err != nil {
+		return commandResult{}, err
+	}
+	compactCtx, release := d.reservePlatformTurn(ctx, q.key)
+	return commandResult{afterUnlock: func() (commandResult, error) {
+		defer release()
+		result, err := compactor.CompactContext(compactCtx, q.current.SessionID, model)
+		switch {
+		case compactCtx.Err() != nil:
+			return commandReply(""), nil
+		case errors.Is(err, chatsvc.ErrTurnBusy):
+			return commandReply("A reply is already running in this session. Try again when it finishes."), nil
+		case err != nil:
+			return commandResult{}, err
+		case result.Compacted:
+			return commandReply("Conversation context compacted."), nil
+		default:
+			return commandReply("No conversation history needed compaction."), nil
+		}
+	}}, nil
+}
+
+func (d *Dispatcher) steerCommand(ctx context.Context, q commandRequest) (commandResult, error) {
+	if q.arg == "" {
+		return commandReply("Use /steer <text> to guide the running turn."), nil
+	}
+	steerer, ok := d.chat.(platformTurnSteerer)
+	if !ok {
+		return commandReply("Turn steering is unavailable."), nil
+	}
+	if q.current.SessionID == "" {
+		return commandReply("There is no running turn to steer."), nil
+	}
+	return commandResult{afterUnlock: func() (commandResult, error) {
+		_, err := steerer.SteerSession(ctx, q.current.SessionID, uuid.NewString(), q.arg)
+		if errors.Is(err, chatsvc.ErrStaleTurn) {
+			return commandReply("There is no running turn accepting guidance."), nil
+		}
+		return commandReply("Guidance added to the running turn."), err
+	}}, nil
 }
 
 var skillSlugSeparator = regexp.MustCompile(`[^a-z0-9_-]+`)

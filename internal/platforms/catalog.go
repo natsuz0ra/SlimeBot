@@ -68,7 +68,7 @@ var platformCatalog = []PlatformSpec{
 	platformSpec("weixin", "微信（iLink Bot）", "china", "polling", "通过 iLink Bot 接入微信，支持扫码绑定。", "https://ilinkai.weixin.qq.com/", false, 2000, "runes",
 		textField("accountId", "账号 ID", true), secretField("token", "Token", true),
 		defaultField("baseUrl", "API 地址", "text", WeixinDefaultBaseURL)),
-	platformSpec("qqbot", "QQ 机器人", "china", "websocket", "接入 QQ 私聊、群聊与频道机器人。", "https://bot.q.qq.com/wiki/", false, 4000, "runes",
+	platformSpec("qqbot", "QQ 机器人", "china", "websocket", "接入 QQ 私聊、群聊与频道机器人。", "https://bot.q.qq.com/wiki/", false, 1800, "runes",
 		textField("appId", "App ID", true), secretField("clientSecret", "Client Secret", true), defaultField("sandbox", "沙箱环境", "boolean", false)),
 	platformSpec("yuanbao", "腾讯元宝", "china", "websocket", "通过元宝开放平台长连接收发消息。", "https://yuanbao.tencent.com/", false, 4000, "runes",
 		textField("appId", "App ID", true), secretField("appSecret", "App Secret", true),

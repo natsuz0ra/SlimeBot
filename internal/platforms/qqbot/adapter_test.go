@@ -1,6 +1,7 @@
 package qqbot
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,7 @@ func TestGatewayDispatchAndRESTTokenRefresh(t *testing.T) {
 		path, auth string
 		Content    string
 		MsgID      string `json:"msg_id"`
-		MsgSeq     int    `json:"msg_seq"`
+		MsgSeq     *int   `json:"msg_seq"`
 		MsgType    *int   `json:"msg_type"`
 	}
 	requests := make(chan outbound, 12)
@@ -131,8 +132,10 @@ func TestGatewayDispatchAndRESTTokenRefresh(t *testing.T) {
 	for range 5 {
 		got := platformtest.Await(t, requests)
 		match, ok := want[got.path]
-		if !ok || got.MsgID != match.id || got.Content != match.text || got.MsgSeq != 1 ||
-			got.MsgType == nil || *got.MsgType != 0 {
+		v2 := strings.HasPrefix(got.path, "/v2/")
+		if !ok || got.MsgID != match.id || got.Content != match.text ||
+			v2 && (got.MsgSeq == nil || *got.MsgSeq != 1 || got.MsgType == nil || *got.MsgType != 0) ||
+			!v2 && (got.MsgSeq != nil || got.MsgType != nil) {
 			t.Errorf("unexpected initial REST reply: %+v", got)
 		}
 		seen[got.path] = append(seen[got.path], got)
@@ -149,12 +152,83 @@ func TestGatewayDispatchAndRESTTokenRefresh(t *testing.T) {
 	if err := a.SendTextWithContext(t.Context(), "c2c:peer", "second", map[string]string{"messageID": "direct-id"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := platformtest.Await(t, requests); got.path != direct || got.auth != "QQBot token-2" || got.MsgID != "direct-id" || got.MsgSeq != 2 || got.Content != "second" {
+	if got := platformtest.Await(t, requests); got.path != direct || got.auth != "QQBot token-2" || got.MsgID != "direct-id" || got.MsgSeq == nil || *got.MsgSeq != 2 || got.Content != "second" {
 		t.Fatalf("second reply: %+v", got)
 	}
 	platformtest.Stop(t, a)
 	platformtest.Await(t, stopped)
 	if tokenRequests.Load() != 2 || len(requests) != 0 {
 		t.Fatalf("token requests = %d, extra messages = %d", tokenRequests.Load(), len(requests))
+	}
+}
+
+func TestSendRetriesLinkRejectionOnceWithDefangedURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		rejectBoth bool
+	}{
+		{name: "HTTP error code", status: 400, body: `{"code":40054005,"message":"Link restricted"}`},
+		{name: "success status with API error", status: 200, body: `{"code":304003,"message":"Link restricted"}`},
+		{name: "URL restriction in message", status: 400, body: `{"code":123,"message":"不允许发送URL"}`, rejectBoth: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			type payload struct {
+				Content string
+				MsgID   string `json:"msg_id"`
+				MsgSeq  uint32 `json:"msg_seq"`
+			}
+			const token = "private-test-access"
+			requests := make(chan payload, 5)
+			var attempts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/token" {
+					fmt.Fprintf(w, `{"access_token":%q,"expires_in":3600}`, token)
+					return
+				}
+				if r.URL.Path != "/v2/groups/room/messages" {
+					t.Errorf("unexpected request: %s", r.URL.Path)
+				}
+				var p payload
+				if !platformtest.JSON(t, r, &p) {
+					return
+				}
+				requests <- p
+				if attempts.Add(1) == 1 || tc.rejectBoth {
+					w.WriteHeader(tc.status)
+					fmt.Fprint(w, tc.body)
+					return
+				}
+				fmt.Fprint(w, `{"id":"sent"}`)
+			}))
+			defer server.Close()
+			runtime, err := NewRuntimeAdapter(`{"appId":"app","clientSecret":"mock-secret"}`, platforms.AdapterDeps{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := runtime.(*adapter)
+			a.api, a.oauth, a.client = server.URL, server.URL+"/token", platformtest.Client(t, server)
+			a.replies.Put("group:room\x00inbound", &reply{id: "inbound"})
+			const original = "See https://docs.example.com/v1.2?q=a.b, or HTTP://site.test."
+			const defanged = "See docs[.]example[.]com/v1.2?q=a.b, or site[.]test."
+			err = a.SendTextWithContext(t.Context(), "group:room", original, map[string]string{"messageID": "inbound"})
+			if tc.rejectBoth {
+				var status platforms.PlatformHTTPError
+				var rejection *platforms.PlatformResponseError
+				if !errors.As(err, &status) || int(status) != 400 || !errors.As(err, &rejection) || rejection.Code != 123 || rejection.BodySnippet != "不允许发送URL" {
+					t.Fatalf("rejection = %#v, status = %d", rejection, status)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if attempts.Load() != 2 {
+				t.Fatalf("attempts = %d", attempts.Load())
+			}
+			for i, expected := range []string{original, defanged} {
+				if got := <-requests; got != (payload{Content: expected, MsgID: "inbound", MsgSeq: uint32(i + 1)}) {
+					t.Errorf("attempt %d payload = %+v", i+1, got)
+				}
+			}
+		})
 	}
 }

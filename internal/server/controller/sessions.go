@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"slimebot/internal/constants"
+
+	"github.com/google/uuid"
 )
 
 type sessionMessagesResponse struct {
@@ -128,10 +130,18 @@ func (h *HTTPController) BrowseWorkingDirectory(c WebContext) {
 	c.JSON(http.StatusOK, listing)
 }
 
+func isLegacyPlatformSession(id string) bool {
+	if !constants.IsMessagePlatformSessionID(id) {
+		return false
+	}
+	platform, suffix, ok := strings.Cut(strings.TrimPrefix(id, constants.MessagePlatformSessionPrefix), ":")
+	return !ok || platform == "" || len(suffix) != 36 || uuid.Validate(suffix) != nil
+}
+
 // RenameSession renames a session.
 func (h *HTTPController) RenameSession(c WebContext) {
 	id := c.Param("id")
-	if constants.IsMessagePlatformSessionID(id) {
+	if isLegacyPlatformSession(id) {
 		jsonError(c, http.StatusBadRequest, "Message platform sessions cannot be renamed.")
 		return
 	}
@@ -151,7 +161,7 @@ func (h *HTTPController) RenameSession(c WebContext) {
 // DeleteSession deletes a session and related rows.
 func (h *HTTPController) DeleteSession(c WebContext) {
 	id := c.Param("id")
-	if constants.IsMessagePlatformSessionID(id) {
+	if isLegacyPlatformSession(id) {
 		jsonError(c, http.StatusBadRequest, "Message platform sessions cannot be deleted.")
 		return
 	}

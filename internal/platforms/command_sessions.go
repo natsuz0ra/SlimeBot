@@ -21,6 +21,11 @@ type platformSkillCatalog interface {
 	BuildCatalogPrompt() (string, []domain.Skill, error)
 }
 
+type platformSessionTitles interface {
+	GetSessionByID(context.Context, string) (*domain.Session, error)
+	RenamePlatformSession(context.Context, string, string) error
+}
+
 func (message InboundMessage) conversationKey() string {
 	value := fmt.Sprintf("%q/%q/%q/%q", message.Platform, message.ConfigID, strings.TrimSpace(message.ChatID), strings.TrimSpace(message.ThreadID))
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
@@ -42,19 +47,16 @@ func (d *Dispatcher) activePlatformSession(ctx context.Context, key string) (dom
 	return entry, err
 }
 
-func (d *Dispatcher) createPlatformSession(ctx context.Context, message InboundMessage, key, name string) (domain.PlatformSession, error) {
-	if name == "" {
-		title := message.SenderName
-		if message.IsGroup || title == "" {
-			title = message.ChatID
-		}
-		name = message.Platform + " · " + title
-		if message.ThreadID != "" {
-			name += " / " + message.ThreadID
-		}
+func platformSessionName(name string) string {
+	runes := []rune(strings.TrimSpace(name))
+	return strings.TrimSpace(string(runes[:min(len(runes), 128)]))
+}
+
+func platformSessionLabel(name string) string {
+	if name = strings.TrimSpace(name); name == "" || name == "New Chat" {
+		return "Untitled session"
 	}
-	runes := []rune(name)
-	return d.sessions.CreatePlatformSession(ctx, key, message.Platform, string(runes[:min(len(runes), 128)]))
+	return name
 }
 
 func (d *Dispatcher) beginPlatformTurn(ctx context.Context, message InboundMessage) (context.Context, domain.PlatformSession, func(), error) {
@@ -76,19 +78,25 @@ func (d *Dispatcher) beginPlatformTurn(ctx context.Context, message InboundMessa
 		err = chatsvc.ErrStaleTurn
 	}
 	if err == nil && entry.SessionID == "" {
-		entry, err = d.createPlatformSession(ctx, message, key, "")
+		entry, err = d.sessions.CreatePlatformSession(ctx, key, message.Platform, "")
 	}
 	if err != nil {
 		return ctx, entry, nil, err
 	}
+	turnCtx, release := d.reservePlatformTurn(ctx, key)
+	return turnCtx, entry, release, nil
+}
+
+// reservePlatformTurn requires d.mu and an idle conversation.
+func (d *Dispatcher) reservePlatformTurn(ctx context.Context, key string) (context.Context, func()) {
 	turnCtx, cancel := context.WithCancel(ctx)
 	d.running[key] = cancel
-	return turnCtx, entry, func() {
+	return turnCtx, func() {
 		cancel()
 		d.mu.Lock()
 		delete(d.running, key)
 		d.mu.Unlock()
-	}, nil
+	}
 }
 
 func (d *Dispatcher) platformModel(ctx context.Context, entry domain.PlatformSession) (string, error) {

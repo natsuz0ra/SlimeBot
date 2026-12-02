@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strings"
 
 	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
@@ -23,18 +24,27 @@ func (r *Repository) ActivePlatformSession(ctx context.Context, conversation str
 }
 
 func (r *Repository) CreatePlatformSession(ctx context.Context, conversation, platform, name string) (domain.PlatformSession, error) {
+	name = strings.TrimSpace(name)
+	locked := name != ""
+	if !locked {
+		name = "New Chat"
+	}
 	id := constants.MessagePlatformSessionPrefix + url.PathEscape(platform) + ":" + uuid.NewString()
 	entry := domain.PlatformSession{SessionID: id, Conversation: conversation, Active: true, Revision: 1}
 	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := deactivatePlatformSession(tx, conversation); err != nil {
 			return err
 		}
-		if err := tx.Create(&domain.Session{ID: id, Name: name, IsTitleLocked: true}).Error; err != nil {
+		if err := tx.Create(&domain.Session{ID: id, Name: name, IsTitleLocked: locked}).Error; err != nil {
 			return err
 		}
 		return tx.Create(&entry).Error
 	})
 	return entry, err
+}
+
+func (r *Repository) RenamePlatformSession(ctx context.Context, sessionID, name string) error {
+	return r.RenameSessionByUser(ctx, sessionID, name)
 }
 
 func (r *Repository) ListPlatformSessions(ctx context.Context, conversation string) ([]domain.PlatformSessionEntry, error) {

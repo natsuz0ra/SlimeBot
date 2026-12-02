@@ -15,8 +15,6 @@ import type {
   DiscoveredModel,
   MCPConfig,
   MCPToolListResponse,
-  MessagePlatformSpec,
-  MessagePlatformConfig,
   Skill,
   Settings,
   MemorySnapshot,
@@ -185,14 +183,6 @@ export class APIClient {
   }
 
   // ===== Settings =====
-
-  listMessagePlatformCatalog(): Promise<MessagePlatformSpec[]> {
-    return this.request("/api/message-platform-configs/catalog");
-  }
-
-  listMessagePlatformConfigs(): Promise<MessagePlatformConfig[]> {
-    return this.request("/api/message-platform-configs");
-  }
 
   getSettings(): Promise<Settings> {
     return this.request("/api/settings");

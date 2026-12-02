@@ -11,7 +11,7 @@ export type ReplyActivityRow =
   | { kind: 'entry'; id: string; entry: Exclude<TimelineEntry, { kind: 'tool_start' | 'tool_result' }> }
 
 export function isTodoUpdateTool(tool: Pick<ToolCallItem, 'toolName' | 'command'>): boolean {
-  return tool.toolName === 'todo_update' || (tool.toolName === 'todo' && tool.command === 'update')
+  return tool.toolName === 'todo' && tool.command === 'update'
 }
 
 export function omitTodoUpdateTimeline(timeline: ReplyTimelineEntry[], tools: ToolCallItem[]): ReplyTimelineEntry[] {

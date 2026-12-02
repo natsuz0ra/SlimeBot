@@ -74,10 +74,6 @@ func (h *HTTPController) WorkspaceGitBranches(c WebContext) {
 }
 
 func (h *HTTPController) SwitchWorkspaceGitBranch(c WebContext) {
-	if h.checkpoints == nil {
-		jsonError(c, http.StatusServiceUnavailable, "Workspace branch switching is unavailable.")
-		return
-	}
 	var input struct {
 		Branch string `json:"branch"`
 	}

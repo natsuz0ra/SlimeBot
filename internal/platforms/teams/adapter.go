@@ -162,20 +162,12 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 		payload["replyToId"] = r.messageID
 	}
 	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		access, err := a.access(ctx)
-		if err != nil {
-			return err
-		}
 		payload["text"] = chunk
-		err = platforms.PlatformJSON(ctx, a.client, http.MethodPost, endpoint, platforms.Bearer(access), payload, nil)
-		var status platforms.PlatformHTTPError
-		if errors.As(err, &status) && int(status) == http.StatusUnauthorized {
-			a.token.Invalidate(access)
-			access, err = a.access(ctx)
-			if err == nil {
-				err = platforms.PlatformJSON(ctx, a.client, http.MethodPost, endpoint, platforms.Bearer(access), payload, nil)
-			}
-		}
+		err := a.token.RetryWithFreshToken(ctx, a.access, func(access string, retrying bool) (bool, error) {
+			err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, endpoint, platforms.Bearer(access), payload, nil)
+			var status platforms.PlatformHTTPError
+			return !retrying && errors.As(err, &status) && int(status) == http.StatusUnauthorized, err
+		})
 		if err != nil {
 			return err
 		}

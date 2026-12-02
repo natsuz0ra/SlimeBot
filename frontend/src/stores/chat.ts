@@ -100,21 +100,19 @@ export const useChatStore = defineStore('chat', () => {
     if (!id) return
     const runtime = sessionRuntimes.get(id)
     if (!runtime) return
-    if (typeof sessionAPI.historyNav === 'function') {
-      try {
-        const items = await sessionAPI.historyNav(id)
-        if (sessionRuntimes.get(id) !== runtime) return
-        runtime.historyNavItems.value = items
-        reconcilePersistedUserMessages(runtime.messages.value, items, runtime.failedUserMessageIds.value)
-        return
-      } catch {
-        // Fall through to lightweight recent-messages reconciliation if history-nav is unavailable.
-      }
+    try {
+      const items = await sessionAPI.historyNav(id)
+      if (sessionRuntimes.get(id) !== runtime) return
+      runtime.historyNavItems.value = items
+      reconcilePersistedUserMessages(runtime.messages.value, items, runtime.failedUserMessageIds.value)
+      return
+    } catch {
+      // Fall through to lightweight recent-messages reconciliation if history-nav is unavailable.
     }
     const hasOptimisticUser = runtime.messages.value.some(
       (msg) => msg.role === 'user' && typeof msg.seq !== 'number' && !runtime.failedUserMessageIds.value.has(msg.id),
     )
-    if (!hasOptimisticUser || typeof sessionAPI.history !== 'function') return
+    if (!hasOptimisticUser) return
     try {
       const payload = await sessionAPI.history(id, { limit: 6 })
       if (sessionRuntimes.get(id) !== runtime) return

@@ -172,11 +172,6 @@ func (h *HTTPController) TestMessagePlatformConnection(c WebContext) {
 		jsonError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if h.platformManager == nil {
-		c.JSON(http.StatusOK, platformConnectionResult{Message: "Message platform runtime is unavailable."})
-		return
-	}
-
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	start := time.Now()
@@ -197,9 +192,6 @@ func (h *HTTPController) ServePlatformWebhook(platform string, w http.ResponseWr
 }
 
 func (h *HTTPController) platformStatuses() map[string]platforms.PlatformStatus {
-	if h.platformManager == nil {
-		return nil
-	}
 	return h.platformManager.Statuses()
 }
 
@@ -217,9 +209,6 @@ func platformConfigResponse(item domain.MessagePlatformConfig, statuses map[stri
 }
 
 func (h *HTTPController) reconcilePlatforms(ctx context.Context) {
-	if h.platformManager == nil {
-		return
-	}
 	// Persistence has completed. A client disconnect must not discard the reload.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

@@ -282,25 +282,19 @@ func (a *adapter) deliver(ctx context.Context, chat, kind string, content any, m
 		delete(payload, "receive_id")
 		payload["reply_in_thread"] = true
 	}
-	for range 2 {
-		access, err := a.access(ctx)
-		if err != nil {
-			return err
-		}
+	return a.token.RetryWithFreshToken(ctx, a.access, func(access string, _ bool) (bool, error) {
 		var response struct{ Code int }
-		err = platforms.PlatformJSON(ctx, a.client, http.MethodPost, endpoint, platforms.Bearer(access), payload, &response)
+		err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, endpoint, platforms.Bearer(access), payload, &response)
 		var status platforms.PlatformHTTPError
 		if errors.As(err, &status) && int(status) == http.StatusUnauthorized || response.Code == 99991663 || response.Code == 99991668 {
-			a.token.Invalidate(access)
-			continue
+			return true, platforms.PublicConnectionError("Feishu rejected the access token.")
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		if response.Code != 0 {
-			return platforms.PublicConnectionError("Feishu rejected the message.")
+			return false, platforms.PublicConnectionError("Feishu rejected the message.")
 		}
-		return nil
-	}
-	return platforms.PublicConnectionError("Feishu rejected the access token.")
+		return false, nil
+	})
 }

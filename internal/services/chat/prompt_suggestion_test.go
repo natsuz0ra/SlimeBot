@@ -85,22 +85,27 @@ func TestParsePromptSuggestionFromJSON(t *testing.T) {
 	}
 }
 
-func TestPromptSuggestionGenerateStripsMarkersAndSetsPurpose(t *testing.T) {
+func TestMaybeGeneratePromptSuggestionStripsMarkersAndSetsPurpose(t *testing.T) {
 	provider := &fakePromptSuggestionProvider{
 		response: `{"suggestion":"帮我跑一下前端和后端测试"}`,
 	}
-	gen := newPromptSuggestionGenerator(llmsvc.NewFactory(provider))
-	got, err := gen.generate(
+	svc := &ChatService{promptSuggestionGen: newPromptSuggestionGenerator(llmsvc.NewFactory(provider))}
+	gotCh := make(chan string, 1)
+	svc.maybeGeneratePromptSuggestionAsync(
 		context.Background(),
+		"session",
 		llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI, Model: "gpt-test", ThinkingLevel: llmsvc.ThinkingLevelHigh},
 		"帮我改一下标题栏",
 		"\n<!-- THINKING:t1 -->\n\n<!-- TOOL_CALL:call-1 -->\n已完成顶部标题栏修改。",
+		func(_ string, suggestion string) { gotCh <- suggestion },
 	)
-	if err != nil {
-		t.Fatalf("generate returned error: %v", err)
-	}
-	if got != "帮我跑一下前端和后端测试" {
-		t.Fatalf("got %q, want %q", got, "帮我跑一下前端和后端测试")
+	select {
+	case got := <-gotCh:
+		if got != "帮我跑一下前端和后端测试" {
+			t.Fatalf("got %q, want %q", got, "帮我跑一下前端和后端测试")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for prompt suggestion")
 	}
 	if provider.lastConfig.Purpose != "prompt_suggestion" {
 		t.Fatalf("purpose = %q, want prompt_suggestion", provider.lastConfig.Purpose)
@@ -113,6 +118,18 @@ func TestPromptSuggestionGenerateStripsMarkersAndSetsPurpose(t *testing.T) {
 	}
 	if strings.Contains(provider.lastMessages[1].Content, "TOOL_CALL") || strings.Contains(provider.lastMessages[1].Content, "THINKING") {
 		t.Fatalf("expected markers stripped from prompt, got %q", provider.lastMessages[1].Content)
+	}
+}
+
+func TestMaybeGeneratePromptSuggestionSkipsEmptyContentBeforeBegin(t *testing.T) {
+	provider := &fakePromptSuggestionProvider{}
+	gen := newPromptSuggestionGenerator(llmsvc.NewFactory(provider))
+	svc := &ChatService{promptSuggestionGen: gen}
+	cfg := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI, Model: "gpt-test"}
+	svc.maybeGeneratePromptSuggestionAsync(t.Context(), "empty-user", cfg, " \n", "answer", func(string, string) {})
+	svc.maybeGeneratePromptSuggestionAsync(t.Context(), "empty-reply", cfg, "prompt", "\n<!-- TOOL_CALL:call-1 -->\n", func(string, string) {})
+	if gen.isCurrent("empty-user", 1) || gen.isCurrent("empty-reply", 1) {
+		t.Fatal("started a generation for empty content")
 	}
 }
 

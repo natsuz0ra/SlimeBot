@@ -121,29 +121,24 @@ func (a *callbackAdapter) send(ctx context.Context, chat, text string, _ map[str
 }
 
 func (a *callbackAdapter) deliver(ctx context.Context, payload any) error {
-	for range 2 {
-		token, err := a.access(ctx)
-		if err != nil {
-			return err
-		}
+	return a.token.RetryWithFreshToken(ctx, a.access, func(token string, _ bool) (bool, error) {
 		var response struct {
 			ErrCode     int
 			InvalidUser string `json:"invaliduser"`
 		}
 		if err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.api+"/message/send?access_token="+url.QueryEscape(token), nil, payload, &response); err != nil {
-			return err
+			return false, err
 		}
 		switch response.ErrCode {
 		case 0:
 			if response.InvalidUser == "" {
-				return nil
+				return false, nil
 			}
-			return platforms.PublicConnectionError("WeCom rejected the message recipient.")
+			return false, platforms.PublicConnectionError("WeCom rejected the message recipient.")
 		case 40014, 42001:
-			a.token.Invalidate(token)
+			return true, platforms.PublicConnectionError("WeCom rejected the app access token.")
 		default:
-			return platforms.PublicConnectionError("WeCom rejected the message.")
+			return false, platforms.PublicConnectionError("WeCom rejected the message.")
 		}
-	}
-	return platforms.PublicConnectionError("WeCom rejected the app access token.")
+	})
 }

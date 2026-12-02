@@ -46,9 +46,6 @@ func NewDispatcher(chat platformChatService, approvals legacyApprovalBroker) *Di
 // 2) wire AgentCallbacks for tool start, approval wait, and tool results;
 // 3) send the final model reply back to the platform.
 func (d *Dispatcher) HandleInbound(ctx context.Context, message InboundMessage, sender OutboundSender) error {
-	if d == nil {
-		return fmt.Errorf("dispatcher is not initialized")
-	}
 	content := strings.TrimSpace(message.Text)
 	attachmentIDs := make([]string, 0, len(message.AttachmentIDs))
 	for _, id := range message.AttachmentIDs {
@@ -236,7 +233,7 @@ func (d *Dispatcher) HandleInbound(ctx context.Context, message InboundMessage, 
 }
 
 func (d *Dispatcher) HandleApprovalCallback(platform, chatID, callbackData string) (bool, error) {
-	if d == nil || d.approvals == nil {
+	if d.approvals == nil {
 		return false, fmt.Errorf("dispatcher approvals is not initialized")
 	}
 	if broker, ok := d.approvals.(ApprovalBroker); ok {

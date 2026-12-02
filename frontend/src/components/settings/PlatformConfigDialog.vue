@@ -11,6 +11,7 @@ import PlatformConfigField from '@/components/settings/PlatformConfigField.vue'
 import WeixinQRBinding from '@/components/settings/WeixinQRBinding.vue'
 import { messagePlatformAPI, type MessagePlatformConfigInput } from '@/api/messagePlatform'
 import type { MessagePlatformCategory, MessagePlatformConfig, MessagePlatformSpec, MessagePlatformTestResult } from '@/types/settings'
+import { copyTextToClipboard } from '@/utils/clipboard'
 import {
   createPlatformForm, getPlatformTransport, getPlatformWebhookUrl, matchesPlatformSearch, platformRequestError,
   serializePlatformForm, type MessagePlatformForm,
@@ -44,7 +45,6 @@ const accessFields = computed(() => spec.value?.fields.filter(field => field.sec
 const configured = computed(() => new Map(props.configs.map(item => [item.platform, item])))
 const searchInput = ref<HTMLInputElement>()
 const formHeading = ref<HTMLElement>()
-const callbackInput = ref<HTMLInputElement>()
 const clipboardStatus = ref<'copied' | 'copyFailed'>()
 const validationError = ref('')
 const testResult = ref<MessagePlatformTestResult>()
@@ -129,19 +129,8 @@ function applyWeixinCredentials(credentials: { accountId: string; token: string;
 
 async function copyWebhook() {
   const url = webhookUrl.value
-  try {
-    if (!navigator.clipboard) throw new Error()
-    await navigator.clipboard.writeText(url)
-    if (url === webhookUrl.value) clipboardStatus.value = 'copied'
-  } catch {
-    if (url !== webhookUrl.value || !callbackInput.value) return
-    callbackInput.value.select()
-    try {
-      clipboardStatus.value = document.execCommand('copy') ? 'copied' : 'copyFailed'
-    } catch {
-      clipboardStatus.value = 'copyFailed'
-    }
-  }
+  const copied = await copyTextToClipboard(url)
+  if (url === webhookUrl.value) clipboardStatus.value = copied ? 'copied' : 'copyFailed'
 }
 
 function buildPayload(requireName: boolean) {
@@ -292,7 +281,7 @@ async function testConnection() {
       <section v-if="webhookUrl" class="settings-card rounded-xl p-3.5 flex flex-col gap-2">
         <label :for="id + '-webhook'" class="settings-dialog-label">{{ t('platformGateway.webhook') }}</label>
         <div class="webhook-row">
-          <input :id="id + '-webhook'" ref="callbackInput" :value="webhookUrl" class="callback-input" readonly />
+          <input :id="id + '-webhook'" :value="webhookUrl" class="callback-input" readonly />
           <button type="button" class="account-edit-btn settings-action-text rounded-lg px-3 py-1.5 inline-flex items-center gap-2 cursor-pointer" @click="copyWebhook">
             <Clipboard :size="14" aria-hidden="true" />{{ t('platformGateway.copy') }}
           </button>

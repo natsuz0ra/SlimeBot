@@ -25,61 +25,6 @@ export interface Message {
   createdAt: string;
 }
 
-export type MessagePlatformCategory = "china" | "global" | "selfhosted";
-export type MessagePlatformTransport = "websocket" | "webhook" | "polling" | "sse" | "socket";
-
-export interface MessagePlatformFieldOption {
-  value: string;
-  label: string;
-}
-
-export interface MessagePlatformField {
-  key: string;
-  label: string;
-  type: "text" | "password" | "select" | "boolean" | "number" | "textarea";
-  required: boolean;
-  secret: boolean;
-  default?: string | number | boolean;
-  placeholder?: string;
-  help?: string;
-  options?: MessagePlatformFieldOption[];
-  section: "credentials" | "access";
-}
-
-export interface MessagePlatformSpec {
-  id: string;
-  name: string;
-  category: MessagePlatformCategory;
-  transport: MessagePlatformTransport;
-  icon: string;
-  description: string;
-  docsUrl: string;
-  webhookPath?: string;
-  supportsButtons: boolean;
-  maxMessageLen: number;
-  maxMessageUnit: "runes" | "bytes";
-  fields: MessagePlatformField[];
-}
-
-export interface MessagePlatformStatus {
-  platform: string;
-  state: "disabled" | "stopped" | "connecting" | "connected" | "error";
-  lastError?: string;
-  connectedAt?: string;
-}
-
-export interface MessagePlatformConfig {
-  id: string;
-  platform: string;
-  displayName: string;
-  authConfigJson: string;
-  isEnabled: boolean;
-  configuredSecrets?: string[];
-  status?: MessagePlatformStatus;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
 export interface LLMConfig {
   thinking?: ThinkingCapability;
   id: string;

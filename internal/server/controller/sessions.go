@@ -308,15 +308,7 @@ func (h *HTTPController) listSessionMessages(c WebContext, sessionID string, def
 }
 
 func (h *HTTPController) ListHistoryNav(c WebContext) {
-	sessionID := c.Param("id")
-	navSvc, ok := h.sessions.(interface {
-		GetHistoryNav(ctx context.Context, sessionID string) ([]sessionsvc.HistoryNavItem, error)
-	})
-	if !ok {
-		c.JSON(http.StatusOK, map[string]any{"items": []sessionsvc.HistoryNavItem{}})
-		return
-	}
-	items, err := navSvc.GetHistoryNav(c.Request().Context(), sessionID)
+	items, err := h.sessions.GetHistoryNav(c.Request().Context(), c.Param("id"))
 	if err != nil {
 		jsonInternalError(c, err)
 		return

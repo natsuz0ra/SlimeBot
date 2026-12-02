@@ -328,25 +328,19 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 }
 
 func (a *adapter) deliver(ctx context.Context, path string, payload any) error {
-	for range 2 {
-		token, err := a.access(ctx)
-		if err != nil {
-			return err
-		}
+	return a.token.RetryWithFreshToken(ctx, a.access, func(token string, _ bool) (bool, error) {
 		var response struct{ Code int }
-		err = platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.api+path, a.auth(token), payload, &response)
+		err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.api+path, a.auth(token), payload, &response)
 		var status platforms.PlatformHTTPError
 		if errors.As(err, &status) && int(status) == http.StatusUnauthorized {
-			a.token.Invalidate(token)
-			continue
+			return true, platforms.PublicConnectionError("QQ Bot rejected the access token.")
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		if response.Code != 0 {
-			return platforms.PublicConnectionError("QQ Bot rejected the message.")
+			return false, platforms.PublicConnectionError("QQ Bot rejected the message.")
 		}
-		return nil
-	}
-	return platforms.PublicConnectionError("QQ Bot rejected the access token.")
+		return false, nil
+	})
 }

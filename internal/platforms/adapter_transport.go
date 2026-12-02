@@ -219,6 +219,28 @@ func (t *ExpiringToken) Invalidate(value string) {
 	}
 }
 
+// RetryWithFreshToken invalidates any token that send reports as rejected and retries once.
+// On the retry, send decides whether to invalidate the replacement token as well.
+func (t *ExpiringToken) RetryWithFreshToken(
+	ctx context.Context,
+	access func(context.Context) (string, error),
+	send func(token string, retrying bool) (rejected bool, err error),
+) error {
+	for retrying := false; ; retrying = true {
+		token, err := access(ctx)
+		if err != nil {
+			return err
+		}
+		rejected, err := send(token, retrying)
+		if rejected {
+			t.Invalidate(token)
+		}
+		if !rejected || retrying {
+			return err
+		}
+	}
+}
+
 // ContextCache retains the latest 2,000 chat contexts with bounded memory.
 type ContextCache[T any] struct {
 	mu     sync.Mutex

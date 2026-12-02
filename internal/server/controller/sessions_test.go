@@ -53,6 +53,10 @@ func (s sessionServiceStub) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+func (s sessionServiceStub) GetHistoryNav(context.Context, string) ([]sessionsvc.HistoryNavItem, error) {
+	return []sessionsvc.HistoryNavItem{}, nil
+}
+
 func (s sessionServiceStub) GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (sessionsvc.MessageHistoryPage, error) {
 	messageIDSet := make(map[string]struct{}, len(s.messages))
 	interruptedAssistantIDs := make(map[string]struct{}, len(s.messages))

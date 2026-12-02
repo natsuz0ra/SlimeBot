@@ -161,8 +161,3 @@ func FindNodeRuntime() (string, bool) {
 
 	return name, false
 }
-
-func FindNode() string {
-	nodeBin, _ := FindNodeRuntime()
-	return nodeBin
-}

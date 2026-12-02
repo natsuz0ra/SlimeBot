@@ -82,7 +82,7 @@ func (g *promptSuggestionGenerator) begin(sessionID string, baseCtx context.Cont
 }
 
 func (g *promptSuggestionGenerator) cancel(sessionID string) {
-	if g == nil || strings.TrimSpace(sessionID) == "" {
+	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	g.mu.Lock()
@@ -116,21 +116,11 @@ func (g *promptSuggestionGenerator) finish(sessionID string, gen uint64) {
 }
 
 func (g *promptSuggestionGenerator) generate(ctx context.Context, modelConfig llmsvc.ModelRuntimeConfig, userMsg, assistantMsg string) (string, error) {
-	if g == nil || g.factory == nil {
-		return "", fmt.Errorf("prompt suggestion provider factory unavailable")
-	}
-
-	cleanUser := truncateForTitleContext(strings.TrimSpace(userMsg), promptSuggestionMaxUserRunes)
-	cleanAssistant := truncateForTitleContext(strings.TrimSpace(StripContentMarkers(assistantMsg)), promptSuggestionMaxAssistantRunes)
-	if cleanUser == "" || cleanAssistant == "" {
-		return "", nil
-	}
-
-	protectedUser, err := g.factory.ProtectText(ctx, modelConfig, cleanUser)
+	protectedUser, err := g.factory.ProtectText(ctx, modelConfig, userMsg)
 	if err != nil {
 		return "", err
 	}
-	protectedAssistant, err := g.factory.ProtectText(ctx, modelConfig, cleanAssistant)
+	protectedAssistant, err := g.factory.ProtectText(ctx, modelConfig, assistantMsg)
 	if err != nil {
 		return "", err
 	}
@@ -172,9 +162,6 @@ func (g *promptSuggestionGenerator) generate(ctx context.Context, modelConfig ll
 }
 
 func (s *ChatService) cancelPromptSuggestion(sessionID string) {
-	if s == nil || s.promptSuggestionGen == nil {
-		return
-	}
 	s.promptSuggestionGen.cancel(sessionID)
 }
 
@@ -186,20 +173,16 @@ func (s *ChatService) maybeGeneratePromptSuggestionAsync(
 	assistantContent string,
 	onSuggestion func(sessionID, suggestion string),
 ) {
-	if s == nil || s.promptSuggestionGen == nil || onSuggestion == nil {
-		return
-	}
 	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(modelConfig.Provider) == "" {
 		return
 	}
-	if strings.TrimSpace(userContent) == "" || strings.TrimSpace(StripContentMarkers(assistantContent)) == "" {
+	userContent = truncateForTitleContext(strings.TrimSpace(userContent), promptSuggestionMaxUserRunes)
+	assistantContent = truncateForTitleContext(strings.TrimSpace(StripContentMarkers(assistantContent)), promptSuggestionMaxAssistantRunes)
+	if userContent == "" || assistantContent == "" {
 		return
 	}
 
-	var delivered <-chan struct{}
-	if turnCtx != nil {
-		delivered, _ = turnCtx.Value(deliveryKey{}).(<-chan struct{})
-	}
+	delivered, _ := turnCtx.Value(deliveryKey{}).(<-chan struct{})
 	gen := s.promptSuggestionGen
 	baseCtx := llmsvc.WithPrivacyScope(context.Background(), sessionID, "", "prompt_suggestion")
 	generation, ctx, cancel := gen.begin(sessionID, baseCtx)

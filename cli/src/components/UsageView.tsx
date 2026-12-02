@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Box, Text, useInput } from "ink";
 import type { UsageGroup, UsageSummary, UsageTimeRange } from "../types.js";
 import { CLI_THEME } from "../utils/theme.js";
+import { formatCacheHitRate } from "../../../shared/chat-protocol/usage.js";
 import {
   formatCompactNumber,
   formatUsageRowLabel,
@@ -20,7 +21,6 @@ const RANGES: Array<{ key: UsageTimeRange; label: string }> = [
 export interface UsageViewProps {
   columns: number;
   height: number;
-  outputBudgetTokens?: number;
   loadSummary: (groupBy: UsageGroup, options?: { since?: string; until?: string }) => Promise<UsageSummary[]>;
   onClose: () => void;
 }
@@ -28,7 +28,6 @@ export interface UsageViewProps {
 export function UsageView({
   columns,
   height,
-  outputBudgetTokens,
   loadSummary,
   onClose,
 }: UsageViewProps): React.ReactElement {
@@ -88,20 +87,13 @@ export function UsageView({
     else if (key.downArrow) setScroll((prev) => Math.min(Math.max(0, rows.length - maxVisibleRows), prev + 1));
   });
 
-  const labelWidth = Math.max(16, Math.min(44, columns - 38));
+  const labelWidth = Math.max(8, Math.min(44, columns - 42));
   const fit = (text: string, width: number) => (text.length <= width ? text.padEnd(width, " ") : `${text.slice(0, Math.max(1, width - 1))}…`);
   const col = (text: string, width = 8) => text.padStart(width, " ");
 
   return (
     <Box flexDirection="column" width={columns}>
-      <Box justifyContent="space-between">
-        <Text bold color={CLI_THEME.accent}>Token Usage Summary</Text>
-        <Text color={CLI_THEME.secondary}>
-          {outputBudgetTokens && outputBudgetTokens > 0
-            ? `Session budget: ${formatCompactNumber(outputBudgetTokens)} out`
-            : "Session budget: unlimited"}
-        </Text>
-      </Box>
+      <Text bold color={CLI_THEME.accent}>Token Usage Summary</Text>
 
       <Box marginTop={1} justifyContent="space-between">
         <Text>
@@ -127,7 +119,7 @@ export function UsageView({
       </Box>
 
       <Text color={CLI_THEME.secondary} wrap="truncate">
-        Total: {formatCompactNumber(totals.requests)} req · {formatCompactNumber(totals.input)} in · {formatCompactNumber(totals.output)} out · {formatCompactNumber(totals.cacheRead)} cache
+        Total: {formatCompactNumber(totals.requests)} req · {formatCompactNumber(totals.input)} in · {formatCompactNumber(totals.output)} out · {formatCompactNumber(totals.cacheRead)} cache · {formatCacheHitRate(totals.cacheRead, totals.totalInput)} hit
       </Text>
       <Text> </Text>
 
@@ -140,15 +132,16 @@ export function UsageView({
       ) : (
         <Box flexDirection="column">
           <Text color={CLI_THEME.secondary} wrap="truncate">
-            {fit(group.toUpperCase(), labelWidth)} {col("REQ", 5)} {col("INPUT")} {col("OUTPUT")} {col("CACHE")}
+            {fit(group.toUpperCase(), labelWidth)} {col("REQ", 5)} {col("INPUT")} {col("OUTPUT")} {col("CACHE")} {col("HIT RATE")}
           </Text>
           {rows.slice(scroll, scroll + maxVisibleRows).map((row) => (
             <Text key={row.groupKey} wrap="truncate">
               <Text>{fit(formatUsageRowLabel(group, row), labelWidth)}</Text>
               <Text color={CLI_THEME.secondary}> {col(formatCompactNumber(row.requestCount), 5)}</Text>
-              <Text> {col(formatCompactNumber(row.inputTokens))}</Text>
+              <Text> {col(formatCompactNumber(row.totalInputTokens ?? row.inputTokens))}</Text>
               <Text color={CLI_THEME.accent}> {col(formatCompactNumber(row.outputTokens))}</Text>
               <Text color={CLI_THEME.secondary}> {col(formatCompactNumber(row.cacheReadInputTokens))}</Text>
+              <Text color={CLI_THEME.secondary}> {col(formatCacheHitRate(row.cacheReadInputTokens, row.totalInputTokens ?? 0))}</Text>
             </Text>
           ))}
           {rows.length > maxVisibleRows ? (
@@ -161,7 +154,7 @@ export function UsageView({
 
       <Text> </Text>
       <Text color={CLI_THEME.hint} wrap="truncate">
-        Tab/←→ group · 1-4 range · ↑↓ scroll · R refresh · /usage budget · Esc close
+        Tab/←→ group · 1-4 range · ↑↓ scroll · R refresh · Esc close
       </Text>
     </Box>
   );

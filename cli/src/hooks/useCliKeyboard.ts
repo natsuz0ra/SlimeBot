@@ -21,6 +21,7 @@ export type UpdateKeyAction =
   | { kind: "cancelConfirm" };
 
 interface UseCliKeyboardProps {
+  fileMentionOpen?: boolean;
   state: AppState;
   cooperativeView?: boolean;
   menuPageSize?: number;
@@ -225,6 +226,7 @@ export function getMenuNavigationAction(key: Key, length: number, pageSize: numb
 }
 
 export function useCliKeyboard({
+  fileMentionOpen,
   state,
   cooperativeView,
   menuPageSize = 5,
@@ -657,7 +659,7 @@ export function useCliKeyboard({
       return;
     }
 
-    if (state.streaming && key.escape) {
+    if (state.streaming && key.escape && !fileMentionOpen) {
       const sent = state.sessionId && socketRef.current?.sendStop(state.sessionId) || false;
       if (!sent) {
         dispatch({ type: "STREAM_DONE", error: "Generation stopped (disconnected)." });

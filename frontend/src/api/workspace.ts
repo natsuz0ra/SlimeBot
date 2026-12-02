@@ -42,6 +42,12 @@ export interface WorkspaceGitStatus {
   truncated: boolean
 }
 
+export interface WorkspaceGitBranch {
+  name: string
+  current?: boolean
+  default?: boolean
+}
+
 export interface WorkspaceGitDiff {
   path: string
   diff?: string
@@ -53,6 +59,15 @@ const endpoint = (sessionId: string, method: string) =>
   `/api/sessions/${encodeURIComponent(sessionId)}/workspace/${method}`
 
 export const workspaceAPI = {
+  branches: async (id: string, signal: AbortSignal) =>
+    (await apiClient.get<WorkspaceGitBranch[]>(endpoint(id, 'git-branches'), { signal })).data,
+  switchBranch: async (id: string, branch: string) => {
+    await apiClient.post(endpoint(id, 'git-switch'), { branch }, { timeout: 125_000 })
+  },
+  searchFiles: async (id: string, workingDirectory: string, q: string, signal: AbortSignal) =>
+    (await apiClient.get<string[]>(id ? endpoint(id, 'files') : '/api/working-directory/files', {
+      params: id ? { q } : { workingDirectory, q }, signal,
+    })).data,
   status: async (id: string, signal: AbortSignal) =>
     (await apiClient.get<WorkspaceGitStatus>(endpoint(id, 'git-status'), { signal })).data,
   diff: async (id: string, path: string, staged: boolean, signal: AbortSignal, oldPath?: string) =>

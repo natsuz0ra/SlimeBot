@@ -187,7 +187,6 @@ export interface Settings {
   defaultModel: string;
   thinkingLevel?: ThinkingLevel;
   approvalMode?: string;
-  sessionOutputTokenBudget?: number;
   memoryEnabled?: boolean;
   memoryUserProfileEnabled?: boolean;
   memoryCharLimit?: number;
@@ -435,6 +434,7 @@ export interface UsageSummary {
   outputTokens: number;
   cacheCreationInputTokens: number;
   cacheReadInputTokens: number;
+  totalInputTokens?: number;
   totalTokens: number;
 }
 
@@ -618,7 +618,7 @@ export const SUPPORTED_COMMANDS: CommandMeta[] = [
   { command: "/approval", description: "Cycle approval mode (standard/auto review/auto)", category: "safety" },
   { command: "/sandbox", description: "Configure sandbox mode and network access", category: "safety" },
   { command: "/privacy", description: "Local masking settings, preview, and destroy", category: "safety", acceptsArgs: true },
-  { command: "/usage", description: "View token usage summary and output budget", category: "system", acceptsArgs: true },
+  { command: "/usage", description: "View token usage summary", category: "system" },
   { command: "/update", description: "Check and apply SlimeBot updates", category: "system" },
   { command: "/help", description: "Show available commands and shortcuts", category: "system" },
 ];

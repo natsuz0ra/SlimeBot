@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Box, Text, useInput } from "ink";
 import type { Key } from "ink";
 import chalk from "chalk";
@@ -19,7 +19,8 @@ export interface TextInputProps {
   enableCtrlShortcuts?: boolean;
   mask?: string;
   cursorChar?: string;
-  onBeforeInput?: (input: string, key: Key) => boolean;
+  onBeforeInput?: (input: string, key: Key, setOffset: (offset: number) => void) => boolean;
+  onCaretChange?: (offset: number) => void;
   onUnhandledInput?: (input: string, key: Key) => void;
 }
 
@@ -38,6 +39,7 @@ export function TextInput({
   mask,
   cursorChar: cursorCharProp,
   onBeforeInput,
+  onCaretChange,
   onUnhandledInput,
 }: TextInputProps): React.ReactElement {
   const inputState = useTextInput({
@@ -56,8 +58,12 @@ export function TextInput({
     onUnhandledInput,
   });
 
+  useEffect(() => {
+    onCaretChange?.(inputState.offset);
+  }, [inputState.offset, onCaretChange]);
+
   useInput((input, key) => {
-    if (onBeforeInput?.(input, key)) {
+    if (onBeforeInput?.(input, key, inputState.setOffset)) {
       return;
     }
     inputState.onInput(input, key);

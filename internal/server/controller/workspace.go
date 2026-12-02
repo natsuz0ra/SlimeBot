@@ -1,12 +1,14 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
 
+	workspaceruntime "slimebot/internal/runtime/workspace"
 	"slimebot/internal/services/workspace"
 )
 
@@ -29,8 +31,12 @@ func workspaceResult(c WebContext, data any, err error) {
 		c.JSON(http.StatusOK, data)
 	case errors.Is(err, workspace.ErrGitTimeout):
 		jsonError(c, http.StatusGatewayTimeout, err.Error())
-	case errors.Is(err, workspace.ErrInvalidPath), errors.Is(err, workspace.ErrNotFile):
+	case errors.Is(err, workspace.ErrInvalidPath), errors.Is(err, workspace.ErrNotFile), errors.Is(err, workspace.ErrInvalidGitBranch):
 		jsonError(c, http.StatusBadRequest, err.Error())
+	case errors.Is(err, workspace.ErrGitSwitchRejected), errors.Is(err, workspaceruntime.ErrCheckpointBusy), errors.Is(err, workspaceruntime.ErrCheckpointConflict):
+		jsonError(c, http.StatusConflict, err.Error())
+	case errors.Is(err, workspace.ErrNotRepository):
+		jsonError(c, http.StatusNotFound, err.Error())
 	case errors.Is(err, fs.ErrNotExist):
 		jsonError(c, http.StatusNotFound, "Workspace path not found.")
 	case errors.Is(err, fs.ErrPermission):
@@ -60,6 +66,55 @@ func (h *HTTPController) WorkspaceGitStatus(c WebContext) {
 	}
 }
 
+func (h *HTTPController) WorkspaceGitBranches(c WebContext) {
+	if directory, ok := h.workspaceDirectory(c); ok {
+		data, err := workspace.ListBranches(c.Request().Context(), directory)
+		workspaceResult(c, data, err)
+	}
+}
+
+func (h *HTTPController) SwitchWorkspaceGitBranch(c WebContext) {
+	if h.checkpoints == nil {
+		jsonError(c, http.StatusServiceUnavailable, "Workspace branch switching is unavailable.")
+		return
+	}
+	var input struct {
+		Branch string `json:"branch"`
+	}
+	c.Request().Body = http.MaxBytesReader(c.Writer(), c.Request().Body, 8192)
+	if !bindJSONOrBadRequest(c, &input, "A local branch is required.") {
+		return
+	}
+	directory, ok := h.workspaceDirectory(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request().Context()
+	root, err := workspace.GitRoot(ctx, directory)
+	if err != nil {
+		workspaceResult(c, nil, err)
+		return
+	}
+	releaseSession, err := h.checkpoints.ReserveSessionMaintenance(c.Param("id"))
+	if err != nil {
+		workspaceResult(c, nil, err)
+		return
+	}
+	defer releaseSession()
+	releaseWorkspace, err := h.checkpoints.ReserveWorkspaceBranchSwitch(ctx, root)
+	if err != nil {
+		workspaceResult(c, nil, err)
+		return
+	}
+	defer releaseWorkspace()
+	// Once admitted, let Git finish updating the index and files even if the UI closes.
+	if err := workspace.SwitchBranch(context.WithoutCancel(ctx), root, input.Branch); err != nil {
+		workspaceResult(c, nil, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (h *HTTPController) WorkspaceGitDiff(c WebContext) {
 	staged, valid := workspaceFlag(c, "staged")
 	if !valid {
@@ -79,6 +134,22 @@ func (h *HTTPController) WorkspaceTree(c WebContext) {
 	if root, ok := h.workspaceDirectory(c); ok {
 		data, err := workspace.OpenTree(root, c.Query("path"), showHidden)
 		workspaceResult(c, data, err)
+	}
+}
+
+func (h *HTTPController) WorkspaceFiles(c WebContext) {
+	root := strings.TrimSpace(c.Query("workingDirectory"))
+	if c.Param("id") != "" {
+		var ok bool
+		root, ok = h.workspaceDirectory(c)
+		if !ok {
+			return
+		}
+	}
+	ctx := c.Request().Context()
+	paths, err := workspace.SearchFiles(ctx, root, c.Query("q"))
+	if ctx.Err() == nil {
+		workspaceResult(c, paths, err)
 	}
 }
 

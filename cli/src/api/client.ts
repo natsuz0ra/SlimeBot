@@ -91,6 +91,12 @@ export class APIClient {
     });
   }
 
+  searchWorkspaceFiles(id: string, workingDirectory: string, q: string, signal: AbortSignal): Promise<string[]> {
+    const params = new URLSearchParams(id ? { q } : { workingDirectory, q });
+    const endpoint = id ? `/api/sessions/${encodeURIComponent(id)}/workspace/files` : "/api/working-directory/files";
+    return this.request(`${endpoint}?${params}`, { signal });
+  }
+
   deleteSession(id: string): Promise<void> {
     return this.request(`/api/sessions/${id}`, { method: "DELETE" }).then(() => {});
   }

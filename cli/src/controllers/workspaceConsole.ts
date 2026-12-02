@@ -1,26 +1,20 @@
 import type { APIClient } from "../api/client.js";
-import type { AppAction, AppState } from "../types.js";
-import { formatContextTokenCount } from "../utils/contextSize.js";
+import type { AppAction } from "../types.js";
 import { formatTimestamp } from "../utils/format.js";
 
-export type WorkspaceConsoleApi = Pick<APIClient, "listCheckpoints" | "updateSettings">;
+export type WorkspaceConsoleApi = Pick<APIClient, "listCheckpoints">;
 
 interface WorkspaceConsoleControllerOptions {
   api: WorkspaceConsoleApi;
   dispatch: (action: AppAction) => void;
   appendSystem: (content: string) => void;
-  getState: () => AppState;
   getSessionId: () => string;
-  getOutputBudgetTokens: () => number;
-  setOutputBudgetTokens: (tokens: number) => void;
-  refreshContextUsage: (sessionId: string, modelId: string) => Promise<void>;
 }
 
-/** Checkpoint and usage command orchestration outside the root Ink component. */
+/** Checkpoint command orchestration outside the root Ink component. */
 export function createWorkspaceConsoleController(options: WorkspaceConsoleControllerOptions) {
   const {
-    api, dispatch, appendSystem, getState, getSessionId,
-    getOutputBudgetTokens, setOutputBudgetTokens, refreshContextUsage,
+    api, dispatch, appendSystem, getSessionId,
   } = options;
 
   const handleCheckpointCommand = async (input: string) => {
@@ -47,40 +41,5 @@ export function createWorkspaceConsoleController(options: WorkspaceConsoleContro
     dispatch({ type: "SET_VIEW", view: "checkpoint" });
   };
 
-  const handleUsageCommand = async (input: string) => {
-    const trimmed = input.trim();
-    if (trimmed === "budget" || trimmed.startsWith("budget ")) {
-      const raw = trimmed.slice(6).trim();
-      if (!raw) {
-        appendSystem(
-          getOutputBudgetTokens() > 0
-            ? `Current session output token budget: ${formatContextTokenCount(getOutputBudgetTokens())}. Use /usage budget <tokens|0> to change.`
-            : "Session output token budget is unlimited. Use /usage budget <tokens> to set a limit.",
-        );
-        return;
-      }
-      const parsed = Number(raw.replace(/[,_]/g, ""));
-      if (!Number.isFinite(parsed) || parsed < 0) {
-        appendSystem("Usage: /usage budget <non-negative integer|0>");
-        return;
-      }
-      const nextBudget = Math.round(parsed);
-      try {
-        await api.updateSettings({ sessionOutputTokenBudget: nextBudget });
-        setOutputBudgetTokens(nextBudget);
-        if (getSessionId() && getState().modelId) await refreshContextUsage(getSessionId(), getState().modelId);
-        appendSystem(
-          nextBudget > 0
-            ? `Session output token budget set to ${formatContextTokenCount(nextBudget)}.`
-            : "Session output token budget cleared (unlimited).",
-        );
-      } catch (error) {
-        appendSystem(`Failed to update output budget: ${(error as Error).message}`);
-      }
-      return;
-    }
-    dispatch({ type: "SET_VIEW", view: "usage" });
-  };
-
-  return { handleCheckpointCommand, handleUsageCommand };
+  return { handleCheckpointCommand };
 }

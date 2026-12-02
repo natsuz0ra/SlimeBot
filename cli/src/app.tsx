@@ -26,6 +26,8 @@ import TeamView from "./components/TeamView.js";
 import { ModelEditor } from "./components/ModelEditor.js";
 import { ProviderEditor, PROVIDERS } from "./components/ProviderEditor.js";
 import { TextInput } from "./components/TextInput.js";
+import { useFileMentions } from "./hooks/useFileMentions.js";
+import { insertFileMention } from "../../shared/chat-protocol/fileMentions.js";
 import { Timeline } from "./components/Timeline.js";
 import { UpdateView } from "./components/UpdateView.js";
 import { UsageView } from "./components/UsageView.js";
@@ -46,7 +48,6 @@ import { buildSandboxMenuItems, type SandboxMenuAction } from "./utils/sandboxSe
 import { CLI_ACCENT_COLOR, clearScreen, setTerminalTitle, terminalWorkspaceLayout } from "./utils/terminal.js";
 import { CLI_THEME } from "./utils/theme.js";
 import { SHOW_CLI_THINKING } from "./utils/timelineFormat.js";
-import { getOutputBudgetStatus } from "./utils/usage.js";
 import { CLISocket } from "./ws/socket.js";
 import type {
   AppAction,
@@ -101,7 +102,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const [commandHintCursor, setCommandHintCursor] = React.useState(0);
   const [backgroundTaskCount, setBackgroundTaskCount] = React.useState(0);
   const [contextCompacting, setContextCompacting] = React.useState(false);
-  const [outputBudgetTokens, setOutputBudgetTokens] = React.useState<number>(0);
   const border = "─".repeat(width);
 
   const [state, dispatch] = useReducer(
@@ -112,6 +112,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   stateRef.current = state;
 
   const apiRef = useRef(new APIClient(apiURL, cliToken));
+  const fileMentions = useFileMentions(apiRef.current, state.inputValue, state.sessionId || "", state.cwd, state.view === "chat" && !isCommand(state.inputValue));
   const providerMenuRef = useRef<LLMProvider | null>(null);
   const pendingProviderDeleteRef = useRef<{ id: string; at: number } | null>(null);
   const socketRef = useRef<CLISocket | null>(null);
@@ -192,16 +193,12 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     getState: () => stateRef.current,
   }), [appendSystem]);
 
-  const { handleCheckpointCommand, handleUsageCommand } = React.useMemo(() => createWorkspaceConsoleController({
+  const { handleCheckpointCommand } = React.useMemo(() => createWorkspaceConsoleController({
     api: apiRef.current,
     dispatch,
     appendSystem,
-    getState: () => stateRef.current,
     getSessionId: () => sessionRef.current.id,
-    getOutputBudgetTokens: () => outputBudgetTokens,
-    setOutputBudgetTokens,
-    refreshContextUsage,
-  }), [appendSystem, outputBudgetTokens, refreshContextUsage]);
+  }), [appendSystem]);
 
 
   useEffect(() => {
@@ -238,7 +235,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const loadDefaultModel = useCallback(async () => {
     try {
       const settings = await apiRef.current.getSettings();
-      setOutputBudgetTokens(Number(settings.sessionOutputTokenBudget) || 0);
       const configs = await apiRef.current.listLLMConfigs();
       const model = configs.find((c) => c.id === settings.defaultModel) ?? configs[0];
       const modelId = model?.id ?? "";
@@ -1200,7 +1196,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       checkpoint: handleCheckpointCommand,
       compactContext: handleCompactContext,
       showContext: handleShowContext,
-      usage: handleUsageCommand,
+      usage: async () => { dispatch({ type: "SET_VIEW", view: "usage" }); },
       background: async (input) => {
         const socket = socketRef.current;
         const parts = input.split(/\s+/).filter(Boolean);
@@ -1242,7 +1238,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     handleCheckpointCommand,
     handleCompactContext,
     handleShowContext,
-    handleUsageCommand,
     loadMCPConfigs,
     loadModels,
     loadProviders,
@@ -1338,6 +1333,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     : MODEL_PROVIDER_ORDER;
 
   useCliKeyboard({
+    fileMentionOpen: Boolean(fileMentions.mention),
     state,
     cooperativeView,
     menuPageSize,
@@ -1373,7 +1369,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const topLevelThinkingActive = state.timeline.some((entry) =>
     entry.kind === "thinking" && entry.thinkingDone !== true
   );
-  const budgetStatus = getOutputBudgetStatus(state.contextUsage);
   const isFullSubview = state.view === "menu"
     || state.view === "checkpoint"
     || state.view === "usage"
@@ -1418,18 +1413,12 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           <Text> </Text>
         </>
       )}
-      {(state.contextUsage || budgetStatus || backgroundTaskCount > 0) && (
+      {(state.contextUsage || backgroundTaskCount > 0) && (
         <Box justifyContent="space-between">
           <Text>
             {state.contextUsage && (
               <Text color={state.contextUsage.usedPercent >= 90 ? CLI_THEME.error : state.contextUsage.usedPercent >= 70 ? CLI_THEME.warning : CLI_THEME.success}>
                 {formatContextUsageStatus(state.contextUsage, width)}
-              </Text>
-            )}
-            {budgetStatus && (budgetStatus.tone === "warning" || budgetStatus.tone === "danger") && (
-              <Text color={budgetStatus.tone === "danger" ? CLI_THEME.error : CLI_THEME.warning} bold>
-                {state.contextUsage ? " · " : ""}
-                {budgetStatus.exceeded ? "BUDGET EXCEEDED (/usage budget)" : `BUDGET ${budgetStatus.percent}%`}
               </Text>
             )}
           </Text>
@@ -1448,7 +1437,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           <TextInput
             key={state.inputKey}
             value={state.inputValue}
-            placeholder={state.streaming ? "Type to steer current turn, or press Esc to cancel..." : "Ask anything or type / for commands..."}
+            placeholder={state.streaming ? "Steer current turn · @ files · Esc cancel" : "Ask anything · @ files · / commands"}
+            onCaretChange={fileMentions.setCaret}
             onChange={(value) => dispatch({ type: "SET_INPUT", value } as AppAction)}
             onSubmit={(rawValue) => {
               const value = rawValue.trim();
@@ -1486,11 +1476,29 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               return next;
             }}
             onEscape={() => {
+              if (fileMentions.mention) {
+                fileMentions.dismiss();
+                return;
+              }
               if (state.inputValue) {
                 dispatch({ type: "SET_INPUT", value: "" } as AppAction);
               }
             }}
-            onBeforeInput={(_, key) => {
+            onBeforeInput={(input, key, setOffset) => {
+              if (fileMentions.mention && !key.shift && !key.meta && !key.ctrl) {
+                const path = fileMentions.files[fileMentions.selected];
+                if (path && (key.upArrow || key.downArrow)) {
+                  fileMentions.move(key.upArrow ? -1 : 1);
+                  return true;
+                }
+                if (path && ((key.return && input !== "\n") || key.tab)) {
+                  const result = insertFileMention(state.inputValue, fileMentions.mention, path);
+                  dispatch({ type: "SET_INPUT", value: result.value });
+                  setOffset(result.caret);
+                  return true;
+                }
+                if (fileMentions.loading && key.return && input !== "\n") return true;
+              }
               if (!hasCommandHints) return false;
               if (key.upArrow || key.downArrow) {
                 setCommandHintCursor((current) => (
@@ -1543,7 +1551,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         <UsageView
           columns={width}
           height={workspaceLayout.height}
-          outputBudgetTokens={outputBudgetTokens || state.contextUsage?.outputBudgetTokens}
           loadSummary={(groupBy, opts) => apiRef.current.getUsageSummary(groupBy, opts)}
           onClose={() => dispatch({ type: "SET_VIEW", view: "chat" } as AppAction)}
         />
@@ -1789,7 +1796,19 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         </Box>
       )}
 
-      {state.view === "chat" && !state.streaming && !hasCommandHints && (
+      {fileMentions.mention && (
+        <Box flexDirection="column">
+          {fileMentions.files.slice(Math.max(0, fileMentions.selected - 5), Math.max(6, fileMentions.selected + 1)).map(path => {
+            const selected = fileMentions.files[fileMentions.selected] === path;
+            return <Text key={path} color={selected ? CLI_THEME.accent : CLI_THEME.secondary} wrap="truncate">{selected ? "❯ " : "  "}{path}</Text>;
+          })}
+          <Text color={CLI_HINT_COLOR} wrap="truncate">
+            {fileMentions.loading ? "Searching workspace files…" : fileMentions.error ? "Could not search workspace files" : fileMentions.files.length ? "↑↓ select · Enter / Tab reference · Esc close" : "No matching files"}
+          </Text>
+        </Box>
+      )}
+
+      {state.view === "chat" && !state.streaming && !hasCommandHints && !fileMentions.mention && (
         <Box justifyContent="space-between">
           <Text color={CLI_HINT_COLOR} wrap="truncate">
             {getChatFooterHint(state.planMode, state.approvalMode)}{width >= 88 ? " · ^O tools · ^K compact" : ""}

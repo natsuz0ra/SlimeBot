@@ -451,8 +451,6 @@ test("dispatchWSMessage preserves extended context usage layers, budget, and coo
   const received: Array<{
     state?: string;
     layersCount: number;
-    outputBudgetTokens?: number;
-    outputBudgetUsed?: number;
   }> = [];
 
   dispatchWSMessage(
@@ -466,8 +464,6 @@ test("dispatchWSMessage preserves extended context usage layers, budget, and coo
       availablePercent: 53,
       isCompacted: false,
       state: "cooldown",
-      outputBudgetTokens: 100000,
-      outputBudgetUsed: 82000,
       layers: [
         { layer: "system", tokens: 4000 },
         { layer: "history", tokens: 56000 },
@@ -483,8 +479,6 @@ test("dispatchWSMessage preserves extended context usage layers, budget, and coo
         received.push({
           state: usage.state,
           layersCount: usage.layers?.length ?? 0,
-          outputBudgetTokens: usage.outputBudgetTokens,
-          outputBudgetUsed: usage.outputBudgetUsed,
         });
       },
     },
@@ -493,8 +487,6 @@ test("dispatchWSMessage preserves extended context usage layers, budget, and coo
   assert.deepEqual(received, [{
     state: "cooldown",
     layersCount: 2,
-    outputBudgetTokens: 100000,
-    outputBudgetUsed: 82000,
   }]);
 });
 

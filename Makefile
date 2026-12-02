@@ -5,7 +5,6 @@ SHELL := /bin/sh
 deps:
 	npm install --prefix frontend
 	npm install --prefix desktop
-	npm install --prefix cli/packages/ink
 	npm install --prefix cli
 
 build:

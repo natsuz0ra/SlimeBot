@@ -24,7 +24,7 @@ function stageCLIBundle() {
   if (existsSync(path.join(cliDir, 'node_modules'))) {
     run(process.execPath, [process.env.npm_execpath, '--prefix', 'cli', 'run', 'build'])
   } else if (!existsSync(cliBundle)) {
-    throw new Error('Missing cli/dist/index.js and cli/node_modules. Run `npm --prefix cli/packages/ink ci && npm --prefix cli ci` first.')
+    throw new Error('Missing cli/dist/index.js and cli/node_modules. Run `npm --prefix cli ci` first.')
   }
   if (!existsSync(cliEntry) || !existsSync(cliBundle)) {
     throw new Error('CLI build did not produce cli/cli.cjs and cli/dist/index.js')

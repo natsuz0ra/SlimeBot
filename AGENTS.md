@@ -238,7 +238,7 @@ Any repository structure changes must update this file in the same PR.
 
 ## Build, Test, and Development Commands
 
-- `make deps`: install renderer, Electron, and CLI npm dependencies.
+- `make deps`: install renderer, Electron, and CLI npm dependencies. Install CLI dependencies from `cli/` so the linked Ink package shares the CLI's React installation.
 - `npm run dev`: start Electron with its loopback Go host and a Vite renderer with hot reload.
 - `npm run build` or `make build`: build the frontend into `web/dist` and compile the `slimebot` executable with the desktop renderer.
 - `make package`: build CLI and ACP archives under `dist/` using the `slimebot_cli` tag.
@@ -272,7 +272,7 @@ Pull requests should include a clear summary, test commands run, linked issues w
 
 ## Release Publishing Notes
 
-Official Release packages are built on GitHub Actions, not locally. After a release branch such as `dev/1.27.1` is merged into `main`, create and push the matching stable tag from the merged `main` commit:
+Official Release packages are built on GitHub Actions, not locally. CI and Release both use Node.js 24. Linux CI installs ripgrep before running Go integration tests. After a release branch such as `dev/1.27.1` is merged into `main`, create and push the matching stable tag from the merged `main` commit:
 
 ```bash
 git checkout main

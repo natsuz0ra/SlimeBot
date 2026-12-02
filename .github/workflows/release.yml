@@ -44,16 +44,12 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
-          cache-dependency-path: |
-            cli/package-lock.json
-            cli/packages/ink/package-lock.json
+          cache-dependency-path: cli/package-lock.json
 
       - name: Install dependencies
-        run: |
-          npm ci --prefix cli/packages/ink
-          npm ci --prefix cli
+        run: npm ci --prefix cli
 
       - name: Build CLI and ACP packages
         env:
@@ -103,14 +99,13 @@ jobs:
           cache: true
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
             desktop/package-lock.json
             cli/package-lock.json
-            cli/packages/ink/package-lock.json
-      - run: npm ci --prefix frontend && npm ci --prefix desktop && npm ci --prefix cli/packages/ink && npm ci --prefix cli
+      - run: npm ci --prefix frontend && npm ci --prefix desktop && npm ci --prefix cli
       - name: Build macOS Desktop
         shell: bash
         run: |
@@ -142,14 +137,13 @@ jobs:
           cache: true
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
             desktop/package-lock.json
             cli/package-lock.json
-            cli/packages/ink/package-lock.json
-      - run: npm ci --prefix frontend && npm ci --prefix desktop && npm ci --prefix cli/packages/ink && npm ci --prefix cli
+      - run: npm ci --prefix frontend && npm ci --prefix desktop && npm ci --prefix cli
         shell: pwsh
       - run: npm --prefix desktop run package:win
       - name: Upload Desktop assets
@@ -157,6 +151,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $files = Get-ChildItem desktop/dist -File | Where-Object { $_.Name -eq 'latest.yml' -or $_.Name -like 'SlimeBot-*-windows-x64.exe*' }
-          if ($files.Count -eq 0) { throw 'No Desktop assets were built' }
-          gh release upload $env:RELEASE_VERSION @($files.FullName) --clobber
+          $version = $env:RELEASE_VERSION.Substring(1)
+          $installer = "desktop/dist/SlimeBot-${version}-windows-x64.exe"
+          $files = @($installer, "$installer.blockmap", 'desktop/dist/latest.yml')
+          foreach ($file in $files) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing Desktop asset: $file" }
+          }
+          gh release upload $env:RELEASE_VERSION @files --clobber

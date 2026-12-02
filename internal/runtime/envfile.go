@@ -164,10 +164,14 @@ func parseEnvKey(line string) (string, bool) {
 	return key, true
 }
 
+// ReadEnvValue returns an empty value when the config file or key is absent.
 func ReadEnvValue(key string) (string, error) {
 	envPath := getEnvPath()
 
 	raw, err := os.ReadFile(envPath)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}

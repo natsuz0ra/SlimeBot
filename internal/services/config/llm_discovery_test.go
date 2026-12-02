@@ -324,6 +324,11 @@ func TestDiscoveryAndSavedModelProjectCatalogCapabilities(t *testing.T) {
 	if err != nil || len(discovered) != 1 || discovered[0].ContextSize <= 0 || discovered[0].Thinking == nil || discovered[0].Thinking.CanDisable {
 		t.Fatalf("discovery did not borrow GLM capability/context: %+v, %v", discovered, err)
 	}
+	// The GLM 5.3 protocol override includes medium alongside the catalog levels.
+	wantLevels := []string{"low", "medium", "high", "max"}
+	if !slices.Equal(discovered[0].Thinking.Levels, wantLevels) {
+		t.Fatalf("discovered thinking levels = %v, want %v", discovered[0].Thinking.Levels, wantLevels)
+	}
 	created, err := svc.Create(t.Context(), LLMConfigCreateInput{Name: "GLM", ProviderID: provider.ID, Model: "glm-5.3"})
 	if err != nil || created.Thinking == nil || created.ProviderRegionID != "coding" {
 		t.Fatalf("created=%+v err=%v", created, err)
@@ -333,7 +338,10 @@ func TestDiscoveryAndSavedModelProjectCatalogCapabilities(t *testing.T) {
 		t.Fatalf("listed=%+v err=%v", listed, err)
 	}
 	got, err := svc.Get(t.Context(), created.ID)
-	if err != nil || got.Thinking == nil || got.ProviderRegionID != "coding" || !slices.Equal(got.Thinking.Levels, []string{"low", "high", "max"}) {
+	if err != nil || got.Thinking == nil || got.ProviderRegionID != "coding" {
 		t.Fatalf("get=%+v err=%v", got, err)
+	}
+	if !slices.Equal(got.Thinking.Levels, wantLevels) {
+		t.Fatalf("saved model thinking levels = %v, want %v", got.Thinking.Levels, wantLevels)
 	}
 }

@@ -88,16 +88,19 @@ func TestSettingsService_UpdatePreservesOtherSettingsStoreWrites(t *testing.T) {
 }
 
 func TestSettingsService_GetReturnsEnvErrors(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	t.Setenv("SLIMEBOT_HOME", t.TempDir())
+	envPath := filepath.Join(runtime.SlimeBotHomeDir(), "config.cfg")
+	if err := os.Mkdir(envPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	store := &memorySettingsStore{values: map[string]string{}}
 	svc := NewSettingsService(store)
 
 	_, err := svc.Get(context.Background())
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected os.ErrNotExist, got %v", err)
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || pathErr.Path != envPath {
+		t.Fatalf("expected read error for %s, got %v", envPath, err)
 	}
 }
 
@@ -122,23 +125,16 @@ func TestSettingsService_UpdateValidatesApprovalMode(t *testing.T) {
 }
 
 func TestSettingsService_GetIncludesMessagePlatformRuntimeDefaults(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	envPath := filepath.Join(runtime.SlimeBotHomeDir(), "config.cfg")
-	if err := os.MkdirAll(filepath.Dir(envPath), 0o755); err != nil {
-		t.Fatalf("mkdir env dir failed: %v", err)
-	}
-	if err := os.WriteFile(envPath, nil, 0o644); err != nil {
-		t.Fatalf("write env failed: %v", err)
-	}
+	t.Setenv("SLIMEBOT_HOME", t.TempDir())
 
 	store := &memorySettingsStore{values: map[string]string{}}
 	svc := NewSettingsService(store)
 	got, err := svc.Get(context.Background())
 	if err != nil {
 		t.Fatalf("Get failed: %v", err)
+	}
+	if got.WebSearchAPIKey != "" || got.ProxyURL != "" {
+		t.Fatal("web search key and proxy should be empty before the config file is created")
 	}
 
 	if got.MessagePlatformThinkingLevel != "off" {
@@ -150,6 +146,7 @@ func TestSettingsService_GetIncludesMessagePlatformRuntimeDefaults(t *testing.T)
 }
 
 func TestSettingsService_GetIncludesSandboxDefaults(t *testing.T) {
+	t.Setenv("SLIMEBOT_HOME", t.TempDir())
 	store := &memorySettingsStore{values: map[string]string{}}
 	svc := NewSettingsService(store)
 
@@ -178,6 +175,7 @@ func TestSettingsService_GetIncludesSandboxDefaults(t *testing.T) {
 }
 
 func TestSettingsService_GetIncludesMemoryDefaults(t *testing.T) {
+	t.Setenv("SLIMEBOT_HOME", t.TempDir())
 	store := &memorySettingsStore{values: map[string]string{}}
 	svc := NewSettingsService(store)
 

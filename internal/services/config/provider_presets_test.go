@@ -30,7 +30,15 @@ func TestProviderPresetRequestTargets(t *testing.T) {
 					}
 					switch name {
 					case llm.ProviderAnthropic:
-						if target.Headers["X-Api-Key"] != "test-key" || target.Headers["Anthropic-Version"] == "" {
+						wantKey := "test-key"
+						switch preset.ID {
+						case "minimax", "minimax-cn", "commandcode", "nous":
+							wantKey = ""
+							if target.Headers["Authorization"] != "Bearer test-key" {
+								t.Fatalf("Anthropic bearer authorization = %v", target.Headers)
+							}
+						}
+						if target.Headers["X-Api-Key"] != wantKey || target.Headers["Anthropic-Version"] == "" {
 							t.Fatalf("Anthropic headers = %v", target.Headers)
 						}
 					case llm.ProviderGemini:
@@ -48,6 +56,21 @@ func TestProviderPresetRequestTargets(t *testing.T) {
 		check("default", preset.Endpoints)
 		for _, region := range preset.Regions {
 			check(region.ID, region.Endpoints)
+		}
+	}
+}
+
+func TestOpenCodeZenPresetAllowsAnonymousInference(t *testing.T) {
+	zen := providerPreset("opencode-zen")
+	if !ProviderPresetAllowsNoAPIKey(zen.ID) || ProviderPresetAllowsNoAPIKey("opencode-go") {
+		t.Fatal("expected Zen to allow keyless access and Go to require a key")
+	}
+	for protocol, endpoint := range zen.Endpoints {
+		for _, key := range []string{"", llm.NoAPIKey} {
+			cfg := llm.ModelRuntimeConfig{Provider: protocol, PresetID: zen.ID, BaseURL: endpoint, APIKey: key}
+			if got := llm.ResolveInferenceEndpoint(t.Context(), cfg).Headers["Authorization"]; got != "Bearer public" {
+				t.Errorf("%s with key %q: Authorization = %q", protocol, key, got)
+			}
 		}
 	}
 }

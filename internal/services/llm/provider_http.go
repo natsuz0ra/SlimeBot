@@ -38,8 +38,8 @@ type ProviderEndpoint struct {
 // Azure providers saved before v1 support can still have a bare resource URL.
 func ResolveProviderEndpoint(cfg ModelRuntimeConfig) ProviderEndpoint {
 	target := ProviderEndpoint{BaseURL: cfg.BaseURL, Headers: make(map[string]string, len(cfg.Headers)+2)}
-	key := cfg.APIKey
-	if key == "no-key-required" {
+	key := strings.TrimSpace(cfg.APIKey)
+	if key == NoAPIKey {
 		key = ""
 	}
 
@@ -54,7 +54,7 @@ func ResolveProviderEndpoint(cfg ModelRuntimeConfig) ProviderEndpoint {
 			switch {
 			case anthropicAPIKeyOnly(cfg.PresetID, endpointHost(cfg.BaseURL)) || cfg.AuthHeader == "x-api-key":
 				target.Headers["X-Api-Key"] = key
-			case cfg.AuthHeader == "bearer":
+			case cfg.AuthHeader == "bearer" || anthropicBearerOnly(cfg):
 				target.Headers["Authorization"] = "Bearer " + key
 			default:
 				target.Headers["X-Api-Key"] = key
@@ -77,18 +77,27 @@ func ResolveProviderEndpoint(cfg ModelRuntimeConfig) ProviderEndpoint {
 			}
 		}
 	}
+	if key == "" && openCodeFamily(cfg) == "zen" {
+		target.Headers["Authorization"] = "Bearer " + OpenCodeAnonymousKey
+	}
 	for name, value := range cfg.Headers {
 		target.Headers[http.CanonicalHeaderKey(name)] = value
 	}
 	return target
 }
 
-const openCodeSessionHeader = "X-Opencode-Session"
+const (
+	NoAPIKey             = "no-key-required"
+	OpenCodeAnonymousKey = "public"
+
+	openCodeSessionHeader = "X-Opencode-Session"
+	sessionAffinityHeader = "X-Session-Affinity"
+)
 
 // OpenCodeEndpoint returns the official gateway family for a configured base URL.
 func OpenCodeEndpoint(baseURL string) string {
 	u, err := url.Parse(baseURL)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "opencode.ai") {
+	if err != nil || u.Scheme != "https" || !hostMatches(strings.ToLower(u.Hostname()), "opencode.ai") {
 		return ""
 	}
 	path := strings.Trim(u.Path, "/") + "/"
@@ -102,23 +111,63 @@ func OpenCodeEndpoint(baseURL string) string {
 	}
 }
 
+func openCodeFamily(cfg ModelRuntimeConfig) string {
+	if family := OpenCodeEndpoint(cfg.BaseURL); family != "" {
+		return family
+	}
+	switch cfg.PresetID {
+	case "opencode-go":
+		return "go"
+	case "opencode-zen":
+		return "zen"
+	default:
+		return ""
+	}
+}
+
 // ResolveInferenceEndpoint adds routing information once per logical operation.
 // The same local conversation scope already follows main and auxiliary requests.
 func ResolveInferenceEndpoint(ctx context.Context, cfg ModelRuntimeConfig) ProviderEndpoint {
 	target := ResolveProviderEndpoint(cfg)
-	if OpenCodeEndpoint(target.BaseURL) == "" {
-		return target
-	}
-	if strings.TrimSpace(target.Headers[openCodeSessionHeader]) == "" {
-		if id := PrivacyScopeFromContext(ctx).SessionID; id != "" {
-			hash := sha256.Sum256([]byte("slimebot/opencode/" + id))
-			target.Headers[openCodeSessionHeader] = fmt.Sprintf("ses_%x", hash[:16])
-		} else {
-			target.Headers[openCodeSessionHeader] = "ses_" + uuid.NewString()
+	setDefault := func(name, value string) {
+		if _, exists := target.Headers[name]; !exists {
+			target.Headers[name] = value
 		}
 	}
-	if target.Headers["User-Agent"] == "" {
-		target.Headers["User-Agent"] = "SlimeBot/" + version.Info().Version
+	sessionID := PrivacyScopeFromContext(ctx).SessionID
+	if openCodeFamily(cfg) != "" {
+		id := strings.TrimSpace(target.Headers[openCodeSessionHeader])
+		if id == "" {
+			if sessionID != "" {
+				hash := sha256.Sum256([]byte("slimebot/opencode/" + sessionID))
+				id = fmt.Sprintf("ses_%x", hash[:16])
+			} else {
+				id = "ses_" + uuid.NewString()
+			}
+		}
+		for _, name := range []string{openCodeSessionHeader, "X-Opencode-Session-Id", sessionAffinityHeader, "X-Session-Id"} {
+			setDefault(name, id)
+		}
+		setDefault("User-Agent", "SlimeBot/"+version.Info().Version)
+	}
+	host := endpointHost(target.BaseURL)
+	switch {
+	case cfg.PresetID == "kimi-code", cfg.PresetID == "kimi-code-cn",
+		(host == "api.kimi.ai" || host == "api.kimi.com") && endpointHasPath(target.BaseURL, "/coding"):
+		setDefault("User-Agent", "claude-code/0.1.0")
+	}
+	if sessionID != "" && (host == "api.x.ai" || cfg.PresetID == "xai") {
+		setDefault("X-Grok-Conv-Id", sessionID)
+	}
+	if host == "openrouter.ai" || host == "ai-gateway.vercel.sh" || host == "api.kilo.ai" {
+		setDefault("Http-Referer", "https://slimebot.dev")
+		setDefault("X-Title", "SlimeBot")
+	}
+	if host == "api.kilo.ai" && sessionID != "" {
+		setDefault(sessionAffinityHeader, sessionID)
+	}
+	if hostMatches(host, "aliyuncs.com") || hostMatches(host, "qianwenaiapi.com") || hostMatches(host, "qwencloudapi.com") {
+		setDefault("X-Dashscope-Cachecontrol", "enable")
 	}
 	return target
 }
@@ -135,6 +184,30 @@ func anthropicAPIKeyOnly(presetID, host string) bool {
 		host == "anthropic.com" || strings.HasSuffix(host, ".anthropic.com") ||
 		(strings.HasPrefix(host, "bedrock-runtime.") && strings.HasSuffix(host, ".amazonaws.com")) ||
 		(strings.HasPrefix(host, "bedrock-mantle.") && strings.HasSuffix(host, ".api.aws")) || IsAzureHost(host)
+}
+
+func anthropicBearerOnly(cfg ModelRuntimeConfig) bool {
+	switch cfg.PresetID {
+	case "minimax", "minimax-cn", "commandcode", "nous":
+		return true
+	}
+	switch endpointHost(cfg.BaseURL) {
+	case "api.commandcode.ai", "inference-api.nousresearch.com":
+		return true
+	case "api.minimax.io", "api.minimaxi.com":
+		return endpointHasPath(cfg.BaseURL, "/anthropic")
+	default:
+		return false
+	}
+}
+
+func hostMatches(host, domain string) bool {
+	return host == domain || strings.HasSuffix(host, "."+domain)
+}
+
+func endpointHasPath(baseURL, prefix string) bool {
+	endpoint, err := url.Parse(baseURL)
+	return err == nil && (endpoint.Path == prefix || strings.HasPrefix(endpoint.Path, prefix+"/"))
 }
 
 func endpointHost(baseURL string) string {

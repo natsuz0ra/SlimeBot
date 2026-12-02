@@ -268,7 +268,7 @@ func providerRuntimeKey(provider domain.LLMProvider) string {
 	if provider.APIKey != "" {
 		return provider.APIKey
 	}
-	return "no-key-required"
+	return llm.NoAPIKey
 }
 
 func (s *LLMConfigService) Delete(ctx context.Context, id string) error {

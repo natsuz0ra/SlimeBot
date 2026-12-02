@@ -50,6 +50,11 @@ func providerPreset(id string) ProviderPreset {
 	return ProviderPreset{}
 }
 
+// ProviderPresetAllowsNoAPIKey reports whether a preset accepts an empty key.
+func ProviderPresetAllowsNoAPIKey(id string) bool {
+	return providerPreset(id).NoKey
+}
+
 func (p ProviderPreset) region(id, protocol, baseURL string) ProviderPresetRegion {
 	if id == "" && len(p.Regions) > 0 {
 		if i := slices.IndexFunc(p.Regions, func(r ProviderPresetRegion) bool {

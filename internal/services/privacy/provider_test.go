@@ -112,6 +112,61 @@ func TestProviderMasksWholeRequestAndRestoresJSON(t *testing.T) {
 	}
 }
 
+func TestProviderRecoversFromMalformedToolArguments(t *testing.T) {
+	s, _, ctx := setup(t)
+	const secret = "MySecret123"
+	const malformedHistory = `{"value":"MySecret123"`
+	const malformed = `{"value":`
+	const concatenated = `{"first":1}{"second":2}`
+	want := []string{"{}", "{}", malformed, concatenated, invalidToolArgumentsJSON, invalidToolArgumentsJSON, invalidToolArgumentsJSON}
+	messages := []llm.ChatMessage{
+		{Role: "user", Content: "password: " + secret},
+		{Role: "assistant", ToolCalls: []llm.ToolCallInfo{
+			{ID: "old-1", Name: "file_write", Arguments: malformedHistory},
+			{ID: "old-2", Name: "file_write", Arguments: " \n\t "},
+		}},
+	}
+	next := fakeProvider{run: func(_ context.Context, _ llm.ModelRuntimeConfig, sent []llm.ChatMessage, _ []llm.ToolDef, _ llm.StreamCallbacks) (*llm.StreamResult, error) {
+		p := placeholderRE.FindString(sent[0].Content)
+		if p == "" {
+			t.Fatalf("user secret was not masked: %q", sent[0].Content)
+		}
+		old := sent[1].ToolCalls
+		if old[0].Arguments != strings.ReplaceAll(malformedHistory, secret, p) || old[1].Arguments != "{}" {
+			t.Fatalf("unexpected replayed arguments: %+v", old)
+		}
+		raw := []string{
+			"", " \r\n ", malformed, concatenated,
+			`{"value":"` + p,
+			`{"value":"` + strings.TrimSuffix(p, "}}"),
+			`{"value":"{{ SB_PASSWORD_`,
+		}
+		calls := make([]llm.ToolCallInfo, len(raw))
+		for i, args := range raw {
+			calls[i] = llm.ToolCallInfo{Name: "file_write", Arguments: args}
+		}
+		return &llm.StreamResult{Type: llm.StreamResultToolCalls, ToolCalls: calls,
+			AssistantMessage: llm.ChatMessage{Role: "assistant", ToolCalls: calls}}, nil
+	}}
+	result, err := s.Wrap(next).StreamChatWithTools(ctx, llm.ModelRuntimeConfig{}, messages, nil, llm.StreamCallbacks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, calls := range [][]llm.ToolCallInfo{result.ToolCalls, result.AssistantMessage.ToolCalls} {
+		if len(calls) != len(want) {
+			t.Fatalf("unexpected calls: %+v", calls)
+		}
+		for i, args := range want {
+			if calls[i].Arguments != args {
+				t.Errorf("call %d arguments = %q, want %q", i, calls[i].Arguments, args)
+			}
+		}
+	}
+	if json.Valid([]byte(invalidToolArgumentsJSON)) || messages[1].ToolCalls[0].Arguments != malformedHistory {
+		t.Fatal("invalid output became valid JSON or replay mutated the original input")
+	}
+}
+
 func TestFailClosedAndWarn(t *testing.T) {
 	for _, mode := range []string{"block", "warn", "settings_error", "model_error", "panic"} {
 		t.Run(mode, func(t *testing.T) {

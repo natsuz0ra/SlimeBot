@@ -1,12 +1,15 @@
 package openai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	llmsvc "slimebot/internal/services/llm"
 
@@ -87,21 +90,37 @@ func (c *OpenAIClient) StreamChatWithTools(
 	}
 
 	cache := &llmsvc.ThinkingRefusals
-	for retries := 0; ; retries++ {
+	openCode := llmsvc.OpenCodeEndpoint(target.BaseURL) != ""
+	bareBackoff := [...]time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
+	for retries, bareRetries := 0, 0; ; {
 		plan := llmsvc.ResolveThinkingPlan(modelConfig, cache)
 		attempt := params
 		if plan.ReplayDeepSeek || plan.ReplayMiniMax {
 			attempt.Messages = buildRequestMessages(messages, capabilities.SupportsDeveloperRole, plan)
 		}
 		applyThinkingPlan(&attempt, plan)
-		result, sawStreamEvent, err := streamChatCompletion(ctx, client, attempt, callbacks)
+		var response *http.Response
+		result, sawStreamEvent, err := streamChatCompletion(ctx, client, attempt, callbacks, option.WithResponseInto(&response))
 		if err == nil {
 			return result, nil
+		}
+		if !sawStreamEvent && openCode && isOpenCodeBareBadRequest(response) {
+			if bareRetries == len(bareBackoff) {
+				return nil, fmt.Errorf("OpenCode returned HTTP 400 without error details: %w", err)
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(bareBackoff[bareRetries]):
+			}
+			bareRetries++
+			continue
 		}
 		var upstream *openai.Error
 		if sawStreamEvent || retries >= llmsvc.MaxThinkingRetries || !errors.As(err, &upstream) {
 			return nil, target.ClassifyError(err)
 		}
+		retries++
 		if (upstream.StatusCode == 400 || upstream.StatusCode == 422) && params.StreamOptions.IncludeUsage.Valid() && isStreamUsageUnsupported(upstream) {
 			params.StreamOptions = openai.ChatCompletionStreamOptionsParam{}
 			continue
@@ -112,8 +131,31 @@ func (c *OpenAIClient) StreamChatWithTools(
 	}
 }
 
-func streamChatCompletion(ctx context.Context, client openai.Client, params openai.ChatCompletionNewParams, callbacks llmsvc.StreamCallbacks) (*llmsvc.StreamResult, bool, error) {
-	stream := client.Chat.Completions.NewStreaming(ctx, params)
+func isOpenCodeBareBadRequest(response *http.Response) bool {
+	if response == nil || response.StatusCode != http.StatusBadRequest || response.Body == nil {
+		return false
+	}
+	// The SDK buffers the response body but extracts only the nested "error" field.
+	const maxBody = 64 << 10
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
+	response.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(body), response.Body), response.Body}
+	var fields map[string]json.RawMessage
+	if err != nil || len(body) > maxBody || json.Unmarshal(body, &fields) != nil || fields == nil {
+		return false
+	}
+	for _, key := range []string{"error", "message", "msg", "code", "type", "param", "detail", "reason", "description"} {
+		if _, exists := fields[key]; exists {
+			return false
+		}
+	}
+	return true
+}
+
+func streamChatCompletion(ctx context.Context, client openai.Client, params openai.ChatCompletionNewParams, callbacks llmsvc.StreamCallbacks, opts ...option.RequestOption) (*llmsvc.StreamResult, bool, error) {
+	stream := client.Chat.Completions.NewStreaming(ctx, params, opts...)
 	acc := openai.ChatCompletionAccumulator{}
 	defer stream.Close()
 	var textBuf, reasoningBuf strings.Builder
@@ -179,10 +221,14 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 	if len(choice.Message.ToolCalls) > 0 {
 		var calls []llmsvc.ToolCallInfo
 		for _, tc := range choice.Message.ToolCalls {
+			args := tc.Function.Arguments
+			if strings.TrimSpace(args) == "" {
+				args = "{}"
+			}
 			calls = append(calls, llmsvc.ToolCallInfo{
 				ID:        tc.ID,
 				Name:      tc.Function.Name,
-				Arguments: tc.Function.Arguments,
+				Arguments: args,
 			})
 		}
 		return &llmsvc.StreamResult{

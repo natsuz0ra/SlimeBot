@@ -11,6 +11,7 @@ export interface UsageSummary {
   workingDirectory?: string
   requestCount: number
   inputTokens: number
+  totalInputTokens?: number
   outputTokens: number
   cacheCreationInputTokens: number
   cacheReadInputTokens: number

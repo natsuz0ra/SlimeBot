@@ -131,15 +131,16 @@ func NewCore(cfg config.Config) (*Core, error) {
 	skillStore := skillsvc.NewFileSystemSkillStore(cfg.SkillsRoot)
 	skillPackage := skillsvc.NewSkillPackageService(skillStore, cfg.SkillsRoot)
 	skillRuntime := skillsvc.NewSkillRuntimeServiceWithOptions(skillStore, cfg.SkillsRoot, skillsvc.SkillRuntimeOptions{
-		StateDir: cfg.SkillsRoot,
-		Sources:  skillsvc.DefaultGlobalSkillSources(cfg.HermesSkillsRoots),
+		StateDir:       cfg.SkillsRoot,
+		Sources:        skillsvc.DefaultGlobalSkillSources(cfg.HermesSkillsRoots),
+		IncludeBuiltin: true,
 	})
 
 	chatUpload := chatsvc.NewChatUploadService(cfg.ChatUploadRoot)
 	memoryService := memorysvc.NewServiceFromSettings(repo)
 	scheduleService := schedulesvc.NewService(repo, nil, schedulesvc.Options{})
 	skillLearning := skillsvc.NewLearningService(providerFactory, skillRuntime)
-	usageService := usagesvc.NewService(repo, repo)
+	usageService := usagesvc.NewService(repo)
 	planService, err := plansvc.NewPlanService()
 	if err != nil {
 		return nil, err

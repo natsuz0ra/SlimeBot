@@ -23,13 +23,7 @@ func ResolveRequestConfig(c ModelRuntimeConfig) (ModelRuntimeConfig, error) {
 			if defaultOutput {
 				c.MaxOutputTokens = max(c.MaxOutputTokens, min(c.ContextSize-1, plan.BudgetTokens+4096))
 			}
-			if c.OutputTokenLimit > 0 && plan.BudgetTokens >= c.OutputTokenLimit {
-				return c, fmt.Errorf("thinking budget %d requires more than the %d remaining output tokens", plan.BudgetTokens, c.OutputTokenLimit)
-			}
 		}
-	}
-	if c.OutputTokenLimit > 0 {
-		c.MaxOutputTokens = min(c.MaxOutputTokens, c.OutputTokenLimit)
 	}
 	if c.MaxOutputTokens >= c.ContextSize {
 		return c, fmt.Errorf("输出/思考预算 %d 已达到上下文窗口 %d，请调整模型配置", c.MaxOutputTokens, c.ContextSize)

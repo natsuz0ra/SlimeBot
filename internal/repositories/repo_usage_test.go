@@ -16,7 +16,7 @@ func TestUsageSummaryGroupsBySessionModelAndProject(t *testing.T) {
 	ctx := context.Background()
 	records := []domain.UsageRecord{
 		{ID: "one", RootSessionID: "root", SessionID: "root", ModelConfigID: "config", Model: "gpt", WorkingDirectory: "/work/a", InputTokens: 100, OutputTokens: 20, CacheReadInputTokens: 40, TotalTokens: 120},
-		{ID: "two", RootSessionID: "root", SessionID: "child", ModelConfigID: "config", Model: "claude", WorkingDirectory: "/work/a", InputTokens: 10, OutputTokens: 5, CacheCreationInputTokens: 3, CacheReadInputTokens: 8, TotalTokens: 18},
+		{ID: "two", RootSessionID: "root", SessionID: "child", Provider: "anthropic", ModelConfigID: "config", Model: "claude", WorkingDirectory: "/work/a", InputTokens: 10, OutputTokens: 5, CacheCreationInputTokens: 3, CacheReadInputTokens: 8, TotalTokens: 18},
 		{ID: "three", RootSessionID: "other", SessionID: "other", Model: "gpt", WorkingDirectory: "/work/b", InputTokens: 1, OutputTokens: 2, TotalTokens: 3},
 	}
 	for i := range records {
@@ -37,12 +37,8 @@ func TestUsageSummaryGroupsBySessionModelAndProject(t *testing.T) {
 		}
 	}
 	items, err := repo.SummarizeUsage(ctx, domain.UsageQuery{GroupBy: domain.UsageGroupByProject, RootSessionID: "root"})
-	if err != nil || len(items) != 1 || items[0].RequestCount != 2 || items[0].CacheReadInputTokens != 48 || items[0].TotalTokens != 138 {
+	if err != nil || len(items) != 1 || items[0].RequestCount != 2 || items[0].CacheReadInputTokens != 48 || items[0].TotalInputTokens != 121 || items[0].TotalTokens != 138 {
 		t.Fatalf("project summary: %+v %v", items, err)
-	}
-	output, err := repo.SessionOutputTokens(ctx, "root")
-	if err != nil || output != 25 {
-		t.Fatalf("output = %d %v", output, err)
 	}
 	if _, err := repo.SummarizeUsage(ctx, domain.UsageQuery{GroupBy: "day"}); err == nil {
 		t.Fatal("invalid groupBy accepted")

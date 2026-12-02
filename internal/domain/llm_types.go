@@ -26,9 +26,7 @@ type ModelRuntimeConfig struct {
 	ThinkingLevel string
 	// MaxOutputTokens is resolved once and shared with context budgeting.
 	MaxOutputTokens int
-	// OutputTokenLimit is the remaining session budget for the request.
-	OutputTokenLimit int
-	Purpose          string
+	Purpose         string
 }
 
 // ThinkingCapability describes the reasoning controls available for a saved model.
@@ -53,6 +51,8 @@ type ToolDef struct {
 type ChatMessage struct {
 	// SourceInboxID ties host-delivered messages to their atomic durable receipt.
 	SourceInboxID string `json:"sourceInboxId,omitempty"`
+	// SourceMessageID links a live user input to its existing UI history row.
+	SourceMessageID string `json:"-"`
 	// SourceKind is host metadata. Provider adapters serialize explicit wire fields.
 	SourceKind string `json:"sourceKind,omitempty"`
 	// ContextLayer identifies prompt accounting metadata; it is never sent to providers.

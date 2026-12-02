@@ -127,19 +127,3 @@ func TestMessagesDeepSeekToolReasoningReplayGuard(t *testing.T) {
 		t.Fatalf("DeepSeek tool reasoning replay: %s, error %v", raw, err)
 	}
 }
-
-func TestThinkingRetryRespectsRemainingSessionOutputBudget(t *testing.T) {
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		fmt.Fprint(w, `{"error":{"type":"invalid_request_error","message":"thinking.type must be enabled"}}`)
-	}))
-	defer server.Close()
-	cfg := llm.ModelRuntimeConfig{BaseURL: server.URL, APIKey: "local-test-key", Model: "claude-sonnet-5", ThinkingLevel: "off", OutputTokenLimit: 512}
-	_, err := NewAnthropicClient().StreamChatWithTools(t.Context(), cfg, []llm.ChatMessage{{Role: "user", Content: "hi"}}, nil, llm.StreamCallbacks{})
-	if err == nil || !strings.Contains(err.Error(), "512 remaining") || calls != 1 {
-		t.Fatalf("calls=%d, error=%v", calls, err)
-	}
-}

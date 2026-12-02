@@ -19,14 +19,6 @@ func (r *Repository) RecordUsage(ctx context.Context, record *domain.UsageRecord
 	return r.dbWithContext(ctx).Create(record).Error
 }
 
-func (r *Repository) SessionOutputTokens(ctx context.Context, rootSessionID string) (int64, error) {
-	var total int64
-	err := r.dbWithContext(ctx).Model(&domain.UsageRecord{}).
-		Where("root_session_id = ?", rootSessionID).
-		Select("COALESCE(SUM(output_tokens), 0)").Scan(&total).Error
-	return total, err
-}
-
 func (r *Repository) SummarizeUsage(ctx context.Context, query domain.UsageQuery) ([]domain.UsageSummary, error) {
 	groupColumns := "root_session_id"
 	selectColumns := "root_session_id, root_session_id AS group_key"
@@ -52,8 +44,12 @@ func (r *Repository) SummarizeUsage(ctx context.Context, query domain.UsageQuery
 		db = db.Where("created_at < ?", *query.Until)
 	}
 	items := []domain.UsageSummary{}
+	// Anthropic reports uncached input separately. OpenAI and Gemini include cache reads in input_tokens.
 	err := db.Select(selectColumns + `, COUNT(*) AS request_count,
 		SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
+		SUM(CASE WHEN LOWER(provider) = 'anthropic'
+			THEN input_tokens + cache_creation_input_tokens + cache_read_input_tokens
+			ELSE input_tokens END) AS total_input_tokens,
 		SUM(cache_creation_input_tokens) AS cache_creation_input_tokens,
 		SUM(cache_read_input_tokens) AS cache_read_input_tokens,
 		SUM(total_tokens) AS total_tokens`).

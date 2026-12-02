@@ -47,6 +47,7 @@ type UsageSummary struct {
 	WorkingDirectory         string `json:"workingDirectory,omitempty"`
 	RequestCount             int64  `json:"requestCount"`
 	InputTokens              int64  `json:"inputTokens"`
+	TotalInputTokens         int64  `json:"totalInputTokens"`
 	OutputTokens             int64  `json:"outputTokens"`
 	CacheCreationInputTokens int64  `json:"cacheCreationInputTokens"`
 	CacheReadInputTokens     int64  `json:"cacheReadInputTokens"`
@@ -56,5 +57,4 @@ type UsageSummary struct {
 type UsageStore interface {
 	RecordUsage(ctx context.Context, record *UsageRecord) error
 	SummarizeUsage(ctx context.Context, query UsageQuery) ([]UsageSummary, error)
-	SessionOutputTokens(ctx context.Context, rootSessionID string) (int64, error)
 }

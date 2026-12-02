@@ -37,7 +37,6 @@ export interface AppSettings {
   memoryCharLimit?: number
   memoryUserCharLimit?: number
   memoryNudgeInterval?: number
-  sessionOutputTokenBudget?: number
 }
 
 export interface MemoryTargetState {

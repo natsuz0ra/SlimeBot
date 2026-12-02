@@ -23,10 +23,11 @@ type SkillSource struct {
 	ReadOnly bool
 }
 
-// SkillRuntimeOptions configures external skill discovery.
+// SkillRuntimeOptions configures built-in skills and external discovery.
 type SkillRuntimeOptions struct {
-	StateDir string
-	Sources  []SkillSource
+	StateDir       string
+	Sources        []SkillSource
+	IncludeBuiltin bool
 }
 
 type skillEnabledState struct {

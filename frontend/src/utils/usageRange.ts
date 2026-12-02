@@ -1,4 +1,3 @@
-import type { ContextUsageData } from '../api/chatSocket'
 import type { UsageGroup, UsageSummary } from '../api/usage'
 import { isMessagePlatformSessionId, platformSessionName } from './messagePlatformSessions'
 
@@ -7,16 +6,6 @@ export type UsageTimeRange = 'all' | 'today' | '7d' | '30d'
 export interface UsageTimeWindow {
   since?: string
   until?: string
-}
-
-export interface OutputBudgetProgress {
-  budget: number
-  used: number
-  remaining: number
-  percent: number
-  barPercent: number
-  tone: 'normal' | 'warning' | 'danger'
-  exceeded: boolean
 }
 
 export function resolveUsageTimeRange(range: UsageTimeRange, now: Date = new Date()): UsageTimeWindow {
@@ -60,36 +49,4 @@ export function canJumpToUsageSession(row: UsageSummary): boolean {
   const id = (row.rootSessionId || '').trim()
   if (!id || !row.sessionExists) return false
   return !row.sessionKind || row.sessionKind === 'chat'
-}
-
-export function getOutputBudgetProgress(
-  usage?: Pick<ContextUsageData, 'outputBudgetTokens' | 'outputBudgetUsed'> | null,
-): OutputBudgetProgress | null {
-  if (!usage) return null
-  const budget = Math.round(Number(usage.outputBudgetTokens) || 0)
-  if (budget <= 0) return null
-  const used = Math.max(0, Math.round(Number(usage.outputBudgetUsed) || 0))
-  const remaining = Math.max(0, budget - used)
-  const exceeded = used >= budget
-  const rawPercent = Math.round((used / budget) * 100)
-  const percent = exceeded ? Math.max(100, rawPercent) : Math.min(99, Math.max(0, rawPercent))
-  const barPercent = Math.min(100, Math.max(0, percent))
-  const tone: OutputBudgetProgress['tone'] = exceeded
-    ? 'danger'
-    : rawPercent >= 80
-      ? 'warning'
-      : 'normal'
-  return {
-    budget,
-    used,
-    remaining,
-    percent,
-    barPercent,
-    tone,
-    exceeded,
-  }
-}
-
-export function isBudgetExceededError(rawError: string | undefined | null): boolean {
-  return /session output token budget exceeded/i.test(rawError || '')
 }

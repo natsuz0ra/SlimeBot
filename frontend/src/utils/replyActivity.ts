@@ -1,5 +1,6 @@
 import type { ToolCallItem } from '@/api/chat'
 import type { ReplyTimelineEntry } from '@/types/chat'
+import { getToolCallCommandLabel, getToolCallLabel, getToolCallStatusLabel } from '../composables/chat/useToolCallDisplay'
 import type { EmbeddedTimelineEntry } from './agentTeam'
 import { buildLightweightToolDisplay, type LightweightToolDisplay } from './toolDisplay'
 
@@ -88,4 +89,29 @@ export function summarizeReplyTools(tools: ToolCallItem[]) {
     }
   }
   return { commands, edits, other, lightweight }
+}
+
+export function getReplyToolSegmentActivity(steps: readonly ReplyToolSegmentStep[], t: (key: string) => string) {
+  let activeThinking = false
+  for (let index = steps.length - 1; index >= 0; index--) {
+    const step = steps[index]!
+    if (step.kind === 'thinking') {
+      activeThinking ||= !step.entry.done
+      continue
+    }
+
+    const { toolName, command, status } = step.item
+    if (status !== 'executing' && status !== 'reviewing' && status !== 'pending') continue
+
+    let label = getToolCallLabel(toolName, t)
+    if (toolName === 'exec' && command === 'run' && status !== 'reviewing') label = t('replyToolRunningCommand')
+    if (toolName === 'computer') label = t('computerUse.title')
+    if (toolName === 'memory') label = t('memorySettings')
+
+    const review = status === 'reviewing' ? getToolCallStatusLabel(status, t) : ''
+    const commandLabel = getToolCallCommandLabel(toolName, command, t)
+    return { activeHint: [review, label, commandLabel].filter(Boolean).join(' · '), hasActiveTool: true }
+  }
+
+  return { activeHint: activeThinking ? t('thinkingLabel') : '', hasActiveTool: false }
 }

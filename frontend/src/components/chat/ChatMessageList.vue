@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
@@ -67,7 +67,33 @@ const history = computed<Array<HistoryNavItem | MessageItem>>(() => {
   return extra.length ? [...nav, ...extra] : nav
 })
 const activeId = ref<string | null>(null)
+const highlightedMessageId = ref<string | null>(null)
+const prependedMessageIds = new Set<string>()
 let anchors: HTMLElement[] = []
+let highlightTimeout: number | undefined
+
+function clearMessageHighlight() {
+  window.clearTimeout(highlightTimeout)
+  highlightTimeout = undefined
+  highlightedMessageId.value = null
+}
+
+watch(() => store.currentSessionId, clearMessageHighlight, { flush: 'sync' })
+onBeforeUnmount(clearMessageHighlight)
+
+watch(() => props.messages, (next, prev) => {
+  if (!prev || prev.length === 0 || next.length === 0 || next[0]?.sessionId !== prev[0]?.sessionId) {
+    prependedMessageIds.clear()
+    return
+  }
+  const prevFirstId = prev[0]?.id
+  if (!prevFirstId || next[0]?.id === prevFirstId) return
+  const prevFirstIndex = next.findIndex(item => item.id === prevFirstId)
+  if (prevFirstIndex <= 0) return
+  for (let i = 0; i < prevFirstIndex; i += 1) {
+    prependedMessageIds.add(next[i]!.id)
+  }
+}, { flush: 'sync' })
 
 function setScroller(el: unknown) {
   scroller.value = el instanceof HTMLElement ? el : null
@@ -98,7 +124,10 @@ function updateActiveMessage() {
 
 function jumpToMessage(id: string) {
   const target = anchors.find(anchor => anchor.dataset.historyMessage === id)
+  clearMessageHighlight()
   if (target) {
+    highlightedMessageId.value = id
+    highlightTimeout = window.setTimeout(clearMessageHighlight, 2200)
     emit('jumpToMessage', target)
     return
   }
@@ -145,20 +174,25 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
   <section :ref="setScroller" class="messages-section scroll-area min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6" :class="{ 'has-history-nav': history.length > 1 }">
     <div ref="content" class="chat-messages-body flex min-w-0 flex-col gap-5 max-w-[760px] mx-auto">
       <div
-        v-if="loadingOlderHistory"
-        class="flex justify-center py-2"
+        v-for="item in visibleMessages"
+        :key="item.id"
+        :data-message-id="item.id"
+        :data-history-message="item.role === 'user' ? item.id : undefined"
+        :class="{ 'search-message-focus': item.role !== 'user' && item.id === focusedMessageId }"
+        class="message-anchor min-w-0"
       >
-        <svg class="loading-spinner-accent animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-        </svg>
-      </div>
-      <div v-for="item in visibleMessages" :key="item.id" :data-message-id="item.id" :data-history-message="item.role === 'user' ? item.id : undefined" :class="{ 'search-message-focus': item.id === focusedMessageId }" class="message-anchor min-w-0">
-        <ChatMessageItem :item="item">
+        <ChatMessageItem
+          :item="item"
+          :animate="!prependedMessageIds.has(item.id)"
+          :focused="item.id === focusedMessageId || item.id === highlightedMessageId"
+        >
           <template #steering="{ messageId }">
-            <div v-if="steeringOwners.get(messageId) === item.id" :data-message-id="messageId" :data-history-message="messageId"
-              :class="{ 'search-message-focus': messageId === focusedMessageId }" class="message-anchor steering-message min-w-0">
-              <ChatMessageItem :item="messagesById.get(messageId)!" />
+            <div v-if="steeringOwners.get(messageId) === item.id" :data-message-id="messageId" :data-history-message="messageId" class="message-anchor steering-message min-w-0">
+              <ChatMessageItem
+                :item="messagesById.get(messageId)!"
+                :animate="!prependedMessageIds.has(messageId)"
+                :focused="messageId === focusedMessageId || messageId === highlightedMessageId"
+              />
             </div>
           </template>
         </ChatMessageItem>
@@ -167,6 +201,18 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
       <button v-if="hasNewerHistory" type="button" class="search-latest-link" :disabled="loadingNewerMessages" @click="emit('scrollToBottom')">{{ t('chatSearchLatest') }} ↓</button>
     </div>
   </section>
+
+  <div
+    v-if="loadingOlderHistory"
+    class="older-history-spinner pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center justify-center rounded-full px-2.5 py-1.5"
+    role="status"
+    aria-live="polite"
+  >
+    <svg class="loading-spinner-accent animate-spin-icon w-4 h-4" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+    </svg>
+  </div>
 
   <ChatHistoryNav v-if="history.length > 1" :messages="history" :active-id="activeId" @jump="jumpToMessage" />
 
@@ -187,12 +233,14 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 <style scoped>
 .chat-messages-body { padding-block-end: var(--chat-composer-height, 0px); }
 .message-anchor { scroll-margin-block: 24px; border-radius: 14px; }
-.steering-message { padding-block: 4px 18px; }
-.search-message-focus { outline: 2px solid var(--sb-brand); outline-offset: 7px; background: var(--primary-alpha-05); }
+.steering-message { padding-block: 4px 18px; padding-inline: 4px; }
+.search-message-focus { outline: 1.5px solid var(--primary-alpha-40); outline-offset: 4px; background: var(--primary-alpha-04); }
 .search-latest-link { align-self: center; color: var(--sb-brand); font-size: 13px; padding: 8px 16px; border-radius: 999px; background: var(--primary-alpha-10); cursor: pointer; }
 .search-latest-link:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
 .has-history-nav { padding-inline-start: 46px; }
-@media (min-width: 768px) {
-  :global(.desktop-body:not(.desktop-body--has-rail)) .has-history-nav { padding-inline-end: 46px; }
+.older-history-spinner {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--floating-elevation-shadow);
 }
 </style>

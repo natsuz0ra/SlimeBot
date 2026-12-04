@@ -13,7 +13,7 @@ test('chat message containers prevent page-level horizontal overflow', () => {
 
   assert.match(listSource, /messages-section[^"]*\bmin-w-0\b[^"]*\boverflow-x-hidden\b/)
   assert.match(listSource, /class="[^"]*\bflex\b[^"]*\bmin-w-0\b[^"]*"/)
-  assert.match(itemSource, /class="[^"]*\bflex\b[^"]*\bmin-w-0\b[^"]*message-animate/)
+  assert.match(itemSource, /class="[^"]*\bflex\b[^"]*\bmin-w-0\b[^"]*"[\s\S]*?animate\s*\?\s*'message-animate'\s*:\s*''/)
   assert.match(itemSource, /class="[^"]*\bmin-w-0\b[^"]*text-sm/)
   assert.match(assistantBodySource, /assistant-reply-body[^"]*\bmin-w-0\b/)
   assert.match(homeStyles, /\.chat-content-shell\s*\{[\s\S]*?min-width:\s*0;/)

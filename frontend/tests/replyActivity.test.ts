@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ToolCallItem } from '../src/api/chat'
+import { i18n } from '../src/i18n'
 import type { ReplyTimelineEntry } from '../src/types/chat'
 import type { EmbeddedTimelineEntry } from '../src/utils/agentTeam'
-import { omitTodoUpdateTimeline, splitReplyActivity, summarizeReplyTools } from '../src/utils/replyActivity'
+import { getReplyToolSegmentActivity, omitTodoUpdateTimeline, splitReplyActivity, summarizeReplyTools, type ReplyToolSegmentStep } from '../src/utils/replyActivity'
 
 const tool = (toolCallId: string, toolName: string, command = 'read', status: ToolCallItem['status'] = 'completed'): ToolCallItem =>
   ({ toolCallId, toolName, command, status, params: {}, requiresApproval: false })
@@ -120,3 +121,60 @@ test('tool summaries count run commands and successful edits without double coun
   assert.equal(result.other, 3)
   assert.equal(result.lightweight.length, 1)
 })
+
+const toolStep = (item: ToolCallItem): ReplyToolSegmentStep => ({ kind: 'tool', id: item.toolCallId, item })
+
+for (const locale of ['zh-CN', 'en-US'] as const) {
+  const activity = (steps: ReplyToolSegmentStep[]) => getReplyToolSegmentActivity(steps, key => i18n.global.t(key, {}, { locale }))
+  const zh = locale === 'zh-CN'
+
+  test(`active reply tools use concise labels in ${locale}`, () => {
+    const cases = [
+      ['file_read', 'read', '读取文件', 'Read File'],
+      ['file_edit', 'edit', '编辑文件', 'Edit File'],
+      ['file_write', 'write', '写入文件', 'Write File'],
+      ['exec', 'run', '执行命令', 'Running command'],
+      ['grep', 'search', '内容搜索', 'Grep'],
+      ['glob', 'search', '文件匹配', 'Glob'],
+      ['web_search', 'search', '网络搜索', 'Web Search'],
+      ['web_extract', 'extract', '网页提取', 'Web Extract'],
+      ['run_subagent', 'run', '子代理', 'Sub-agent'],
+      ['computer', 'screenshot', '电脑操作 · screenshot', 'Computer Use · screenshot'],
+      ['memory', 'add', '记忆 · add', 'Memory · add'],
+      ['schedule', 'create', '定时任务', 'Schedule'],
+      ['github', 'search_repositories', 'github · search_repositories', 'github · search_repositories'],
+      ['custom_tool', '', 'custom_tool', 'custom_tool'],
+    ] as const
+
+    for (const [name, command, chinese, english] of cases) {
+      assert.deepEqual(activity([toolStep(tool(name, name, command, 'executing'))]), {
+        activeHint: zh ? chinese : english,
+        hasActiveTool: true,
+      }, name)
+    }
+
+    assert.equal(activity([toolStep(tool('review', 'file_edit', 'edit', 'reviewing'))]).activeHint,
+      zh ? '审查中 · 编辑文件' : 'Reviewing · Edit File')
+  })
+
+  test(`the latest active tool takes priority over thinking in ${locale}`, () => {
+    const thinking = { kind: 'thinking', id: 'thinking', content: 'Reasoning', done: false } as const
+    const thinkingStep = { kind: 'thinking', id: thinking.id, entry: thinking } as const
+    const first = toolStep(tool('first', 'exec', 'run', 'executing'))
+    const second = toolStep(tool('second', 'file_read', 'read', 'pending'))
+    const completed = toolStep(tool('completed', 'file_write', 'write'))
+
+    assert.deepEqual(activity([completed, thinkingStep]), {
+      activeHint: zh ? '思考中...' : 'Thinking...',
+      hasActiveTool: false,
+    })
+    assert.deepEqual(activity([first, second, completed, thinkingStep]), {
+      activeHint: zh ? '读取文件' : 'Read File',
+      hasActiveTool: true,
+    })
+    assert.deepEqual(activity([completed, { ...thinkingStep, entry: { ...thinking, done: true } }]), {
+      activeHint: '',
+      hasActiveTool: false,
+    })
+  })
+}

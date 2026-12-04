@@ -76,7 +76,7 @@ const totals = computed(() => workspaceLineTotals(props.git))
         <code v-else class="utility-row-value">—</code>
       </button>
     </section>
-    <section class="utility-card glass-card motion-cascade" style="--reveal-index: 1">
+    <section v-if="agents.length > 0" class="utility-card glass-card motion-cascade" style="--reveal-index: 1">
       <button class="utility-row utility-agent-heading" type="button" @click="emit('agents')">
         <span class="utility-row-icon" aria-hidden="true"><Users :size="15" /></span>
         <span class="utility-row-label grow truncate">{{ t('desktopAgents') }}</span>
@@ -86,7 +86,6 @@ const totals = computed(() => workspaceLineTotals(props.git))
         <span class="truncate">{{ agent.title }}</span>
         <small class="truncate" :title="agent.activity">{{ cooperativeStatus(agent.status, english) }}<template v-if="agent.activity"> · {{ agent.activity }}</template></small>
       </button>
-      <p v-if="!agents.length" class="utility-empty">{{ t('desktopNoAgents') }}</p>
     </section>
     <slot name="progress" />
   </aside>
@@ -110,8 +109,7 @@ const totals = computed(() => workspaceLineTotals(props.git))
 .utility-row .utility-editor { color: var(--sb-brand); }
 .utility-row:disabled { opacity: .55; cursor: default; }
 button.utility-row:not(:disabled):hover, .utility-agent:hover { background: var(--bg-hover); }
-.utility-empty, .utility-agent small { color: var(--text-secondary); }
-.utility-empty { padding: 1px 8px 5px; font-size: 11px; }
+.utility-agent small { color: var(--text-secondary); }
 .utility-stats { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; font-family: var(--font-mono); font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; }
 .utility-stats span:first-child { color: var(--tool-success-text); }
 .utility-stats span:nth-child(2) { color: var(--tool-error-text); }

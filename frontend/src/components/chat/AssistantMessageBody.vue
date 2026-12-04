@@ -406,13 +406,13 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
-.assistant-reply-segment--activity :deep(.thinking-block) {
+.assistant-reply-segment--thinking.assistant-reply-segment--activity :deep(.thinking-block) {
   border: 0;
   border-radius: 6px;
   background: transparent;
 }
 
-.assistant-reply-segment--activity :deep(.thinking-summary) {
+.assistant-reply-segment--thinking.assistant-reply-segment--activity :deep(.thinking-summary) {
   min-height: 24px;
   padding: 3px 6px;
   gap: 6px;
@@ -420,11 +420,11 @@ onUnmounted(() => {
   border-radius: 6px;
 }
 
-.assistant-reply-segment--activity :deep(.thinking-dot) {
+.assistant-reply-segment--thinking.assistant-reply-segment--activity :deep(.thinking-dot) {
   margin-inline: 2.5px;
 }
 
-.assistant-reply-segment--activity :deep(.thinking-content) {
+.assistant-reply-segment--thinking.assistant-reply-segment--activity :deep(.thinking-content) {
   margin: 2px 8px 6px 10px;
   padding: 4px 8px;
 }

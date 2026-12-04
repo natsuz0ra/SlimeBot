@@ -22,6 +22,7 @@ import MdiIcon from '@/components/ui/MdiIcon.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import AssistantMessageBody from '@/components/chat/AssistantMessageBody.vue'
 import { formatSize } from '@/utils/format'
+import { formatMessageTime } from '@/utils/messageTime'
 import { useChatContext } from '@/composables/chat/useChatContext'
 import { useToast } from '@/composables/useToast'
 import { openImageLightbox } from '@/composables/useImageLightbox'
@@ -33,9 +34,13 @@ import {
   USER_MESSAGE_VISIBILITY_CHANGE_EVENT,
 } from '@/utils/userMessageCollapse'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   item: MessageItem
-}>()
+  animate?: boolean
+  focused?: boolean
+}>(), {
+  animate: true,
+})
 defineSlots<{ steering?: (props: { messageId: string }) => unknown }>()
 
 const ctx = useChatContext()
@@ -68,6 +73,7 @@ const isCollapsible = computed(() =>
   && (measuredCollapsible.value ?? isLikelyLongUserMessage(props.item.content)),
 )
 const isCollapsed = computed(() => isCollapsible.value && !isExpanded.value)
+const messageTime = computed(() => formatMessageTime(props.item.createdAt))
 
 function measureUserMessage() {
   const content = userMessageContentRef.value
@@ -292,8 +298,9 @@ function handleEditKeydown(event: KeyboardEvent) {
 <template>
   <div
     ref="messageItemRef"
-    class="flex min-w-0 message-animate"
+    class="flex min-w-0"
     :class="[
+      animate ? 'message-animate' : '',
       item.role === 'user' ? 'user-message-item flex-row-reverse gap-3' : 'flex-row',
       item.role === 'user' && ctx.isFailedUserMessage(item.id)
         ? 'items-end'
@@ -314,6 +321,7 @@ function handleEditKeydown(event: KeyboardEvent) {
         item.role === 'user'
           ? ['user-message-shell items-end max-w-[calc(100%-52px)]', isEditing ? 'user-message-shell--editing' : 'user-message-shell--actions']
           : 'w-full',
+        { 'assistant-message-shell': item.role === 'assistant' },
       ]"
     >
       <div
@@ -323,6 +331,7 @@ function handleEditKeydown(event: KeyboardEvent) {
           item.role === 'user'
             ? [
                 'user-bubble rounded-2xl rounded-tr-sm',
+                focused ? 'user-bubble--focused' : '',
                 isEditing ? 'user-bubble--editing w-full' : 'w-full',
                 isBubbleAnimating ? 'user-bubble--animating' : '',
                 isEditing
@@ -434,12 +443,18 @@ function handleEditKeydown(event: KeyboardEvent) {
         class="user-message-actions"
         :class="isBubbleContentHidden ? 'user-message-actions--hidden' : ''"
       >
-        <button type="button" class="message-action-icon" :title="t('copyMessage')" @click="copyMessage">
-          <MdiIcon :path="mdiContentCopy" :size="14" />
-        </button>
-        <button v-if="canEdit" type="button" class="message-action-icon" :disabled="isBubbleAnimating" :title="t('editMessage')" @click="startEdit">
-          <MdiIcon :path="mdiPencilOutline" :size="14" />
-        </button>
+        <time v-if="messageTime" class="message-timestamp" :datetime="item.createdAt" :title="messageTime.full">{{ messageTime.label }}</time>
+        <div class="user-message-action-buttons">
+          <button type="button" class="message-action-icon" :title="t('copyMessage')" @click="copyMessage">
+            <MdiIcon :path="mdiContentCopy" :size="14" />
+          </button>
+          <button v-if="canEdit" type="button" class="message-action-icon" :disabled="isBubbleAnimating" :title="t('editMessage')" @click="startEdit">
+            <MdiIcon :path="mdiPencilOutline" :size="14" />
+          </button>
+        </div>
+      </div>
+      <div v-else-if="item.role === 'assistant' && messageTime && !ctx.isEmptyPlaceholder(item.id)" class="assistant-message-meta">
+        <time class="message-timestamp" :datetime="item.createdAt" :title="messageTime.full">{{ messageTime.label }}</time>
       </div>
     </div>
   </div>
@@ -450,7 +465,8 @@ function handleEditKeydown(event: KeyboardEvent) {
   margin-block: 2px 8px;
 }
 
-.user-message-shell {
+.user-message-shell,
+.assistant-message-shell {
   position: relative;
 }
 
@@ -550,7 +566,7 @@ function handleEditKeydown(event: KeyboardEvent) {
   position: absolute;
   top: 100%;
   right: 0;
-  width: min(100%, 72px);
+  width: min(100%, 180px);
   height: 26px;
   pointer-events: auto;
 }
@@ -561,11 +577,54 @@ function handleEditKeydown(event: KeyboardEvent) {
   right: 2px;
   z-index: 1;
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
   min-height: 16px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.22s ease;
+}
+
+.user-message-action-buttons {
+  display: flex;
+  gap: 4px;
+}
+
+.message-timestamp {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  letter-spacing: 0.01em;
+}
+
+.assistant-message-meta {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.assistant-message-shell:hover .assistant-message-meta,
+.assistant-message-shell:focus-within .assistant-message-meta {
+  opacity: 1;
+}
+
+.assistant-message-meta .message-timestamp {
+  /* Extend the hover target across the gap so the native title stays reachable. */
+  display: block;
+  margin-top: -4px;
+  padding-top: 4px;
+}
+
+.assistant-message-shell:hover .message-timestamp,
+.assistant-message-shell:focus-within .message-timestamp {
+  pointer-events: auto;
 }
 
 .user-message-shell:hover .user-message-actions,
@@ -590,6 +649,10 @@ function handleEditKeydown(event: KeyboardEvent) {
   .user-message-actions--hidden {
     opacity: 0;
     pointer-events: none;
+  }
+
+  .assistant-message-meta {
+    opacity: 0.72;
   }
 }
 
@@ -634,6 +697,15 @@ function handleEditKeydown(event: KeyboardEvent) {
   color: var(--text-primary);
   border-color: var(--sb-brand);
   box-shadow: var(--focus-ring-shadow);
+}
+
+.user-bubble--focused {
+  border-color: var(--sb-brand);
+  box-shadow: 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-12);
+}
+
+:global(.dark) .user-bubble--focused {
+  box-shadow: 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-18);
 }
 
 .message-edit-input {
@@ -732,5 +804,13 @@ function handleEditKeydown(event: KeyboardEvent) {
 :global(.dark) .user-bubble--editing .message-action-btn--primary:hover:not(:disabled) {
   background: var(--color-primary-hover);
   color: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .user-bubble,
+  .user-message-actions,
+  .assistant-message-meta {
+    transition: none;
+  }
 }
 </style>

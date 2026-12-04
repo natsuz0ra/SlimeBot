@@ -135,6 +135,7 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 	sessionID, requestID := req.SessionID, req.RequestID
 	planMode, subagentModelID := req.PlanMode, req.SubagentModelID
 	callbacks := turn.events
+	ctx = s.withSessionCLIWorkspace(ctx, state.session)
 	usageTracker := newContextUsageTracker(state.contextUsage, callbacks.OnContextUsage)
 	requestTeamRuntime := newTeamRuntime(s.teamService, sessionID, requestID)
 	activatedSkills := s.getSessionActivatedSkills(sessionID)
@@ -214,6 +215,7 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 	var planCompleted bool
 	var latestUsage llmsvc.TokenUsage
 	answer, err := s.agent.RunAgentLoop(ctx, state.modelConfig, sessionID, state.contextMessages, state.enabledMCPConfigs, activatedSkills, agentCallbacks, AgentLoopOptions{
+		PlatformOrigin:  turn.request.PlatformOrigin,
 		Cooperative:     cooperative,
 		steering:        func() *turnInbox { v, _ := ctx.Value(turnInboxKey{}).(*turnInbox); return v }(),
 		ApprovalMode:    approvalMode,

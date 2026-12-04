@@ -152,6 +152,8 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 	r := a.replies.Get(chat)
 	if meta["serviceURL"] != "" {
 		r = route{meta["serviceURL"], meta["replyTo"]}
+	} else if meta["replyTo"] != "" {
+		r.messageID = meta["replyTo"]
 	}
 	if !validService(r.service) || !validConversation(chat) {
 		return platforms.PublicConnectionError("No valid Microsoft Teams reply route is available.")

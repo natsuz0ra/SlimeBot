@@ -38,6 +38,7 @@ type Worker struct {
 var (
 	_ platforms.RuntimeAdapter   = (*Worker)(nil)
 	_ platforms.ConnectionTester = (*Worker)(nil)
+	_ platforms.ContextualSender = (*Worker)(nil)
 )
 
 const (
@@ -74,6 +75,21 @@ func NewRuntimeAdapter(raw string, deps platforms.AdapterDeps) (platforms.Runtim
 
 func (w *Worker) Platform() string { return constants.TelegramPlatformName }
 
+func (w *Worker) SendText(chatID, text string) error {
+	return w.adapter.SendText(chatID, text)
+}
+
+func (w *Worker) SendTextWithContext(ctx context.Context, chatID, text string, meta map[string]string) error {
+	return w.adapter.SendTextWithContext(ctx, chatID, text, meta)
+}
+
+func (w *Worker) SendApprovalKeyboard(chatID, text, approveData, rejectData string) error {
+	return w.adapter.SendApprovalKeyboard(chatID, text, approveData, rejectData)
+}
+
+func (w *Worker) SendApprovalWithContext(ctx context.Context, chatID, text, approveData, rejectData string, meta map[string]string) error {
+	return w.adapter.SendApprovalWithContext(ctx, chatID, text, approveData, rejectData, meta)
+}
 func (w *Worker) TestConnection(ctx context.Context) error {
 	_, err := w.adapter.getMe(ctx)
 	return err
@@ -174,6 +190,7 @@ func (w *Worker) processUpdates(ctx context.Context, adapter *Adapter, updates [
 			}
 			continue
 		}
+		inbound.ShowToolProgress = w.policy.ShowToolProgress
 		w.policy.SetCommandAccess(&inbound)
 		if msg.Chat.IsForum && w.configID != "" {
 			w.registerForumMenu(ctx, msg.Chat.ID)

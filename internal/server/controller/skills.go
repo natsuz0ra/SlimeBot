@@ -8,7 +8,7 @@ import (
 
 // ListSkills returns installed skill packages.
 func (h *HTTPController) ListSkills(c WebContext) {
-	items, err := h.skillRuntime.ListSkills()
+	items, err := h.skillRuntime.ForCLIWorkspace(c.Request().Context()).ListSkills()
 	if err != nil {
 		jsonInternalError(c, err)
 		return
@@ -119,9 +119,13 @@ func (h *HTTPController) SetSkillEnabled(c WebContext) {
 		jsonError(c, http.StatusBadRequest, "Invalid request body.")
 		return
 	}
-	if err := h.skillRuntime.SetSkillEnabled(id, req.Enabled); err != nil {
+	runtime := h.skillRuntime.ForCLIWorkspace(c.Request().Context())
+	if err := runtime.SetSkillEnabled(id, req.Enabled); err != nil {
 		jsonInternalError(c, err)
 		return
+	}
+	if h.skillRuntime != runtime {
+		h.skillRuntime.InvalidateCatalog()
 	}
 	c.Status(http.StatusNoContent)
 }

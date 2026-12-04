@@ -1,9 +1,20 @@
 param(
   [string]$Version = $env:SLIMEBOT_VERSION,
-  [string]$Repo = $env:SLIMEBOT_REPO
+  [string]$Repo = $env:SLIMEBOT_REPO,
+  [switch]$WithService,
+  [switch]$NoService
 )
 
 $ErrorActionPreference = "Stop"
+
+foreach ($flag in $args) {
+  switch ($flag) {
+    "--with-service" { $WithService = $true }
+    "--no-service" { $NoService = $true }
+    default { throw "Unknown argument: $flag" }
+  }
+}
+if ($WithService -and $NoService) { throw "Use either --with-service or --no-service." }
 
 if (-not $Repo) {
   $Repo = "natsuz0ra/SlimeBot"
@@ -89,10 +100,7 @@ function Install-FromRelease {
   Write-Host "Downloading SlimeBot $resolvedVersion for $goos/$goarch..."
   Invoke-WebRequest -Uri $url -OutFile $archive
   Expand-Archive -Force -Path $archive -DestinationPath $extractDir
-  & (Join-Path $extractDir "$packageName\install.ps1")
-  if ($LASTEXITCODE) {
-    exit $LASTEXITCODE
-  }
+  & (Join-Path $extractDir "$packageName\install.ps1") -WithService:$WithService -NoService:$NoService
   exit 0
 }
 
@@ -125,6 +133,7 @@ $configPath = Join-Path $homeDir "config.cfg"
 if (-not (Test-Path $configPath)) {
   Set-Content -Path $configPath -Encoding ASCII -Value @"
 DB_PATH=~/.slimebot/storage/data.db
+DAEMON_LISTEN_ADDR=127.0.0.1:0
 SKILLS_ROOT=~/.slimebot/skills
 CHAT_UPLOAD_ROOT=~/.slimebot/storage/chat_uploads
 WEB_SEARCH_API_KEY=YOUR_TAVILY_API_KEY
@@ -139,3 +148,37 @@ if ($pathWasConfigured) {
 } elseif (-not (Get-Command slimebot -ErrorAction SilentlyContinue)) {
   Write-Host "If your shell cannot find slimebot, add this directory to PATH: $shimDir"
 }
+
+function Initialize-BackgroundService {
+  if ($NoService) { return }
+
+  if (-not $WithService) {
+    $answer = $null
+    if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+      try {
+        $answer = Read-Host "Install and start SlimeBot background service now (for scheduled tasks & messaging platforms)? [Y/n]"
+      } catch {
+        # NonInteractive hosts reject Read-Host even if stdin is a terminal.
+      }
+    }
+    if ($null -eq $answer) {
+      Write-Host "To enable the background service, run: slimebot service install && slimebot service start"
+      return
+    }
+    if ($answer -notin "", "y", "yes") { return }
+  }
+
+  $binary = Join-Path $installDir "bin\slimebot.exe"
+  try {
+    & $binary service install
+    if ($LASTEXITCODE -eq 0) {
+      & $binary service start
+      if ($LASTEXITCODE -eq 0) { return }
+    }
+  } catch {
+    Write-Warning $_.Exception.Message
+  }
+  Write-Warning "Could not install and start the background service. Run 'slimebot daemon' to start it manually."
+}
+
+Initialize-BackgroundService

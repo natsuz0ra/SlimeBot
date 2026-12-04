@@ -189,8 +189,14 @@ func (a *adapter) ownNotification(ctx context.Context, e event) bool {
 	}
 }
 
-func (a *adapter) send(ctx context.Context, _ string, text string, _ map[string]string) error {
+func (a *adapter) send(ctx context.Context, chat string, text string, meta map[string]string) error {
 	service := strings.TrimSpace(a.cfg.NotifyService)
+	if meta[platforms.ProactiveMetadataKey] == "true" && chat != "ha_events" {
+		if !strings.HasPrefix(chat, "notify.") {
+			return platforms.PublicConnectionError("Use ha_events or a Home Assistant notify service as the destination.")
+		}
+		service = chat
+	}
 	endpoint := a.cfg.URL + "/api/services/persistent_notification/create"
 	if service != "" {
 		service = strings.TrimPrefix(service, "notify.")

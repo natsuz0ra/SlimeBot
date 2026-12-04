@@ -23,6 +23,7 @@ type RouterConfig struct {
 	CLIToken string
 	// Headless, if true, skips SPA static file routes.
 	Headless bool
+	Daemon   bool
 	// DesktopToken authenticates only the desktop-owned loopback server.
 	DesktopToken string
 }
@@ -37,6 +38,11 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
 	})
 
+	authmw := []func(http.Handler) http.Handler{middleware.RequireLocalToken(rc.CLIToken, rc.DesktopToken)}
+	if rc.Daemon {
+		authmw = append(authmw, middleware.DaemonCLIWorkspace)
+	}
+
 	// REST API
 	r.Route("/api", func(api chi.Router) {
 		api.Use(httprate.LimitByIP(400, time.Minute))
@@ -47,8 +53,10 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			webhooks.Post("/{platform}", handler)
 		})
 
-		authmw := middleware.RequireLocalToken(rc.CLIToken, rc.DesktopToken)
-		api.With(authmw).Route("/", func(api chi.Router) {
+		api.With(authmw...).Route("/", func(api chi.Router) {
+			if rc.Daemon {
+				api.Get("/daemon/status", adapt(httpController.GetDaemonStatus))
+			}
 			api.Get("/sessions/search", adapt(httpController.SearchChats))
 			api.Get("/sessions", adapt(httpController.ListSessions))
 			api.Post("/sessions", adapt(httpController.CreateSession))
@@ -104,11 +112,12 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Delete("/terminal/sessions/{id}", adapt(httpController.DeleteTerminal))
 			api.Post("/settings/proxy/test", adapt(httpController.TestProxyConnection))
 			api.Get("/scheduled-tasks", adapt(httpController.ListScheduledTasks))
+			api.Get("/scheduled-tasks/delivery-targets", adapt(httpController.ListScheduledTaskDeliveryTargets))
 			api.Post("/background-tasks/{id}/actions", adapt(httpController.ActOnBackgroundTask))
 			api.Get("/task-center", adapt(httpController.GetTaskCenter))
 			api.Get("/usage/summary", adapt(httpController.GetUsageSummary))
 			api.Post("/scheduled-tasks", adapt(httpController.CreateScheduledTask))
-			api.Patch("/scheduled-tasks/{id}", adapt(httpController.UpdateScheduledTaskModel))
+			api.Patch("/scheduled-tasks/{id}", adapt(httpController.UpdateScheduledTask))
 			api.Post("/scheduled-tasks/{id}/actions", adapt(httpController.ActOnScheduledTask))
 			api.Get("/scheduled-task-runs", adapt(httpController.ListScheduledTaskRuns))
 			api.Get("/scheduled-task-runs/{id}", adapt(httpController.GetScheduledTaskRun))
@@ -168,9 +177,8 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 	})
 
 	// WebSocket
-	wsAuthmw := middleware.RequireLocalToken(rc.CLIToken, rc.DesktopToken)
-	r.With(wsAuthmw).Get("/ws/terminal", wsController.Terminal)
-	r.With(wsAuthmw).Get("/ws/chat", func(w http.ResponseWriter, req *http.Request) {
+	r.With(authmw...).Get("/ws/terminal", wsController.Terminal)
+	r.With(authmw...).Get("/ws/chat", func(w http.ResponseWriter, req *http.Request) {
 		wsController.Chat(w, req)
 	})
 

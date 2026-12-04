@@ -11,6 +11,7 @@ import (
 	"slimebot/internal/command"
 	"slimebot/internal/logging"
 	"slimebot/internal/runtime"
+	"slimebot/internal/servicecontrol"
 	"slimebot/internal/updater"
 	buildversion "slimebot/internal/version"
 
@@ -23,6 +24,8 @@ func main() {
 		Args:       os.Args[1:],
 		RunCLI:     runCLI,
 		RunDesktop: runDesktop,
+		RunDaemon:  runDaemon,
+		Service:    runService,
 		RunACP:     runACP,
 		Update:     runUpdate,
 		Version: command.VersionInfo{
@@ -77,4 +80,14 @@ func runDesktop() error {
 	_, cleanupLogs, _ := logging.Init(logging.Options{Mode: logging.ModeServer})
 	defer cleanupLogs()
 	return app.RunDesktopHost(os.Stdin, os.Stdout)
+}
+
+func runDaemon() error {
+	_, cleanupLogs, _ := logging.Init(logging.Options{Mode: logging.ModeServer})
+	defer cleanupLogs()
+	return app.RunDaemonFromEnv()
+}
+
+func runService(args []string, stdout io.Writer) error {
+	return servicecontrol.RunCommand(args, stdout, runDaemon)
 }

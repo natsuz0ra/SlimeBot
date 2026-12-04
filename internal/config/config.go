@@ -17,6 +17,7 @@ const (
 
 type Config struct {
 	DBPath            string
+	DaemonListenAddr  string
 	SkillsRoot        string
 	HermesSkillsRoots []string
 
@@ -50,6 +51,7 @@ func load(strict bool) (Config, error) {
 	home := runtime.SlimeBotHomeDir()
 	cfg := Config{
 		DBPath:            getPathEnv("DB_PATH", filepath.Join(home, "storage", "data.db")),
+		DaemonListenAddr:  strings.TrimSpace(getEnv("DAEMON_LISTEN_ADDR", "127.0.0.1:0")),
 		SkillsRoot:        getPathEnv("SKILLS_ROOT", filepath.Join(home, "skills")),
 		HermesSkillsRoots: getPathListEnv("HERMES_SKILLS_ROOTS"),
 		ChatUploadRoot:    getPathEnv("CHAT_UPLOAD_ROOT", filepath.Join(home, "storage", "chat_uploads")),

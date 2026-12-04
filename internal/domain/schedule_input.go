@@ -19,24 +19,33 @@ type ScheduleSpec struct {
 }
 
 type ScheduledTaskCreateInput struct {
-	WorkingDirectory string
-	Name             string
-	Prompt           string
-	SessionID        string
-	Schedule         ScheduleSpec
-	ModelConfigID    string
-	ThinkingLevel    string
-	ApprovalMode     string
-	MaxRuns          int
+	WorkingDirectory   string       `json:"workingDirectory"`
+	Name               string       `json:"name"`
+	Prompt             string       `json:"prompt"`
+	SessionID          string       `json:"-"`
+	Schedule           ScheduleSpec `json:"schedule"`
+	Timezone           string       `json:"timezone"`
+	ModelConfigID      string       `json:"modelConfigId"`
+	ThinkingLevel      string       `json:"thinkingLevel"`
+	ApprovalMode       string       `json:"approvalMode"`
+	MaxRuns            int          `json:"maxRuns"`
+	DeliveryTarget     string       `json:"deliveryTarget"`
+	DeliveryThreadID   string       `json:"deliveryThreadId"`
+	DeliveryOriginJSON string       `json:"-"`
 }
 
 type ScheduledTaskUpdateInput struct {
-	Name          *string
-	Prompt        *string
-	SessionID     *string
-	Schedule      *ScheduleSpec
-	ModelConfigID *string
-	ThinkingLevel *string
-	ApprovalMode  *string
-	MaxRuns       *int
+	Name               *string       `json:"name"`
+	Prompt             *string       `json:"prompt"`
+	SessionID          *string       `json:"-"`
+	WorkingDirectory   *string       `json:"workingDirectory"`
+	Schedule           *ScheduleSpec `json:"schedule"`
+	Timezone           *string       `json:"timezone"`
+	ModelConfigID      *string       `json:"modelConfigId"`
+	ThinkingLevel      *string       `json:"thinkingLevel"`
+	ApprovalMode       *string       `json:"approvalMode"`
+	MaxRuns            *int          `json:"maxRuns"`
+	DeliveryTarget     *string       `json:"deliveryTarget"`
+	DeliveryThreadID   *string       `json:"deliveryThreadId"`
+	DeliveryOriginJSON *string       `json:"-"`
 }

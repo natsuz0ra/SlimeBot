@@ -3,16 +3,19 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"github.com/go-chi/chi/v5"
 	"net/http"
 	"net/http/httptest"
-	"slimebot/internal/domain"
-	"slimebot/internal/repositories"
-	"slimebot/internal/services/schedule"
-	sessionsvc "slimebot/internal/services/session"
 	"strings"
 	"testing"
 	"time"
+
+	"slimebot/internal/domain"
+	"slimebot/internal/platforms"
+	"slimebot/internal/repositories"
+	"slimebot/internal/services/schedule"
+	sessionsvc "slimebot/internal/services/session"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func TestRunHistoryValidatesQuery(t *testing.T) {
@@ -32,6 +35,72 @@ func TestRunHistoryValidatesQuery(t *testing.T) {
 			t.Fatalf("%s: status %d, %s", query, w.Code, w.Body.String())
 		}
 	}
+}
+
+func TestScheduledTaskDeliveryEndpoints(t *testing.T) {
+	ctx := t.Context()
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "schedule_delivery_api"))
+	t.Cleanup(func() { _ = repo.Close() })
+	service := schedule.NewService(repo, nil, schedule.Options{
+		KnownPlatform: platforms.IsKnownPlatform, PlatformSessionLookup: repo.GetPlatformSessionBySessionID,
+	})
+	cfg, err := repo.CreateMessagePlatformConfig(ctx, domain.MessagePlatformConfig{
+		Platform: "qqbot", DisplayName: "QQ Bot", IsEnabled: true,
+		AuthConfigJSON: `{"appId":"app","clientSecret":"private","homeChannel":"c2c:home"}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := repo.CreatePlatformSession(ctx, "test-conversation", "qqbot", "Test Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdatePlatformSessionRoute(ctx, entry.SessionID, domain.ScheduledTaskDeliveryOrigin{
+		Platform: "qqbot", ConfigID: cfg.ID, ChatID: "c2c:peer", ThreadID: "topic",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	h.SetScheduleService(service)
+	h.SetPlatformManager(platforms.NewManager(repo, platforms.AdapterDeps{}))
+	r := chi.NewRouter()
+	r.Post("/api/scheduled-tasks", func(w http.ResponseWriter, req *http.Request) { h.CreateScheduledTask(NewChiContext(w, req)) })
+	r.Patch("/api/scheduled-tasks/{id}", func(w http.ResponseWriter, req *http.Request) { h.UpdateScheduledTask(NewChiContext(w, req)) })
+	r.Get("/api/scheduled-tasks/delivery-targets", func(w http.ResponseWriter, req *http.Request) {
+		h.ListScheduledTaskDeliveryTargets(NewChiContext(w, req))
+	})
+	request := func(method, path, body string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, w.Code, want, w.Body)
+		}
+		return w.Body.String()
+	}
+	const path = "/api/scheduled-tasks"
+	raw := request(http.MethodGet, path+"/delivery-targets", "", http.StatusOK)
+	if !strings.Contains(raw, `"hasHomeChannel":true`) || !strings.Contains(raw, `"chatId":"c2c:peer"`) || strings.Contains(raw, "private") {
+		t.Fatalf("targets: %s", raw)
+	}
+	raw = request(http.MethodPost, path, `{"name":"report","prompt":"check","schedule":{"kind":"interval","intervalMinutes":15},"timezone":"Asia/Shanghai","maxRuns":5,"deliveryTarget":"qqbot:c2c:peer","deliveryThreadId":"topic"}`, http.StatusCreated)
+	var task domain.ScheduledTask
+	if err := json.Unmarshal([]byte(raw), &task); err != nil || task.DeliveryTarget != "qqbot:c2c:peer" || task.DeliveryThreadID != "topic" || task.Timezone != "Asia/Shanghai" || task.MaxRuns != 5 {
+		t.Fatalf("created: %s, %v", raw, err)
+	}
+	raw = request(http.MethodPatch, path+"/"+task.ID, `{"name":"new name","prompt":"new prompt","deliveryTarget":"telegram","deliveryThreadId":"","maxRuns":2,"approvalMode":"auto_review"}`, http.StatusOK)
+	var updated domain.ScheduledTask
+	if err := json.Unmarshal([]byte(raw), &updated); err != nil || updated.Name != "new name" || updated.Prompt != "new prompt" || updated.DeliveryTarget != "telegram" || updated.DeliveryThreadID != "" || updated.MaxRuns != 2 || updated.ApprovalMode != "auto_review" || updated.Timezone != task.Timezone || updated.IntervalMinutes != task.IntervalMinutes {
+		t.Fatalf("updated: %s, %v", raw, err)
+	}
+	for _, invalid := range []string{"origin", "qqbot:", "unknown:chat"} {
+		raw = request(http.MethodPatch, path+"/"+task.ID, `{"deliveryTarget":"`+invalid+`"}`, http.StatusBadRequest)
+		if !strings.Contains(raw, "delivery_target") {
+			t.Fatalf("validation error: %s", raw)
+		}
+	}
+	request(http.MethodPost, path, `{"prompt":"check","schedule":{"kind":"interval","intervalMinutes":15},"deliveryTarget":"origin","deliveryOriginJSON":"ignored"}`, http.StatusBadRequest)
+	request(http.MethodPatch, path+"/missing", `{"deliveryTarget":"local"}`, http.StatusNotFound)
 }
 
 func TestTaskWorkspaceCreatesWithoutChatAndReadsExecution(t *testing.T) {

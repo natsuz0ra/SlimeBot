@@ -11,6 +11,7 @@ import (
 	"slimebot/internal/mcp"
 	agentruntime "slimebot/internal/runtime/agent"
 	"slimebot/internal/runtime/workspace"
+	sandboxpolicy "slimebot/internal/sandbox"
 	agentssvc "slimebot/internal/services/agents"
 	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
@@ -73,6 +74,14 @@ type ChatService struct {
 	memoryReviewTouched map[string]time.Time
 	skillLearningMu     sync.Mutex
 	skillLearningTurns  map[string]time.Time
+}
+
+// withSessionCLIWorkspace scopes attached CLI turns to the saved session workspace.
+func (s *ChatService) withSessionCLIWorkspace(ctx context.Context, session *domain.Session) context.Context {
+	if !s.runContext.IsCLI && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceCLI {
+		return sandboxpolicy.WithWorkingDirectory(ctx, session.WorkingDirectory)
+	}
+	return ctx
 }
 
 // chatStreamAccumulator collects the answer and its plan sections.
@@ -200,6 +209,10 @@ func (s *ChatService) SetScheduleService(service *schedulesvc.Service) {
 	if s.agent != nil {
 		s.agent.SetScheduleService(service)
 	}
+}
+
+func (s *ChatService) SetPlatformDeliveryTargetLister(lister domain.PlatformDeliveryTargetLister) {
+	s.agent.platformDeliveryTargets = lister
 }
 
 // SetContextHistoryRounds sets conversation history size in rounds (one round=user+assistant).

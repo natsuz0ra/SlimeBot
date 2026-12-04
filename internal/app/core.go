@@ -13,6 +13,7 @@ import (
 	"slimebot/internal/config"
 	"slimebot/internal/logging"
 	"slimebot/internal/mcp"
+	"slimebot/internal/platforms"
 	"slimebot/internal/repositories"
 	sbruntime "slimebot/internal/runtime"
 	agentruntime "slimebot/internal/runtime/agent"
@@ -73,6 +74,10 @@ type Core struct {
 
 // NewCore wires services shared by the server and headless entry points.
 func NewCore(cfg config.Config) (*Core, error) {
+	return newCore(cfg, "cli")
+}
+
+func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), os.ModePerm); err != nil {
 		return nil, err
 	}
@@ -82,7 +87,7 @@ func NewCore(cfg config.Config) (*Core, error) {
 	if err := os.MkdirAll(cfg.ChatUploadRoot, os.ModePerm); err != nil {
 		return nil, err
 	}
-	owner, err := agentruntime.AcquireOwner(cfg.DBPath + ".runtime.lock")
+	owner, err := agentruntime.AcquireOwnerWithInfo(cfg.DBPath+".runtime.lock", ownerMode)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +143,9 @@ func NewCore(cfg config.Config) (*Core, error) {
 
 	chatUpload := chatsvc.NewChatUploadService(cfg.ChatUploadRoot)
 	memoryService := memorysvc.NewServiceFromSettings(repo)
-	scheduleService := schedulesvc.NewService(repo, nil, schedulesvc.Options{})
+	scheduleService := schedulesvc.NewService(repo, nil, schedulesvc.Options{
+		KnownPlatform: platforms.IsKnownPlatform, PlatformSessionLookup: repo.GetPlatformSessionBySessionID,
+	})
 	skillLearning := skillsvc.NewLearningService(providerFactory, skillRuntime)
 	usageService := usagesvc.NewService(repo)
 	planService, err := plansvc.NewPlanService()

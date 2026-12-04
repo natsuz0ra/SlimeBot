@@ -18,6 +18,7 @@ type ConfigSource interface {
 }
 
 type managedRunner struct {
+	configID   string
 	configHash [sha256.Size]byte
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -95,7 +96,7 @@ func (m *Manager) reconcile(ctx context.Context) error {
 		previous := m.runners[platform]
 		// Preserve a running connection when only presentation settings change.
 		hash := configFingerprint(platform, cfg.AuthConfigJSON)
-		if cfg.IsEnabled && previous != nil && previous.configHash == hash {
+		if cfg.IsEnabled && previous != nil && previous.configID == cfg.ID && previous.configHash == hash {
 			continue
 		}
 		m.retireLocked(platform)
@@ -106,7 +107,7 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			m.statuses[platform] = PlatformStatus{Platform: platform, State: PlatformStopped}
 		default:
 			ctx, cancel := context.WithCancel(m.ctx)
-			runner := &managedRunner{configHash: hash, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+			runner := &managedRunner{configID: cfg.ID, configHash: hash, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 			predecessor := m.tails[platform]
 			m.runners[platform], m.tails[platform] = runner, runner
 			m.statuses[platform] = PlatformStatus{Platform: platform, State: PlatformConnecting}

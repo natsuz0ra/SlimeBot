@@ -34,6 +34,43 @@ func (message InboundMessage) approvalScope() (platform, chat string) {
 	return message.Platform + ":" + key, key
 }
 
+func (message InboundMessage) deliveryOrigin() domain.ScheduledTaskDeliveryOrigin {
+	origin := domain.ScheduledTaskDeliveryOrigin{
+		Platform: message.Platform, ConfigID: message.ConfigID,
+		ChatID: strings.TrimSpace(message.ChatID), ThreadID: strings.TrimSpace(message.ThreadID),
+	}
+	// Short-lived reply credentials are kept by the running adapters.
+	var keys []string
+	switch message.Platform {
+	case "feishu":
+		keys = []string{"messageID", "threadID"}
+	case "email":
+		keys = []string{"messageId", "references", "subject"}
+	case "yuanbao":
+		keys = []string{"reference", "privateGroup"}
+	}
+	for _, key := range keys {
+		if value := message.Metadata[key]; value != "" {
+			if origin.Metadata == nil {
+				origin.Metadata = make(map[string]string)
+			}
+			origin.Metadata[key] = value
+		}
+	}
+	return origin
+}
+
+func (d *Dispatcher) touchActivePlatformSession(ctx context.Context, message InboundMessage) error {
+	if d.sessions == nil {
+		return nil
+	}
+	entry, err := d.activePlatformSession(ctx, message.conversationKey())
+	if err != nil || entry.SessionID == "" {
+		return err
+	}
+	return d.sessions.UpdatePlatformSessionRoute(ctx, entry.SessionID, message.deliveryOrigin())
+}
+
 func (d *Dispatcher) activePlatformSession(ctx context.Context, key string) (domain.PlatformSession, error) {
 	entry, err := d.sessions.ActivePlatformSession(ctx, key)
 	if errors.Is(err, apperrors.ErrNotFound) {
@@ -77,6 +114,9 @@ func (d *Dispatcher) beginPlatformTurn(ctx context.Context, message InboundMessa
 	}
 	if err == nil && entry.SessionID == "" {
 		entry, err = d.createPlatformSession(ctx, message, key, "")
+	}
+	if err == nil {
+		err = d.sessions.UpdatePlatformSessionRoute(ctx, entry.SessionID, message.deliveryOrigin())
 	}
 	if err != nil {
 		return ctx, entry, nil, err

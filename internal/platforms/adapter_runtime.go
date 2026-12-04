@@ -144,6 +144,7 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 	}
 	message.Platform = a.name
 	message.ConfigID = a.Deps.ConfigID
+	message.ShowToolProgress = a.Policy.ShowToolProgress
 	a.Policy.SetCommandAccess(&message)
 	if !retry && a.Seen(message.ChatID, message.MessageID) {
 		return true

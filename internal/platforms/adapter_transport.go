@@ -80,6 +80,8 @@ func PlatformSocketURL(base, path string) (string, error) {
 
 type PlatformHTTPError int
 
+const ErrPlatformUnreachable = PublicConnectionError("Unable to reach the message platform.")
+
 func (e PlatformHTTPError) Error() string {
 	if phrase := http.StatusText(int(e)); phrase != "" {
 		return "Message platform API returned " + phrase + "."
@@ -110,7 +112,7 @@ func openPlatformResponse(ctx context.Context, client *http.Client, method, endp
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, PublicConnectionError("Unable to reach the message platform.")
+		return nil, ErrPlatformUnreachable
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_ = resp.Body.Close()

@@ -11,7 +11,7 @@ Top-level navigation:
 ├─ .github/
 │  └─ workflows/             # GitHub Actions CI/release workflows
 ├─ cmd/                      # Go entrypoints
-│  ├─ server/                # Desktop host, CLI, ACP, update, and version entrypoint
+│  ├─ server/                # Desktop host, CLI, ACP, daemon, service, update, and version entrypoint
 │  └─ cli/                   # Headless CLI bridge bootstrap
 ├─ internal/                 # Backend application code
 ├─ frontend/                 # Vue 3 desktop renderer
@@ -77,6 +77,7 @@ internal/
 │  ├─ agent/                 # Durable activations, inbox scheduling, root budgets, and database ownership
 │  └─ workspace/             # Isolated worktrees, integration journals, and main-session file checkpoints
 ├─ sandbox/                  # Tool sandbox policies and OS sandbox runners
+├─ servicecontrol/           # Background daemon registration and status via OS service managers
 ├─ server/
 │  ├─ apierrors/             # HTTP API error mapping
 │  ├─ controller/            # HTTP handlers/controllers
@@ -96,10 +97,11 @@ internal/
 │  ├─ plan/                  # Planning workflow logic
 │  ├─ privacy/               # Local request masking, response restoration, and model lifecycle
 │  │  └─ inference/          # Pure Go Unigram tokenizer and fixed INT8 BERT inference; offline reference fixtures in testdata/
-│  ├─ schedule/              # Scheduled chat task CRUD and scheduler
+│  ├─ schedule/              # Scheduled chat tasks, delivery target validation, and run history
 │  ├─ session/               # Session lifecycle/state
 │  ├─ settings/              # User/system settings
-│  ├─ skill/                 # Skill catalogs, activation, and bundled SlimeBot guidance in builtin/
+│  ├─ skill/                 # Skill catalogs, activation, and embedded SlimeBot guidance in builtin/slimebot/
+│  │  └─ builtin/slimebot/references/ # Architecture, storage, data flows, migration, and operations
 │  ├─ subagent/              # Persistent agents, scoped messaging, task DAG/CAS, and artifact acceptance
 │  ├─ terminal/              # Interactive PTY sessions, replay, and process lifecycle
 │  ├─ team/                  # Legacy Agent Team history and compatibility records
@@ -193,6 +195,8 @@ Quick index (feature -> first place to inspect):
 - Pure Go privacy inference and tokenizer reference tests: `internal/services/privacy/inference/`
 - Long-term memory store/service: `internal/services/memory/`, `internal/tools/memory.go`
 - Scheduled tasks and execution history: `internal/services/schedule/`, `internal/tools/schedule.go`, `internal/app/schedule_runner.go`, `internal/server/controller/scheduled_tasks.go` (claim/completion use atomic store transactions)
+- Scheduled result delivery and recent platform chats: `internal/platforms/proactive.go`, `internal/repositories/repo_platform_sessions.go`, `internal/app/schedule_runner.go` (platform routing, thread metadata, and per-run delivery status)
+- Embedded SlimeBot reference guides: `internal/services/skill/builtin/slimebot/` (load individual references with `activate_skill` and its `resource` argument)
 - Home scheduled task workspace: `frontend/src/components/home/ScheduledTasksWorkspace.vue`, `frontend/src/components/home/TaskRunTimeline.vue`, `frontend/src/api/schedule.ts` (sidebar entry and `/tasks` route; execution contexts are excluded from ordinary chats)
 - Task center API: `internal/app/task_center.go`, `internal/server/controller/task_center.go` (background commands, subagents and scheduled runs)
 - Workspace file mentions: `internal/services/workspace/search.go`, `shared/chat-protocol/fileMentions.ts`, `frontend/src/components/chat/ChatComposer.vue`, `cli/src/hooks/useFileMentions.ts`
@@ -217,6 +221,7 @@ Quick index (feature -> first place to inspect):
 - Prompt templates: `prompts/`
 - Release/install packaging: `scripts/`
 - GitHub Release automation: `.github/workflows/release.yml`
+- Background daemon, CLI auto-attach, and OS service management: `internal/app/bootstrap.go`, `internal/runtime/daemon_state.go`, `internal/cliapp/cliapp.go`, `internal/servicecontrol/`
 - Desktop host and loopback token middleware: `internal/app/desktop.go`, `cmd/server/main.go`, `internal/server/middleware/auth_local.go`
 - Desktop title bar, settings modal, and inspector: `desktop/main.cjs`, `frontend/src/components/home/HomeHeaderBar.vue`, `frontend/src/components/home/SettingsModal.vue`, `frontend/src/components/home/WorkspaceInspector.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
 - Desktop packaging and release: `desktop/`, `.github/workflows/release.yml`

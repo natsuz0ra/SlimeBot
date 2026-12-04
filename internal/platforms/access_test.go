@@ -36,3 +36,16 @@ func TestAccessPolicy(t *testing.T) {
 		t.Fatal("accepted malformed access policy")
 	}
 }
+
+func TestAccessPolicyToolProgress(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{}`:                         false,
+		`{"showToolProgress":false}`: false,
+		`{"showToolProgress":true}`:  true,
+	} {
+		policy, err := ParseAccessPolicy(raw)
+		if err != nil || policy.ShowToolProgress != want {
+			t.Fatalf("access policy %s: showToolProgress = %v, err = %v", raw, policy.ShowToolProgress, err)
+		}
+	}
+}

@@ -52,10 +52,16 @@ func (a *Adapter) doRequest(ctx context.Context, httpMethod, apiURL, operation s
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if operation == "sendMessage" {
+			return nil, platforms.ErrPlatformUnreachable
+		}
 		return nil, platforms.PublicConnectionError("Telegram " + operation + " request failed.")
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
+		if operation == "sendMessage" {
+			return nil, platforms.PlatformHTTPError(resp.StatusCode)
+		}
 		return nil, platforms.PublicConnectionError(fmt.Sprintf("Telegram %s returned HTTP %d.", operation, resp.StatusCode))
 	}
 	return resp, nil

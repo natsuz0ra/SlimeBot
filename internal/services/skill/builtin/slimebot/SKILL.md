@@ -1,28 +1,37 @@
 ---
 name: slimebot
-description: Use, configure, and troubleshoot SlimeBot itself, including its desktop and CLI interfaces, ACP, providers, tools, skills, permissions, scheduled tasks, and updates.
+description: Diagnose and operate SlimeBot itself, including process modes, local storage and migration, scheduled delivery, skills, memory, models, and permissions.
 ---
 
-# Operating SlimeBot
+# 使用和排查 SlimeBot
 
-Start by identifying the user's surface (desktop, CLI, ACP, or messaging), the running version, and the affected session or workspace. When a terminal is available and the installed executable is in scope, use `slimebot version` and `slimebot help` to check the local build. In the CLI, use `/help` to look up available slash commands. If the relevant surface is inaccessible to your tools, give its verified steps and ask only for the observation needed to continue.
+先确认用户在桌面端、CLI、ACP 客户端还是消息平台。CLI 会尝试连接同一数据库的 daemon，连接失败时启动随 CLI 退出的本地后端。桌面宿主和 daemon 都运行调度器和消息平台。涉及后台提醒时，先确认实际由哪个进程运行。
 
-## Choose the entry point
+能访问目标机器时，用 `slimebot version` 核对版本和提交，用 `slimebot help` 确认二进制命令。CLI 的斜杠命令用 `/help` 查看。记录出错的入口、会话、任务或运行 ID，读取与问题有关的状态和错误。
 
-| Task | Entry point |
+## 对话内操作
+
+| 用户请求 | 入口 |
 | --- | --- |
-| Configure a desktop model or provider | Settings → Model. Check the selected provider, model, and capabilities there. For CLI, use `/provider`, `/model`, and `/effort`. |
-| Run SlimeBot as an ACP agent | Start `slimebot acp` as the IDE's agent process. Stdout carries JSON-RPC. Look for diagnostic logs on stderr. Desktop ACP settings manage external agents used as engines. |
-| Check permissions or sandbox access | Inspect the active surface's sandbox and approval settings and the failing tool result. Use `/sandbox` and `/approval` in CLI. Request only the scope needed for the current action. |
-| Inspect context or usage | Open the desktop context indicator or Settings → Usage. The CLI provides `/context`, `/compact`, and `/usage`. Model context occupancy and cumulative token use are separate measurements. |
-| Manage skills, memory, or privacy protection | Use the corresponding settings page, or `/skills`, `/memory`, and `/privacy` in CLI. Keep reusable procedures in skills and durable preferences in memory. Check the enabled state before claiming a skill is usable. |
-| Inspect a scheduled or background run | The desktop Task Center shows scheduled tasks and their run details. CLI `/background list` shows background commands. Check the status before retrying or starting another run. |
-| Switch a desktop conversation's Git branch | In the right-hand workspace indicators, open the branch picker and select an existing local branch. Git switches the checkout for that workspace and reports conflicts with local files. |
-| Check for a release | Use Settings → Update, CLI `/update`, or `slimebot update --check`. Use `slimebot update` only when the user requests applying an update. |
+| 创建或编辑定时任务 | `schedule__create`、`schedule__update`。先确认执行时间、任务指令、工作目录和投递意图。 |
+| 查看提醒可以发到哪里 | `schedule__targets`。当前消息平台的聊天用 `delivery_target="origin"`，本地记录用 `local`。 |
+| 排查定时任务 | `schedule__list` 查任务，`schedule__runs` 分别查执行和投递状态。桌面任务页面可查看完整运行记录。 |
+| 查看或修改长期记忆 | `memory__read`，按需用 `memory__add`、`memory__replace` 或 `memory__remove`。`target` 是 `memory` 或 `user`。 |
+| 查看或加载技能 | `skills__list`、`skills__view` 和 `activate_skill`。桌面技能设置可上传 ZIP 和管理外部技能。 |
+| 检查模型、权限或更新 | 用桌面设置或 CLI 的 `/provider`、`/model`、`/effort`、`/sandbox`、`/approval` 和 `/update`。检查发布版本也可用 `slimebot update --check`。 |
 
-## Diagnose with evidence
+用户要求“在这里提醒我”时，在消息对话选择 `origin`。只安排运行时保留 `local`。执行成功但投递失败时，先查目标、连接和平台的回复条件，以免重新运行已经完成的操作。
 
-1. Reproduce through the affected surface, and capture the smallest relevant error, status, or configuration value. For provider failures, check whether the model and protocol are supported and whether the failure is authentication, connection, or model-specific. Use a read-only check first.
-2. Prefer the installed build's output. For feature details, use the matching source or release at `https://github.com/natsuz0ra/SlimeBot`. `README.md`, `AGENTS.md`, and `AGENT-FLOW.md` are starting points when the source is available. Use `https://github.com/natsuz0ra/SlimeBot/releases` for release notes and version-specific changes.
-3. Use supported settings and commands. A source checkout and the app's runtime data are separate. Runtime data defaults to `~/.slimebot` and may be relocated. Avoid editing the live SQLite database or printing full configuration and logs that may contain conversation text or secrets. Keep tokens and credentials in the normal secure input flow.
-4. Apply only changes the user authorized, then verify through the original entry point. Report the version or session checked, the resulting state, and what still requires action. Preserve data and configuration when reinstalling, rolling back, or diagnosing an update.
+## 按问题加载参考资料
+
+调用 `activate_skill(name="slimebot:builtin:slimebot", resource="<下表路径>")`。打包版可直接读取内置资料。
+
+| 问题 | 路径 |
+| --- | --- |
+| 哪个进程持有数据库，daemon、系统服务、CLI 和 ACP 如何启动 | `references/architecture.md` |
+| 运行目录、SQLite 表、字段、索引、状态值和检查 SQL | `references/storage-schema.md` |
+| 消息持久化、模型上下文、平台会话和定时投递的数据流 | `references/data-flows.md` |
+| 从 Hermes Agent 或其他工具导入聊天、记忆和技能 | `references/migration-import.md` |
+| 定时任务参数、投递目标、记忆、技能和服务排查 | `references/conversational-ops.md` |
+
+日常配置用应用支持的工具和设置。导入前核对实际数据库位置，停止占用进程并备份。诊断时保留报错和必要字段，避免输出访问令牌、完整配置和对话内容。完成后通过用户原来的入口验证结果。

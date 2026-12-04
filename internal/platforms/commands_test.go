@@ -47,7 +47,10 @@ func (models commandModels) Get(_ context.Context, id string) (*domain.LLMConfig
 type commandSkills struct{}
 
 func (commandSkills) BuildCatalogPrompt() (string, []domain.Skill, error) {
-	return "", []domain.Skill{{Name: "Photo Review", Enabled: true}}, nil
+	return "", []domain.Skill{
+		{ID: "slimebot:builtin:slimebot", Name: "slimebot", Hidden: true, ReadOnly: true, Enabled: true},
+		{Name: "Photo Review", Enabled: true},
+	}, nil
 }
 
 func testCommandDispatcher(t *testing.T) (*Dispatcher, *commandChat, *repositories.Repository) {
@@ -68,6 +71,59 @@ func dispatchCommand(t *testing.T, d *Dispatcher, message InboundMessage, text s
 		t.Fatal(err)
 	}
 	return strings.Join(sender.items, "\n")
+}
+
+func TestPlatformSkillCommandsHideBuiltin(t *testing.T) {
+	d, chat, _ := testCommandDispatcher(t)
+	message := InboundMessage{Platform: "telegram", ChatID: "chat"}
+	reply := dispatchCommand(t, d, message, "/skills")
+	if !strings.Contains(reply, "Photo Review") || strings.Contains(reply, "slimebot") {
+		t.Fatal(reply)
+	}
+	dispatchCommand(t, d, message, "/skill slimebot")
+	if len(chat.started) != 0 {
+		t.Fatal("hidden skill opened a turn from an explicit slash command")
+	}
+	// Unknown slash shortcuts can pass through as ordinary user prompts.
+	dispatchCommand(t, d, message, "/slimebot show help")
+	if len(chat.started) != 0 && (<-chat.started).Content != "/slimebot show help" {
+		t.Fatal("hidden skill opened a turn through its slug")
+	}
+}
+
+func TestInboundPlatformRouteBackfillsAndTracksRecentChat(t *testing.T) {
+	d, chat, repo := testCommandDispatcher(t)
+	ctx := t.Context()
+	msg := InboundMessage{
+		Platform: "feishu", ConfigID: "app", ChatID: "room", ThreadID: "thread", SenderID: "user",
+		Metadata: map[string]string{"messageID": "om_message", "threadID": "thread", "token": "secret"},
+	}
+	entry, err := repo.CreatePlatformSession(ctx, msg.conversationKey(), msg.Platform, "Old route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdatePlatformSessionRoute(ctx, entry.SessionID, domain.ScheduledTaskDeliveryOrigin{}); err != nil {
+		t.Fatal(err)
+	}
+	recent, err := repo.ListRecentPlatformChats(ctx, 10)
+	if err != nil || len(recent) != 0 {
+		t.Fatalf("legacy row should be absent from recent targets: %+v, %v", recent, err)
+	}
+	dispatchCommand(t, d, msg, "hello")
+	turn := <-chat.started
+	origin := turn.PlatformOrigin
+	if origin == nil || origin.Platform != "feishu" || origin.ConfigID != "app" || origin.ChatID != "room" || origin.ThreadID != "thread" || origin.Metadata["messageID"] != "om_message" || origin.Metadata["token"] != "" {
+		t.Fatalf("turn origin = %+v", origin)
+	}
+	row, err := repo.GetPlatformSessionBySessionID(ctx, turn.SessionID)
+	if err != nil || row.SessionID != entry.SessionID || row.ChatID != "room" || row.Platform != "feishu" || row.ConfigID != "app" || row.ThreadID != "thread" || row.LastActiveAt == nil {
+		t.Fatalf("route = %+v, %v", row, err)
+	}
+	dispatchCommand(t, d, msg, "/new New route")
+	recent, err = repo.ListRecentPlatformChats(ctx, 10)
+	if err != nil || len(recent) != 1 || recent[0].Name != "New route" || recent[0].SessionID == row.SessionID {
+		t.Fatalf("recent = %+v, %v", recent, err)
+	}
 }
 
 func TestPlatformCommandsIsolateThreadsAndRestoreSessions(t *testing.T) {

@@ -27,21 +27,22 @@ const todoUpdateFuncName = tools.TodoUpdateFunctionName
 
 // AgentService runs the LLM loop with tools, approvals, and MCP/skill loading.
 type AgentService struct {
-	providerFactory *llmsvc.Factory
-	mcp             *mcp.Manager
-	memory          *memorysvc.Service
-	schedule        *schedulesvc.Service
-	skillRuntime    *skillsvc.SkillRuntimeService
-	subagentHost    SubagentHost
-	toolCacheMu     sync.Mutex
-	toolCache       map[string]cachedToolDefs
-	readFilesMu     sync.Mutex
-	readFilesBySess map[string]*tools.ReadFileState
-	readFilesAt     map[string]time.Time
-	todosBySess     map[string]*tools.TodoState
-	todosAt         map[string]time.Time
-	processesBySess map[string]*tools.ProcessManager
-	processesAt     map[string]time.Time
+	providerFactory         *llmsvc.Factory
+	mcp                     *mcp.Manager
+	memory                  *memorysvc.Service
+	schedule                *schedulesvc.Service
+	platformDeliveryTargets domain.PlatformDeliveryTargetLister
+	skillRuntime            *skillsvc.SkillRuntimeService
+	subagentHost            SubagentHost
+	toolCacheMu             sync.Mutex
+	toolCache               map[string]cachedToolDefs
+	readFilesMu             sync.Mutex
+	readFilesBySess         map[string]*tools.ReadFileState
+	readFilesAt             map[string]time.Time
+	todosBySess             map[string]*tools.TodoState
+	todosAt                 map[string]time.Time
+	processesBySess         map[string]*tools.ProcessManager
+	processesAt             map[string]time.Time
 }
 
 // cachedToolDefs is a cached tool-definition bundle with MCP metadata.
@@ -210,8 +211,9 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	if surface != "" {
 		cacheKey += "|surface:" + surface
 	}
-	if a.skillRuntime != nil {
-		cacheKey += "|s:" + a.skillRuntime.ToolCacheKey()
+	skillRuntime := a.skillRuntime.ForCLIWorkspace(ctx)
+	if skillRuntime != nil {
+		cacheKey += "|s:" + skillRuntime.ToolCacheKey()
 	}
 	memoryToolsEnabled := a.memory != nil && a.memory.ToolsEnabled(ctx)
 	if a.memory != nil {
@@ -231,8 +233,8 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	}
 	metaByFunc := make(map[string]mcp.ToolMeta)
 	specialOpts := tools.SpecialToolOptions{IncludeRunSubagent: depth == 0}
-	if a.skillRuntime != nil {
-		skills, err := a.skillRuntime.ListSkills()
+	if skillRuntime != nil {
+		skills, err := skillRuntime.ListRuntimeSkills()
 		if err != nil {
 			return nil, nil, err
 		}
@@ -483,8 +485,9 @@ func (a *AgentService) RunAgentLoop(
 	dispatcher := ToolDispatcher{
 		agent: a, model: modelConfig, mcpConfigs: mcpConfigs, mcpMeta: mcpToolMeta,
 		contextRun: contextRun, contextReadAllowed: contextReadAllowed, callbacks: callbacks,
-		runtime: a.newTurnToolRuntime(sessionID, opts.SandboxPolicy, activatedSkills),
+		runtime: a.newTurnToolRuntime(ctx, sessionID, opts.SandboxPolicy, activatedSkills),
 	}
+	dispatcher.runtime.PlatformOrigin = opts.PlatformOrigin
 
 	appendChanges := func(changes []SteeringMessage) error {
 		for _, change := range changes {

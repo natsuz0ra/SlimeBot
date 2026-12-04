@@ -71,6 +71,9 @@ func resolveToolInvocation(tc llmsvc.ToolCallInfo, mcpToolMeta map[string]mcp.To
 		return resolvedToolInvocation{}, err
 	}
 	policy := determineToolApprovalPolicy(toolName, false, approvalMode)
+	if toolName == constants.ScheduleToolName && (command == "runs" || command == "targets") {
+		policy = toolApprovalPolicyNone
+	}
 	return resolvedToolInvocation{
 		toolName:         toolName,
 		command:          command,

@@ -1,3 +1,4 @@
+import { daemonWorkspaceHeaders } from "../api/client.js";
 import WebSocket from "ws";
 import { decodeChatWSEvent, type ChatWSDecodeResult } from "../../../shared/chat-protocol/events.js";
 import { dispatchChatWSEvent, type ChatEventHandlers, type BackgroundTaskData } from "../../../shared/chat-protocol/dispatch.js";
@@ -37,7 +38,7 @@ export class CLISocket {
     let reconnectDelay = initialDelay;
     const openSocket = () => {
       const socket = new WebSocket(url, {
-        headers: { "X-CLI-Token": cliToken },
+        headers: { "X-CLI-Token": cliToken, ...daemonWorkspaceHeaders() },
         handshakeTimeout: 5_000,
       });
       this.ws = socket;

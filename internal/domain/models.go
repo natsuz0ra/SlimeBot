@@ -225,6 +225,7 @@ type Skill struct {
 	Provider     string    `json:"provider"`
 	ReadOnly     bool      `json:"readOnly"`
 	Enabled      bool      `json:"enabled"`
+	Hidden       bool      `json:"hidden,omitempty"`
 	AbsolutePath string    `json:"absolutePath,omitempty"`
 	UploadedAt   time.Time `json:"uploadedAt"`
 	CreatedAt    time.Time `json:"createdAt"`

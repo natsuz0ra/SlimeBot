@@ -102,6 +102,9 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	approvalPlatform, approvalChat := message.approvalScope()
 	approval, isApproval := ApprovalCommand(content)
 	if isApproval {
+		if err := d.touchActivePlatformSession(ctx, message); err != nil {
+			return err
+		}
 		broker, ok := d.approvals.(ApprovalBroker)
 		if !ok {
 			return sendText("There is no pending approval in this chat.")
@@ -133,7 +136,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 				}
 			}
 			if result.handled {
-				return nil
+				return d.touchActivePlatformSession(ctx, message)
 			}
 			if result.prompt != "" {
 				content = result.prompt
@@ -234,18 +237,24 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			return nil
 		},
 		OnToolCallStart: func(req chatsvc.ApprovalRequest) error {
-			// ask_questions: skip approval UI, auto-approve in WaitApproval.
-			if req.ToolName == constants.AskQuestionsTool {
+			// Messaging platforms use defaults in place of an interactive Q&A UI.
+			autoAnswer := req.ToolName == constants.AskQuestionsTool
+			if autoAnswer {
 				askQuestionsIDs[req.ToolCallID] = fmt.Sprintf("%v", req.Params["questions"])
-				return nil
 			}
 			if req.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
 				return sendText("Automatic approval review is checking this tool call: " + formatToolStartSummary(req))
 			}
 			if req.RequiresApproval {
+				if autoAnswer {
+					return sendText("The assistant requested input. This platform will use the default answers.")
+				}
 				return sendApproval(req)
 			}
-			return sendText(formatToolStartSummary(req))
+			if message.ShowToolProgress {
+				return sendText(formatToolStartSummary(req))
+			}
+			return nil
 		},
 		OnToolApprovalReview: func(event chatsvc.ApprovalReviewEvent) error {
 			if event.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
@@ -274,13 +283,18 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			return d.approvals.Wait(waitCtx, toolCallID)
 		},
 		OnToolCallResult: func(result chatsvc.ToolCallResult) error {
-			return sendText(formatToolResultSummary(result))
+			if toolResultFailed(result) || message.ShowToolProgress && strings.EqualFold(strings.TrimSpace(result.Status), constants.ToolCallStatusCompleted) {
+				return sendText(formatToolResultSummary(result))
+			}
+			return nil
 		},
 	}
 
+	origin := message.deliveryOrigin()
 	streamResult, err := d.chat.RunTurn(turnCtx, chatsvc.ChatTurnRequest{
 		SessionID: current.SessionID, RequestID: uuid.NewString(), Content: content, ModelID: modelID,
-		AttachmentIDs: attachmentIDs, ThinkingLevel: thinkingLevel, ApprovalModeOverride: approvalMode,
+		Surface: constants.ClientSurfaceMessaging, AttachmentIDs: attachmentIDs, ThinkingLevel: thinkingLevel, ApprovalModeOverride: approvalMode,
+		PlatformOrigin: &origin,
 	}, callbacks)
 	if turnCtx.Err() != nil {
 		return nil
@@ -363,9 +377,20 @@ func formatToolStartSummary(req chatsvc.ApprovalRequest) string {
 	return fmt.Sprintf("Tool execution started: %s (%s)", req.ToolName, strings.Join(details, ", "))
 }
 
+func toolResultFailed(result chatsvc.ToolCallResult) bool {
+	if strings.TrimSpace(result.Error) != "" {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(result.Status)) {
+	case constants.ToolCallStatusError, constants.ToolCallStatusRejected, "failed":
+		return true
+	}
+	return false
+}
+
 func formatToolResultSummary(result chatsvc.ToolCallResult) string {
 	statusText := "failed"
-	if strings.EqualFold(strings.TrimSpace(result.Status), "completed") {
+	if !toolResultFailed(result) && strings.EqualFold(strings.TrimSpace(result.Status), constants.ToolCallStatusCompleted) {
 		statusText = "succeeded"
 	}
 	if strings.TrimSpace(result.Error) == "" {

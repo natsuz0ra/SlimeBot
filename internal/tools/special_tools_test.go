@@ -36,6 +36,33 @@ func TestActivateSkillToolRequiresRuntimeContext(t *testing.T) {
 	}
 }
 
+func TestActivateSkillToolReadsReferenceAfterActivation(t *testing.T) {
+	const id = "slimebot:builtin:slimebot"
+	root := t.TempDir()
+	runtime := skillsvc.NewSkillRuntimeServiceWithOptions(skillsvc.NewFileSystemSkillStore(root), root, skillsvc.SkillRuntimeOptions{IncludeBuiltin: true})
+	ctx := WithTurnToolRuntime(t.Context(), TurnToolRuntime{SkillRuntime: runtime, ActivatedSkills: map[string]struct{}{}})
+	tool := &activateSkillTool{}
+	if _, err := tool.Execute(ctx, "activate", map[string]any{"name": id}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		resource, err := tool.Execute(ctx, "activate", map[string]any{"name": id, "resource": "references/storage-schema.md"})
+		if err != nil || !strings.Contains(resource.Output, "<skill_resource ") || !strings.Contains(resource.Output, "idx_platform_active") {
+			t.Fatalf("resource = %+v, %v", resource, err)
+		}
+	}
+	if _, err := tool.Execute(ctx, "activate", map[string]any{"name": id, "resource": ""}); err == nil {
+		t.Fatal("empty resource accepted")
+	}
+	visible, err := (&skillsTool{}).Execute(ctx, "list", nil)
+	if err != nil || visible.Output != "No skills found." {
+		t.Fatalf("visible skills = %+v, %v", visible, err)
+	}
+	if _, err := (&skillsTool{}).Execute(ctx, "view", map[string]any{"name": id}); err == nil {
+		t.Fatal("skills view disclosed the built-in skill")
+	}
+}
+
 func TestRunSubagentToolDelegatesToContextRunner(t *testing.T) {
 	runner := &captureSubagentRunner{}
 	ctx := WithSubagentRunner(context.Background(), runner)

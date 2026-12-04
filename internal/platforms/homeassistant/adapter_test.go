@@ -98,13 +98,20 @@ func TestStateSubscriptionFiltersCooldownAndNotifications(t *testing.T) {
 	if len(sends) != 0 {
 		t.Fatal("filtered or cooled-down event dispatched")
 	}
-	a.cfg.NotifyService = "notify.mobile_app_phone"
-	if err := a.SendTextWithContext(t.Context(), "ha_events", "custom", nil); err != nil {
+	meta := map[string]string{platforms.ProactiveMetadataKey: "true"}
+	if err := a.SendTextWithContext(t.Context(), "notify.mobile_app_phone", "custom", meta); err != nil {
 		t.Fatal(err)
 	}
 	got := platformtest.Await(t, sends)
 	if got["path"] != "/api/services/notify/mobile_app_phone" || got["message"] != "custom" {
 		t.Fatalf("wrong custom service: %v", got)
+	}
+	a.cfg.NotifyService = "notify.mobile_app_phone"
+	if err := a.SendTextWithContext(t.Context(), "ha_events", "configured", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, sends); got["path"] != "/api/services/notify/mobile_app_phone" || got["message"] != "configured" {
+		t.Fatalf("wrong configured service: %v", got)
 	}
 	e := event{EventType: "state_changed"}
 	e.Context.ParentID = "notification-context"

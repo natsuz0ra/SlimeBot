@@ -10,6 +10,8 @@ import (
 
 type activateSkillTool struct{}
 
+const skillResourceDescription = "Optional relative path to a reference file listed in <skill_resources> (e.g. references/storage-schema.md) to load on demand."
+
 func init() {
 	Register(&activateSkillTool{})
 }
@@ -17,7 +19,7 @@ func init() {
 func (a *activateSkillTool) Name() string { return constants.ActivateSkillTool }
 
 func (a *activateSkillTool) Description() string {
-	return "Load a skill guide by name. Call only when the task matches the skill description."
+	return "Load a skill guide or one of its reference files by name. Call only when the task matches the skill description."
 }
 
 func (a *activateSkillTool) Commands() []Command {
@@ -27,6 +29,7 @@ func (a *activateSkillTool) Commands() []Command {
 			Description: "Load one enabled skill's full instructions into the current session.",
 			Params: []CommandParam{
 				{Name: "name", Required: true, Description: "Skill name or ID to activate.", Example: "imagegen"},
+				{Name: "resource", Description: skillResourceDescription, Example: "references/storage-schema.md"},
 			},
 		},
 	}
@@ -49,6 +52,17 @@ func (a *activateSkillTool) activate(ctx context.Context, params map[string]any)
 	name := paramStringTrim(params, "name")
 	if name == "" {
 		return nil, fmt.Errorf("name is required")
+	}
+	if value, provided := params["resource"]; provided {
+		resource, ok := value.(string)
+		if !ok || resource == "" {
+			return nil, fmt.Errorf("resource must be a non-empty relative path")
+		}
+		content, err := runtime.ReadSkillResource(name, resource)
+		if err != nil {
+			return nil, err
+		}
+		return &ExecuteResult{Output: content}, nil
 	}
 	content, _, err := runtime.ActivateSkill(name, activatedSkillsFromContext(ctx))
 	if err != nil {
@@ -82,6 +96,7 @@ func BuildActivateSkillToolDef(skills []domain.Skill) *domain.ToolDef {
 					"description": "Skill name or ID to activate.",
 					"enum":        enumValues,
 				},
+				"resource": map[string]any{"type": "string", "description": skillResourceDescription},
 			},
 			"required": []string{"name"},
 		},

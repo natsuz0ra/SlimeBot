@@ -41,7 +41,7 @@ import { skillsAPI } from '@/api/skills'
 import { updateAPI } from '@/api/update'
 import { sessionAPI, type HistoryNavItem, type SessionItem } from '@/api/chat'
 import { checkpointAPI } from '@/api/checkpoints'
-import { inspectionState, resolveWorkspacePath, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
+import { inspectionState, resolveWorkspacePath, shouldToggleCloseAgentInspector, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
 import { canManageSession, isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
@@ -260,6 +260,8 @@ function openWorkspaceFile(path: string, lineStart?: number, lineEnd?: number) {
 async function closeInspector() {
   inspectorTab.value = null
   requestedFile.value = undefined
+  focusedAgent.value = undefined
+  selectedTool.value = undefined
   inspectorWide.value = false
   railVisible.value = true
   await nextTick()
@@ -652,6 +654,13 @@ provideChatContext({
   openWorkspaceFile,
   openWorkspaceDiff: path => openInspector('diff', path),
   openAgentDetails: (id, tool) => {
+    if (shouldToggleCloseAgentInspector(
+      { tab: inspectorTab.value, focusedAgentId: focusedAgent.value?.id, selectedTool: selectedTool.value },
+      { agentId: id, tool },
+    )) {
+      void closeInspector()
+      return
+    }
     openInspector('agents', id)
     selectedTool.value = tool
   },

@@ -5,6 +5,23 @@ export type InspectorTab = 'diff' | 'agents' | 'files' | 'launcher'
 export type InspectorAction = InspectorTab | 'terminal' | 'checkpoints'
 export type WorkspaceFileRequest = LocalFileTarget & { nonce: number }
 
+export interface AgentInspectorTarget {
+  agentId?: string
+  tool?: { messageId: string; toolCallId: string }
+}
+
+export function shouldToggleCloseAgentInspector(
+  current: { tab: InspectorTab | null; focusedAgentId?: string; selectedTool?: { messageId: string; toolCallId: string } },
+  next: AgentInspectorTarget,
+): boolean {
+  if (current.tab !== 'agents') return false
+  if (next.tool) {
+    return current.selectedTool?.messageId === next.tool.messageId
+      && current.selectedTool?.toolCallId === next.tool.toolCallId
+  }
+  return !current.selectedTool && (next.agentId ?? '') === (current.focusedAgentId ?? '')
+}
+
 export const launcherShortcuts: Readonly<Record<string, InspectorAction>> = {
   d: 'diff', a: 'agents', f: 'files', t: 'terminal', c: 'checkpoints',
 }

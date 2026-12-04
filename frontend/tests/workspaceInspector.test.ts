@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { inspectionState, launcherShortcuts, resolveWorkspacePath, selectWorkspaceChange, workspaceLineTotals } from '../src/utils/workspaceInspector'
+import { inspectionState, launcherShortcuts, resolveWorkspacePath, selectWorkspaceChange, shouldToggleCloseAgentInspector, workspaceLineTotals } from '../src/utils/workspaceInspector'
 
 test('the inspector replaces the rail and widening temporarily collapses the left sidebar', () => {
   assert.deepEqual(inspectionState(true, null, false, true), { rail: true, sidebar: true })
@@ -9,6 +9,33 @@ test('the inspector replaces the rail and widening temporarily collapses the lef
   assert.deepEqual(inspectionState(true, 'diff', true, true), { rail: false, sidebar: false })
   assert.deepEqual(inspectionState(false, null, false, false), { rail: false, sidebar: false })
   assert.deepEqual(launcherShortcuts, { d: 'diff', a: 'agents', f: 'files', t: 'terminal', c: 'checkpoints' })
+})
+
+test('clicking the same agent inspector target toggles it closed', () => {
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: null },
+    { agentId: 'agent-a' },
+  ), false, 'closed inspector should open')
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: 'agents', focusedAgentId: 'agent-a' },
+    { agentId: 'agent-a' },
+  ), true, 'same agent should close')
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: 'agents', focusedAgentId: 'agent-a' },
+    { agentId: 'agent-b' },
+  ), false, 'different agent should switch focus')
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: 'agents', focusedAgentId: 'agent-a', selectedTool: { messageId: 'message-a', toolCallId: 'tool-a' } },
+    { agentId: 'agent-a', tool: { messageId: 'message-a', toolCallId: 'tool-a' } },
+  ), true, 'same tool should close')
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: 'diff', focusedAgentId: 'agent-a' },
+    { agentId: 'agent-a' },
+  ), false, 'different tab should open agents')
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: 'agents' },
+    {},
+  ), true, 'two undefined agent ids should close')
 })
 
 test('the rail bounds both scrolling agent lists and shows only a total on the history toggle', () => {

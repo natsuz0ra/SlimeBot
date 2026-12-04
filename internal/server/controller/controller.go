@@ -32,6 +32,7 @@ type sessionService interface {
 	Create(ctx context.Context, name string, workingDirectory ...string) (*domain.Session, error)
 	RenameByUser(ctx context.Context, id, name string) error
 	Delete(ctx context.Context, id string) error
+	RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*domain.Message, error)
 	GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (sessionsvc.MessageHistoryPage, error)
 	GetHistoryNav(ctx context.Context, sessionID string) ([]sessionsvc.HistoryNavItem, error)
 }

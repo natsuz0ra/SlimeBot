@@ -15,6 +15,7 @@ type SessionStore interface {
 	SetSessionPinned(ctx context.Context, id string, pinned bool) error
 	ReadSessionExport(ctx context.Context, id string, includeTools, includeThinking bool) (SessionExportSnapshot, error)
 	DeleteSession(ctx context.Context, id string) error
+	RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*Message, error)
 	ListSessionMessagesPage(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) ([]Message, bool, error)
 	ListSessionToolCallRecordsByAssistantMessageIDs(ctx context.Context, sessionID string, messageIDs []string) ([]ToolCallRecord, error)
 	ListSessionThinkingRecordsByAssistantMessageIDs(ctx context.Context, sessionID string, messageIDs []string) ([]ThinkingRecord, error)

@@ -267,6 +267,10 @@ func (s *SessionService) Delete(ctx context.Context, id string) error {
 	return s.store.DeleteSession(ctx, id)
 }
 
+func (s *SessionService) RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*domain.Message, error) {
+	return s.store.RollbackFromUserMessage(ctx, sessionID, messageID)
+}
+
 func (s *SessionService) GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (MessageHistoryPage, error) {
 	messages, hasMore, err := s.store.ListSessionMessagesPage(ctx, sessionID, limit, before, beforeSeq, after, afterSeq)
 	if err != nil {

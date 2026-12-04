@@ -50,6 +50,11 @@ func (s *storeStub) DeleteSession(ctx context.Context, id string) error {
 	return nil
 }
 
+func (s *storeStub) RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*domain.Message, error) {
+	s.seenCtx = ctx
+	return &domain.Message{ID: messageID, SessionID: sessionID}, nil
+}
+
 func (s *storeStub) ListSessionMessagesPage(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) ([]domain.Message, bool, error) {
 	s.seenCtx = ctx
 	return s.messages, false, nil

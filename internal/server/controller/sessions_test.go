@@ -103,6 +103,10 @@ func (s sessionServiceStub) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+func (s sessionServiceStub) RollbackFromUserMessage(context.Context, string, string) (*domain.Message, error) {
+	return nil, apperrors.ErrNotFound
+}
+
 func (s sessionServiceStub) GetHistoryNav(context.Context, string) ([]sessionsvc.HistoryNavItem, error) {
 	return []sessionsvc.HistoryNavItem{}, nil
 }

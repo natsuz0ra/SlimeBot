@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 	"slimebot/internal/logging"
 	sbruntime "slimebot/internal/runtime"
@@ -222,6 +223,45 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 // ListMessages returns session messages plus tool-call history keyed by assistant message id.
 func (h *HTTPController) ListMessages(c WebContext) {
 	h.listSessionMessages(c, c.Param("id"), 10)
+}
+
+func (h *HTTPController) RollbackSessionMessage(c WebContext) {
+	sessionID := strings.TrimSpace(c.Param("id"))
+	messageID := strings.TrimSpace(c.Param("messageId"))
+	if sessionID == "" || messageID == "" {
+		jsonError(c, http.StatusBadRequest, "Session ID and message ID are required.")
+		return
+	}
+	if constants.IsMessagePlatformSessionID(sessionID) {
+		jsonError(c, http.StatusBadRequest, "Message platform sessions cannot be rolled back.")
+		return
+	}
+	// Hold the same reservation used by chat turns until both histories are invalidated.
+	if h.checkpoints != nil {
+		release, err := h.checkpoints.ReserveSessionMaintenance(sessionID)
+		if err != nil {
+			if errors.Is(err, workspaceruntime.ErrCheckpointBusy) {
+				jsonError(c, http.StatusConflict, "A turn is running for this session.")
+			} else {
+				jsonInternalError(c, err)
+			}
+			return
+		}
+		defer release()
+	}
+	msg, err := h.sessions.RollbackFromUserMessage(c.Request().Context(), sessionID, messageID)
+	if err != nil {
+		jsonInternalError(c, err)
+		return
+	}
+	if h.acpClient != nil {
+		h.acpClient.ForgetSession(sessionID)
+	}
+	c.JSON(http.StatusOK, struct {
+		MessageID string `json:"messageId"`
+		Content   string `json:"content"`
+		Seq       int64  `json:"seq"`
+	}{MessageID: msg.ID, Content: msg.Content, Seq: msg.Seq})
 }
 
 func (h *HTTPController) listSessionMessages(c WebContext, sessionID string, defaultLimit int) {

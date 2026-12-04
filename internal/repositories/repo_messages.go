@@ -316,3 +316,54 @@ func (r *Repository) UpdateUserMessageAndPruneAfter(ctx context.Context, session
 	normalizeMessages(items)
 	return &items[0], nil
 }
+
+func (r *Repository) RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*domain.Message, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	messageID = strings.TrimSpace(messageID)
+	var target domain.Message
+	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("session_id = ? AND id = ?", sessionID, messageID).Take(&target).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("message %s: %w", messageID, apperrors.ErrNotFound)
+			}
+			return err
+		}
+		if target.Role != "user" {
+			return fmt.Errorf("message %s is not editable: %w", messageID, apperrors.ErrInvalidInput)
+		}
+
+		// Use subqueries so long histories do not exceed SQLite's parameter limit.
+		assistantIDs := tx.Model(&domain.Message{}).Select("id").
+			Where("session_id = ? AND role = ? AND seq > ?", sessionID, "assistant", target.Seq)
+		teamRunIDs := tx.Model(&domain.TeamRun{}).Select("id").
+			Where("session_id = ? AND assistant_message_id IN (?)", sessionID, assistantIDs)
+		if err := tx.Where("team_run_id IN (?)", teamRunIDs).Delete(&domain.TeamMemberRun{}).Error; err != nil {
+			return err
+		}
+		for _, record := range []any{&domain.TeamRun{}, &domain.ToolCallRecord{}, &domain.ThinkingRecord{}} {
+			if err := tx.Where("session_id = ? AND assistant_message_id IN (?)", sessionID, assistantIDs).Delete(record).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("session_id = ? AND seq >= ?", sessionID, target.Seq).Delete(&domain.Message{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("session_id = ?", sessionID).Delete(&domain.SessionContextSummary{}).Error; err != nil {
+			return err
+		}
+		if err := invalidateContext(tx, sessionID, target.Seq); err != nil {
+			return err
+		}
+		// Clear the remote history binding in the same transaction as the local history.
+		return tx.Model(&domain.Session{}).Where("id = ?", sessionID).Updates(map[string]any{
+			"updated_at":            time.Now(),
+			"acp_remote_session_id": "",
+		}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	target.Attachments = decodeMessageAttachments(target.AttachmentsJSON)
+	target.TokenUsage = decodeTokenUsage(target.TokenUsageJSON)
+	return &target, nil
+}

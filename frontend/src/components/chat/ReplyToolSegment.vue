@@ -46,10 +46,10 @@ const summary = computed(() => {
       <component :is="counts.commands ? Terminal : Wrench" :size="13" aria-hidden="true" />
       <span class="reply-tool-segment-title" v-tooltip="summary">{{ summary }}</span>
       <span v-if="needsApproval" class="reply-tool-state reply-tool-state--approval">{{ t('toolWaitingApproval') }}</span>
-      <template v-else-if="activeHint">
+      <span v-else-if="activeHint" class="reply-tool-activity">
         <span v-if="!expanded" class="reply-tool-state" v-tooltip="activeHint">{{ activeHint }}</span>
         <LoaderCircle class="reply-tool-running" :size="13" :aria-hidden="!expanded" :aria-label="expanded ? activeHint : undefined" />
-      </template>
+      </span>
       <TriangleAlert v-else-if="hasFailure" class="reply-tool-failed" :size="13" :aria-label="t('replyToolIssues')" />
       <ChevronRight class="reply-tool-segment-chevron" :size="13" aria-hidden="true" />
     </button>
@@ -80,10 +80,12 @@ const summary = computed(() => {
 .reply-tool-segment-summary:focus-visible, .reply-tool-segment-scroll:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
 .reply-tool-segment-summary svg { flex-shrink: 0; }
 .reply-tool-segment-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reply-tool-state { min-width: 0; max-width: min(45%, 220px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.reply-tool-activity { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: min(45%, 220px); flex: 0 1 auto; }
+.reply-tool-state { min-width: 0; max-width: min(45%, 220px); height: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 13px; }
+.reply-tool-activity .reply-tool-state { max-width: 100%; }
 .reply-tool-state--approval { color: var(--tool-pending-text); }
 .reply-tool-failed { color: var(--tool-error-text); }
-.reply-tool-running { color: var(--sb-brand); animation: spin 1s linear infinite; will-change: transform; contain: layout style paint; }
+.reply-tool-running { width: 13px; height: 13px; flex: 0 0 13px; color: var(--sb-brand); animation: spin 1s linear infinite; will-change: transform; contain: layout style paint; }
 .reply-tool-segment-chevron { transition: transform 150ms ease; }
 .reply-tool-segment--expanded .reply-tool-segment-chevron { transform: rotate(90deg); }
 .reply-tool-segment-body { display: grid; grid-template-rows: 1fr; min-width: 0; overflow: hidden; }

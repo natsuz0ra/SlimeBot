@@ -542,6 +542,15 @@ test('reply tool segments bound their expanded height and expose approvals witho
   assert.match(source, /\.reply-tool-segment-scroll \{[^}]*max-height:[^}]*overflow: auto/)
 })
 
+test('reply tool activity keeps its label and loading spinner vertically aligned', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../src/components/chat/ReplyToolSegment.vue'), 'utf8')
+
+  assert.match(source, /<span v-else-if="activeHint" class="reply-tool-activity">/)
+  assert.match(source, /\.reply-tool-activity\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/)
+  assert.match(source, /\.reply-tool-state\s*\{[^}]*height:\s*13px;[^}]*line-height:\s*13px;/)
+  assert.match(source, /\.reply-tool-running\s*\{[^}]*width:\s*13px;[^}]*height:\s*13px;[^}]*flex:\s*0 0 13px;/)
+})
+
 test('tool and thinking expandables use grid row transitions and honor reduced motion', () => {
   const cases = [
     {

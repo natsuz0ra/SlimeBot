@@ -141,20 +141,16 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 .agent-team {
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--tool-card-border, rgba(100, 116, 139, 0.15));
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background:
-    linear-gradient(90deg, var(--tool-section-bg, rgba(99, 102, 241, 0.04)), transparent),
-    var(--glass-card);
-  box-shadow: var(--glass-rim);
+  background: var(--bg-subtle);
   color: var(--text-primary);
   overflow: hidden;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  transition: border-color 150ms ease, background-color 150ms ease;
 }
 
 .agent-team:hover {
-  border-color: var(--tool-card-border-hover, rgba(100, 116, 139, 0.3));
-  box-shadow: var(--tool-card-shadow-hover, none);
+  border-color: var(--border-default);
 }
 
 .agent-team-summary {

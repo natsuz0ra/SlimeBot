@@ -29,6 +29,9 @@ module.exports = {
     icon: 'resources/icon.icns',
     artifactName: 'SlimeBot-${version}-macos-${arch}.${ext}',
     hardenedRuntime: true,
+    extendInfo: {
+      NSMicrophoneUsageDescription: 'SlimeBot uses the microphone to transcribe voice input into the chat composer.',
+    },
     x64ArchFiles: 'Contents/Resources/bin/vendor/ripgrep/**',
     target: ['dmg'],
   },

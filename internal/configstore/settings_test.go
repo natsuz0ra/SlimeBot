@@ -2,11 +2,71 @@ package configstore
 
 import (
 	"encoding/json"
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"slimebot/internal/constants"
 )
+
+func TestVoiceSettingsRoundTrip(t *testing.T) {
+	path := filepath.Join(configTestDir(t), "config.json")
+	store, err := Open(path, nil)
+	checkErr(t, err)
+	values := map[string]string{
+		"voice_enabled": "true", "voice_provider": "openai", "voice_base_url": "http://localhost:8080/v1",
+		"voice_api_key": "fixture", "voice_model": "whisper-1", "voice_language": "ja",
+	}
+	checkErr(t, store.SetSettings(t.Context(), values))
+	reopened, err := Open(path, nil)
+	checkErr(t, err)
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	got, err := reopened.GetSettings(t.Context(), keys)
+	checkErr(t, err)
+	checkEqual(t, true, maps.Equal(values, got))
+
+	voice := readConfig(t, path).Settings["voice"]
+	checkJSON(t, `{"enabled":true,"provider":"openai","baseUrl":"http://localhost:8080/v1","apiKey":"fixture","model":"whisper-1","language":"ja"}`, string(voice))
+	schemaBytes, err := os.ReadFile(filepath.Join(filepath.Dir(path), "config.schema.json"))
+	checkErr(t, err)
+	var configSchema struct {
+		Defs map[string]struct {
+			Properties map[string]struct {
+				Properties map[string]struct {
+					Type      string
+					Enum      []string
+					MaxLength int
+				}
+			}
+		} `json:"$defs"`
+	}
+	checkErr(t, json.Unmarshal(schemaBytes, &configSchema))
+	fields := configSchema.Defs["settings"].Properties["voice"].Properties
+	var entries map[string]any
+	checkErr(t, json.Unmarshal(voice, &entries))
+	for name, entry := range entries {
+		field, ok := fields[name]
+		if !ok {
+			t.Fatalf("voice.%s is missing from the schema", name)
+		}
+		switch value := entry.(type) {
+		case bool:
+			checkEqual(t, "boolean", field.Type)
+		case string:
+			if len(field.Enum) != 0 {
+				checkEqual(t, true, slices.Contains(field.Enum, value))
+			} else {
+				checkEqual(t, "string", field.Type)
+				checkEqual(t, true, len(value) <= field.MaxLength)
+			}
+		}
+	}
+}
 
 func TestSettingMapping(t *testing.T) {
 	path := filepath.Join(configTestDir(t), "config.json")

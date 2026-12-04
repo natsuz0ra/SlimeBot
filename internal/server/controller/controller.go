@@ -21,6 +21,7 @@ import (
 	skillsvc "slimebot/internal/services/skill"
 	subagentsvc "slimebot/internal/services/subagent"
 	"slimebot/internal/services/terminal"
+	voicesvc "slimebot/internal/services/voice"
 	"slimebot/internal/updater"
 )
 
@@ -116,6 +117,7 @@ type HTTPController struct {
 	sessionWorkbench sessionWorkbenchService
 	terminal         *terminal.Manager
 	terminalSettings terminalSettings
+	voice            *voicesvc.Service
 	skillPackage     skillPackageService
 	skillRuntime     skillRuntimeService
 	chatUploads      chatUploadService

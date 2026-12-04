@@ -155,6 +155,17 @@
             "defaultShell": { "type": "string" }
           }
         },
+        "voice": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "provider": { "enum": ["auto", "openai", "browser"], "default": "auto" },
+            "baseUrl": { "type": "string", "maxLength": 2048 },
+            "apiKey": { "type": "string", "maxLength": 2048 },
+            "model": { "type": "string", "maxLength": 128 },
+            "language": { "type": "string", "maxLength": 16, "default": "auto" }
+          }
+        },
         "privacy": { "$ref": "#/$defs/privacy" },
         "extra": { "$ref": "#/$defs/stringMap" }
       }

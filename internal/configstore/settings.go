@@ -49,6 +49,12 @@ var settingFields = map[string]settingField{
 	constants.SettingMemoryNudgeInterval:             {"memory", "nudgeInterval", settingInt},
 	"terminal_enabled":                               {"terminal", "enabled", settingBool},
 	"terminal_default_shell":                         {"terminal", "defaultShell", settingString},
+	"voice_enabled":                                  {"voice", "enabled", settingBool},
+	"voice_provider":                                 {"voice", "provider", settingString},
+	"voice_base_url":                                 {"voice", "baseUrl", settingString},
+	"voice_api_key":                                  {"voice", "apiKey", settingString},
+	"voice_model":                                    {"voice", "model", settingString},
+	"voice_language":                                 {"voice", "language", settingString},
 	"privacy.config":                                 {"", "privacy", settingObject},
 }
 
@@ -188,6 +194,32 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
 
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	return s.write(ctx, func(d *document) error { return d.setSetting(key, value) })
+}
+
+func (s *Store) GetSettings(ctx context.Context, keys []string) (map[string]string, error) {
+	values := make(map[string]string, len(keys))
+	err := s.read(ctx, func(d *document) error {
+		for _, key := range keys {
+			value, err := d.getSetting(key)
+			if err != nil {
+				return err
+			}
+			values[key] = value
+		}
+		return nil
+	})
+	return values, err
+}
+
+func (s *Store) SetSettings(ctx context.Context, values map[string]string) error {
+	return s.write(ctx, func(d *document) error {
+		for key, value := range values {
+			if err := d.setSetting(key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) GetSettingBool(ctx context.Context, key string, fallback bool) (bool, error) {

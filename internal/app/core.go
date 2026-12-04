@@ -36,6 +36,7 @@ import (
 	skillsvc "slimebot/internal/services/skill"
 	teamsvc "slimebot/internal/services/team"
 	usagesvc "slimebot/internal/services/usage"
+	voicesvc "slimebot/internal/services/voice"
 	"slimebot/internal/updater"
 	buildversion "slimebot/internal/version"
 )
@@ -69,6 +70,7 @@ type Core struct {
 	PrivacyService   *privacysvc.Service
 	ComputerService  *computersvc.Service
 	UsageService     *usagesvc.Service
+	VoiceService     *voicesvc.Service
 
 	warmupOnce    sync.Once
 	warmupDone    chan struct{}
@@ -224,6 +226,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		PrivacyService:   privacyService,
 		ComputerService:  computerService,
 		UsageService:     usageService,
+		VoiceService:     voicesvc.New(cfgStore, cfgStore),
 		warmupDone:       make(chan struct{}),
 	}, nil
 }

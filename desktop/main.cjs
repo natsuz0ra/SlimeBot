@@ -471,6 +471,13 @@ function registerSecurity() {
       callback(true)
       return
     }
+    if (permission === 'media') {
+      const requestingUrl = details?.requestingUrl || contents?.getURL()
+      const audioOnly = !Array.isArray(details?.mediaTypes) ||
+        (details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'audio'))
+      callback(Boolean(trusted && requestingUrl?.startsWith(`${rendererOrigin}/`) && audioOnly))
+      return
+    }
     callback(false)
   })
   webSession.webRequest.onBeforeSendHeaders((details, callback) => {

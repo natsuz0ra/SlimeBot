@@ -212,7 +212,7 @@ func helperService(t *testing.T, scenario string) (*Service, string) {
 		return driverCommand(ctx, binary, append(command, args...)...)
 	}
 	if scenario == "telemetry" {
-		if _, err := s.UpdateConfig(t.Context(), Config{MaxElements: 200, Telemetry: true}); err != nil {
+		if _, err := s.UpdateConfig(t.Context(), Config{Telemetry: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -315,6 +315,35 @@ func TestMCPObservationAndSnapshotActions(t *testing.T) {
 	action("scroll", map[string]any{"snapshot_id": observe("ax").SnapshotID, "direction": "up"}, "scroll")
 	action("set_value", map[string]any{"snapshot_id": observe("ax").SnapshotID, "element": "driver-1:1", "value": ""}, "set_value")
 	action("focus_app", map[string]any{"app": "Example"}, "bring_to_front")
+}
+
+func TestMCPObservationElementLimit(t *testing.T) {
+	s, _ := helperService(t, "normal")
+	for _, tc := range []struct {
+		name  string
+		limit any
+		want  float64
+	}{
+		{name: "default", want: 200},
+		{name: "override", limit: 40, want: 40},
+		{name: "minimum", limit: 0, want: 1},
+		{name: "maximum", limit: 501, want: 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{"mode": "ax"}
+			if tc.limit != nil {
+				args["max_elements"] = tc.limit
+			}
+			result, err := s.Desktop(t.Context(), "chat", "observe", args)
+			if err != nil || !result.OK {
+				t.Fatalf("observation: %#v, %v", result, err)
+			}
+			forwarded := result.Data.(map[string]any)["forwarded"].(map[string]any)
+			if got := number(forwarded["max_elements"]); got != tc.want {
+				t.Fatalf("max_elements = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestMCPReadReconnectAndExpiredSession(t *testing.T) {

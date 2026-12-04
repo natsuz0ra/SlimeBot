@@ -29,7 +29,3 @@ export function formatComputerBytes(value: number): string {
   if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KiB`
   return `${(value / 1024 ** 2).toFixed(1)} MiB`
 }
-
-export function computerElementLimit(value: number): number {
-  return Number.isFinite(value) ? Math.min(500, Math.max(50, Math.trunc(value))) : 200
-}

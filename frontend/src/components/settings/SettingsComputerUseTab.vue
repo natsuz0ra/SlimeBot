@@ -9,7 +9,7 @@ import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { useToast } from '@/composables/useToast'
 import type { ComputerDoctorReport, ComputerUseConfig, ComputerUseStatus } from '@/types/computerUse'
 import { copyTextToClipboard } from '@/utils/clipboard'
-import { computerDoctorSummary, computerElementLimit, computerHeroState, computerProgress, formatComputerBytes } from '@/utils/computerUse'
+import { computerDoctorSummary, computerHeroState, computerProgress, formatComputerBytes } from '@/utils/computerUse'
 
 const { t, te } = useI18n()
 const toast = useToast()
@@ -157,13 +157,6 @@ async function saveConfig(patch: Partial<ComputerUseConfig>) {
   }
 }
 
-function updateLimit(event: Event) {
-  const input = event.target as HTMLInputElement
-  const limit = computerElementLimit(input.valueAsNumber)
-  input.value = String(limit)
-  void saveConfig({ maxElements: limit })
-}
-
 async function copyExecutable() {
   const path = status.value?.executable
   if (!path) return
@@ -283,10 +276,6 @@ onUnmounted(() => {
     <section class="computer-card settings-card">
       <h3 class="settings-section-title">{{ t('computerUse.runtimeOptions') }}</h3>
       <fieldset class="computer-options" :disabled="!status || saving">
-        <label class="computer-option">
-          <span><strong>{{ t('computerUse.maxElements') }}</strong><small class="settings-item-sub">{{ t('computerUse.maxElementsHint') }}</small></span>
-          <input type="number" min="50" max="500" step="1" class="settings-select computer-limit" :value="status?.config.maxElements ?? 200" @change="updateLimit">
-        </label>
         <div class="computer-option">
           <span><strong>{{ t('computerUse.noOverlay') }}</strong><small class="settings-item-sub">{{ t('computerUse.noOverlayHint') }}</small></span>
           <ToggleSwitch :model-value="status?.config.noOverlay ?? true" role="switch" :aria-checked="status?.config.noOverlay ?? true" :aria-label="t('computerUse.noOverlay')" @update:model-value="saveConfig({ noOverlay: $event })" />
@@ -551,11 +540,6 @@ onUnmounted(() => {
 .computer-option small {
   display: block;
   margin-top: 2px;
-}
-.computer-limit {
-  min-width: 0;
-  width: 70px;
-  text-align: right;
 }
 .computer-options:disabled { opacity: .65; }
 @media (max-width: 640px) {

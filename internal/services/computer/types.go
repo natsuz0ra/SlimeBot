@@ -22,12 +22,11 @@ type DriverError struct {
 func (e *DriverError) Error() string { return e.Message }
 
 type Config struct {
-	MaxElements int  `json:"maxElements"`
-	NoOverlay   bool `json:"noOverlay"`
-	Telemetry   bool `json:"telemetry"`
+	NoOverlay bool `json:"noOverlay"`
+	Telemetry bool `json:"telemetry"`
 }
 
-func DefaultConfig() Config { return Config{MaxElements: 200, NoOverlay: true} }
+func DefaultConfig() Config { return Config{NoOverlay: true} }
 
 type Status struct {
 	Config           Config       `json:"config"`

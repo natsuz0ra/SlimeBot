@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { computerDoctorSummary, computerElementLimit, computerHeroState, computerProgress, formatComputerBytes } from '../src/utils/computerUse'
+import { computerDoctorSummary, computerHeroState, computerProgress, formatComputerBytes } from '../src/utils/computerUse'
 import type { ComputerUseStatus } from '../src/types/computerUse'
 
 const missing: ComputerUseStatus = {
-  config: { maxElements: 200, noOverlay: true, telemetry: false },
+  config: { noOverlay: true, telemetry: false },
   installed: false,
   managedInstalled: false,
   running: false,
@@ -28,12 +28,9 @@ test('reports byte progress and uses an indeterminate bar until download size is
   assert.equal(formatComputerBytes(1536), '1.5 KiB')
 })
 
-test('excludes skipped diagnostics from the actionable total and clamps the saved element limit', () => {
+test('excludes skipped diagnostics from the actionable total', () => {
   assert.deepEqual(computerDoctorSummary([
     { name: 'binary', status: 'pass' }, { name: 'permissions', status: 'warn' },
     { name: 'desktop', status: 'fail' }, { name: 'tcc', status: 'skip' },
   ]), { passed: 1, total: 3, actionNeeded: 2 })
-  assert.equal(computerElementLimit(800), 500)
-  assert.equal(computerElementLimit(20), 50)
-  assert.equal(computerElementLimit(NaN), 200)
 })

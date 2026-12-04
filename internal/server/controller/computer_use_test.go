@@ -28,7 +28,10 @@ func TestComputerUseStatusConfigAndDoctorHTTP(t *testing.T) {
 		return res
 	}
 	request(http.MethodPut, "config", `{`, h.UpdateComputerUseConfig, http.StatusBadRequest)
-	request(http.MethodPut, "config", `{"maxElements":350,"telemetry":true}`, h.UpdateComputerUseConfig, http.StatusOK)
+	saved := request(http.MethodPut, "config", `{"maxElements":350,"telemetry":true}`, h.UpdateComputerUseConfig, http.StatusOK)
+	if strings.Contains(saved.Body.String(), `"maxElements"`) {
+		t.Fatalf("saved config contains the legacy element limit: %s", saved.Body.String())
+	}
 	request(http.MethodPost, "install", `{"version":"../bad"}`, h.InstallComputerDriver, http.StatusBadRequest)
 	request(http.MethodPost, "install", `{`, h.InstallComputerDriver, http.StatusBadRequest)
 	request(http.MethodPost, "cancel", "", h.CancelComputerDriver, http.StatusAccepted)
@@ -36,7 +39,7 @@ func TestComputerUseStatusConfigAndDoctorHTTP(t *testing.T) {
 	res := request(http.MethodGet, "status", "", h.ComputerUseStatus, http.StatusOK)
 	var status computer.Status
 	if err := json.Unmarshal(res.Body.Bytes(), &status); err != nil || status.Installed ||
-		status.Config.MaxElements != 350 || !status.Config.Telemetry || !status.Config.NoOverlay {
+		!status.Config.Telemetry || !status.Config.NoOverlay || strings.Contains(res.Body.String(), `"maxElements"`) {
 		t.Fatalf("persisted status: %+v, %v", status, err)
 	}
 	res = request(http.MethodPost, "doctor", "", h.DoctorComputerUse, http.StatusOK)

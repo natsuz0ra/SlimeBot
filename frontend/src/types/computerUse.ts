@@ -1,5 +1,4 @@
 export interface ComputerUseConfig {
-  maxElements: number
   noOverlay: boolean
   telemetry: boolean
 }

@@ -49,7 +49,6 @@ func (s *Service) Config() Config {
 }
 
 func (s *Service) UpdateConfig(ctx context.Context, config Config) (Config, error) {
-	config.MaxElements = min(500, max(50, config.MaxElements))
 	err := s.session.reset(ctx, func() error {
 		return writeJSON(s.configPath, config)
 	})

@@ -242,9 +242,9 @@ async function copyPath(path: string) {
 <template>
   <section class="workspace-drawer" :aria-label="t('workspaceDrawer')">
     <header class="workspace-header">
-      <code class="workspace-path" :title="directory">{{ directoryName }}</code>
-      <button type="button" class="workspace-icon" :title="t('workspaceRefresh')" :aria-label="t('workspaceRefresh')" @click="refresh"><RefreshCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-      <button v-if="tab === 'git' && canCheckpoint" type="button" class="workspace-icon" :aria-label="t('checkpoints.title')" :title="t('checkpoints.title')" @click="emit('checkpoints')"><History :size="15" aria-hidden="true" /></button>
+      <code class="workspace-path" v-tooltip="directory">{{ directoryName }}</code>
+      <button type="button" class="workspace-icon" v-tooltip="t('workspaceRefresh')" :aria-label="t('workspaceRefresh')" @click="refresh"><RefreshCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+      <button v-if="tab === 'git' && canCheckpoint" type="button" class="workspace-icon" :aria-label="t('checkpoints.title')" v-tooltip="t('checkpoints.title')" @click="emit('checkpoints')"><History :size="15" aria-hidden="true" /></button>
     </header>
     <template v-if="tab === 'git'">
       <p v-if="statusLoading && !status" class="workspace-state">{{ t('loading') }}</p>
@@ -253,15 +253,15 @@ async function copyPath(path: string) {
       <template v-else>
         <div class="workspace-summary">
           <GitBranch :size="14" :stroke-width="1.75" aria-hidden="true" /><code>{{ status.branch }}</code>
-          <span v-if="status.ahead" :title="t('workspaceAhead')">↑{{ status.ahead }}</span>
-          <span v-if="status.behind" :title="t('workspaceBehind')">↓{{ status.behind }}</span>
+          <span v-if="status.ahead" v-tooltip="t('workspaceAhead')">↑{{ status.ahead }}</span>
+          <span v-if="status.behind" v-tooltip="t('workspaceBehind')">↓{{ status.behind }}</span>
           <span>{{ t('workspaceChangeCount', { count: status.changes.length, suffix: status.truncated ? '+' : '' }) }}</span>
         </div>
         <p v-if="!gitGroups.length" class="workspace-state">{{ t('workspaceClean') }}</p>
         <div v-else class="workspace-list sb-scrollbar">
           <div v-for="group in gitGroups" :key="group.key">
             <div class="workspace-group-title">{{ t(`workspaceGitGroup.${group.key}`) }} ({{ group.items.length }})</div>
-            <button v-for="change in group.items" :key="change.path" type="button" class="workspace-row" :aria-pressed="activeChange === `${change.staged}:${change.path}`" :title="change.oldPath ? `${change.oldPath} → ${change.path}` : change.path" @click="selectChange(change.path, change.staged)">
+            <button v-for="change in group.items" :key="change.path" type="button" class="workspace-row" :aria-pressed="activeChange === `${change.staged}:${change.path}`" v-tooltip="change.oldPath ? `${change.oldPath} → ${change.path}` : change.path" @click="selectChange(change.path, change.staged)">
               <span class="workspace-change" :data-code="change.code">{{ change.code }}</span>
               <span class="truncate grow">{{ change.path }}</span>
               <span v-if="change.stats && !change.stats.binary" class="workspace-line-stats">
@@ -284,8 +284,8 @@ async function copyPath(path: string) {
     </template>
     <template v-else>
       <div class="workspace-file-tools">
-        <button type="button" class="workspace-icon" :title="t('workspaceHidden')" :aria-label="t('workspaceHidden')" :aria-pressed="hidden" @click="hidden = !hidden"><component :is="hidden ? Eye : EyeOff" :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-        <button type="button" class="workspace-icon" :title="t('workspaceCollapse')" :aria-label="t('workspaceCollapse')" @click="expanded.clear()"><ChevronsDownUp :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="workspace-icon" v-tooltip="t('workspaceHidden')" :aria-label="t('workspaceHidden')" :aria-pressed="hidden" @click="hidden = !hidden"><component :is="hidden ? Eye : EyeOff" :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="workspace-icon" v-tooltip="t('workspaceCollapse')" :aria-label="t('workspaceCollapse')" @click="expanded.clear()"><ChevronsDownUp :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
       </div>
       <div class="workspace-list workspace-tree sb-scrollbar" :class="{ 'workspace-tree--full': !activePath }">
         <p v-if="loading.has('')" class="workspace-state">{{ t('loading') }}</p>
@@ -293,7 +293,7 @@ async function copyPath(path: string) {
         <p v-else-if="!visibleEntries.length" class="workspace-state">{{ t('workspaceEmptyDirectory') }}</p>
         <template v-for="{ entry, depth } in visibleEntries" :key="entry.path">
           <button
-            type="button" class="workspace-row" :style="{ paddingLeft: `${8 + depth * 14}px` }" :title="entry.path"
+            type="button" class="workspace-row" :style="{ paddingLeft: `${8 + depth * 14}px` }" v-tooltip="entry.path"
             :aria-expanded="entry.isDirectory ? expanded.has(entry.path) : undefined" :aria-pressed="entry.isDirectory ? undefined : samePath(activePath, entry.path)"
             @click="entry.isDirectory ? toggleFolder(entry.path) : selectFile(entry.path)"
           >
@@ -307,9 +307,9 @@ async function copyPath(path: string) {
       </div>
       <div v-if="activePath" class="workspace-preview">
         <div class="workspace-preview-bar">
-          <code class="workspace-path" :title="activePath">{{ activePath }}</code>
-          <button type="button" class="workspace-icon" :title="t('workspaceCopyPath')" :aria-label="t('workspaceCopyPath')" @click="copyPath(activePath)"><Copy :size="14" :stroke-width="1.75" aria-hidden="true" /></button>
-          <button type="button" class="workspace-icon" :disabled="!canQuote" :title="t('workspaceQuotePath')" :aria-label="t('workspaceQuotePath')" @click="emit('quote', activePath)"><MessageSquarePlus :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+          <code class="workspace-path" v-tooltip="activePath">{{ activePath }}</code>
+          <button type="button" class="workspace-icon" v-tooltip="t('workspaceCopyPath')" :aria-label="t('workspaceCopyPath')" @click="copyPath(activePath)"><Copy :size="14" :stroke-width="1.75" aria-hidden="true" /></button>
+          <button type="button" class="workspace-icon" :disabled="!canQuote" v-tooltip="t('workspaceQuotePath')" :aria-label="t('workspaceQuotePath')" @click="emit('quote', activePath)"><MessageSquarePlus :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
         </div>
         <p v-if="previewBusy" class="workspace-state">{{ t('loading') }}</p>
         <p v-else-if="previewFailed" class="workspace-state" role="alert">{{ t('workspaceLoadFailed') }}</p>

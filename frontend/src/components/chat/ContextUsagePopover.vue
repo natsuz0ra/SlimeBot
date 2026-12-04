@@ -68,7 +68,7 @@ onUnmounted(() => {
       :style="circleStyle"
       :aria-label="t('contextUsageLabel')"
       :aria-expanded="open"
-      :title="t('contextUsageDetails')"
+      v-tooltip="t('contextUsageDetails')"
       @click="open = !open"
     >
       <span class="context-usage-core" />
@@ -78,7 +78,7 @@ onUnmounted(() => {
         <header class="context-usage-header">
           <div class="min-w-0">
             <h3>{{ t('contextUsageLabel') }}</h3>
-            <p :title="modelLabel">{{ modelLabel }}</p>
+            <p v-tooltip="modelLabel">{{ modelLabel }}</p>
           </div>
           <strong>{{ usage.usedPercent }}%</strong>
         </header>
@@ -96,7 +96,7 @@ onUnmounted(() => {
         <div v-if="usage.layers?.length" class="context-usage-section">
           <h4>{{ t('contextLayerBreakdown') }}</h4>
           <div v-for="layer in usage.layers" :key="layer.layer" class="context-layer-row">
-            <span :title="layerLabel(layer.layer)">{{ layerLabel(layer.layer) }}</span>
+            <span v-tooltip="layerLabel(layer.layer)">{{ layerLabel(layer.layer) }}</span>
             <span>{{ formatContextTokenCount(layer.tokens) }}</span>
           </div>
         </div>

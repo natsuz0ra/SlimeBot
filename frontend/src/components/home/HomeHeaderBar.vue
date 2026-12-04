@@ -70,7 +70,7 @@ function onClearPrivacyClick() {
       type="button"
       class="sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
       :aria-label="t('scheduleToggleSidebar')"
-      :title="t('scheduleToggleSidebar')"
+      v-tooltip="t('scheduleToggleSidebar')"
       @click.stop="emit('toggleSidebar')"
     >
       <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
@@ -78,7 +78,7 @@ function onClearPrivacyClick() {
 
     <div class="min-w-0 flex flex-1 items-center gap-1.5">
       <template v-if="projectName">
-        <span class="header-project-crumb" :title="effectiveWorkingDirectory">
+        <span class="header-project-crumb" v-tooltip="effectiveWorkingDirectory">
           <Folder :size="14" :stroke-width="1.75" class="header-project-icon" aria-hidden="true" />
           <span class="truncate">{{ projectName }}</span>
         </span>
@@ -192,7 +192,7 @@ function onClearPrivacyClick() {
       <span v-else-if="projectName" class="sb-text-primary text-sm font-semibold truncate px-1">
         {{ t('newSession') }}
       </span>
-      <span v-if="acpAgentName" class="acp-header-badge" :title="t('acpStatusHint')">ACP · {{ acpAgentName }}</span>
+      <span v-if="acpAgentName" class="acp-header-badge" v-tooltip="t('acpStatusHint')">ACP · {{ acpAgentName }}</span>
     </div>
 
     <div class="flex shrink-0 items-center gap-1.5">

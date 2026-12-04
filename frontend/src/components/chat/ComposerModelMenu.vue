@@ -71,7 +71,6 @@ const approvalOpen = ref(false)
 const approvalModeOptions = getApprovalModeOptions()
 const currentApprovalModeLabel = computed(() => t(getApprovalModeLabelKey(props.approvalMode)))
 const currentApprovalModeTone = computed(() => getApprovalModeTone(props.approvalMode))
-const approvalHelp = ref<{ id: string; text: string; style: Record<string, string> }>()
 const panelStyle = ref({ left: '8px', top: '8px' })
 const viewportMargin = 8
 
@@ -128,7 +127,6 @@ function selectApprovalMode(mode: ApprovalMode) {
 
 function toggleApproval() {
   approvalOpen.value = !approvalOpen.value
-  approvalHelp.value = undefined
 }
 
 function openSubagent() {
@@ -139,16 +137,6 @@ function openSubagent() {
 function closeSubagent() {
   subagentOpen.value = false
   void nextTick(() => subagentTrigger.value?.focus({ preventScroll: true }))
-}
-
-function showApprovalHelp(event: MouseEvent | FocusEvent, mode: ApprovalMode, text: string) {
-  const anchor = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  const width = Math.min(260, window.innerWidth - viewportMargin * 2)
-  const left = Math.max(viewportMargin, Math.min(anchor.right - width, window.innerWidth - width - viewportMargin))
-  const style: Record<string, string> = { left: `${left}px`, width: `${width}px` }
-  if (anchor.top >= window.innerHeight / 2) style.bottom = `${window.innerHeight - anchor.top + 6}px`
-  else style.top = `${anchor.bottom + 6}px`
-  approvalHelp.value = { id: `${props.id}-approval-help-${mode}`, text, style }
 }
 
 function onOutsideInteraction(event: PointerEvent | FocusEvent) {
@@ -180,7 +168,6 @@ function onKeyDown(event: KeyboardEvent) {
 }
 
 function onGeometryChange(event: Event) {
-  approvalHelp.value = undefined
   if (event.target instanceof Node && panel.value?.contains(event.target)) return
   positionPanel()
 }
@@ -205,7 +192,6 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
   search.value = ''
   subagentOpen.value = false
   approvalOpen.value = false
-  approvalHelp.value = undefined
   positionPanel()
   searchInput.value?.focus({ preventScroll: true })
 
@@ -245,7 +231,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
             <button
               type="button"
               class="provider-tab"
-              :title="t('favoriteModels')"
+              v-tooltip="t('favoriteModels')"
               :aria-label="t('favoriteModels')"
               :aria-pressed="activeFilter === FAVORITES_FILTER"
               @click="chooseFilter(FAVORITES_FILTER)"
@@ -258,7 +244,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
               :key="group.key"
               type="button"
               class="provider-tab"
-              :title="group.label"
+              v-tooltip="group.label"
               :aria-label="group.label"
               :aria-pressed="activeFilter === group.key"
               @click="chooseFilter(group.key)"
@@ -292,7 +278,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                 <button
                   type="button"
                   class="menu-option model-option"
-                  :title="option.label"
+                  v-tooltip="option.label"
                   :aria-pressed="option.value === selectedModelId"
                   :aria-keyshortcuts="index < 9 ? `${isMac ? 'Meta' : 'Control'}+${index + 1}` : undefined"
                   @click="selectModel(option.value)"
@@ -308,7 +294,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                   class="favorite-toggle"
                   :aria-pressed="favorites.has(option.value)"
                   :aria-label="t(favorites.has(option.value) ? 'removeFavoriteModel' : 'addFavoriteModel', { model: option.label })"
-                  :title="t(favorites.has(option.value) ? 'removeFavoriteModel' : 'addFavoriteModel', { model: option.label })"
+                  v-tooltip="t(favorites.has(option.value) ? 'removeFavoriteModel' : 'addFavoriteModel', { model: option.label })"
                   @click.stop="toggleFavorite(option.value)"
                 >
                   <Star :size="14" aria-hidden="true" />
@@ -325,7 +311,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
               </button>
               <div class="turn-options-list sb-scrollbar" role="group" :aria-label="t('subagentModelLabel')">
                 <template v-for="(option, index) in subagentModelSelectOptions" :key="option.value">
-                  <div v-if="option.group && subagentModelSelectOptions[index - 1]?.group !== option.group" class="subagent-group" :title="option.group">
+                  <div v-if="option.group && subagentModelSelectOptions[index - 1]?.group !== option.group" class="subagent-group" v-tooltip="option.group">
                     <ProviderIcon :icon="option.groupIcon" :protocol="option.providerProtocol" :size="14" />
                     <span class="truncate">{{ option.group }}</span>
                   </div>
@@ -333,7 +319,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                     type="button"
                     class="menu-option"
                     :aria-pressed="option.value === selectedSubagentModelId"
-                    :title="option.label"
+                    v-tooltip="option.label"
                     @click="selectSubagent(option.value)"
                   >
                     <span class="min-w-0 flex-1 truncate">{{ option.label }}</span>
@@ -345,7 +331,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
             <template v-else>
               <header class="turn-header">
                 <span>{{ t('thinkingStrength') }}</span>
-                <span class="turn-model-label truncate" :title="currentModelLabel">{{ currentModelLabel }}</span>
+                <span class="turn-model-label truncate" v-tooltip="currentModelLabel">{{ currentModelLabel }}</span>
               </header>
               <div class="turn-options-list sb-scrollbar">
                 <template v-if="!externalEngine && thinkingSelectOptions.length">
@@ -366,7 +352,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                   <button ref="subagentTrigger" type="button" class="menu-option subagent-trigger" @click="openSubagent">
                     <span class="min-w-0 flex flex-1 flex-col">
                       <span class="truncate">{{ t('subagentModelLabel') }}</span>
-                      <span class="subagent-label truncate" :title="currentSubagentLabel">{{ currentSubagentLabel }}</span>
+                      <span class="subagent-label truncate" v-tooltip="currentSubagentLabel">{{ currentSubagentLabel }}</span>
                     </span>
                     <ChevronRight :size="14" aria-hidden="true" />
                   </button>
@@ -417,20 +403,13 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                 class="approval-help"
                 tabindex="0"
                 :aria-label="t(option.descriptionKey)"
-                :aria-describedby="approvalHelp?.id === `${id}-approval-help-${option.value}` ? approvalHelp.id : undefined"
-                @mouseenter="showApprovalHelp($event, option.value, t(option.descriptionKey))"
-                @mouseleave="approvalHelp = undefined"
-                @focus="showApprovalHelp($event, option.value, t(option.descriptionKey))"
-                @blur="approvalHelp = undefined"
+                v-tooltip.instant="t(option.descriptionKey)"
               >?</span>
             </div>
           </div>
         </footer>
       </section>
     </Transition>
-    <div v-if="open && approvalHelp" :id="approvalHelp.id" class="approval-tooltip" role="tooltip" :style="approvalHelp.style">
-      {{ approvalHelp.text }}
-    </div>
   </Teleport>
 </template>
 
@@ -684,19 +663,6 @@ button.turn-header { border-radius: 0; padding: 0 10px; }
   font-size: 10px;
   font-weight: 700;
   cursor: help;
-}
-
-.approval-tooltip {
-  position: fixed;
-  z-index: 10000;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--menu-bg);
-  border: 1px solid var(--menu-border);
-  box-shadow: var(--menu-shadow);
-  color: var(--text-primary);
-  font-size: 12px;
-  pointer-events: none;
 }
 
 .composer-model-menu :is(button, .approval-help):focus-visible {

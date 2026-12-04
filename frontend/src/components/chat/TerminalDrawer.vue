@@ -244,26 +244,26 @@ function drag(event: PointerEvent) {
     <header class="terminal-bar">
       <div class="terminal-tabs" role="tablist" :aria-label="t('terminalTitle')">
         <div v-for="tab in store.tabs" :key="tab.id" class="terminal-tab" :class="{ active: tab.id === store.activeTabId }">
-          <button type="button" role="tab" :aria-selected="tab.id === store.activeTabId" :title="tab.cwd" @click="store.activeTabId = tab.id">
+          <button type="button" role="tab" :aria-selected="tab.id === store.activeTabId" v-tooltip="tab.cwd" @click="store.activeTabId = tab.id">
             <span class="terminal-dot" :class="tab.status === 'running' ? (tab.id === store.activeTabId && reconnecting ? 'reconnecting' : 'running') : tab.exitCode ? 'failed' : ''" />
             <span class="truncate">{{ tab.title }}</span>
           </button>
-          <button type="button" class="terminal-icon" :title="t('terminalCloseTab')" :aria-label="t('terminalCloseTab')" @click="closeTab(tab.id)"><X :size="13" :stroke-width="1.75" aria-hidden="true" /></button>
+          <button type="button" class="terminal-icon" v-tooltip="t('terminalCloseTab')" :aria-label="t('terminalCloseTab')" @click="closeTab(tab.id)"><X :size="13" :stroke-width="1.75" aria-hidden="true" /></button>
         </div>
-        <button type="button" class="terminal-icon" :disabled="!store.enabled || store.busy" :title="t('terminalNew')" :aria-label="t('terminalNew')" @click="newTab()"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="terminal-icon" :disabled="!store.enabled || store.busy" v-tooltip="t('terminalNew')" :aria-label="t('terminalNew')" @click="newTab()"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
       </div>
       <div class="terminal-tools">
-        <button type="button" class="terminal-icon terminal-send" :class="{ selected: selection }" :disabled="!(selection || selectedOutput) || !canSendOutput" :title="t(selection ? 'terminalSendSelection' : 'terminalSendOutput')" @click="sendOutput"><MessageSquarePlus :size="15" :stroke-width="1.75" aria-hidden="true" /><span>{{ t(selection ? 'terminalSendSelection' : 'terminalSendOutput') }}</span></button>
+        <button type="button" class="terminal-icon terminal-send" :class="{ selected: selection }" :disabled="!(selection || selectedOutput) || !canSendOutput" v-tooltip="t(selection ? 'terminalSendSelection' : 'terminalSendOutput')" @click="sendOutput"><MessageSquarePlus :size="15" :stroke-width="1.75" aria-hidden="true" /><span>{{ t(selection ? 'terminalSendSelection' : 'terminalSendOutput') }}</span></button>
         <details v-if="store.activeTab" class="terminal-extra">
           <summary class="terminal-icon" :aria-label="t('terminalActions')">…</summary>
           <div class="terminal-extra-menu">
-            <button type="button" class="terminal-icon" :aria-pressed="searching" :title="t('terminalSearch')" :aria-label="t('terminalSearch')" @click="toggleSearch"><Search :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-            <button type="button" class="terminal-icon" :title="t('terminalClear')" :aria-label="t('terminalClear')" @click="screen?.clear()"><Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-            <button type="button" class="terminal-icon" :disabled="store.busy" :title="t('terminalRestart')" :aria-label="t('terminalRestart')" @click="newTab(true)"><RotateCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+            <button type="button" class="terminal-icon" :aria-pressed="searching" v-tooltip="t('terminalSearch')" :aria-label="t('terminalSearch')" @click="toggleSearch"><Search :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+            <button type="button" class="terminal-icon" v-tooltip="t('terminalClear')" :aria-label="t('terminalClear')" @click="screen?.clear()"><Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+            <button type="button" class="terminal-icon" :disabled="store.busy" v-tooltip="t('terminalRestart')" :aria-label="t('terminalRestart')" @click="newTab(true)"><RotateCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
           </div>
         </details>
-        <button type="button" class="terminal-icon" :aria-pressed="store.isMaximized" :title="t('terminalMaximize')" :aria-label="t('terminalMaximize')" @click="store.isMaximized = !store.isMaximized"><component :is="store.isMaximized ? Minimize2 : Maximize2" :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-        <button type="button" class="terminal-icon" :title="t('terminalHide')" :aria-label="t('terminalHide')" @click="store.isOpen = false"><X :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="terminal-icon" :aria-pressed="store.isMaximized" v-tooltip="t('terminalMaximize')" :aria-label="t('terminalMaximize')" @click="store.isMaximized = !store.isMaximized"><component :is="store.isMaximized ? Minimize2 : Maximize2" :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="terminal-icon" v-tooltip="t('terminalHide')" :aria-label="t('terminalHide')" @click="store.isOpen = false"><X :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
       </div>
     </header>
     <div v-if="!store.enabled" class="terminal-empty">

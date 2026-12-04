@@ -14,6 +14,7 @@ import type { ProxyTestResult, SandboxMode } from '@/types/settings'
 import { getTerminalStatus, updateTerminalSettings, type TerminalStatus } from '@/api/terminal'
 import { voiceAPI, voiceSettingsChanged, type UpdateVoiceSettingsPayload, type VoiceProvider, type VoiceStatus } from '@/api/voice'
 import { resolveBrowserVoice } from '@/composables/chat/useVoiceInput'
+import { VOICE_INPUT_ENABLED } from '@/utils/voiceInput'
 import { useTerminalStore } from '@/stores/terminal'
 import { useToast } from '@/composables/useToast'
 
@@ -196,7 +197,7 @@ async function saveVoice(settings: UpdateVoiceSettingsPayload, syncDraft = false
 onMounted(() => {
   void loadTerminal().catch(() => toast.error(t('terminalError')))
   void loadCloseBehavior()
-  void loadVoice()
+  if (VOICE_INPUT_ENABLED) void loadVoice()
 })
 </script>
 
@@ -334,7 +335,7 @@ onMounted(() => {
         <button type="button" class="proxy-save min-w-[72px] flex-shrink-0 px-4 rounded-xl cursor-pointer transition-colors duration-200" :disabled="savingTerminal || shellDraft === terminalSettings.defaultShell" @click="saveTerminal()">{{ t('save') }}</button>
       </div>
     </section>
-    <section class="settings-card px-4 py-3.5 rounded-xl mt-2" aria-labelledby="settings-voice-title">
+    <section v-if="VOICE_INPUT_ENABLED" class="settings-card px-4 py-3.5 rounded-xl mt-2" aria-labelledby="settings-voice-title">
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-start gap-3 min-w-0">
           <span class="settings-icon-tile size-[34px]"><Mic :size="18" :stroke-width="1.75" aria-hidden="true" /></span>

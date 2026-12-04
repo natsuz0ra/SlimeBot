@@ -1,5 +1,6 @@
 import type { VoiceStatus } from '../api/voice'
 
+export const VOICE_INPUT_ENABLED = false
 export const voicePressThreshold = 350
 
 export function formatRecordingDuration(seconds: number): string {

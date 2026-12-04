@@ -86,7 +86,7 @@ onUnmounted(() => {
       type="button"
       class="bg-tasks-trigger flex h-full w-full min-w-0 items-center gap-1.5 rounded-md px-1 text-left cursor-pointer"
       :aria-expanded="open"
-      :title="t('backgroundTasksHint')"
+      v-tooltip="t('backgroundTasksHint')"
       @click="open = !open"
     >
       <span class="bg-tasks-dot" aria-hidden="true" />
@@ -128,14 +128,14 @@ onUnmounted(() => {
             <span class="bg-tasks-status shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium">
               {{ statusLabel(task.status) }}
             </span>
-            <span class="bg-tasks-cmd min-w-0 flex-1 truncate font-mono text-xs" :title="taskTitle(task)">
+            <span class="bg-tasks-cmd min-w-0 flex-1 truncate font-mono text-xs" v-tooltip="taskTitle(task)">
               {{ taskTitle(task) }}
             </span>
             <button
               type="button"
               class="bg-tasks-kill flex h-6 w-6 shrink-0 items-center justify-center rounded-md cursor-pointer disabled:opacity-45 disabled:cursor-default"
               :disabled="stoppingIds.has(task.taskId)"
-              :title="t('backgroundTaskStopOne')"
+              v-tooltip="t('backgroundTaskStopOne')"
               :aria-label="`${t('backgroundTaskStopOne')}: ${taskTitle(task)}`"
               @click.stop="stopOne(task.taskId)"
             >

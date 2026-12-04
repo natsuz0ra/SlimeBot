@@ -159,7 +159,7 @@ onUnmounted(() => {
 
 <template>
   <button ref="trigger" type="button" class="branch-trigger" :disabled="!available || !sessionId"
-    :title="branch" :aria-label="`${t('workspaceSwitchBranch')}: ${branch}`" :aria-expanded="open" :aria-controls="open ? menuId : undefined"
+    v-tooltip="branch" :aria-label="`${t('workspaceSwitchBranch')}: ${branch}`" :aria-expanded="open" :aria-controls="open ? menuId : undefined"
     @click="toggle">
     <GitBranch :size="15" aria-hidden="true" /><code>{{ branch }}</code>
     <ChevronDown v-if="available && sessionId" :size="13" aria-hidden="true" />
@@ -180,7 +180,7 @@ onUnmounted(() => {
       <p v-else-if="!filtered.length" class="branch-state" role="status">{{ t('workspaceNoBranches') }}</p>
       <div :id="`${menuId}-list`" class="branch-list sb-scrollbar" role="listbox" :aria-label="t('workspaceSwitchBranch')">
         <button v-for="(item, index) in filtered" :id="`${menuId}-${index}`" :key="item.name" role="option" type="button" tabindex="-1"
-          :aria-selected="Boolean(item.current)" :disabled="busy || Boolean(switching)" :data-highlighted="index === active" :title="item.name"
+          :aria-selected="Boolean(item.current)" :disabled="busy || Boolean(switching)" :data-highlighted="index === active" v-tooltip="item.name"
           @pointermove="active = index" @mousedown.prevent @click="select(item)">
           <code>{{ item.name }}</code>
           <span v-if="item.current">{{ t('workspaceCurrentBranch') }}</span>

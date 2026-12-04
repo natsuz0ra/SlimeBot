@@ -151,7 +151,7 @@ function togglePlatformSessions(platform: string) {
           type="button"
           class="sidebar-header-btn sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg transition-colors duration-150 cursor-pointer"
           :aria-label="t('scheduleToggleSidebar')"
-          :title="t('scheduleToggleSidebar')"
+          v-tooltip="t('scheduleToggleSidebar')"
           @click="emit('toggleSidebar')"
         >
           <PanelLeftClose :size="17" :stroke-width="1.75" aria-hidden="true" />
@@ -165,7 +165,7 @@ function togglePlatformSessions(platform: string) {
           type="button"
           class="sidebar-header-btn sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
           :aria-label="t('shortcutNewChat')"
-          :title="`${t('shortcutNewChat')} (${newChatShortcut})`"
+          v-tooltip="`${t('shortcutNewChat')} (${newChatShortcut})`"
           @click="emit('createSession', filteredDirectory || undefined)"
         >
           <Plus :size="18" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
@@ -174,7 +174,7 @@ function togglePlatformSessions(platform: string) {
           type="button"
           class="sidebar-header-btn sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
           :aria-label="t('chatSearch')"
-          :title="`${t('chatSearch')} (${searchShortcut})`"
+          v-tooltip="`${t('chatSearch')} (${searchShortcut})`"
           @click="emit('openSearch')"
         >
           <Search :size="17" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
@@ -220,7 +220,7 @@ function togglePlatformSessions(platform: string) {
           <button
             type="button"
             class="workspace-group flex h-9 flex-1 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-semibold cursor-pointer"
-            :title="group.path || t('workspaceUnclassified')"
+            v-tooltip="group.path || t('workspaceUnclassified')"
             :aria-expanded="isGroupExpanded(group.path)"
             @click="toggleGroup(group.path)"
           >
@@ -232,7 +232,7 @@ function togglePlatformSessions(platform: string) {
             v-if="group.path"
             type="button"
             class="workspace-group-add flex h-7 w-7 shrink-0 items-center justify-center rounded-md opacity-65 transition-colors hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
-            :title="t('workspaceNewChat')"
+            v-tooltip="t('workspaceNewChat')"
             :aria-label="t('workspaceNewChat')"
             @click.stop="emit('createSession', group.path)"
           ><SquarePen :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
@@ -294,7 +294,7 @@ function togglePlatformSessions(platform: string) {
               <button
                 type="button"
                 class="workspace-group flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-normal cursor-pointer"
-                :title="group.label"
+                v-tooltip="group.label"
                 :aria-expanded="isPlatformExpanded(group.platform)"
                 @click="togglePlatformGroup(group.platform)"
               >
@@ -329,7 +329,7 @@ function togglePlatformSessions(platform: string) {
         <button
           type="button"
           class="settings-action-btn flex-1 min-w-0 flex items-center gap-2.5 px-3 h-9 rounded-xl text-sm transition-all duration-150 cursor-pointer"
-          :title="`${t('settings')} (${settingsShortcut})`"
+          v-tooltip="`${t('settings')} (${settingsShortcut})`"
           @click="emit('openSettings')"
         >
           <SlidersHorizontal :size="19" :stroke-width="1.75" aria-hidden="true" />
@@ -340,7 +340,7 @@ function togglePlatformSessions(platform: string) {
           v-if="updateAvailable"
           type="button"
           class="sidebar-quick-update-btn w-8 h-8 flex items-center justify-center rounded-full transition-all duration-150 cursor-pointer flex-shrink-0"
-          :title="updateLatestVersion ? t('updateQuickActionVersion', { version: updateLatestVersion }) : t('updateQuickAction')"
+          v-tooltip="updateLatestVersion ? t('updateQuickActionVersion', { version: updateLatestVersion }) : t('updateQuickAction')"
           :aria-label="updateLatestVersion ? t('updateQuickActionVersion', { version: updateLatestVersion }) : t('updateQuickAction')"
           @click="emit('quickUpdate')"
         >
@@ -349,7 +349,7 @@ function togglePlatformSessions(platform: string) {
         <button
           type="button"
           class="sidebar-theme-btn sb-text-muted w-9 h-9 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
-          :title="t('toggleTheme')"
+          v-tooltip="t('toggleTheme')"
           :aria-label="t('toggleTheme')"
           @click="emit('toggleTheme')"
         >

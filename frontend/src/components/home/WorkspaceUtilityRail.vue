@@ -50,13 +50,13 @@ watch(() => props.historicalAgents.length, count => {
     />
     <section class="utility-card glass-card motion-cascade">
       <div class="utility-dir">
-        <button type="button" class="utility-row min-w-0" :title="directory || t('desktopChooseDirectory')"
+        <button type="button" class="utility-row min-w-0" v-tooltip="directory || t('desktopChooseDirectory')"
           @click="directory ? emit('folder') : emit('changeDirectory')">
           <span class="utility-row-icon" aria-hidden="true"><FolderOpen :size="15" /></span>
           <span class="utility-row-label truncate">{{ name || t('desktopChooseDirectory') }}</span>
         </button>
         <button v-if="directory" type="button" class="desktop-icon" :aria-label="t(sessionId ? 'desktopDirectoryForNewChat' : 'desktopChooseDirectory')"
-          :title="t(sessionId ? 'desktopDirectoryForNewChat' : 'desktopChooseDirectory')" @click="emit('changeDirectory')"><FolderPlus :size="14" /></button>
+          v-tooltip="t(sessionId ? 'desktopDirectoryForNewChat' : 'desktopChooseDirectory')" @click="emit('changeDirectory')"><FolderPlus :size="14" /></button>
       </div>
       <button type="button" class="utility-row" :disabled="!directory" @click="emit('editor')">
         <span class="utility-row-icon" aria-hidden="true"><Code2 :size="15" class="utility-editor" /></span>
@@ -77,7 +77,7 @@ watch(() => props.historicalAgents.length, count => {
       <button type="button" class="utility-row" @click="emit('diff')">
         <span class="utility-row-icon" aria-hidden="true"><FileDiff :size="15" /></span>
         <span class="utility-row-label grow truncate">{{ t('desktopChanges') }}</span>
-        <code v-if="git?.isRepo && !gitFailed" :title="totals.partial ? t('workspaceTruncated') : undefined" class="utility-stats">
+        <code v-if="git?.isRepo && !gitFailed" v-tooltip="totals.partial ? t('workspaceTruncated') : undefined" class="utility-stats">
           <span>+{{ totals.added }}</span><span>−{{ totals.deleted }}</span><span v-if="totals.partial">…</span>
         </code>
         <code v-else class="utility-row-value">—</code>
@@ -95,7 +95,7 @@ watch(() => props.historicalAgents.length, count => {
             <span class="utility-agent-dot" :data-status="agent.status" aria-hidden="true" />
             <span class="truncate">{{ agent.title }}</span>
           </span>
-          <small class="truncate" :title="agent.activity">{{ cooperativeStatus(agent.status, english) }}<template v-if="agent.activity"> · {{ agent.activity }}</template></small>
+          <small class="truncate" v-tooltip="agent.activity">{{ cooperativeStatus(agent.status, english) }}<template v-if="agent.activity"> · {{ agent.activity }}</template></small>
         </button>
       </div>
       <template v-if="historicalAgents.length">
@@ -113,7 +113,7 @@ watch(() => props.historicalAgents.length, count => {
               <span class="utility-agent-dot" :data-status="agent.status" aria-hidden="true" />
               <span class="truncate">{{ agent.title }}</span>
             </span>
-            <small class="truncate" :title="agent.activity">{{ cooperativeStatus(agent.status, english) }}<template v-if="agent.activity"> · {{ agent.activity }}</template></small>
+            <small class="truncate" v-tooltip="agent.activity">{{ cooperativeStatus(agent.status, english) }}<template v-if="agent.activity"> · {{ agent.activity }}</template></small>
           </button>
         </div>
       </template>

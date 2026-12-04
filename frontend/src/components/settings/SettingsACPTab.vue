@@ -152,10 +152,10 @@ function capabilities(result?: ACPConnectionTest) {
     <section class="settings-card p-4 rounded-xl">
       <h3 class="settings-field-label">{{ t('acpLocalAgent') }}</h3>
       <p class="settings-item-sub mt-1">{{ t('acpLocalDescription') }}</p>
-      <div class="acp-code-bar mt-3"><code>{{ launchCommand }}</code><button type="button" :aria-label="t('acpCopyCommand')" :title="t('acpCopyCommand')" @click="copy(launchCommand)"><Copy :size="16" :stroke-width="1.75" aria-hidden="true" /></button></div>
+      <div class="acp-code-bar mt-3"><code>{{ launchCommand }}</code><button type="button" :aria-label="t('acpCopyCommand')" v-tooltip="t('acpCopyCommand')" @click="copy(launchCommand)"><Copy :size="16" :stroke-width="1.75" aria-hidden="true" /></button></div>
       <details class="mt-3 text-sm sb-text-secondary">
         <summary class="cursor-pointer">{{ t('acpClientExample') }}</summary>
-        <div class="acp-code-bar mt-2"><pre>{{ example }}</pre><button type="button" :aria-label="t('acpCopyExample')" :title="t('acpCopyExample')" @click="copy(example)"><Copy :size="16" :stroke-width="1.75" aria-hidden="true" /></button></div>
+        <div class="acp-code-bar mt-2"><pre>{{ example }}</pre><button type="button" :aria-label="t('acpCopyExample')" v-tooltip="t('acpCopyExample')" @click="copy(example)"><Copy :size="16" :stroke-width="1.75" aria-hidden="true" /></button></div>
       </details>
     </section>
 
@@ -178,8 +178,8 @@ function capabilities(result?: ACPConnectionTest) {
             </span>
             <ToggleSwitch :model-value="item.isEnabled" :disabled="changing.has(item.id) || testing.has(item.id)" role="switch" :aria-checked="item.isEnabled" :aria-label="t('acpToggle', { name: item.name })" class="ml-auto" @update:model-value="toggle(item, $event)" />
           </div>
-          <div class="acp-command mt-2 truncate" :title="[item.command, ...item.args].join(' ')">{{ [item.command, ...item.args].join(' ') }}</div>
-          <p v-if="item.defaultCwd" class="settings-item-sub truncate" :title="item.defaultCwd">{{ item.defaultCwd }}</p>
+          <div class="acp-command mt-2 truncate" v-tooltip="[item.command, ...item.args].join(' ')">{{ [item.command, ...item.args].join(' ') }}</div>
+          <p v-if="item.defaultCwd" class="settings-item-sub truncate" v-tooltip="item.defaultCwd">{{ item.defaultCwd }}</p>
           <p v-if="results.get(item.id)?.ok" class="settings-item-sub mt-1" role="status">
             {{ [results.get(item.id)?.agentInfo?.title || results.get(item.id)?.agentInfo?.name, capabilities(results.get(item.id))].filter(Boolean).join(' · ') }}
           </p>

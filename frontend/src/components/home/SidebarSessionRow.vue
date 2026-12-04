@@ -46,7 +46,7 @@ function openContextMenu(event: MouseEvent) {
       class="session-activity absolute right-2.5 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center pointer-events-none"
       role="img"
       :aria-label="t(running ? 'sessionRunning' : 'sessionUnread')"
-      :title="t(running ? 'sessionRunning' : 'sessionUnread')"
+      v-tooltip="t(running ? 'sessionRunning' : 'sessionUnread')"
     >
       <LoadingSpinner v-if="running" size-class="w-3.5 h-3.5" class="session-running-spinner" aria-hidden="true" />
       <span v-else class="session-unread-dot h-1.5 w-1.5 rounded-full" />

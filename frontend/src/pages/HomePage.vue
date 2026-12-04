@@ -845,7 +845,7 @@ onUnmounted(() => {
             type="button"
             class="sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
             :aria-label="t('scheduleToggleSidebar')"
-            :title="t('scheduleToggleSidebar')"
+            v-tooltip="t('scheduleToggleSidebar')"
             @click="ui.toggleSidebar"
           >
             <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
@@ -878,14 +878,14 @@ onUnmounted(() => {
         >
           <template #right>
             <button type="button" class="desktop-icon" :aria-pressed="layout.rail" :aria-label="t('desktopUtilityRail')"
-              :title="t('desktopUtilityRail')" @click="toggleUtilityRail"><List :size="16" aria-hidden="true" /></button>
-            <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" :title="t('terminalTitle') + (isMac ? ' (⌘`)' : ' (Ctrl+`)')"
+              v-tooltip="t('desktopUtilityRail')" @click="toggleUtilityRail"><List :size="16" aria-hidden="true" /></button>
+            <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" v-tooltip="t('terminalTitle') + (isMac ? ' (⌘`)' : ' (Ctrl+`)')"
               :aria-label="t('terminalTitle')" @click="toggleTerminal">
               <PanelBottom :size="16" aria-hidden="true" />
               <span v-if="terminal.hasRunning && !terminal.isOpen" class="terminal-header-dot" />
             </button>
             <button ref="inspectorButton" type="button" class="desktop-icon" :aria-pressed="Boolean(inspectorTab)"
-              :aria-label="t('desktopOpenInspector')" :title="t('desktopOpenInspector')"
+              :aria-label="t('desktopOpenInspector')" v-tooltip="t('desktopOpenInspector')"
               @click="inspectorTab ? closeInspector() : openInspector('launcher')"><PanelRight :size="16" aria-hidden="true" /></button>
           </template>
         </HomeHeaderBar>

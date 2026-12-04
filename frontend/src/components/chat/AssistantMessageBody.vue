@@ -176,7 +176,7 @@ onUnmounted(() => {
         v-if="timestampVisibility.showCollapseBarTimestamp && messageTime"
         class="reply-collapse-timestamp"
         :datetime="item.createdAt"
-        :title="messageTime.full"
+        v-tooltip="messageTime.full"
       >{{ messageTime.label }}</time>
     </button>
 
@@ -254,7 +254,7 @@ onUnmounted(() => {
     </div>
 
     <div v-if="timestampVisibility.showBottomTimestamp && messageTime" class="assistant-message-meta">
-      <time class="assistant-message-timestamp" :datetime="item.createdAt" :title="messageTime.full">{{ messageTime.label }}</time>
+      <time class="assistant-message-timestamp" :datetime="item.createdAt" v-tooltip="messageTime.full">{{ messageTime.label }}</time>
     </div>
   </div>
 </template>

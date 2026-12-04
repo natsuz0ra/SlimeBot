@@ -27,11 +27,11 @@ const emit = defineEmits<{
       <div class="tool-meta">
         <MdiIcon :path="toolIcon" :size="16" class="tool-icon flex-shrink-0" />
         <span class="tool-label">{{ toolLabel }}</span>
-        <span v-if="toolCommandLabel" class="tool-command-label" :title="toolCommandLabel">{{ toolCommandLabel }}</span>
+        <span v-if="toolCommandLabel" class="tool-command-label" v-tooltip="toolCommandLabel">{{ toolCommandLabel }}</span>
         <span
           v-if="toolSummary && !isAskQuestions"
           class="tool-summary"
-          :title="toolSummary"
+          v-tooltip="toolSummary"
         >
           {{ toolSummary }}
         </span>

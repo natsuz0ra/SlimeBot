@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Trash2 } from 'lucide-vue-next'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
@@ -32,12 +32,6 @@ const memoryNudgeIntervalDraft = ref(String(props.memoryNudgeInterval))
 const memoryCharLimitLastCommitted = ref(props.memoryCharLimit)
 const memoryUserCharLimitLastCommitted = ref(props.memoryUserCharLimit)
 const memoryNudgeIntervalLastCommitted = ref(props.memoryNudgeInterval)
-const tooltipState = reactive({
-  visible: false,
-  text: '',
-  x: 0,
-  y: 0,
-})
 const memoryStates = computed(() => {
   const states: MemoryTargetState[] = []
   if (props.memorySnapshot?.memory) states.push(props.memorySnapshot.memory)
@@ -117,21 +111,6 @@ function commitMemoryNudgeIntervalDraft() {
   commitNumberDraft(memoryNudgeIntervalDraft, memoryNudgeIntervalLastCommitted, props.memoryNudgeInterval, 1, 100, (value) => emit('memoryNudgeIntervalChange', value))
 }
 
-function showMemoryTooltip(event: MouseEvent | FocusEvent, text: string) {
-  const el = event.currentTarget as HTMLElement
-  const rect = el.getBoundingClientRect()
-  const tooltipWidth = Math.min(260, window.innerWidth - 32)
-  const centeredX = rect.left + rect.width / 2
-  tooltipState.visible = true
-  tooltipState.text = text
-  tooltipState.x = Math.min(Math.max(centeredX, 16 + tooltipWidth / 2), window.innerWidth - 16 - tooltipWidth / 2)
-  tooltipState.y = rect.top - 8
-}
-
-function hideMemoryTooltip() {
-  tooltipState.visible = false
-}
-
 watch(() => props.memoryCharLimit, (value) => {
   memoryCharLimitDraft.value = String(value)
   memoryCharLimitLastCommitted.value = value
@@ -145,16 +124,6 @@ watch(() => props.memoryUserCharLimit, (value) => {
 watch(() => props.memoryNudgeInterval, (value) => {
   memoryNudgeIntervalDraft.value = String(value)
   memoryNudgeIntervalLastCommitted.value = value
-})
-
-onMounted(() => {
-  window.addEventListener('scroll', hideMemoryTooltip, true)
-  window.addEventListener('resize', hideMemoryTooltip)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('scroll', hideMemoryTooltip, true)
-  window.removeEventListener('resize', hideMemoryTooltip)
 })
 </script>
 
@@ -183,10 +152,7 @@ onUnmounted(() => {
                 type="button"
                 class="memory-help-trigger"
                 :aria-label="t('memoryLongTermHelp')"
-                @mouseenter="showMemoryTooltip($event, t('memoryLongTermHelp'))"
-                @mouseleave="hideMemoryTooltip"
-                @focus="showMemoryTooltip($event, t('memoryLongTermHelp'))"
-                @blur="hideMemoryTooltip"
+                v-tooltip.instant="t('memoryLongTermHelp')"
               >
                 ?
               </button>
@@ -202,10 +168,7 @@ onUnmounted(() => {
                 type="button"
                 class="memory-help-trigger"
                 :aria-label="t('memoryUserProfileHelp')"
-                @mouseenter="showMemoryTooltip($event, t('memoryUserProfileHelp'))"
-                @mouseleave="hideMemoryTooltip"
-                @focus="showMemoryTooltip($event, t('memoryUserProfileHelp'))"
-                @blur="hideMemoryTooltip"
+                v-tooltip.instant="t('memoryUserProfileHelp')"
               >
                 ?
               </button>
@@ -247,10 +210,7 @@ onUnmounted(() => {
               type="button"
               class="memory-help-trigger"
               :aria-label="t('memoryCharLimitHelp')"
-              @mouseenter="showMemoryTooltip($event, t('memoryCharLimitHelp'))"
-              @mouseleave="hideMemoryTooltip"
-              @focus="showMemoryTooltip($event, t('memoryCharLimitHelp'))"
-              @blur="hideMemoryTooltip"
+              v-tooltip.instant="t('memoryCharLimitHelp')"
             >
               ?
             </button>
@@ -275,10 +235,7 @@ onUnmounted(() => {
               type="button"
               class="memory-help-trigger"
               :aria-label="t('memoryUserCharLimitHelp')"
-              @mouseenter="showMemoryTooltip($event, t('memoryUserCharLimitHelp'))"
-              @mouseleave="hideMemoryTooltip"
-              @focus="showMemoryTooltip($event, t('memoryUserCharLimitHelp'))"
-              @blur="hideMemoryTooltip"
+              v-tooltip.instant="t('memoryUserCharLimitHelp')"
             >
               ?
             </button>
@@ -303,10 +260,7 @@ onUnmounted(() => {
               type="button"
               class="memory-help-trigger"
               :aria-label="t('memoryNudgeIntervalHelp')"
-              @mouseenter="showMemoryTooltip($event, t('memoryNudgeIntervalHelp'))"
-              @mouseleave="hideMemoryTooltip"
-              @focus="showMemoryTooltip($event, t('memoryNudgeIntervalHelp'))"
-              @blur="hideMemoryTooltip"
+              v-tooltip.instant="t('memoryNudgeIntervalHelp')"
             >
               ?
             </button>
@@ -336,10 +290,7 @@ onUnmounted(() => {
               type="button"
               class="memory-help-trigger"
               :aria-label="t('memoryContentHelp')"
-              @mouseenter="showMemoryTooltip($event, t('memoryContentHelp'))"
-              @mouseleave="hideMemoryTooltip"
-              @focus="showMemoryTooltip($event, t('memoryContentHelp'))"
-              @blur="hideMemoryTooltip"
+              v-tooltip.instant="t('memoryContentHelp')"
             >
               ?
             </button>
@@ -406,18 +357,5 @@ onUnmounted(() => {
         {{ t('memoryEmpty') }}
       </div>
     </section>
-
-    <Teleport to="body">
-      <Transition name="memory-tooltip-fade">
-        <div
-          v-if="tooltipState.visible"
-          class="memory-help-tooltip"
-          role="tooltip"
-          :style="{ left: `${tooltipState.x}px`, top: `${tooltipState.y}px` }"
-        >
-          {{ tooltipState.text }}
-        </div>
-      </Transition>
-    </Teleport>
   </div>
 </template>

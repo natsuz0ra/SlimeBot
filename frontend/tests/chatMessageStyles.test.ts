@@ -28,10 +28,10 @@ test('loaded history jumps expire locally and unloaded jumps still request a fet
 })
 
 test('message timestamps place collapse-bar times on the bar and keep bottom timestamps outside layout flow', () => {
-  assert.match(itemSource, /class="user-message-actions"[^>]*>\s*<time v-if="messageTime" class="message-timestamp" :datetime="item\.createdAt" :title="messageTime\.full"/)
+  assert.match(itemSource, /class="user-message-actions"[^>]*>\s*<time v-if="messageTime" class="message-timestamp" :datetime="item\.createdAt" v-tooltip="messageTime\.full"/)
   assert.match(itemSource, /\.assistant-message-item\s*\{\s*margin-bottom:\s*8px;\s*\}/)
   assert.match(itemSource, /\.user-message-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 5px\);/)
-  assert.match(assistantBodySource, /class="reply-collapse-bar"[\s\S]*?<time[\s\S]*?class="reply-collapse-timestamp"[\s\S]*?:datetime="item\.createdAt"[\s\S]*?:title="messageTime\.full"/)
+  assert.match(assistantBodySource, /class="reply-collapse-bar"[\s\S]*?<time[\s\S]*?class="reply-collapse-timestamp"[\s\S]*?:datetime="item\.createdAt"[\s\S]*?v-tooltip="messageTime\.full"/)
   assert.match(assistantBodySource, /\.reply-collapse-timestamp\s*\{[^}]*margin-left:\s*auto;[^}]*opacity:\s*0;/)
   assert.match(assistantBodySource, /const timestampVisibility = computed\(\(\) => getReplyTimestampVisibility\(renderedRows\.value, \{\s*showCollapseBar: showCollapseBar\.value,\s*hasMessageTime: Boolean\(messageTime\.value\),\s*isEmptyPlaceholder: ctx\.isEmptyPlaceholder\(props\.item\.id\),\s*\}\)\)/)
   assert.match(assistantBodySource, /v-if="timestampVisibility\.showCollapseBarTimestamp && messageTime"[\s\S]*?class="reply-collapse-timestamp"/)

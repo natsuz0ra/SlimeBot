@@ -138,21 +138,21 @@ onUnmounted(() => {
     <div v-if="!loading && rows.length" class="usage-summary-strip">
       <div class="usage-stat">
         <span>{{ t('usageRequests') }}</span>
-        <strong :title="exactNumber(totals.requests)">{{ compactNumber(totals.requests) }}</strong>
+        <strong v-tooltip="exactNumber(totals.requests)">{{ compactNumber(totals.requests) }}</strong>
       </div>
       <div class="usage-stat">
         <span>{{ t('usageInput') }}</span>
-        <strong :title="exactNumber(totals.input)">{{ compactNumber(totals.input) }}</strong>
+        <strong v-tooltip="exactNumber(totals.input)">{{ compactNumber(totals.input) }}</strong>
       </div>
       <div class="usage-stat">
         <span>{{ t('usageOutput') }}</span>
-        <strong :title="exactNumber(totals.output)">{{ compactNumber(totals.output) }}</strong>
+        <strong v-tooltip="exactNumber(totals.output)">{{ compactNumber(totals.output) }}</strong>
       </div>
       <div class="usage-stat">
         <span>{{ t('usageCacheRead') }}</span>
-        <strong :title="exactNumber(totals.cacheRead)">{{ compactNumber(totals.cacheRead) }}</strong>
+        <strong v-tooltip="exactNumber(totals.cacheRead)">{{ compactNumber(totals.cacheRead) }}</strong>
       </div>
-      <div class="usage-stat" :title="t('usageCacheHitRateHint')">
+      <div class="usage-stat" v-tooltip="t('usageCacheHitRateHint')">
         <span>{{ t('usageCacheHitRate') }}</span>
         <strong>{{ formatCacheHitRate(totals.cacheRead, totals.totalInput, locale) }}</strong>
       </div>
@@ -167,7 +167,7 @@ onUnmounted(() => {
         <span>{{ t('usageInput') }}</span>
         <span>{{ t('usageOutput') }}</span>
         <span>{{ t('usageCacheRead') }}</span>
-        <span :title="t('usageCacheHitRateHint')">{{ t('usageCacheHitRate') }}</span>
+        <span v-tooltip="t('usageCacheHitRateHint')">{{ t('usageCacheHitRate') }}</span>
       </div>
       <div v-for="row in rows" :key="row.groupKey" class="usage-row">
         <div class="usage-name-cell">
@@ -175,12 +175,12 @@ onUnmounted(() => {
             v-if="group === 'session' && canJumpToUsageSession(row)"
             type="button"
             class="usage-session-link"
-            :title="rowTitle(row)"
+            v-tooltip="rowTitle(row)"
             @click="emit('openSession', row.rootSessionId!)"
           >
             {{ label(row) }}
           </button>
-          <strong v-else :title="rowTitle(row)">{{ label(row) }}</strong>
+          <strong v-else v-tooltip="rowTitle(row)">{{ label(row) }}</strong>
           <span v-if="group === 'session' && row.sessionKind === 'task_run'" class="usage-badge usage-badge--accent">
             {{ t('usageSessionTaskRun') }}
           </span>
@@ -189,10 +189,10 @@ onUnmounted(() => {
             {{ t('usageSessionDeleted') }}
           </span>
         </div>
-        <span :title="exactNumber(row.requestCount)">{{ compactNumber(row.requestCount) }}</span>
-        <span :title="exactNumber(row.totalInputTokens ?? row.inputTokens)">{{ compactNumber(row.totalInputTokens ?? row.inputTokens) }}</span>
-        <span :title="exactNumber(row.outputTokens)">{{ compactNumber(row.outputTokens) }}</span>
-        <span :title="exactNumber(row.cacheReadInputTokens)">{{ compactNumber(row.cacheReadInputTokens) }}</span>
+        <span v-tooltip="exactNumber(row.requestCount)">{{ compactNumber(row.requestCount) }}</span>
+        <span v-tooltip="exactNumber(row.totalInputTokens ?? row.inputTokens)">{{ compactNumber(row.totalInputTokens ?? row.inputTokens) }}</span>
+        <span v-tooltip="exactNumber(row.outputTokens)">{{ compactNumber(row.outputTokens) }}</span>
+        <span v-tooltip="exactNumber(row.cacheReadInputTokens)">{{ compactNumber(row.cacheReadInputTokens) }}</span>
         <span>{{ formatCacheHitRate(row.cacheReadInputTokens, row.totalInputTokens ?? 0, locale) }}</span>
       </div>
     </div>

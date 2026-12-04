@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
 import { mdiCheck, mdiClose, mdiMicrophoneOutline, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
@@ -24,7 +24,7 @@ import { filterSlashCommands, slashQuery, type SlashCommand, type WorkspaceComma
 import { composerModelTriggerLabels } from '@/utils/composerModelMenu'
 import { normalizePromptSuggestion, shouldShowPromptSuggestion } from '@/utils/promptSuggestion'
 import { useVoiceInput } from '@/composables/chat/useVoiceInput'
-import { formatRecordingDuration, insertTranscriptAtCursor } from '@/utils/voiceInput'
+import { formatRecordingDuration, insertTranscriptAtCursor, VOICE_INPUT_ENABLED } from '@/utils/voiceInput'
 
 const props = defineProps<{
   modelValue: string
@@ -82,14 +82,10 @@ const fileInputRef = ref<HTMLInputElement | null>(null)
 const { t } = useI18n()
 const toast = useToast()
 const voiceButtonRef = ref<HTMLButtonElement | null>(null)
-const {
-  voiceStatus, state: voiceState, elapsedSeconds, audioLevels, interimTranscript,
-  cancel: cancelVoice, onPointerDown: onVoicePointerDown, onPointerUp: onVoicePointerUp,
-  onPointerCancel: onVoicePointerCancel, onClick: onVoiceClick,
-} = useVoiceInput(text => { void insertVoiceTranscript(text) })
-const voiceButtonLabel = computed(() => t(voiceState.value === 'recording'
+const voiceInput = VOICE_INPUT_ENABLED ? proxyRefs(useVoiceInput(insertVoiceTranscript)) : undefined
+const voiceButtonLabel = computed(() => t(voiceInput?.state === 'recording'
   ? 'voiceFinishRecording'
-  : voiceState.value === 'transcribing' ? 'voiceTranscribing' : 'voiceStartRecording'))
+  : voiceInput?.state === 'transcribing' ? 'voiceTranscribing' : 'voiceStartRecording'))
 
 async function insertVoiceTranscript(text: string) {
   const field = textareaRef.value
@@ -105,7 +101,7 @@ async function insertVoiceTranscript(text: string) {
 }
 
 function onVoiceCancelClick() {
-  cancelVoice()
+  voiceInput?.cancel()
   voiceButtonRef.value?.focus()
 }
 
@@ -403,7 +399,7 @@ const modelTriggerTitle = computed(() => [triggerLabels.value.model, triggerLabe
 
 watch([() => props.sessionId, () => props.planConfirmationVisible], () => {
   menuOpen.value = false
-  cancelVoice()
+  voiceInput?.cancel()
 })
 
 watch(
@@ -520,7 +516,7 @@ onUnmounted(() => {
             type="button"
             tabindex="-1"
             class="prompt-suggestion-tab-pill"
-            :title="t('promptSuggestionAcceptHint')"
+            v-tooltip="t('promptSuggestionAcceptHint')"
             @mousedown.prevent="acceptPromptSuggestion"
           >
             <span class="prompt-suggestion-tab-glyph" aria-hidden="true">⇥</span>
@@ -529,28 +525,21 @@ onUnmounted(() => {
         </div>
       </Transition>
     </div>
-    <p v-if="interimTranscript" class="composer-voice-preview truncate px-4 pt-1 text-xs" :title="interimTranscript">
-      {{ interimTranscript }}
+    <p v-if="VOICE_INPUT_ENABLED && voiceInput?.interimTranscript" class="composer-voice-preview truncate px-4 pt-1 text-xs" v-tooltip="voiceInput.interimTranscript">
+      {{ voiceInput.interimTranscript }}
     </p>
     <div class="relative flex items-center justify-between gap-2 px-3 pt-0.5 pb-2 z-10">
       <div class="flex min-w-0 items-center gap-1.5">
-        <div class="relative z-[120] shrink-0 group/upload-tip">
-          <button
-            type="button"
-            class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0 attach-btn"
-            :disabled="isStreaming || pendingFiles.length >= MAX_CHAT_UPLOAD_FILES"
-            :aria-label="t('uploadTipLine1')"
-            @click="openFilePicker"
-          >
-            <MdiIcon :path="mdiPaperclip" :size="15" />
-          </button>
-          <div
-            class="pointer-events-none absolute bottom-full left-0 mb-2 w-[240px] rounded-lg px-3 py-2 text-sm leading-5 text-white bg-black/78 opacity-0 translate-y-1 transition-all duration-150 shadow-lg group-hover/upload-tip:opacity-100 group-hover/upload-tip:translate-y-0 group-focus-within/upload-tip:opacity-100 group-focus-within/upload-tip:translate-y-0"
-          >
-            <div>{{ t('uploadTipLine1') }}</div>
-            <div class="mt-1 opacity-90">{{ t('uploadTipLine2') }}</div>
-          </div>
-        </div>
+        <button
+          type="button"
+          class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0 attach-btn"
+          :disabled="isStreaming || pendingFiles.length >= MAX_CHAT_UPLOAD_FILES"
+          :aria-label="t('uploadTipLine1')"
+          v-tooltip="`${t('uploadTipLine1')}\n${t('uploadTipLine2')}`"
+          @click="openFilePicker"
+        >
+          <MdiIcon :path="mdiPaperclip" :size="15" />
+        </button>
         <button
           v-if="planMode"
           type="button"
@@ -578,7 +567,7 @@ onUnmounted(() => {
           :aria-expanded="menuOpen"
           :aria-controls="menuOpen ? modelMenuId : undefined"
           aria-haspopup="dialog"
-          :title="modelTriggerTitle"
+          v-tooltip="modelTriggerTitle"
           @click="menuOpen = !menuOpen"
         >
           <ProviderIcon v-if="currentModel?.icon || currentModel?.providerProtocol" :icon="currentModel.icon" :protocol="currentModel.providerProtocol" :size="15" />
@@ -586,19 +575,19 @@ onUnmounted(() => {
           <span v-if="triggerLabels.thinking" class="composer-model-thinking min-w-0 truncate">{{ triggerLabels.thinking }}</span>
         </button>
         <div
-          v-if="voiceStatus?.enabled !== false"
+          v-if="VOICE_INPUT_ENABLED && voiceInput && voiceInput.voiceStatus?.enabled !== false"
           class="composer-voice-controls flex h-8 shrink-0 items-center"
-          :class="{ 'composer-voice-controls--recording': voiceState === 'recording' }"
+          :class="{ 'composer-voice-controls--recording': voiceInput.state === 'recording' }"
         >
-          <template v-if="voiceState === 'recording'">
+          <template v-if="voiceInput.state === 'recording'">
             <span class="composer-voice-levels" aria-hidden="true">
-              <span v-for="(level, index) in audioLevels" :key="index" :style="{ transform: `scaleY(${0.22 + level * 0.78})` }" />
+              <span v-for="(level, index) in voiceInput.audioLevels" :key="index" :style="{ transform: `scaleY(${0.22 + level * 0.78})` }" />
             </span>
-            <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(elapsedSeconds) }}</span>
+            <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(voiceInput.elapsedSeconds) }}</span>
             <button
               type="button"
               class="composer-voice-cancel flex size-6 items-center justify-center rounded-lg cursor-pointer"
-              :title="t('voiceCancelRecording')"
+              v-tooltip="t('voiceCancelRecording')"
               :aria-label="t('voiceCancelRecording')"
               @click="onVoiceCancelClick"
             >
@@ -609,25 +598,25 @@ onUnmounted(() => {
             ref="voiceButtonRef"
             type="button"
             class="composer-voice-trigger flex w-8 h-8 items-center justify-center rounded-xl cursor-pointer"
-            :class="{ 'attach-btn': voiceState === 'idle' }"
-            :title="voiceState === 'idle' ? t('voiceRecordingHint') : voiceButtonLabel"
+            :class="{ 'attach-btn': voiceInput.state === 'idle' }"
+            v-tooltip="voiceInput.state === 'idle' ? t('voiceRecordingHint') : voiceButtonLabel"
             :aria-label="voiceButtonLabel"
-            :aria-busy="voiceState === 'transcribing' ? true : undefined"
-            :disabled="voiceState === 'transcribing'"
-            @pointerdown="onVoicePointerDown"
-            @pointerup="onVoicePointerUp"
-            @pointercancel="onVoicePointerCancel"
-            @lostpointercapture="onVoicePointerCancel"
+            :aria-busy="voiceInput.state === 'transcribing' ? true : undefined"
+            :disabled="voiceInput.state === 'transcribing'"
+            @pointerdown="voiceInput.onPointerDown"
+            @pointerup="voiceInput.onPointerUp"
+            @pointercancel="voiceInput.onPointerCancel"
+            @lostpointercapture="voiceInput.onPointerCancel"
             @contextmenu.prevent
-            @click="onVoiceClick"
+            @click="voiceInput.onClick"
           >
-            <LoadingSpinner v-if="voiceState === 'transcribing'" size-class="w-3.5 h-3.5" aria-hidden="true" />
-            <MdiIcon v-else :path="voiceState === 'recording' ? mdiCheck : mdiMicrophoneOutline" :size="15" />
+            <LoadingSpinner v-if="voiceInput.state === 'transcribing'" size-class="w-3.5 h-3.5" aria-hidden="true" />
+            <MdiIcon v-else :path="voiceInput.state === 'recording' ? mdiCheck : mdiMicrophoneOutline" :size="15" />
           </button>
         </div>
         <button
           type="button"
-          :title="showStopAction || isStreaming ? primaryActionLabel : undefined"
+          v-tooltip="showStopAction || isStreaming ? primaryActionLabel : undefined"
           :aria-label="primaryActionLabel"
           class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
           :class="primaryActionDisabled ? 'send-btn-disabled' : (showStopAction ? 'stop-btn' : 'send-btn btn-primary')"

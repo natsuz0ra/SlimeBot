@@ -310,7 +310,7 @@ function handleEditKeydown(event: KeyboardEvent) {
     <div
       v-if="item.role === 'user' && ctx.isFailedUserMessage(item.id)"
       class="failed-user-icon flex-shrink-0"
-      :title="unref(ctx.sendBlockedOfflineText)"
+      v-tooltip="unref(ctx.sendBlockedOfflineText)"
     >
       <MdiIcon :path="mdiAlert" :size="15" />
     </div>
@@ -368,7 +368,7 @@ function handleEditKeydown(event: KeyboardEvent) {
                   v-if="file.previewUrl"
                   type="button"
                   class="user-attachment-image-btn"
-                  :title="file.name"
+                  v-tooltip="file.name"
                   :aria-label="file.name"
                   @click="openImageLightbox({ src: file.previewUrl, alt: file.name })"
                 >
@@ -402,11 +402,11 @@ function handleEditKeydown(event: KeyboardEvent) {
                 @keydown="handleEditKeydown"
               />
               <div class="message-edit-actions">
-                <button type="button" class="message-action-btn message-action-btn--text" :title="t('cancel')" @click="cancelEdit">
+                <button type="button" class="message-action-btn message-action-btn--text" v-tooltip="t('cancel')" @click="cancelEdit">
                   <MdiIcon :path="mdiClose" :size="14" />
                   <span>{{ t('cancel') }}</span>
                 </button>
-                <button type="button" class="message-action-btn message-action-btn--primary" :disabled="!canSendEdit" :title="t('send')" @click="submitEdit">
+                <button type="button" class="message-action-btn message-action-btn--primary" :disabled="!canSendEdit" v-tooltip="t('send')" @click="submitEdit">
                   <MdiIcon :path="mdiSend" :size="14" />
                   <span>{{ t('send') }}</span>
                 </button>
@@ -443,12 +443,12 @@ function handleEditKeydown(event: KeyboardEvent) {
         class="user-message-actions"
         :class="isBubbleContentHidden ? 'user-message-actions--hidden' : ''"
       >
-        <time v-if="messageTime" class="message-timestamp" :datetime="item.createdAt" :title="messageTime.full">{{ messageTime.label }}</time>
+        <time v-if="messageTime" class="message-timestamp" :datetime="item.createdAt" v-tooltip="messageTime.full">{{ messageTime.label }}</time>
         <div class="user-message-action-buttons">
-          <button type="button" class="message-action-icon" :title="t('copyMessage')" @click="copyMessage">
+          <button type="button" class="message-action-icon" v-tooltip="t('copyMessage')" :aria-label="t('copyMessage')" @click="copyMessage">
             <MdiIcon :path="mdiContentCopy" :size="14" />
           </button>
-          <button v-if="canEdit" type="button" class="message-action-icon" :disabled="isBubbleAnimating" :title="t('editMessage')" @click="startEdit">
+          <button v-if="canEdit" type="button" class="message-action-icon" :disabled="isBubbleAnimating" v-tooltip="t('editMessage')" :aria-label="t('editMessage')" @click="startEdit">
             <MdiIcon :path="mdiPencilOutline" :size="14" />
           </button>
         </div>

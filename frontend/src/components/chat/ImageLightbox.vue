@@ -158,37 +158,37 @@ onUnmounted(() => {
         @wheel.prevent="handleWheel"
       >
         <div class="image-lightbox-toolbar" @click.stop>
-          <span v-if="imageLightboxState.alt" class="image-lightbox-caption" :title="imageLightboxState.alt">
+          <span v-if="imageLightboxState.alt" class="image-lightbox-caption" v-tooltip="imageLightboxState.alt">
             {{ imageLightboxState.alt }}
           </span>
           <div class="image-lightbox-controls">
-            <button type="button" class="image-lightbox-btn" :title="t('imagePreviewZoomOut')" :aria-label="t('imagePreviewZoomOut')" @click="zoomBy(0.8)">
+            <button type="button" class="image-lightbox-btn" v-tooltip="t('imagePreviewZoomOut')" :aria-label="t('imagePreviewZoomOut')" @click="zoomBy(0.8)">
               <ZoomOut :size="15" />
             </button>
-            <button type="button" class="image-lightbox-zoom-label" :title="t('imagePreviewReset')" @click="resetTransform">
+            <button type="button" class="image-lightbox-zoom-label" v-tooltip="t('imagePreviewReset')" @click="resetTransform">
               {{ zoomPercent }}
             </button>
-            <button type="button" class="image-lightbox-btn" :title="t('imagePreviewZoomIn')" :aria-label="t('imagePreviewZoomIn')" @click="zoomBy(1.25)">
+            <button type="button" class="image-lightbox-btn" v-tooltip="t('imagePreviewZoomIn')" :aria-label="t('imagePreviewZoomIn')" @click="zoomBy(1.25)">
               <ZoomIn :size="15" />
             </button>
-            <button type="button" class="image-lightbox-btn" :title="t('imagePreviewReset')" :aria-label="t('imagePreviewReset')" @click="resetTransform">
+            <button type="button" class="image-lightbox-btn" v-tooltip="t('imagePreviewReset')" :aria-label="t('imagePreviewReset')" @click="resetTransform">
               <RotateCcw :size="14" />
             </button>
             <span class="image-lightbox-divider" aria-hidden="true" />
-            <button type="button" class="image-lightbox-btn" :title="t('imagePreviewDownload')" :aria-label="t('imagePreviewDownload')" @click="downloadImage">
+            <button type="button" class="image-lightbox-btn" v-tooltip="t('imagePreviewDownload')" :aria-label="t('imagePreviewDownload')" @click="downloadImage">
               <Download :size="15" />
             </button>
             <button
               v-if="isExternalUrl"
               type="button"
               class="image-lightbox-btn"
-              :title="t('imagePreviewOpenOriginal')"
+              v-tooltip="t('imagePreviewOpenOriginal')"
               :aria-label="t('imagePreviewOpenOriginal')"
               @click="openOriginal"
             >
               <ExternalLink :size="15" />
             </button>
-            <button type="button" class="image-lightbox-btn image-lightbox-btn--close" :title="t('imagePreviewClose')" :aria-label="t('imagePreviewClose')" @click="closeImageLightbox">
+            <button type="button" class="image-lightbox-btn image-lightbox-btn--close" v-tooltip="t('imagePreviewClose')" :aria-label="t('imagePreviewClose')" @click="closeImageLightbox">
               <X :size="16" />
             </button>
           </div>

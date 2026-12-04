@@ -8,6 +8,7 @@ import {
   insertTranscriptAtCursor,
   pickRecorderMimeType,
   shouldUseBrowserSpeech,
+  VOICE_INPUT_ENABLED,
 } from '../src/utils/voiceInput.ts'
 
 test('formats recording time in minutes and seconds', () => {
@@ -64,8 +65,19 @@ test('renders the mic between model selection and the primary action, outside pl
   const mic = composer.indexOf('ref="voiceButtonRef"')
   const send = composer.indexOf('@click="onPrimaryAction"')
   assert.ok(plan > 0 && plan < composerContent && composerContent < model && model < mic && mic < send)
-  assert.match(composer, /v-if="voiceStatus\?\.enabled !== false"/)
-  assert.match(composer.slice(model, send), /@pointerup="onVoicePointerUp"/)
+  assert.match(composer.slice(model, send), /@pointerup="voiceInput\.onPointerUp"/)
+})
+
+test('keeps dictation UI and voice status loading behind the disabled feature flag', () => {
+  const composer = readFileSync(new URL('../src/components/chat/ChatComposer.vue', import.meta.url), 'utf8')
+  const settings = readFileSync(new URL('../src/components/settings/SettingsBasicTab.vue', import.meta.url), 'utf8')
+
+  assert.equal(VOICE_INPUT_ENABLED, false)
+  assert.match(composer, /const voiceInput = VOICE_INPUT_ENABLED \? proxyRefs\(useVoiceInput\(insertVoiceTranscript\)\) : undefined/)
+  assert.match(composer, /v-if="VOICE_INPUT_ENABLED && voiceInput && voiceInput\.voiceStatus\?\.enabled !== false"\s+class="composer-voice-controls/)
+  assert.match(composer, /v-if="VOICE_INPUT_ENABLED && voiceInput\?\.interimTranscript" class="composer-voice-preview/)
+  assert.match(settings, /<section v-if="VOICE_INPUT_ENABLED"[^>]*aria-labelledby="settings-voice-title"/)
+  assert.match(settings, /onMounted\(\(\) => \{[^}]*if \(VOICE_INPUT_ENABLED\) void loadVoice\(\)/)
 })
 
 test('desktop grants media permission to the trusted renderer for audio capture only', () => {

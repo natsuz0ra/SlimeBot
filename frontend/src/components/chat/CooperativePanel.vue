@@ -272,7 +272,7 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
                 class="coop-agent-pill"
                 :class="{ selected: selected === item.id }"
                 :aria-current="selected === item.id ? 'true' : undefined"
-                :title="`${item.title} · ${cooperativeStatus(agentState(item.id), english)}`"
+                v-tooltip="`${item.title} · ${cooperativeStatus(agentState(item.id), english)}`"
                 @click="selected = item.id; diff = ''; message = ''"
               >
                 <i class="coop-pill-dot" :data-status="agentState(item.id)" />
@@ -303,7 +303,7 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
                   class="coop-icon-button"
                   :disabled="busy"
                   :aria-label="text('中断当前轮', 'Interrupt turn')"
-                  :title="text('中断当前轮', 'Interrupt turn')"
+                  v-tooltip="text('中断当前轮', 'Interrupt turn')"
                   @click="act(() => cooperativeAPI.action(agent!.id, { action: 'interrupt', scope: 'turn' }))"
                 >
                   <MdiIcon :path="mdiStopCircleOutline" :size="17" />
@@ -364,7 +364,7 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
             <details class="coop-task-details"><summary>{{ text('工作目录', 'Workspace') }} · {{ workspaceName(artifact.parentWorkspace) }}</summary><code>{{ artifact.workspace }}</code></details>
             <details v-if="artifact.validation" class="coop-task-details"><summary><MdiIcon :path="mdiClipboardCheckOutline" :size="16" />{{ text('验证记录', 'Validation record') }}<span v-if="artifact.validatedCommit" class="coop-validation-ok">{{ text('已通过', 'Passed') }}</span></summary><pre class="coop-diff">{{ artifact.validation }}</pre></details>
             <details v-if="['ready', 'conflict', 'validation_failed'].includes(artifact.status)" class="coop-task-details"><summary>{{ text('运行验证', 'Run verification') }}</summary><form class="coop-create" @submit.prevent="act(() => cooperativeAPI.validate(artifact.id, sessionId!, validationCommands[artifact.id] || artifact.validationCommand || ''))"><AppTextInput :model-value="validationCommands[artifact.id] || ''" @update:model-value="validationCommands[artifact.id] = $event" :aria-label="text('验证命令', 'Validation command')" :placeholder="text('例如 go test ./...', 'e.g. go test ./...')" /><button :disabled="busy || !(validationCommands[artifact.id] || artifact.validationCommand)?.trim()">{{ text('验证', 'Verify') }}</button></form></details>
-            <div class="coop-artifact-actions"><button :disabled="busy || artifact.status === 'working'" @click="inspectArtifact(artifact.id)"><MdiIcon :path="mdiFileDocumentOutline" :size="16" />{{ text('查看变更', 'View changes') }}</button><button v-if="['ready', 'conflict', 'validation_failed'].includes(artifact.status)" class="coop-primary" :disabled="busy || !artifact.validatedCommit || artifact.validatedCommit !== artifact.resultCommit" :title="artifact.validatedCommit === artifact.resultCommit ? undefined : text('验证通过后即可集成', 'Verify the result before integrating')" @click="act(() => cooperativeAPI.artifact(artifact.id, sessionId!, true))">{{ text('集成成果', 'Integrate') }}<MdiIcon :path="mdiArrowRight" :size="16" /></button></div>
+            <div class="coop-artifact-actions"><button :disabled="busy || artifact.status === 'working'" @click="inspectArtifact(artifact.id)"><MdiIcon :path="mdiFileDocumentOutline" :size="16" />{{ text('查看变更', 'View changes') }}</button><button v-if="['ready', 'conflict', 'validation_failed'].includes(artifact.status)" class="coop-primary" :disabled="busy || !artifact.validatedCommit || artifact.validatedCommit !== artifact.resultCommit" v-tooltip="artifact.validatedCommit === artifact.resultCommit ? undefined : text('验证通过后即可集成', 'Verify the result before integrating')" @click="act(() => cooperativeAPI.artifact(artifact.id, sessionId!, true))">{{ text('集成成果', 'Integrate') }}<MdiIcon :path="mdiArrowRight" :size="16" /></button></div>
             <pre v-if="diff && inspectedArtifact === artifact.id" class="coop-diff">{{ diff }}</pre>
           </article>
         </div>

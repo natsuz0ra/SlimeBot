@@ -70,7 +70,7 @@ function readChecked(event: Event) {
           </div>
           <div v-if="item.relativePath" class="settings-item-meta mt-0.5 font-mono">{{ item.relativePath }}</div>
         </div>
-        <label v-if="item.readOnly" class="skill-switch flex-shrink-0" :title="t('skillsToggle')">
+        <label v-if="item.readOnly" class="skill-switch flex-shrink-0" v-tooltip="t('skillsToggle')">
           <input
             type="checkbox"
             class="sr-only"

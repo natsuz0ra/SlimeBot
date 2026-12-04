@@ -101,7 +101,7 @@ function onKey(event: KeyboardEvent) {
     <header v-if="tab" class="inspector-header">
       <nav class="inspector-tabs" :aria-label="t('desktopOpenPanel')">
         <button v-for="item in tabs" :key="item.id" type="button" class="inspector-tab"
-          :aria-pressed="tab === item.id" :aria-label="item.text" :title="item.text" @click="emit('select', item.id)">
+          :aria-pressed="tab === item.id" :aria-label="item.text" v-tooltip="item.text" @click="emit('select', item.id)">
           <Plus v-if="item.id === 'launcher'" :size="15" />
           <template v-else>{{ item.text }}</template>
           <code v-if="item.id === 'diff' && changes">{{ changes }}{{ truncated ? '+' : '' }}</code>
@@ -111,11 +111,11 @@ function onKey(event: KeyboardEvent) {
         </button>
       </nav>
       <div class="flex items-center">
-        <button type="button" class="desktop-icon" :title="t(wide ? 'desktopRestorePanel' : 'desktopWidenPanel')"
+        <button type="button" class="desktop-icon" v-tooltip="t(wide ? 'desktopRestorePanel' : 'desktopWidenPanel')"
           :aria-label="t(wide ? 'desktopRestorePanel' : 'desktopWidenPanel')" :aria-pressed="wide" @click="emit('widen')">
           <component :is="wide ? Minimize2 : Maximize2" :size="14" />
         </button>
-        <button type="button" class="desktop-icon" :title="t('close')" :aria-label="t('close')" @click="emit('close')"><X :size="16" /></button>
+        <button type="button" class="desktop-icon" v-tooltip="t('close')" :aria-label="t('close')" @click="emit('close')"><X :size="16" /></button>
       </div>
     </header>
 

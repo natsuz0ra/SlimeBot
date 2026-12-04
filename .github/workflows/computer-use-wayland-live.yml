@@ -57,6 +57,7 @@ jobs:
           export LIBSEAT_BACKEND=noop
           unset DISPLAY
           cat > "$RUNNER_TEMP/slimebot-sway.conf" <<'EOF'
+          xwayland disable
           output * resolution 800x600
           input type:pointer accel_profile flat
           EOF
@@ -95,7 +96,7 @@ jobs:
                   if [ -S "$socket" ]; then export SWAYSOCK="$socket"; fi
                 done
               fi
-              if [ -n "${WAYLAND_DISPLAY:-}" ] && { [ "${{ matrix.compositor }}" != sway ] || [ -n "${SWAYSOCK:-}" ]; }; then break; fi
+              if [ -n "${WAYLAND_DISPLAY:-}" ] && { [ "${{ matrix.compositor }}" != sway ] || { [ -n "${SWAYSOCK:-}" ] && swaymsg -t get_outputs >/dev/null 2>&1; }; }; then break; fi
               sleep 0.1
             done
             test -n "${WAYLAND_DISPLAY:-}"

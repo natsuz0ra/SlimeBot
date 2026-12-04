@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { inspectionState, launcherShortcuts, resolveWorkspacePath, selectWorkspaceChange, workspaceLineTotals } from '../src/utils/workspaceInspector'
 
@@ -8,6 +9,22 @@ test('the inspector replaces the rail and widening temporarily collapses the lef
   assert.deepEqual(inspectionState(true, 'diff', true, true), { rail: false, sidebar: false })
   assert.deepEqual(inspectionState(false, null, false, false), { rail: false, sidebar: false })
   assert.deepEqual(launcherShortcuts, { d: 'diff', a: 'agents', f: 'files', t: 'terminal', c: 'checkpoints' })
+})
+
+test('the rail bounds both scrolling agent lists and shows only a total on the history toggle', () => {
+  const rail = readFileSync(new URL('../src/components/home/WorkspaceUtilityRail.vue', import.meta.url), 'utf8')
+  const scrollRules = rail.match(/\.utility-agent-list, \.utility-agent-history-list\s*\{([^}]+)\}/)?.[1] || ''
+  assert.match(scrollRules, /min-width:\s*0/)
+  assert.match(scrollRules, /overflow-y:\s*auto/)
+  assert.match(scrollRules, /overflow-x:\s*hidden/)
+  assert.match(scrollRules, /overscroll-behavior:\s*contain/)
+  assert.match(rail, /\.utility-agent-list\s*\{[^}]*max-height:\s*min\(200px, 28vh\)/)
+  assert.match(rail, /\.utility-agent-history-list\s*\{[^}]*max-height:\s*min\(220px, 32vh\)/)
+  assert.match(rail, /\.utility-card\s*\{[^}]*flex:\s*0 0 auto/)
+
+  const toggle = rail.match(/<button[^>]*class="utility-row utility-agent-history-toggle"[^>]*>([\s\S]*?)<\/button>/)?.[1] || ''
+  assert.deepEqual([...toggle.matchAll(/\{\{\s*(.*?)\s*\}\}/g)].map(match => match[1]), ["t('desktopPreviousAgents')", 'historicalAgents.length'])
+  assert.match(toggle, /<code class="utility-row-value">\s*\{\{ historicalAgents\.length \}\}\s*<\/code>/)
 })
 
 test('line totals include staged and unstaged changes, and mark unavailable counts', () => {

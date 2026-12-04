@@ -8,12 +8,12 @@ import { ownsModalKeyboard, modalFocusableElements } from '@/utils/dialogFocus'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import { Users } from 'lucide-vue-next'
 import { cooperativeAPI, type CooperativeSnapshot } from '@/api/cooperative'
-import { cooperativeStatus, cooperativeError, latestAgentTurns, orderedAgentTree } from '@/utils/cooperative'
+import { cooperativeStatus, cooperativeError, isLiveCooperativeStatus, latestAgentTurns, orderedAgentTree, partitionRailAgents, type RailAgentSummary } from '@/utils/cooperative'
 import SubagentChatTimeline from '@/components/chat/SubagentChatTimeline.vue'
 
-const props = defineProps<{ sessionId?: string; header?: boolean; inline?: boolean; activePane?: boolean; focusedAgent?: { id: string } }>()
+const props = defineProps<{ sessionId?: string; sessionWaiting?: boolean; header?: boolean; inline?: boolean; activePane?: boolean; focusedAgent?: { id: string } }>()
 const emit = defineEmits<{ settled: [sessionId: string]; opened: []
-  summary: [value: { agents: { id: string; title: string; status: string; activity: string }[]; active: number; approvals: number }] }>()
+  summary: [value: RailAgentSummary] }>()
 const { locale } = useI18n()
 const english = computed(() => locale.value.startsWith('en'))
 const text = (zh: string, en: string) => english.value ? en : zh
@@ -55,7 +55,7 @@ function dependencies(raw: string): string[] { try { return JSON.parse(raw) } ca
 let cursor = 0
 const latest = computed(() => latestAgentTurns(snapshot.value.turns))
 const tree = computed(() => orderedAgentTree(snapshot.value.agents, props.sessionId || ''))
-const active = computed(() => [...latest.value.values()].filter(t => ['running', 'waiting', 'stopping'].includes(t.status)).length)
+const active = computed(() => [...latest.value.values()].filter(turn => isLiveCooperativeStatus(turn.status)).length)
 const agent = computed(() => snapshot.value.agents.find(a => a.id === selected.value))
 const turn = computed(() => latest.value.get(selected.value))
 const agentRefreshSignal = computed(() => {
@@ -79,6 +79,8 @@ const approvals = computed(() => snapshot.value.approvals.filter(a => a.status =
 let timer: ReturnType<typeof setTimeout> | undefined
 let request: AbortController | undefined
 let generation = 0
+let pollRevision = 0
+const shouldWait = () => Boolean(props.sessionWaiting || displayed.value || active.value || rootRunning.value)
 let trigger: HTMLElement | undefined
 let pendingAgent = ''
 
@@ -87,7 +89,7 @@ async function refresh(epoch = generation, wait = false) {
   request?.abort(); const controller = new AbortController(); request = controller
   try {
     const data = await cooperativeAPI.snapshot(props.sessionId, cursor, controller.signal, wait ? 20000 : 0)
-    if (epoch !== generation) return
+    if (epoch !== generation || controller.signal.aborted) return
     error.value = ''
     const eventMap = new Map([...snapshot.value.events, ...(data.events || [])].map(e => [e.seq, e]))
     cursor = Math.max(cursor, ...(data.events || []).map(e => e.seq))
@@ -103,8 +105,10 @@ async function refresh(epoch = generation, wait = false) {
   } catch (e) { if (epoch === generation && !controller.signal.aborted && displayed.value) error.value = cooperativeError(e, english.value) }
 }
 async function poll(epoch: number) {
-  await refresh(epoch, displayed.value || active.value > 0 || Boolean(rootRunning.value))
-  if (epoch === generation) { clearTimeout(timer); timer = setTimeout(() => void poll(epoch), active.value || displayed.value || rootRunning.value ? 250 : 5000) }
+  if (epoch !== generation || !props.sessionId) return
+  const revision = ++pollRevision
+  await refresh(epoch, shouldWait())
+  if (epoch === generation && revision === pollRevision) { clearTimeout(timer); timer = setTimeout(() => void poll(epoch), shouldWait() ? 250 : 5000) }
 }
 watch(() => props.sessionId, () => {
   document.removeEventListener('keydown', onKey)
@@ -130,13 +134,14 @@ watch(() => props.activePane, active => {
   clearTimeout(timer)
   void poll(generation)
 })
+watch(() => props.sessionWaiting, waiting => {
+  if (!waiting) return
+  clearTimeout(timer)
+  void poll(generation)
+})
 watch([snapshot, active, approvals], () => {
-  const running = (id: string) => Number(['running', 'waiting', 'stopping'].includes(agentState(id)))
-  const agents = [...snapshot.value.agents]
-    .sort((a, b) => running(b.id) - running(a.id) || Date.parse(b.createdAt) - Date.parse(a.createdAt))
-    .slice(0, 3)
-    .map(item => ({ id: item.id, title: item.title, status: agentState(item.id), activity: activity(item.id) || item.task }))
-  emit('summary', { agents, active: active.value, approvals: approvals.value.length })
+  const { current, historical } = partitionRailAgents(snapshot.value, id => activity(id))
+  emit('summary', { current, historical, active: active.value, approvals: approvals.value.length })
 }, { immediate: true })
 async function open(event: MouseEvent) { trigger = event.currentTarget as HTMLElement; visible.value = true; emit('opened'); document.addEventListener('keydown', onKey); await nextTick(); panel.value?.querySelector<HTMLButtonElement>('button')?.focus(); void refresh() }
 function close() { if (!visible.value) return; visible.value = false; document.removeEventListener('keydown', onKey); trigger?.focus() }

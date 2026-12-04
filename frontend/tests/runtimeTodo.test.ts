@@ -35,7 +35,7 @@ test('HomePage mounts the runtime todo panel outside message history', () => {
 
   assert.match(homeSource, /import TodoPanel from '@\/components\/chat\/TodoPanel\.vue'/)
   assert.match(homeSource, /<WorkspaceUtilityRail[\s\S]*<template #progress>[\s\S]*<TodoPanel :items="store\.runtimeTodos"[\s\S]*@toggle="store\.toggleTodoPanel"/)
-  assert.match(railSource, /v-if="agents\.length > 0"[\s\S]*desktopAgents[\s\S]*<slot name="progress"/)
+  assert.match(railSource, /v-if="currentAgents\.length \+ historicalAgents\.length > 0"[\s\S]*desktopAgents[\s\S]*<slot name="progress"/)
   assert.match(panelSource, /:aria-expanded="open"/)
   assert.match(panelSource, /icons\[item\.status\]/)
   assert.match(panelSource, /completed.*items\.length/)

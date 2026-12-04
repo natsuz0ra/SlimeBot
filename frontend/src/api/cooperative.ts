@@ -24,7 +24,7 @@ export interface CooperativeApproval {
 }
 export interface CooperativeEvent { seq: number; agentId: string; turnId?: string; kind: string; payload: string }
 export interface CooperativeSnapshot {
-  roots?: Array<{id: string; status: string; consumed: number; reserved: number; budget: number}>
+  roots?: Array<{id: string; status: string; consumed: number; reserved: number; budget: number; createdAt?: string}>
   agents: CooperativeAgent[]; turns: CooperativeTurn[]; tasks: CooperativeTask[]
   artifacts: CooperativeArtifact[]; approvals: CooperativeApproval[]; events: CooperativeEvent[]
 }

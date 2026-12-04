@@ -46,6 +46,7 @@ import { canManageSession, isMessagePlatformSessionId } from '@/utils/messagePla
 import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
 import { workspaceAPI, type WorkspaceGitStatus } from '@/api/workspace'
+import type { RailAgentSummary } from '@/utils/cooperative'
 
 const {
   t,
@@ -178,8 +179,8 @@ const directAgentTool = computed(() => selectedTool.value && tools.getReplyToolI
 const requestedPath = ref('')
 const requestedFile = ref<WorkspaceFileRequest>()
 let fileRequestNonce = 0
-const agentSummary = ref<{ agents: { id: string; title: string; status: string; activity: string }[]; active: number; approvals: number }>({
-  agents: [], active: 0, approvals: 0,
+const agentSummary = ref<RailAgentSummary>({
+  current: [], historical: [], active: 0, approvals: 0,
 })
 const checkpointCount = ref<number>()
 const gitStatus = ref<WorkspaceGitStatus>()
@@ -336,7 +337,7 @@ watch([() => store.currentSessionId, workspaceDirectory, isTasksWorkspace], () =
   requestedFile.value = undefined
   focusedAgent.value = undefined
   selectedTool.value = undefined
-  agentSummary.value = { agents: [], active: 0, approvals: 0 }
+  agentSummary.value = { current: [], historical: [], active: 0, approvals: 0 }
   checkpointCount.value = undefined
   gitStatus.value = undefined
   gitLoading.value = false
@@ -1086,7 +1087,8 @@ onUnmounted(() => {
               :directory="workspaceDirectory" :session-id="store.currentSessionId || undefined" :git="gitStatus" :git-failed="gitFailed"
               :branch-busy="store.waiting || store.backgroundTaskCount > 0" @branch-switched="onBranchSwitched"
               :checkpoint-count="checkpointCount" :can-checkpoint="Boolean(checkpointSession)"
-              :agents="agentSummary.agents" :active-agents="agentSummary.active" :resizing="utilityRailResizing"
+              :current-agents="agentSummary.current" :historical-agents="agentSummary.historical"
+              :active-agents="agentSummary.active" :resizing="utilityRailResizing"
               @folder="openDesktopDirectory()" @change-directory="changeWorkspaceDirectory"
               @editor="openDesktopDirectory(true)" @launcher="openInspector('launcher')"
               @diff="openInspector('diff')" @checkpoints="openCheckpoints" @agents="openInspector('agents', $event)"
@@ -1118,7 +1120,7 @@ onUnmounted(() => {
                 />
               </div>
               <CooperativePanel inline :active-pane="inspectorTab === 'agents' && !directAgentTool" :focused-agent="focusedAgent"
-                :session-id="store.currentSessionId" @summary="agentSummary = $event"
+                :session-id="store.currentSessionId" :session-waiting="store.waiting" @summary="agentSummary = $event"
                 @settled="id => { if (!store.waiting) { void store.loadNewMessagesForSession(id); void refreshWorkspace() } }"
               />
               <p v-if="inspectorTab === 'agents' && !store.currentSessionId" class="desktop-panel-empty">{{ t('slashNeedsSession') }}</p>

@@ -1,4 +1,67 @@
-import type { CooperativeAgent, CooperativeTurn } from '@/api/cooperative'
+import type { CooperativeAgent, CooperativeSnapshot, CooperativeTurn } from '@/api/cooperative'
+
+export interface RailAgentItem {
+  id: string
+  title: string
+  status: string
+  activity: string
+  active: boolean
+}
+
+export interface RailAgentSummary {
+  current: RailAgentItem[]
+  historical: RailAgentItem[]
+  active: number
+  approvals: number
+}
+
+export function isLiveCooperativeStatus(status: string): boolean {
+  return status === 'running' || status === 'waiting' || status === 'stopping'
+}
+
+export function latestCooperativeRootId(roots?: CooperativeSnapshot['roots']): string {
+  if (!roots?.length) return ''
+  const active = roots.find(root => root.status === 'running' || root.status === 'waiting')
+  if (active) return active.id
+
+  let newest = roots[0]!
+  let newestTime = Date.parse(newest.createdAt || '')
+  for (const root of roots.slice(1)) {
+    const timestamp = Date.parse(root.createdAt || '')
+    if (timestamp > newestTime) {
+      newest = root
+      newestTime = timestamp
+    }
+  }
+  return newest.id
+}
+
+export function partitionRailAgents(snapshot: CooperativeSnapshot, activityFor: (id: string) => string): RailAgentSummary {
+  const latestRootId = latestCooperativeRootId(snapshot.roots)
+  const latest = latestAgentTurns(snapshot.turns)
+  const current: { item: RailAgentItem; timestamp: number }[] = []
+  const historical: typeof current = []
+  let activeCount = 0
+
+  for (const agent of snapshot.agents) {
+    const turn = latest.get(agent.id)
+    const status = turn?.status || 'pending'
+    const active = isLiveCooperativeStatus(status)
+    const agentRequestId = turn?.requestId || agent.requestId || ''
+    const item = { id: agent.id, title: agent.title, status, activity: activityFor(agent.id) || agent.task, active }
+    const timestamp = Math.max(Date.parse(turn?.createdAt || '') || 0, Date.parse(agent.createdAt || '') || 0)
+    if (active) activeCount++
+    if (active || (latestRootId !== '' && agentRequestId === latestRootId)) current.push({ item, timestamp })
+    else historical.push({ item, timestamp })
+  }
+
+  return {
+    current: current.sort((left, right) => Number(right.item.active) - Number(left.item.active) || right.timestamp - left.timestamp).map(({ item }) => item),
+    historical: historical.sort((left, right) => right.timestamp - left.timestamp).map(({ item }) => item),
+    active: activeCount,
+    approvals: snapshot.approvals.filter(approval => approval.status === 'pending').length,
+  }
+}
 
 export function latestAgentTurns(turns: CooperativeTurn[]) {
   const latest = new Map<string, CooperativeTurn>()

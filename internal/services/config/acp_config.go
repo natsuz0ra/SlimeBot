@@ -12,8 +12,6 @@ import (
 	"slimebot/internal/apperrors"
 	"slimebot/internal/domain"
 	sessionsvc "slimebot/internal/services/session"
-
-	"github.com/google/uuid"
 )
 
 type ACPConfigStore interface {
@@ -88,7 +86,7 @@ func (s *ACPConfigService) List(ctx context.Context) ([]domain.ACPConfig, error)
 }
 
 func (s *ACPConfigService) Create(ctx context.Context, input ACPConfigInput) (domain.ACPConfig, error) {
-	value := domain.ACPConfig{ID: uuid.NewString(), TimeoutSec: 300, IsEnabled: true}
+	value := domain.ACPConfig{TimeoutSec: 300, IsEnabled: true}
 	if err := applyACPInput(&value, input); err != nil {
 		return domain.ACPConfig{}, err
 	}

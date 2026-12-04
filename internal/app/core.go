@@ -11,6 +11,7 @@ import (
 
 	acpclient "slimebot/internal/acp/client"
 	"slimebot/internal/config"
+	"slimebot/internal/configstore"
 	"slimebot/internal/logging"
 	"slimebot/internal/mcp"
 	"slimebot/internal/platforms"
@@ -103,12 +104,19 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	repo := repositories.New(db)
+	if cfg.ConfigPath == "" {
+		cfg.ConfigPath = filepath.Join(filepath.Dir(cfg.DBPath), "config.json")
+	}
+	cfgStore, err := configstore.Open(cfg.ConfigPath, db)
+	repo := repositories.NewWithConfigStore(db, cfgStore)
 	defer func() {
 		if !owned {
 			_ = repo.Close()
 		}
 	}()
+	if err != nil {
+		return nil, err
+	}
 	if err := repo.RecoverAgentRuntime(context.Background()); err != nil {
 		return nil, err
 	}

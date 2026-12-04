@@ -280,14 +280,14 @@ export class APIClient {
     contextSize?: number;
     contextSizeSource?: "auto" | "detected" | "fallback" | "manual";
   }): Promise<void> {
-    return this.request(`/api/llm-configs/${id}`, {
+    return this.request(`/api/llm-configs/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(data),
     }).then(() => {});
   }
 
   deleteLLMConfig(id: string): Promise<void> {
-    return this.request(`/api/llm-configs/${id}`, { method: "DELETE" }).then(() => {});
+    return this.request(`/api/llm-configs/${encodeURIComponent(id)}`, { method: "DELETE" }).then(() => {});
   }
 
   listLLMProviderPresets(): Promise<ProviderPresetCatalog> {
@@ -303,15 +303,15 @@ export class APIClient {
   }
 
   updateLLMProvider(id: string, data: LLMProviderInput): Promise<void> {
-    return this.request(`/api/llm-providers/${id}`, { method: "PUT", body: JSON.stringify(data) }).then(() => {});
+    return this.request(`/api/llm-providers/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) }).then(() => {});
   }
 
   deleteLLMProvider(id: string): Promise<void> {
-    return this.request(`/api/llm-providers/${id}`, { method: "DELETE" }).then(() => {});
+    return this.request(`/api/llm-providers/${encodeURIComponent(id)}`, { method: "DELETE" }).then(() => {});
   }
 
   discoverLLMModels(id: string): Promise<DiscoveredModel[]> {
-    return this.request(`/api/llm-providers/${id}/discover`, { method: "POST" });
+    return this.request(`/api/llm-providers/${encodeURIComponent(id)}/discover`, { method: "POST" });
   }
 
   // ===== MCP Configs =====
@@ -328,18 +328,18 @@ export class APIClient {
   }
 
   updateMCPConfig(id: string, data: { name: string; config: string; isEnabled: boolean }): Promise<void> {
-    return this.request(`/api/mcp-configs/${id}`, {
+    return this.request(`/api/mcp-configs/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(data),
     }).then(() => {});
   }
 
   deleteMCPConfig(id: string): Promise<void> {
-    return this.request(`/api/mcp-configs/${id}`, { method: "DELETE" }).then(() => {});
+    return this.request(`/api/mcp-configs/${encodeURIComponent(id)}`, { method: "DELETE" }).then(() => {});
   }
 
   getMCPConfigTools(id: string): Promise<MCPToolListResponse> {
-    return this.request(`/api/mcp-configs/${id}/tools`);
+    return this.request(`/api/mcp-configs/${encodeURIComponent(id)}/tools`);
   }
 
   // ===== Skills =====

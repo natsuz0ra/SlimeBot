@@ -13,12 +13,18 @@ import (
 )
 
 func (r *Repository) ListMessagePlatformConfigs(ctx context.Context) ([]domain.MessagePlatformConfig, error) {
+	if r.configStore != nil {
+		return r.configStore.ListMessagePlatformConfigs(ctx)
+	}
 	var items []domain.MessagePlatformConfig
 	err := r.dbWithContext(ctx).Order("created_at asc").Find(&items).Error
 	return items, err
 }
 
 func (r *Repository) GetMessagePlatformConfigByID(ctx context.Context, id string) (*domain.MessagePlatformConfig, error) {
+	if r.configStore != nil {
+		return r.configStore.GetMessagePlatformConfigByID(ctx, id)
+	}
 	var item domain.MessagePlatformConfig
 	if err := r.dbWithContext(ctx).First(&item, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -30,6 +36,9 @@ func (r *Repository) GetMessagePlatformConfigByID(ctx context.Context, id string
 }
 
 func (r *Repository) GetMessagePlatformConfigByPlatform(ctx context.Context, platform string) (*domain.MessagePlatformConfig, error) {
+	if r.configStore != nil {
+		return r.configStore.GetMessagePlatformConfigByPlatform(ctx, platform)
+	}
 	var item domain.MessagePlatformConfig
 	err := r.dbWithContext(ctx).First(&item, "platform = ?", platform).Error
 	if err != nil {
@@ -42,6 +51,9 @@ func (r *Repository) GetMessagePlatformConfigByPlatform(ctx context.Context, pla
 }
 
 func (r *Repository) CreateMessagePlatformConfig(ctx context.Context, item domain.MessagePlatformConfig) (*domain.MessagePlatformConfig, error) {
+	if r.configStore != nil {
+		return r.configStore.CreateMessagePlatformConfig(ctx, item)
+	}
 	item.ID = uuid.NewString()
 	now := time.Now()
 	item.CreatedAt, item.UpdatedAt = now, now
@@ -57,6 +69,9 @@ func (r *Repository) CreateMessagePlatformConfig(ctx context.Context, item domai
 }
 
 func (r *Repository) UpdateMessagePlatformConfig(ctx context.Context, id string, item domain.MessagePlatformConfig) error {
+	if r.configStore != nil {
+		return r.configStore.UpdateMessagePlatformConfig(ctx, id, item)
+	}
 	result := r.dbWithContext(ctx).Model(&domain.MessagePlatformConfig{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
@@ -72,5 +87,8 @@ func (r *Repository) UpdateMessagePlatformConfig(ctx context.Context, id string,
 }
 
 func (r *Repository) DeleteMessagePlatformConfig(ctx context.Context, id string) error {
+	if r.configStore != nil {
+		return r.configStore.DeleteMessagePlatformConfig(ctx, id)
+	}
 	return r.dbWithContext(ctx).Where("id = ?", id).Delete(&domain.MessagePlatformConfig{}).Error
 }

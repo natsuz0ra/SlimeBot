@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SlimeBot configuration",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "defaultModel": { "type": "string", "description": "Key in models." },
+    "thinkingLevel": { "type": "string" },
+    "providers": { "type": "object", "additionalProperties": { "$ref": "#/$defs/provider" } },
+    "models": { "type": "object", "additionalProperties": { "$ref": "#/$defs/model" } },
+    "mcpServers": { "type": "object", "additionalProperties": { "$ref": "#/$defs/mcpServer" } },
+    "acpAgents": { "type": "object", "additionalProperties": { "$ref": "#/$defs/acpAgent" } },
+    "messagePlatforms": { "type": "object", "additionalProperties": { "$ref": "#/$defs/messagePlatform" } },
+    "settings": { "$ref": "#/$defs/settings" }
+  },
+  "$defs": {
+    "stringList": { "type": "array", "items": { "type": "string" } },
+    "stringMap": { "type": "object", "additionalProperties": { "type": "string" } },
+    "provider": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Defaults to the provider key." },
+        "protocol": { "enum": ["openai", "deepseek", "anthropic", "gemini"], "default": "openai" },
+        "baseUrl": { "type": "string" },
+        "apiKey": { "type": "string" },
+        "presetId": { "type": "string" },
+        "icon": { "type": "string" },
+        "regionId": { "type": "string" },
+        "authHeader": { "type": "string" },
+        "headers": { "$ref": "#/$defs/stringMap" }
+      }
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "providerId": { "type": "string", "description": "Key in providers. Omit for an inline provider." },
+        "name": { "type": "string", "description": "Defaults to the model identifier." },
+        "model": { "type": "string", "description": "Defaults to the model key." },
+        "contextSize": { "type": "integer", "default": 1000000 },
+        "contextSizeSource": { "type": "string", "default": "manual" },
+        "provider": { "enum": ["openai", "deepseek", "anthropic", "gemini"] },
+        "baseUrl": { "type": "string" },
+        "apiKey": { "type": "string" }
+      }
+    },
+    "mcpServer": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Defaults to the server key." },
+        "enabled": { "type": "boolean", "default": true },
+        "transport": {
+          "enum": ["stdio", "streamable_http", "sse"],
+          "description": "Defaults to streamable_http when only url is given, otherwise stdio."
+        },
+        "command": { "type": "string" },
+        "args": { "$ref": "#/$defs/stringList" },
+        "env": { "$ref": "#/$defs/stringMap" },
+        "url": { "type": "string" },
+        "headers": { "$ref": "#/$defs/stringMap" },
+        "timeout": { "type": "integer" },
+        "sse_read_timeout": { "type": "integer" }
+      }
+    },
+    "acpAgent": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Defaults to the agent key." },
+        "command": { "type": "string" },
+        "args": { "$ref": "#/$defs/stringList" },
+        "env": { "$ref": "#/$defs/stringMap" },
+        "defaultCwd": { "type": "string" },
+        "timeoutSec": { "type": "integer", "default": 300 },
+        "enabled": { "type": "boolean", "default": true }
+      }
+    },
+    "messagePlatform": {
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "description": "Defaults to the platform key." },
+        "enabled": { "type": "boolean", "default": true },
+        "auth": { "type": "object", "description": "Platform-specific authentication fields." }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string" },
+        "writableRoots": { "$ref": "#/$defs/stringList" },
+        "networkEnabled": { "type": "boolean" },
+        "networkAllowedDomains": { "$ref": "#/$defs/stringList" }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "secrets": { "type": "boolean" },
+        "personal": { "type": "boolean" },
+        "kinds": { "type": "object", "additionalProperties": { "type": "boolean" } },
+        "words": { "$ref": "#/$defs/stringList" },
+        "ignoreCase": { "type": "boolean" },
+        "wholeWords": { "type": "boolean" },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string" },
+              "prefix": { "type": "string" },
+              "pattern": { "type": "string" }
+            }
+          }
+        },
+        "allow": { "$ref": "#/$defs/stringList" },
+        "actions": { "type": "object", "additionalProperties": { "enum": ["mask", "warn", "block"] } },
+        "bypassProviderIds": { "$ref": "#/$defs/stringList" },
+        "modelEnabled": { "type": "boolean" },
+        "modelThreshold": { "type": "number" },
+        "modelTimeoutSeconds": { "type": "integer" },
+        "mappingPersistence": { "type": "boolean" },
+        "mappingTtlMinutes": { "type": "integer" }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "language": { "type": "string" },
+        "approvalMode": { "type": "string" },
+        "subagentMaxDepth": { "type": "integer" },
+        "messagePlatform": {
+          "type": "object",
+          "properties": {
+            "defaultModel": { "type": "string" },
+            "thinkingLevel": { "type": "string" },
+            "approvalMode": { "type": "string" }
+          }
+        },
+        "sandbox": { "$ref": "#/$defs/sandbox" },
+        "cliSandbox": { "$ref": "#/$defs/sandbox" },
+        "memory": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "userProfileEnabled": { "type": "boolean" },
+            "charLimit": { "type": "integer" },
+            "userCharLimit": { "type": "integer" },
+            "nudgeInterval": { "type": "integer" }
+          }
+        },
+        "terminal": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "defaultShell": { "type": "string" }
+          }
+        },
+        "privacy": { "$ref": "#/$defs/privacy" },
+        "extra": { "$ref": "#/$defs/stringMap" }
+      }
+    }
+  }
+}

@@ -5,12 +5,16 @@ import (
 	"errors"
 	"slimebot/internal/domain"
 	"strconv"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
 )
 
 func (r *Repository) GetSetting(ctx context.Context, key string) (string, error) {
+	if r.configStore != nil && !strings.HasPrefix(key, "auth.") {
+		return r.configStore.GetSetting(ctx, key)
+	}
 	var item domain.AppSetting
 	err := r.dbWithContext(ctx).First(&item, "key = ?", key).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -20,6 +24,9 @@ func (r *Repository) GetSetting(ctx context.Context, key string) (string, error)
 }
 
 func (r *Repository) SetSetting(ctx context.Context, key, value string) error {
+	if r.configStore != nil && !strings.HasPrefix(key, "auth.") {
+		return r.configStore.SetSetting(ctx, key, value)
+	}
 	setting := domain.AppSetting{Key: key, Value: value}
 	return r.dbWithContext(ctx).
 		Where(domain.AppSetting{Key: key}).
@@ -28,6 +35,9 @@ func (r *Repository) SetSetting(ctx context.Context, key, value string) error {
 }
 
 func (r *Repository) GetSettingBool(ctx context.Context, key string, fallback bool) (bool, error) {
+	if r.configStore != nil && !strings.HasPrefix(key, "auth.") {
+		return r.configStore.GetSettingBool(ctx, key, fallback)
+	}
 	raw, err := r.GetSetting(ctx, key)
 	if err != nil {
 		return fallback, err

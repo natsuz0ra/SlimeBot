@@ -16,6 +16,9 @@ import (
 )
 
 func (r *Repository) ListLLMProviders(ctx context.Context) ([]domain.LLMProvider, error) {
+	if r.configStore != nil {
+		return r.configStore.ListLLMProviders(ctx)
+	}
 	items := make([]domain.LLMProvider, 0)
 	err := r.dbWithContext(ctx).Order("name asc").Order("created_at asc").Find(&items).Error
 	for i := range items {
@@ -27,6 +30,9 @@ func (r *Repository) ListLLMProviders(ctx context.Context) ([]domain.LLMProvider
 }
 
 func (r *Repository) GetLLMProvider(ctx context.Context, id string) (*domain.LLMProvider, error) {
+	if r.configStore != nil {
+		return r.configStore.GetLLMProvider(ctx, id)
+	}
 	var item domain.LLMProvider
 	err := r.dbWithContext(ctx).First(&item, "id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -39,6 +45,9 @@ func (r *Repository) GetLLMProvider(ctx context.Context, id string) (*domain.LLM
 }
 
 func (r *Repository) CreateLLMProvider(ctx context.Context, item domain.LLMProvider) (*domain.LLMProvider, error) {
+	if r.configStore != nil {
+		return r.configStore.CreateLLMProvider(ctx, item)
+	}
 	item.ID = uuid.NewString()
 	encodeProviderHeaders(&item)
 	if err := r.dbWithContext(ctx).Create(&item).Error; err != nil {
@@ -49,6 +58,9 @@ func (r *Repository) CreateLLMProvider(ctx context.Context, item domain.LLMProvi
 }
 
 func (r *Repository) UpdateLLMProvider(ctx context.Context, id string, update func(domain.LLMProvider) (domain.LLMProvider, error)) error {
+	if r.configStore != nil {
+		return r.configStore.UpdateLLMProvider(ctx, id, update)
+	}
 	return r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current domain.LLMProvider
 		if err := tx.First(&current, "id = ?", id).Error; err != nil {
@@ -94,6 +106,9 @@ func providerRuntimeKey(item domain.LLMProvider) string {
 }
 
 func (r *Repository) DeleteLLMProvider(ctx context.Context, id string) error {
+	if r.configStore != nil {
+		return r.configStore.DeleteLLMProvider(ctx, id)
+	}
 	return r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&domain.AppSetting{}).
 			Where("key = ? AND value IN (SELECT id FROM llm_configs WHERE provider_id = ?)", constants.SettingMessagePlatformDefaultModel, id).

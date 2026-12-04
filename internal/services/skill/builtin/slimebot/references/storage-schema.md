@@ -1,9 +1,11 @@
-# 运行目录和 SQLite
+# 运行目录、JSON 配置和 SQLite
 
 默认主目录是 `~/.slimebot`，可用 `SLIMEBOT_HOME` 覆盖。运行时从 `config.cfg` 读取未设置的环境变量。旧版 `.env` 可在首次创建 `config.cfg` 时迁入。
 
 | 相对路径 | 内容 |
 | --- | --- |
+| `config.json` | LLM 提供商和模型、MCP 服务、ACP 代理、消息平台与用户设置。用 `SLIMEBOT_CONFIG` 覆盖路径。 |
+| `config.schema.json` | 随 `config.json` 生成的 JSON Schema。覆盖配置路径时，Schema 随配置文件放在同一目录。 |
 | `storage/data.db` | SQLite 主数据库。用 `DB_PATH` 覆盖。 |
 | `storage/data.db.runtime.lock` | 默认数据库的运行时所有权锁。 |
 | `storage/chat_uploads/` | 聊天上传文件。用 `CHAT_UPLOAD_ROOT` 覆盖。 |
@@ -16,7 +18,11 @@
 | `daemon.json`、`daemon.json.lock` | daemon 发现文件和写入锁。 |
 | `log/server-YYYYMMDD.log`、`log/cli-YYYYMMDD.log` | Go 后端和 CLI 启动器日志。 |
 
-## 主要表
+首次启动时，如果 `config.json` 不存在，SlimeBot 从 SQLite 导入配置，为提供商、模型（如 `deepseek:deepseek-chat`）、MCP 服务、ACP 代理和消息平台生成可读的语义键（不使用 UUID），并同步更新 SQLite 运行表中的模型/代理/平台引用，旧配置表留作回退备份。已有 `config.json` 时，应用直接读取该文件。
+
+外部编辑保存后，配置读取会加载新内容。应用保存前会重新读取磁盘内容，保留未识别的顶层字段，再原子替换配置文件。MCP 连接参数和消息平台的 `auth` 字段均使用 JSON 对象。配置可能含 API 密钥、认证信息和环境变量，请按凭据文件管理。
+
+## SQLite 运行状态
 
 | 表 | 持久化字段 |
 | --- | --- |
@@ -29,10 +35,7 @@
 | `context_checkpoints` | `id, scope_id, request_id, source_ids, parent_ids, input_hash, summary, status, active, history_revision, projection_revision, before_tokens, after_tokens, model, reason, failure, usage_json, created_at, updated_at` |
 | `context_calibrations` | `id, provider, model, ratio, samples, updated_at` |
 | `session_context_summaries` | `id, session_id, model_config_id, summary, summarized_until_seq, pre_compact_token_estimate, created_at, updated_at` |
-| `app_settings` | `key, value, updated_at` |
-| `llm_providers` | `id, name, protocol, base_url, api_key, preset_id, icon, region_id, auth_header, headers_json, created_at, updated_at` |
-| `llm_configs` | `id, provider_id, name, provider, base_url, api_key, model, context_size, context_size_source, created_at, updated_at` |
-| `message_platform_configs` | `id, platform, display_name, auth_config_json, is_enabled, created_at, updated_at` |
+| `app_settings` | `key, value, updated_at`。应用继续在此读写 `auth.*` 登录设置，其他历史设置留作迁移备份。 |
 | `platform_sessions` | `session_id, conversation, active, model_id, thinking_level, revision, platform, config_id, chat_id, thread_id, last_active_at` |
 | `scheduled_tasks` | `id, name, prompt, working_directory, session_id, schedule_kind, run_at, interval_minutes, cron_expr, timezone, model_config_id, thinking_level, approval_mode, max_runs, completed_runs, delivery_target, delivery_thread_id, delivery_origin_json, status, next_run_at, last_run_at, last_status, last_error, created_at, updated_at` |
 | `scheduled_task_runs` | `id, task_id, session_id, request_id, status, answer, error, delivery_status, delivery_resolved_target, delivery_error, started_at, finished_at, created_at, updated_at` |
@@ -42,7 +45,9 @@
 
 `scheduled_tasks.schedule_kind` 为 `once`、`interval` 或 `cron`。`status` 为 `scheduled`、`running`、`paused`、`completed` 或 `error`。运行 `status` 为 `running`、`interrupted`、`ok` 或 `error`。运行 `delivery_status` 使用空字符串、`delivered`、`skipped_silent` 或 `failed`。
 
-其他表包括 `acp_configs`、`mcp_configs`、`background_tasks`、`usage_records`、`team_runs` 和 `team_member_runs`。代理协作使用 `agent_descriptors`、`agent_turns`、`agent_inboxes`、`agent_root_requests`、`agent_events`、`agent_tasks`、`agent_artifacts` 和 `agent_approvals`。
+其他运行状态表包括 `background_tasks`、`usage_records`、`team_runs` 和 `team_member_runs`。代理协作使用 `agent_descriptors`、`agent_turns`、`agent_inboxes`、`agent_root_requests`、`agent_events`、`agent_tasks`、`agent_artifacts` 和 `agent_approvals`。
+
+旧配置备份表包括 `llm_providers`、`llm_configs`、`acp_configs`、`mcp_configs` 和 `message_platform_configs`。
 
 ## 索引和只读核对
 

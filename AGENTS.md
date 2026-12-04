@@ -41,6 +41,7 @@ internal/
 ├─ apperrors/                # Shared application errors
 ├─ auth/                     # Loopback authentication and random CLI tokens
 ├─ config/                   # Runtime configuration
+├─ configstore/              # JSON configuration, schema, SQLite import, and external edit reload
 ├─ constants/                # Shared constants
 ├─ domain/                   # Domain models, provider-neutral LLM value types, and shared service/tool DTOs
 ├─ logging/                  # Logger setup and helpers
@@ -165,6 +166,7 @@ desktop/
 Quick index (feature -> first place to inspect):
 
 - HTTP route definitions: `internal/server/router/`
+- Declarative configuration and SQLite migration: `internal/configstore/`, `internal/config/config.go` (`config.json`, `config.schema.json`, `SLIMEBOT_CONFIG`)
 - HTTP controller behavior: `internal/server/controller/`
 - Messaging platform gateway and configuration: `internal/platforms/catalog.go`, `internal/platforms/manager.go`, `internal/platforms/adapter_runtime.go`, `internal/platforms/adapter_transport.go`, `internal/app/app.go` (`wirePlatformManager`), `internal/server/controller/message_platform_configs.go`
 - Messaging platform commands and conversation history: `internal/platforms/commands.go`, `internal/platforms/command_sessions.go`, `internal/repositories/repo_platform_sessions.go`, `frontend/src/utils/messagePlatformSessions.ts`
@@ -318,4 +320,4 @@ GitHub Release notes should use the current bilingual format:
 
 ## Security & Configuration Tips
 
-Runtime data defaults to `~/.slimebot`. Keep `config.cfg`, legacy `.env`, SQLite data, uploads, credentials, and local `.slimebot` directories out of commits. Desktop and CLI hosts listen on ephemeral loopback ports with per-process tokens.
+Runtime data defaults to `~/.slimebot`. Keep `config.cfg`, runtime `config.json`, legacy `.env`, SQLite data, uploads, credentials, and local `.slimebot` directories out of commits. Desktop and CLI hosts listen on ephemeral loopback ports with per-process tokens.

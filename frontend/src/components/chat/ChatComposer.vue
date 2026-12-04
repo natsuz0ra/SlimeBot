@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
 import { mdiCheck, mdiClose, mdiMicrophoneOutline, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
@@ -8,8 +8,25 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import { formatSize } from '@/utils/format'
-import { extractPastedFiles, isImageFile, MAX_CHAT_UPLOAD_FILES, mergePendingFiles } from '@/utils/chatAttachments'
-import { insertFileReferences } from '@/utils/droppedFiles'
+import { extractPastedFiles, isImageFile, mergePendingFiles } from '@/utils/chatAttachments'
+import {
+  classifyDroppedFiles,
+  extractPickedFiles,
+  type DroppedFileReference,
+} from '@/utils/droppedFiles'
+import {
+  findAdjacentFileToken,
+  getSerializedCaretOffset,
+  getSerializedSelectionOffsets,
+  insertFileTokensAtSelection,
+  insertTextAtSelection,
+  isComposerVisuallyEmpty,
+  placeComposerCaretAtEnd,
+  renderPlainTextToComposer,
+  replaceSerializedRangeWithFileTokens,
+  replaceSerializedRangeWithText,
+  serializeComposerNodes,
+} from '@/utils/composerRichInput'
 import { useToast } from '@/composables/useToast'
 import type { BackgroundTaskData, ContextUsageData } from '@/api/chatSocket'
 import type { ApprovalMode } from '@/types/settings'
@@ -20,7 +37,8 @@ import ComposerModelMenu from '@/components/chat/ComposerModelMenu.vue'
 import SlashCommandMenu from '@/components/chat/SlashCommandMenu.vue'
 import FileMentionMenu from '@/components/chat/FileMentionMenu.vue'
 import { workspaceAPI } from '@/api/workspace'
-import { findFileMention, insertFileMention } from '../../../../shared/chat-protocol/fileMentions.js'
+import { findFileMention } from '../../../../shared/chat-protocol/fileMentions.js'
+import { resolveWorkspaceFilePreviewPath } from '@/utils/workspaceInspector'
 import { filterSlashCommands, slashQuery, type SlashCommand, type WorkspaceCommand } from '@/utils/slashCommands'
 import { composerModelTriggerLabels } from '@/utils/composerModelMenu'
 import { normalizePromptSuggestion, shouldShowPromptSuggestion } from '@/utils/promptSuggestion'
@@ -78,7 +96,8 @@ const emit = defineEmits<{
   dismissPromptSuggestion: []
 }>()
 
-const textareaRef = ref<HTMLTextAreaElement | null>(null)
+const editorRef = ref<HTMLDivElement | null>(null)
+const lastEmittedValue = ref(props.modelValue)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const { t } = useI18n()
 const toast = useToast()
@@ -88,17 +107,52 @@ const voiceButtonLabel = computed(() => t(voiceInput?.state === 'recording'
   ? 'voiceFinishRecording'
   : voiceInput?.state === 'transcribing' ? 'voiceTranscribing' : 'voiceStartRecording'))
 
-async function insertVoiceTranscript(text: string) {
-  const field = textareaRef.value
-  if (!field || props.planConfirmationVisible) return
-  const result = insertTranscriptAtCursor(field.value, field.selectionStart, field.selectionEnd, text)
-  emit('update:modelValue', result.value)
-  await nextTick()
-  if (textareaRef.value !== field) return
-  field.focus()
-  field.setSelectionRange(result.caret, result.caret)
-  resizeTextarea(field)
+function syncEditorEmpty() {
+  const editor = editorRef.value
+  if (!editor) return
+  if (isComposerVisuallyEmpty(editor)) editor.setAttribute('data-empty', 'true')
+  else editor.removeAttribute('data-empty')
+}
+
+function syncCaret() {
+  const editor = editorRef.value
+  caret.value = editor
+    ? getSerializedCaretOffset(editor, editor.ownerDocument.defaultView?.getSelection() ?? null)
+    : -1
+}
+
+function emitEditorValue() {
+  const editor = editorRef.value
+  if (!editor) return
+  const value = serializeComposerNodes(editor)
+  lastEmittedValue.value = value
+  emit('update:modelValue', value)
   syncCaret()
+  syncEditorEmpty()
+}
+
+function setEditorPlainText(value: string) {
+  const editor = editorRef.value
+  if (!editor) return
+  renderPlainTextToComposer(editor, value)
+  lastEmittedValue.value = value
+  emit('update:modelValue', value)
+  syncEditorEmpty()
+}
+
+async function insertVoiceTranscript(text: string) {
+  const editor = editorRef.value
+  if (!editor || props.planConfirmationVisible) return
+  const selection = editor.ownerDocument.defaultView?.getSelection() ?? null
+  const offsets = getSerializedSelectionOffsets(editor, selection)
+  const value = serializeComposerNodes(editor)
+  const start = offsets?.start ?? value.length
+  const end = offsets?.end ?? start
+  const result = insertTranscriptAtCursor(value, start, end, text)
+  const replacement = result.value.slice(start, result.caret)
+  editor.focus()
+  replaceSerializedRangeWithText(editor, start, end, replacement)
+  emitEditorValue()
 }
 
 function onVoiceCancelClick() {
@@ -153,7 +207,7 @@ const showPromptSuggestion = computed(() => shouldShowPromptSuggestion({
 async function acceptPromptSuggestion() {
   const suggestion = normalizedPromptSuggestion.value
   if (!suggestion) return
-  emit('update:modelValue', suggestion)
+  setEditorPlainText(suggestion)
   emit('dismissPromptSuggestion')
   await nextTick()
   focusAtEnd()
@@ -185,46 +239,57 @@ watch([() => mention.value?.query, () => props.sessionId, () => props.workingDir
   })
 })
 
-watch(() => props.modelValue, () => {
+watch(() => props.modelValue, value => {
   slashDismissed.value = false
   mentionDismissed.value = false
   slashIndex.value = 0
+  const editor = editorRef.value
+  if (editor && serializeComposerNodes(editor) === value) {
+    lastEmittedValue.value = value
+    syncEditorEmpty()
+    return
+  }
+  if (value === lastEmittedValue.value) return
+  lastEmittedValue.value = value
+  if (!editor) return
+  renderPlainTextToComposer(editor, value)
+  syncEditorEmpty()
+  syncCaret()
 })
 
 async function selectMention(path: string) {
-  if (!mention.value) return
-  const result = insertFileMention(props.modelValue, mention.value, path)
-  emit('update:modelValue', result.value)
-  await nextTick()
-  const field = textareaRef.value
-  if (!field) return
-  field.focus()
-  field.setSelectionRange(result.caret, result.caret)
-  syncCaret()
+  const activeMention = mention.value
+  if (!activeMention) return
+  const editor = editorRef.value
+  if (!editor) return
+  const parts = path.split('/').filter(Boolean)
+  const reference: DroppedFileReference = {
+    path,
+    fullPath: resolveWorkspaceFilePreviewPath(
+      props.workingDirectory,
+      path,
+      window.slimebotDesktop?.platform === 'win32',
+    ) || path,
+    name: parts[parts.length - 1] || path,
+    isDirectory: false,
+  }
+  editor.focus()
+  replaceSerializedRangeWithFileTokens(editor, activeMention.start, activeMention.end, [reference])
+  emitEditorValue()
 }
 watch(slashMatches, matches => {
   if (slashIndex.value >= matches.length) slashIndex.value = 0
 })
 
-function syncCaret() {
-  const field = textareaRef.value
-  caret.value = field?.selectionStart === field?.selectionEnd ? field?.selectionStart ?? 0 : -1
-}
-
 async function selectSlashCommand(command: SlashCommand) {
   if (command.kind === 'workbench') {
-    emit('update:modelValue', '')
+    setEditorPlainText('')
     emit('slashAction', command.slash)
     return
   }
-  emit('update:modelValue', command.content)
+  setEditorPlainText(command.content)
   await nextTick()
-  const field = textareaRef.value
-  if (!field) return
-  field.focus()
-  field.setSelectionRange(command.content.length, command.content.length)
-  resizeTextarea(field)
-  syncCaret()
+  focusAtEnd()
 }
 
 function syncImagePreviews(files: File[]) {
@@ -252,19 +317,61 @@ watch(() => props.pendingFiles, (files) => {
   syncImagePreviews(files)
 }, { immediate: true, deep: true })
 
-function resizeTextarea(el: HTMLTextAreaElement) {
-  el.style.height = 'auto'
-  el.style.height = `${el.scrollHeight}px`
+function onEditorInput() {
+  emitEditorValue()
 }
 
-function onTextareaInput(e: Event) {
-  const el = e.target as HTMLTextAreaElement
-  resizeTextarea(el)
-  syncCaret()
-  emit('update:modelValue', el.value)
+function onCompositionStart() {
+  composing.value = true
+  editorRef.value?.removeAttribute('data-empty')
 }
 
-function onTextareaKeydown(e: KeyboardEvent) {
+function onCompositionEnd() {
+  composing.value = false
+  emitEditorValue()
+}
+
+function removeAdjacentFileToken(token: HTMLElement) {
+  const editor = editorRef.value
+  if (!editor) return
+  const document = editor.ownerDocument
+  const range = document.createRange()
+  range.setStartBefore(token)
+  range.collapse(true)
+  const trailingSpace = token.nextSibling
+  token.remove()
+  if (trailingSpace?.nodeType === Node.TEXT_NODE && trailingSpace.textContent === ' ') {
+    trailingSpace.parentNode?.removeChild(trailingSpace)
+  }
+  editor.focus()
+  const selection = document.defaultView?.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+  emitEditorValue()
+}
+
+function deleteAdjacentFileToken(direction: 'backward' | 'forward'): boolean {
+  const editor = editorRef.value
+  const selection = editor?.ownerDocument.defaultView?.getSelection() ?? null
+  const token = editor ? findAdjacentFileToken(editor, selection, direction) : null
+  if (!token) return false
+  removeAdjacentFileToken(token)
+  return true
+}
+
+function onEditorBeforeInput(event: InputEvent) {
+  if (event.isComposing) return
+  const direction = event.inputType === 'deleteContentBackward'
+    ? 'backward'
+    : event.inputType === 'deleteContentForward' ? 'forward' : undefined
+  if (!direction) return
+  if (deleteAdjacentFileToken(direction)) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+
+function onEditorKeydown(e: KeyboardEvent) {
   if (e.isComposing || e.keyCode === 229) return
   const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
   if (plainKey && mention.value) {
@@ -315,9 +422,24 @@ function onTextareaKeydown(e: KeyboardEvent) {
       return
     }
   }
-  if (e.key === 'Enter' && !e.shiftKey) {
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'Backspace' || e.key === 'Delete')) {
+    if (deleteAdjacentFileToken(e.key === 'Backspace' ? 'backward' : 'forward')) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+  }
+  if (e.key === 'Enter') {
     e.preventDefault()
-    emit('send')
+    if (e.shiftKey) {
+      const editor = editorRef.value
+      if (editor) {
+        insertTextAtSelection(editor, '\n')
+        emitEditorValue()
+      }
+    } else {
+      emit('send')
+    }
   }
 }
 
@@ -336,9 +458,6 @@ function addFiles(incoming: File[]) {
   if (result.skippedTooLarge.length > 0) {
     toast.warning(t('uploadSkippedTooLarge', { names: result.skippedTooLarge.join(', ') }))
   }
-  if (result.skippedOverflow > 0) {
-    toast.warning(t('uploadSkippedOverflow', { max: MAX_CHAT_UPLOAD_FILES }))
-  }
   if (result.addedCount > 0) {
     emit('filesChange', result.files)
   }
@@ -346,46 +465,58 @@ function addFiles(incoming: File[]) {
 
 function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement
-  addFiles(Array.from(input.files || []))
+  const files = Array.from(input.files || [])
   input.value = ''
+  const candidates = extractPickedFiles(
+    files,
+    file => window.slimebotDesktop?.getPathForFile?.(file) || '',
+  )
+  const { attachments, references } = classifyDroppedFiles(candidates, {
+    workspaceDirectory: props.workingDirectory,
+    isWindows: window.slimebotDesktop?.platform === 'win32',
+  })
+  addFiles(attachments)
+  if (references.length > 0) void insertReferences(references)
 }
 
-function onTextareaPaste(event: ClipboardEvent) {
+function onEditorPaste(event: ClipboardEvent) {
   const files = extractPastedFiles(event.clipboardData)
-  if (files.length === 0) return
+  if (files.length > 0) {
+    event.preventDefault()
+    addFiles(files)
+    return
+  }
   event.preventDefault()
-  addFiles(files)
+  const editor = editorRef.value
+  const text = event.clipboardData?.getData('text/plain') ?? ''
+  if (!editor || !text) return
+  insertTextAtSelection(editor, text)
+  emitEditorValue()
 }
 
 function focus() {
-  textareaRef.value?.focus()
+  editorRef.value?.focus()
+  syncCaret()
 }
 
-async function insertReferences(paths: string[]) {
-  if (paths.length === 0 || props.planConfirmationVisible) return
+async function insertReferences(references: DroppedFileReference[]) {
+  if (references.length === 0 || props.planConfirmationVisible) return
   if (props.isStreaming) {
     toast.warning(t('uploadBlockedStreaming'))
     return
   }
-  const field = textareaRef.value
-  if (!field) return
-  const result = insertFileReferences(field.value, field.selectionStart, field.selectionEnd, paths)
-  if (result.value === field.value) return
-  emit('update:modelValue', result.value)
-  await nextTick()
-  if (textareaRef.value !== field) return
-  field.focus()
-  field.setSelectionRange(result.caret, result.caret)
-  resizeTextarea(field)
-  syncCaret()
+  const editor = editorRef.value
+  if (!editor) return
+  editor.focus()
+  insertFileTokensAtSelection(editor, references)
+  emitEditorValue()
 }
 
 function focusAtEnd() {
-  const textarea = textareaRef.value
-  if (!textarea) return
-  textarea.focus()
-  textarea.setSelectionRange(textarea.value.length, textarea.value.length)
-  resizeTextarea(textarea)
+  const editor = editorRef.value
+  if (!editor) return
+  editor.focus()
+  placeComposerCaretAtEnd(editor)
   syncCaret()
 }
 
@@ -422,16 +553,12 @@ watch([() => props.sessionId, () => props.planConfirmationVisible], () => {
   voiceInput?.cancel()
 })
 
-watch(
-  () => props.modelValue,
-  () => {
-    void nextTick(() => {
-      if (textareaRef.value) {
-        resizeTextarea(textareaRef.value)
-      }
-    })
-  },
-)
+onMounted(() => {
+  const editor = editorRef.value
+  if (!editor) return
+  renderPlainTextToComposer(editor, props.modelValue)
+  syncEditorEmpty()
+})
 
 onUnmounted(() => {
   for (const url of imagePreviewMap.values()) {
@@ -505,25 +632,27 @@ onUnmounted(() => {
       @change="onFileChange"
     >
     <div class="composer-textarea-wrap relative">
-      <textarea
-        ref="textareaRef"
+      <div
+        ref="editorRef"
         data-chat-composer-input="true"
-        :value="modelValue"
-        class="textarea-primary block w-full resize-none border-0 outline-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed min-h-[76px] max-h-[220px] overflow-y-auto"
-        :placeholder="showPromptSuggestion ? '' : (isStreaming ? t('steerPlaceholder') : placeholder)"
-        rows="1"
-        @keydown="onTextareaKeydown"
-        @input="onTextareaInput"
+        role="textbox"
+        aria-multiline="true"
+        contenteditable="true"
+        class="composer-rich-input textarea-primary block w-full border-0 outline-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed"
+        :data-placeholder="showPromptSuggestion ? '' : (isStreaming ? t('steerPlaceholder') : placeholder)"
+        @keydown="onEditorKeydown"
+        @beforeinput="onEditorBeforeInput"
+        @input="onEditorInput"
         @focus="inputFocused = true; mentionDismissed = false; syncCaret()"
         @blur="inputFocused = false"
-        @compositionstart="composing = true"
-        @compositionend="composing = false; syncCaret()"
+        @compositionstart="onCompositionStart"
+        @compositionend="onCompositionEnd"
         @keyup="syncCaret"
         @click="syncCaret"
-        @select="syncCaret"
+        @mouseup="syncCaret"
         :aria-controls="mentionFiles.length ? mentionMenuId : slashMatches.length ? slashMenuId : undefined"
         :aria-activedescendant="mentionFiles.length ? `${mentionMenuId}-${mentionIndex}` : slashMatches.length ? `${slashMenuId}-${slashIndex}` : undefined"
-        @paste="onTextareaPaste"
+        @paste="onEditorPaste"
       />
       <Transition name="prompt-suggestion-fade">
         <div
@@ -553,9 +682,9 @@ onUnmounted(() => {
         <button
           type="button"
           class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0 attach-btn"
-          :disabled="isStreaming || pendingFiles.length >= MAX_CHAT_UPLOAD_FILES"
-          :aria-label="t('uploadTipLine1')"
-          v-tooltip="`${t('uploadTipLine1')}\n${t('uploadTipLine2')}`"
+          :disabled="isStreaming"
+          :aria-label="t('uploadAttachLabel')"
+          v-tooltip="`${t('uploadAttachLabel')}\n${t('uploadDropHint')}`"
           @click="openFilePicker"
         >
           <MdiIcon :path="mdiPaperclip" :size="15" />
@@ -847,6 +976,77 @@ onUnmounted(() => {
 
 .composer-textarea-wrap {
   position: relative;
+}
+
+.composer-rich-input {
+  min-height: 76px;
+  max-height: 220px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  cursor: text;
+}
+
+.composer-rich-input[data-empty='true']::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  top: 0.875rem;
+  right: 1rem;
+  left: 1rem;
+  color: var(--text-muted);
+  pointer-events: none;
+  white-space: pre-wrap;
+  opacity: 0.72;
+}
+
+.composer-rich-input :deep(.composer-file-token) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  max-width: 100%;
+  margin: 0 1px;
+  padding: 0 2px;
+  border-radius: 4px;
+  vertical-align: baseline;
+  user-select: none;
+  cursor: default;
+  transition: background-color 140ms ease;
+}
+
+.composer-rich-input :deep(.composer-file-token:hover) {
+  background: var(--primary-alpha-06);
+}
+
+.composer-rich-input :deep(.composer-file-token-icon) {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  align-self: center;
+  color: var(--text-secondary);
+}
+
+.composer-rich-input :deep(.composer-file-token-link) {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  color: var(--sb-brand);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.composer-rich-input :deep(.composer-file-token-name) {
+  max-width: min(260px, 55vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-rich-input :deep(.composer-file-token-size) {
+  margin-left: 4px;
+  flex-shrink: 0;
+  font-size: 0.85em;
+  opacity: 0.82;
 }
 
 .prompt-suggestion-overlay {

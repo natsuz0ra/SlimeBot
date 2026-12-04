@@ -5,7 +5,6 @@ import {
   extractPastedFiles,
   isImageFile,
   MAX_CHAT_UPLOAD_BYTES,
-  MAX_CHAT_UPLOAD_FILES,
   mergePendingFiles,
   normalizePastedFile,
 } from '../src/utils/chatAttachments'
@@ -50,7 +49,7 @@ test('extractPastedFiles extracts pure screenshots and ignores rich HTML+text pa
   assert.deepEqual(richWordCopy, [])
 })
 
-test('mergePendingFiles enforces 10MB file size limit and 5-file count cap with skip reasons', () => {
+test('mergePendingFiles enforces the 10MB size limit without an attachment count cap', () => {
   const existing = [makeFile('a.txt', 10), makeFile('b.txt', 10)]
   const incoming = [
     makeFile('huge.bin', MAX_CHAT_UPLOAD_BYTES + 1, 'application/octet-stream'),
@@ -61,11 +60,10 @@ test('mergePendingFiles enforces 10MB file size limit and 5-file count cap with 
   ]
 
   const result = mergePendingFiles(existing, incoming)
-  assert.equal(result.files.length, MAX_CHAT_UPLOAD_FILES)
-  assert.equal(result.addedCount, 3)
+  assert.equal(result.files.length, 6)
+  assert.equal(result.addedCount, 4)
   assert.deepEqual(result.skippedTooLarge, ['huge.bin'])
-  assert.equal(result.skippedOverflow, 1)
-  assert.deepEqual(result.files.map((f) => f.name), ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'])
+  assert.deepEqual(result.files.map((f) => f.name), ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt', 'f.txt'])
 })
 
 test('isImageFile detects image MIME types and extensions', () => {

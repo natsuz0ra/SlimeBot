@@ -72,7 +72,9 @@ function editorContext(t: test.TestContext, installedPath?: string, options: Edi
     functionSource('hasVSCodeProtocolHandler'),
     functionSource('hasVSCode'),
     functionSource('vsCodeExternalUrl'),
+    functionSource('launchEditor'),
     functionSource('openInEditor'),
+    functionSource('openFileInEditor'),
   ].join('\n'), context, { filename: 'main.cjs' })
   return { context, executable, existsSync, spawn, unref, openExternal, getApplicationNameForProtocol }
 }
@@ -158,4 +160,58 @@ test('desktop opens a new VS Code window through the macOS bundle', async t => {
 test('desktop exposes editor availability to the renderer', () => {
   assert.match(mainSource, /ipcMain\.handle\('desktop:editor-available'/)
   assert.match(preloadSource, /isEditorAvailable:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('desktop:editor-available'\)/)
+})
+
+test('desktop opens a file in VS Code at the requested line with a clean environment', async t => {
+  const { context, executable, spawn, unref, openExternal } = editorContext(t, 'standard')
+  await runInNewContext('openFileInEditor("C:\\\\work\\\\project\\\\a.md", 12)', context)
+  const call = spawn.mock.calls[0]
+  assert.ok(call)
+  assert.equal(call.arguments[0], executable)
+  assert.deepEqual([...call.arguments[1]], ['--goto', 'C:\\work\\project\\a.md:12'])
+  assert.equal(call.arguments[2].cwd, 'C:\\work\\project')
+  assert.equal(call.arguments[2].detached, true)
+  assert.equal(call.arguments[2].stdio, 'ignore')
+  assert.equal('windowsHide' in call.arguments[2], false)
+  assert.equal(call.arguments[2].env.ELECTRON_RUN_AS_NODE, undefined)
+  assert.equal(call.arguments[2].env.VSCODE_IPC_HOOK_CLI, undefined)
+  assert.equal(call.arguments[2].env.NODE_OPTIONS, undefined)
+  assert.equal(call.arguments[2].env.USERPROFILE, 'C:\\Users\\Test')
+  assert.equal(unref.mock.calls.length, 1)
+  assert.equal(openExternal.mock.calls.length, 0)
+
+  const withoutLine = editorContext(t, 'standard')
+  await runInNewContext('openFileInEditor("C:\\\\work\\\\project\\\\a.md")', withoutLine.context)
+  assert.deepEqual([...withoutLine.spawn.mock.calls[0]!.arguments[1]], ['--goto', 'C:\\work\\project\\a.md'])
+})
+
+test('desktop file launch falls back to a line-specific VS Code URL without a trailing slash', async t => {
+  const { context, spawn, openExternal } = editorContext(t, 'standard', { spawnEvent: 'error' })
+  openExternal.mock.mockImplementation(async () => {})
+  await runInNewContext('openFileInEditor("C:\\\\work\\\\my project\\\\a #1.md", 12)', context)
+  assert.equal(spawn.mock.calls.length, 1)
+  assert.equal(openExternal.mock.calls[0]?.arguments[0], 'vscode://file/C:/work/my%20project/a%20%231.md:12')
+})
+
+test('desktop opens a file through the macOS VS Code bundle with goto arguments', async t => {
+  const { context, spawn } = editorContext(t, '/Applications/Visual Studio Code.app', { platform: 'darwin' })
+  await runInNewContext('openFileInEditor("/work/project/a.md", 7)', context)
+  const call = spawn.mock.calls[0]
+  assert.ok(call)
+  assert.equal(call.arguments[0], '/usr/bin/open')
+  assert.deepEqual([...call.arguments[1]], ['-b', 'com.microsoft.VSCode', '--args', '--goto', '/work/project/a.md:7'])
+  assert.equal(call.arguments[2].cwd, '/work/project')
+  assert.equal('windowsHide' in call.arguments[2], false)
+})
+
+test('desktop validates file editor and reveal IPC and exposes both preload methods', () => {
+  assert.match(mainSource, /async function checkedFile\(value\)/)
+  assert.match(mainSource, /path\.isAbsolute\(value\)/)
+  assert.match(mainSource, /\(await stat\(filePath\)\)\.isFile\(\)/)
+  assert.match(mainSource, /ipcMain\.handle\('desktop:open-file-in-editor'/)
+  assert.match(mainSource, /ipcMain\.handle\('desktop:reveal-file'/)
+  assert.match(mainSource, /shell\.showItemInFolder\(await checkedFile\(value\)\)/)
+  assert.match(mainSource, /Number\.isInteger\(line\).*line <= 0/)
+  assert.match(preloadSource, /openFileInEditor:\s*\(filePath, line\)\s*=>\s*ipcRenderer\.invoke\('desktop:open-file-in-editor', filePath, line\)/)
+  assert.match(preloadSource, /revealFile:\s*filePath\s*=>\s*ipcRenderer\.invoke\('desktop:reveal-file', filePath\)/)
 })

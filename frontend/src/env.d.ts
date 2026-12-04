@@ -12,6 +12,8 @@ interface Window {
     getPathForFile: (file: File) => string
     isEditorAvailable: () => Promise<boolean>
     openInEditor: (directory: string) => Promise<void>
+    openFileInEditor: (filePath: string, line?: number) => Promise<void>
+    revealFile: (filePath: string) => Promise<void>
     updateCheck: (force?: boolean) => Promise<import('@/types/update').UpdateCheckResult>
     updateJob: () => Promise<import('@/types/update').UpdateJobStatus>
     updateApply: () => Promise<import('@/types/update').UpdateJobStatus>

@@ -407,18 +407,26 @@ function hasVSCode() {
   ].some(existsSync)
 }
 
-function vsCodeExternalUrl(directory) {
-  const normalized = directory.replace(/\\/g, '/')
-  const encoded = normalized.split('/').map(segment => encodeURIComponent(segment).replace(/%3A/gi, ':')).join('/')
-  return `vscode://file/${encoded}${normalized.endsWith('/') ? '' : '/'}`
+async function checkedFile(value) {
+  if (typeof value !== 'string' || !path.isAbsolute(value)) throw new Error('Expected an absolute file')
+  const filePath = await realpath(value)
+  if (!(await stat(filePath)).isFile()) throw new Error('Expected an existing file')
+  return filePath
 }
 
-async function openInEditor(directory) {
-  const launch = (command, args) => new Promise(resolve => {
+function vsCodeExternalUrl(targetPath, isDirectory = true, line) {
+  const normalized = targetPath.replace(/\\/g, '/')
+  const encoded = normalized.split('/').map(segment => encodeURIComponent(segment).replace(/%3A/gi, ':')).join('/')
+  const suffix = isDirectory && !normalized.endsWith('/') ? '/' : ''
+  return `vscode://file/${encoded}${suffix}${line ? `:${line}` : ''}`
+}
+
+function launchEditor(command, args, cwd) {
+  return new Promise(resolve => {
     let child
     try {
       child = spawn(command, args, {
-        cwd: directory,
+        cwd,
         detached: true,
         stdio: 'ignore',
         env: sanitizedEditorEnvironment(),
@@ -438,13 +446,32 @@ async function openInEditor(directory) {
       resolve(true)
     })
   })
+}
+
+async function openInEditor(directory) {
   const executable = findVSCodeExecutable()
-  if (executable && await launch(executable, ['--new-window', directory])) return
-  if (process.platform === 'darwin' && hasVSCode() && await launch('/usr/bin/open', [
+  if (executable && await launchEditor(executable, ['--new-window', directory], directory)) return
+  if (process.platform === 'darwin' && hasVSCode() && await launchEditor('/usr/bin/open', [
     '-b', 'com.microsoft.VSCode', '--args', '--new-window', directory,
-  ])) return
+  ], directory)) return
   try {
     await shell.openExternal(vsCodeExternalUrl(directory))
+    return
+  } catch {
+    throw new Error(label('无法启动 VS Code', 'Could not launch VS Code'))
+  }
+}
+
+async function openFileInEditor(filePath, line) {
+  const target = line ? `${filePath}:${line}` : filePath
+  const cwd = path.dirname(filePath)
+  const executable = findVSCodeExecutable()
+  if (executable && await launchEditor(executable, ['--goto', target], cwd)) return
+  if (process.platform === 'darwin' && hasVSCode() && await launchEditor('/usr/bin/open', [
+    '-b', 'com.microsoft.VSCode', '--args', '--goto', target,
+  ], cwd)) return
+  try {
+    await shell.openExternal(vsCodeExternalUrl(filePath, false, line))
     return
   } catch {
     throw new Error(label('无法启动 VS Code', 'Could not launch VS Code'))
@@ -519,6 +546,15 @@ function registerSecurity() {
   ipcMain.handle('desktop:open-in-editor', async (event, value) => {
     verifySender(event)
     await openInEditor(await checkedDirectory(value))
+  })
+  ipcMain.handle('desktop:open-file-in-editor', async (event, value, line) => {
+    verifySender(event)
+    if (line !== undefined && (!Number.isInteger(line) || line <= 0)) throw new Error('Expected a positive line number')
+    await openFileInEditor(await checkedFile(value), line)
+  })
+  ipcMain.handle('desktop:reveal-file', async (event, value) => {
+    verifySender(event)
+    shell.showItemInFolder(await checkedFile(value))
   })
   ipcMain.handle('desktop:notify', (event, payload) => {
     verifySender(event)

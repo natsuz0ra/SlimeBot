@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
   },
   isEditorAvailable: () => ipcRenderer.invoke('desktop:editor-available'),
   openInEditor: directory => ipcRenderer.invoke('desktop:open-in-editor', directory),
+  openFileInEditor: (filePath, line) => ipcRenderer.invoke('desktop:open-file-in-editor', filePath, line),
+  revealFile: filePath => ipcRenderer.invoke('desktop:reveal-file', filePath),
   updateCheck: (force = false) => ipcRenderer.invoke('desktop:update-check', force),
   updateJob: () => ipcRenderer.invoke('desktop:update-job'),
   updateApply: () => ipcRenderer.invoke('desktop:update-apply'),

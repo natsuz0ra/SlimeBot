@@ -358,20 +358,97 @@ async function checkedDirectory(value) {
   return directory
 }
 
+function findExecutableOnPath(names) {
+  for (const directory of (process.env.PATH || '').split(path.delimiter)) {
+    if (!directory) continue
+    for (const name of names) {
+      const candidate = path.join(directory, name)
+      if (existsSync(candidate)) return candidate
+    }
+  }
+}
+
+function findVSCodeExecutable() {
+  if (process.platform === 'win32') {
+    const windowsRoots = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'), process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+    const installed = windowsRoots.filter(Boolean).map(root => path.join(root, 'Microsoft VS Code', 'Code.exe')).find(existsSync)
+    if (installed) return installed
+    const launcher = findExecutableOnPath(['Code.exe', 'code.exe', 'code.cmd', 'code'])
+    if (!launcher) return
+    if (path.basename(launcher).toLowerCase() === 'code.exe') return launcher
+    const executable = path.resolve(path.dirname(launcher), '..', 'Code.exe')
+    return existsSync(executable) ? executable : undefined
+  }
+  return findExecutableOnPath(['code'])
+}
+
+function sanitizedEditorEnvironment() {
+  const env = { ...process.env }
+  for (const name of Object.keys(env)) {
+    if (/^(?:ELECTRON_|VSCODE_)/i.test(name) || name.toUpperCase() === 'NODE_OPTIONS') delete env[name]
+  }
+  return env
+}
+
+function hasVSCodeProtocolHandler() {
+  try {
+    return Boolean(app.getApplicationNameForProtocol('vscode://'))
+  } catch {
+    return false
+  }
+}
+
+function hasVSCode() {
+  if (findVSCodeExecutable() || hasVSCodeProtocolHandler()) return true
+  if (process.platform !== 'darwin') return false
+  return [
+    '/Applications/Visual Studio Code.app',
+    ...(process.env.HOME ? [path.join(process.env.HOME, 'Applications', 'Visual Studio Code.app')] : []),
+  ].some(existsSync)
+}
+
+function vsCodeExternalUrl(directory) {
+  const normalized = directory.replace(/\\/g, '/')
+  const encoded = normalized.split('/').map(segment => encodeURIComponent(segment).replace(/%3A/gi, ':')).join('/')
+  return `vscode://file/${encoded}${normalized.endsWith('/') ? '' : '/'}`
+}
+
 async function openInEditor(directory) {
-  const windowsRoots = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'), process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
-  const executable = process.platform === 'win32'
-    ? windowsRoots.filter(Boolean).map(root => path.join(root, 'Microsoft VS Code', 'Code.exe')).find(existsSync) || 'Code.exe'
-    : 'code'
-  const launch = (command, args, detached = false) => new Promise(resolve => {
-    const child = spawn(command, args, { detached, stdio: 'ignore', windowsHide: true })
+  const launch = (command, args) => new Promise(resolve => {
+    let child
+    try {
+      child = spawn(command, args, {
+        cwd: directory,
+        detached: true,
+        stdio: 'ignore',
+        env: sanitizedEditorEnvironment(),
+      })
+    } catch {
+      resolve(false)
+      return
+    }
     child.once('error', () => resolve(false))
-    if (detached) child.once('spawn', () => { child.unref(); resolve(true) })
-    else child.once('exit', code => resolve(code === 0))
+    child.once('spawn', () => {
+      try {
+        child.unref()
+      } catch {
+        resolve(false)
+        return
+      }
+      resolve(true)
+    })
   })
-  if (await launch(executable, [directory], process.platform === 'win32')) return
-  if (process.platform === 'darwin' && await launch('/usr/bin/open', ['-b', 'com.microsoft.VSCode', directory])) return
-  throw new Error(label('无法启动 VS Code', 'Could not launch VS Code'))
+  const executable = findVSCodeExecutable()
+  if (executable && await launch(executable, ['--new-window', directory])) return
+  if (process.platform === 'darwin' && hasVSCode() && await launch('/usr/bin/open', [
+    '-b', 'com.microsoft.VSCode', '--args', '--new-window', directory,
+  ])) return
+  try {
+    await shell.openExternal(vsCodeExternalUrl(directory))
+    return
+  } catch {
+    throw new Error(label('无法启动 VS Code', 'Could not launch VS Code'))
+  }
 }
 
 function trayMenuIcon(kind) {
@@ -434,6 +511,10 @@ function registerSecurity() {
     verifySender(event)
     const error = await shell.openPath(await checkedDirectory(value))
     if (error) throw new Error(error)
+  })
+  ipcMain.handle('desktop:editor-available', event => {
+    verifySender(event)
+    return hasVSCode()
   })
   ipcMain.handle('desktop:open-in-editor', async (event, value) => {
     verifySender(event)

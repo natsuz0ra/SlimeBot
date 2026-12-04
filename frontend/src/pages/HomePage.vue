@@ -189,6 +189,7 @@ const gitFailed = ref(false)
 const workspaceDirectory = computed(() => store.currentWorkingDirectory.trim())
 const layout = computed(() => inspectionState(railVisible.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen))
 const platform = window.slimebotDesktop?.platform
+const editorAvailable = ref(false)
 let statusRequest: AbortController | undefined
 let checkpointRequest: AbortController | undefined
 
@@ -282,11 +283,28 @@ function toggleUtilityRail() {
   else railVisible.value = !railVisible.value
 }
 
+async function refreshEditorAvailability() {
+  const desktop = window.slimebotDesktop
+  if (!desktop?.isEditorAvailable) {
+    editorAvailable.value = false
+    return
+  }
+  try {
+    editorAvailable.value = await desktop.isEditorAvailable()
+  } catch {
+    editorAvailable.value = false
+  }
+}
+
 async function openDesktopDirectory(inEditor = false) {
   const desktop = window.slimebotDesktop
   if (!workspaceDirectory.value) return
   if (!desktop) {
     toast.warning(t('desktopRequiresApp'))
+    return
+  }
+  if (inEditor && !editorAvailable.value) {
+    toast.warning(t('desktopEditorUnavailable'))
     return
   }
   try {
@@ -752,6 +770,8 @@ const { isMac, isDesktop } = useHomeShortcuts({
 onMounted(() => {
   window.addEventListener('focus', refreshWorkspace)
   window.addEventListener('focus', refreshPlatformSessions)
+  window.addEventListener('focus', refreshEditorAvailability)
+  void refreshEditorAvailability()
   void refreshSlashSkills()
   void refreshPlatformConfigs()
   void terminal.refresh().catch(() => {})
@@ -765,6 +785,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('focus', refreshWorkspace)
   window.removeEventListener('focus', refreshPlatformSessions)
+  window.removeEventListener('focus', refreshEditorAvailability)
   checkpointRequest?.abort()
   statusRequest?.abort()
   platformConfigsRequest?.abort()
@@ -1097,7 +1118,7 @@ onUnmounted(() => {
               :branch-busy="store.waiting || store.backgroundTaskCount > 0" @branch-switched="onBranchSwitched"
               :checkpoint-count="checkpointCount" :can-checkpoint="Boolean(checkpointSession)"
               :current-agents="agentSummary.current" :historical-agents="agentSummary.historical"
-              :active-agents="agentSummary.active" :resizing="utilityRailResizing"
+              :active-agents="agentSummary.active" :resizing="utilityRailResizing" :editor-available="editorAvailable"
               @folder="openDesktopDirectory()" @change-directory="changeWorkspaceDirectory"
               @editor="openDesktopDirectory(true)" @launcher="openInspector('launcher')"
               @diff="openInspector('diff')" @checkpoints="openCheckpoints" @agents="openInspector('agents', $event)"

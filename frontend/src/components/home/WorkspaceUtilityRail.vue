@@ -19,6 +19,7 @@ const props = defineProps<{
   historicalAgents: RailAgentItem[]
   activeAgents: number
   resizing?: boolean
+  editorAvailable: boolean
 }>()
 const emit = defineEmits<{
   folder: []; changeDirectory: []; editor: []; launcher: []; diff: []; checkpoints: []; agents: [id?: string]
@@ -58,7 +59,8 @@ watch(() => props.historicalAgents.length, count => {
         <button v-if="directory" type="button" class="desktop-icon" :aria-label="t(sessionId ? 'desktopDirectoryForNewChat' : 'desktopChooseDirectory')"
           v-tooltip="t(sessionId ? 'desktopDirectoryForNewChat' : 'desktopChooseDirectory')" @click="emit('changeDirectory')"><FolderPlus :size="14" /></button>
       </div>
-      <button type="button" class="utility-row" :disabled="!directory" @click="emit('editor')">
+      <button type="button" class="utility-row" :disabled="!directory || !editorAvailable"
+        v-tooltip="directory && !editorAvailable ? t('desktopEditorUnavailable') : undefined" @click="emit('editor')">
         <span class="utility-row-icon" aria-hidden="true"><Code2 :size="15" class="utility-editor" /></span>
         <span class="utility-row-label truncate">{{ t('desktopOpenEditor') }}</span>
       </button>

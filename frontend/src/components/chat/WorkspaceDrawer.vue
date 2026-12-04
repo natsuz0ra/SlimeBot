@@ -377,10 +377,14 @@ function isHighlightedLine(line: number) {
 
 <template>
   <section class="workspace-drawer" :aria-label="t('workspaceDrawer')">
-    <header v-if="tab === 'git' || !activePath" class="workspace-header">
+    <header v-if="tab === 'git' || !activePath" class="workspace-header workspace-subbar">
       <code class="workspace-path" v-tooltip="directory">{{ directoryName }}</code>
-      <button type="button" class="workspace-icon" v-tooltip="t('workspaceRefresh')" :aria-label="t('workspaceRefresh')" @click="refresh"><RefreshCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-      <button v-if="tab === 'git' && canCheckpoint" type="button" class="workspace-icon" :aria-label="t('checkpoints.title')" v-tooltip="t('checkpoints.title')" @click="emit('checkpoints')"><History :size="15" aria-hidden="true" /></button>
+      <div class="workspace-subbar-actions">
+        <button v-if="tab === 'files'" type="button" class="workspace-icon" v-tooltip="t('workspaceHidden')" :aria-label="t('workspaceHidden')" :aria-pressed="hidden" @click="hidden = !hidden"><component :is="hidden ? Eye : EyeOff" :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button v-if="tab === 'files'" type="button" class="workspace-icon" v-tooltip="t('workspaceCollapse')" :aria-label="t('workspaceCollapse')" @click="expanded.clear()"><ChevronsDownUp :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button type="button" class="workspace-icon" v-tooltip="t('workspaceRefresh')" :aria-label="t('workspaceRefresh')" @click="refresh"><RefreshCw :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+        <button v-if="tab === 'git' && canCheckpoint" type="button" class="workspace-icon" :aria-label="t('checkpoints.title')" v-tooltip="t('checkpoints.title')" @click="emit('checkpoints')"><History :size="15" aria-hidden="true" /></button>
+      </div>
     </header>
     <template v-if="tab === 'git'">
       <p v-if="statusLoading && !status" class="workspace-state">{{ t('loading') }}</p>
@@ -420,10 +424,6 @@ function isHighlightedLine(line: number) {
     </template>
     <template v-else>
       <template v-if="!activePath">
-        <div class="workspace-file-tools">
-          <button type="button" class="workspace-icon" v-tooltip="t('workspaceHidden')" :aria-label="t('workspaceHidden')" :aria-pressed="hidden" @click="hidden = !hidden"><component :is="hidden ? Eye : EyeOff" :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-          <button type="button" class="workspace-icon" v-tooltip="t('workspaceCollapse')" :aria-label="t('workspaceCollapse')" @click="expanded.clear()"><ChevronsDownUp :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-        </div>
         <div class="workspace-list workspace-tree workspace-tree--full sb-scrollbar">
           <p v-if="loading.has('')" class="workspace-state">{{ t('loading') }}</p>
           <p v-else-if="folderErrors.has('')" class="workspace-state" role="alert">{{ t('workspaceLoadFailed') }}</p>
@@ -444,7 +444,7 @@ function isHighlightedLine(line: number) {
         </div>
       </template>
       <div v-else class="workspace-file-viewer" @keydown="handleViewerKeydown">
-        <div class="workspace-file-viewer-bar">
+        <div class="workspace-file-viewer-bar workspace-subbar">
           <nav class="workspace-file-breadcrumbs" :aria-label="fileBreadcrumbs.fullPath">
             <button type="button" class="workspace-breadcrumb-root" v-tooltip="fileBreadcrumbs.isExternal ? t('workspaceBackToRoot') : directory" @click="closeFileView">
               {{ fileBreadcrumbs.rootLabel }}
@@ -455,7 +455,7 @@ function isHighlightedLine(line: number) {
               <button v-else type="button" class="workspace-breadcrumb-folder" v-tooltip="segment.folderPath" @click="revealFolder(segment.folderPath!)">{{ segment.label }}</button>
             </template>
           </nav>
-          <div class="workspace-file-actions">
+          <div class="workspace-file-actions workspace-subbar-actions">
             <div ref="editorMenu" class="workspace-editor-split">
               <button type="button" class="workspace-editor-main" :disabled="!canOpenEditor" v-tooltip="editorTooltip" :aria-label="t('workspaceOpenInVSCode')" @click="openViewedFileInEditor">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M23.15 2.587 18.21.21a1.494 1.494 0 0 0-1.705.29l-9.46 8.63-4.12-3.128a.999.999 0 0 0-1.276.057L.327 7.261A1 1 0 0 0 .326 8.74L3.899 12 .326 15.26a1 1 0 0 0 .001 1.479l1.34 1.201a.999.999 0 0 0 1.276.057l4.12-3.128 9.46 8.63a1.492 1.492 0 0 0 1.704.29l4.942-2.377A1.5 1.5 0 0 0 24 20.06V3.939a1.5 1.5 0 0 0-.85-1.352ZM18.004 17.448 10.826 12l7.178-5.448v10.896Z" /></svg>
@@ -498,8 +498,8 @@ function isHighlightedLine(line: number) {
 .workspace-line-stats { flex-shrink: 0; font-size: 11px; }
 .workspace-line-stats span:first-child { color: var(--tool-success-text); }
 .workspace-line-stats span:last-child { color: var(--tool-error-text); }
-.workspace-header, .workspace-preview-bar, .workspace-summary, .workspace-file-tools { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; min-height: 34px; padding: 0 8px; border-bottom: 1px solid var(--border-subtle); }
-.workspace-header { min-height: 44px; }
+.workspace-subbar { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; min-height: 40px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--border-subtle); }
+.workspace-summary { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; min-height: 34px; padding: 0 8px; border-bottom: 1px solid var(--border-subtle); }
 .workspace-tabs { display: flex; padding: 2px; gap: 2px; background: var(--bg-subtle); border-radius: 8px; }
 .workspace-tabs button { padding: 4px 7px; border-radius: 6px; color: var(--text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .workspace-tabs button[aria-pressed="true"], .workspace-icon[aria-pressed="true"] { background: var(--primary-alpha-10); color: var(--sb-brand); font-weight: 500; }
@@ -527,13 +527,12 @@ function isHighlightedLine(line: number) {
 .workspace-tree-hint { padding-top: 2px; padding-bottom: 4px; }
 .workspace-truncated { padding: 6px 8px; flex-shrink: 0; background: var(--warning-alpha-12); color: var(--tool-pending-text); font-size: 12px; }
 .workspace-file-viewer { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
-.workspace-file-viewer-bar { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 40px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
 .workspace-file-breadcrumbs { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; }
 .workspace-breadcrumb-root, .workspace-breadcrumb-folder { flex: 0 1 auto; min-width: 20px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font: 12px var(--font-mono); cursor: pointer; }
 .workspace-breadcrumb-root:hover, .workspace-breadcrumb-folder:hover { color: var(--text-primary); }
 .workspace-breadcrumb-separator { flex: 0 0 auto; color: var(--text-muted); opacity: .65; }
 .workspace-breadcrumb-current { flex: 0 1 auto; min-width: 64px; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); font: 600 12px var(--font-mono); }
-.workspace-file-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.workspace-subbar-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 .workspace-editor-split { position: relative; display: flex; align-items: center; height: 26px; margin-right: 2px; flex: 0 0 auto; }
 .workspace-editor-main, .workspace-editor-chevron { display: grid; place-items: center; height: 26px; border: 1px solid var(--border-subtle); background: var(--bg-subtle); color: var(--text-secondary); cursor: pointer; }
 .workspace-editor-main { width: 32px; border-radius: 7px 0 0 7px; color: #007acc; }

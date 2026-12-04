@@ -147,6 +147,7 @@ const canToggle = computed(() => props.done && hasVisibleContent.value)
 .thinking-dot--pulsing {
   color: var(--sb-brand);
   animation: thinking-pulse 1.6s ease-in-out infinite;
+  will-change: opacity;
 }
 
 @keyframes thinking-pulse {

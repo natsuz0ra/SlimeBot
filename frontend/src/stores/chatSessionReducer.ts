@@ -65,9 +65,15 @@ export interface ChatRuntimeState {
   pendingEditMessageId: string
 }
 
-export type ChatRuntimeEvent =
-  | { type: 'start'; sessionId: string; meta?: ChatStartData; reuseBatchId?: string }
+export type ChatRuntimeChunkEvent =
   | { type: 'chunk'; chunk: string }
+  | { type: 'thinking_chunk'; data: ThinkingEventData }
+  | { type: 'subagent_chunk'; data: SubagentChunkData }
+  | { type: 'plan_chunk'; chunk: string }
+
+export type ChatRuntimeEvent =
+  | ChatRuntimeChunkEvent
+  | { type: 'start'; sessionId: string; meta?: ChatStartData; reuseBatchId?: string }
   | { type: 'steering' | 'steering_applied'; sessionId: string; data: SteeringData }
   | { type: 'message_edited'; data: MessageEditedData }
   | { type: 'done'; sessionId: string; answer?: string; meta?: ChatDoneData }
@@ -78,13 +84,11 @@ export type ChatRuntimeEvent =
   | { type: 'tool_approval_required'; data: ToolApprovalRequiredData }
   | { type: 'tool_call_result'; data: ToolCallResultData }
   | { type: 'subagent_start'; data: SubagentStartData }
-  | { type: 'subagent_chunk'; data: SubagentChunkData }
   | { type: 'subagent_done'; data: SubagentDoneData }
   | { type: 'team_start' | 'team_done'; data: TeamRunData }
   | { type: 'team_member_queued'; data: TeamMemberData }
-  | { type: 'thinking_start' | 'thinking_chunk' | 'thinking_done'; data: ThinkingEventData }
+  | { type: 'thinking_start' | 'thinking_done'; data: ThinkingEventData }
   | { type: 'plan_start' }
-  | { type: 'plan_chunk'; chunk: string }
   | { type: 'plan_body'; content: string }
 
 export interface ChatRuntimeReducerDeps {
@@ -133,11 +137,23 @@ function cloneBatch(batch: AssistantReplyBatch): AssistantReplyBatch {
 function mutableState(state: ChatRuntimeState, batchId = state.currentBatchId): ChatRuntimeState {
   return {
     ...state,
-    messages: state.messages.map(message => ({ ...message })),
     replyBatches: state.replyBatches.map(batch => batch.id === batchId ? cloneBatch(batch) : batch),
-    assistantErrorIds: new Set(state.assistantErrorIds),
-    failedUserMessageIds: new Set(state.failedUserMessageIds),
   }
+}
+
+function cloneMessage(state: ChatRuntimeState, messageId: string): MessageItem | undefined {
+  const index = state.messages.findIndex(message => message.id === messageId)
+  if (index === -1) return undefined
+  const message = { ...state.messages[index]! }
+  state.messages = state.messages.slice()
+  state.messages[index] = message
+  return message
+}
+
+function clearAssistantError(state: ChatRuntimeState, messageId: string) {
+  if (!state.assistantErrorIds.has(messageId)) return
+  state.assistantErrorIds = new Set(state.assistantErrorIds)
+  state.assistantErrorIds.delete(messageId)
 }
 
 function currentBatch(state: ChatRuntimeState): AssistantReplyBatch | undefined {
@@ -183,12 +199,12 @@ function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
     if (existing && assistant) {
       const next = mutableState(state, existing.id)
       const batch = next.replyBatches.find(item => item.id === existing.id)!
-      const nextAssistant = next.messages.find(message => message.id === assistant.id)!
+      const nextAssistant = cloneMessage(next, assistant.id)!
       nextAssistant.content = ''
       batch.timeline = []
       batch.toolCalls = []
       batch.teamRuns = []
-      next.assistantErrorIds.delete(nextAssistant.id)
+      clearAssistantError(next, nextAssistant.id)
       next.currentBatchId = batch.id
       next.activeTurnId = event.meta?.turnId || ''
       next.waiting = true
@@ -200,14 +216,14 @@ function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
   const next = mutableState(state)
   const assistantMessageId = deps.createId()
   const batchId = deps.createId()
-  next.messages.push({
+  next.messages = [...next.messages, {
     id: assistantMessageId,
     sessionId: event.sessionId,
     role: 'assistant',
     content: '',
     createdAt: new Date(deps.now()).toISOString(),
-  })
-  next.assistantErrorIds.delete(assistantMessageId)
+  }]
+  clearAssistantError(next, assistantMessageId)
   next.replyBatches.push({
     id: batchId,
     sessionId: event.sessionId,
@@ -235,7 +251,7 @@ function reduceDone(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { 
   if (batch) {
     const finishedAt = timestamp(event.meta?.finishedAt, deps)
     finalizeOpenReplyRuntimeState(batch, 'Execution cancelled.', finishedAt)
-    const assistant = next.messages.find(message => message.id === batch.assistantMessageId)
+    const assistant = cloneMessage(next, batch.assistantMessageId)
     if (assistant) {
       assistant.isInterrupted = !!event.meta?.isInterrupted
       assistant.isStopPlaceholder = !!event.meta?.isStopPlaceholder
@@ -246,7 +262,7 @@ function reduceDone(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { 
     if (finalAnswer !== '') {
       if (assistant) {
         assistant.content = stripContentMarkers(finalAnswer)
-        next.assistantErrorIds.delete(assistant.id)
+        clearAssistantError(next, assistant.id)
       }
       const liveThinking = buildLiveThinkingHistory(finalAnswer, batch.timeline)
       const timeline = buildInterleavedTimeline(batch.toolCalls, finalAnswer, liveThinking)
@@ -279,22 +295,24 @@ function reduceError(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
   const batch = currentBatch(next)
   if (!batch) {
     const assistantMessageId = deps.createId()
-    next.messages.push({
+    next.messages = [...next.messages, {
       id: assistantMessageId,
       sessionId: event.sessionId,
       role: 'assistant',
       content: errorMessage,
       createdAt: new Date(deps.now()).toISOString(),
-    })
-    next.assistantErrorIds.add(assistantMessageId)
+    }]
+    next.assistantErrorIds = new Set(next.assistantErrorIds).add(assistantMessageId)
     return next
   }
 
   finalizeOpenReplyRuntimeState(batch, event.error || 'Execution cancelled.', deps.now())
-  const assistant = next.messages.find(message => message.id === batch.assistantMessageId)
+  const assistant = cloneMessage(next, batch.assistantMessageId)
   if (assistant) {
     assistant.content = errorMessage
-    next.assistantErrorIds.add(assistant.id)
+    if (!next.assistantErrorIds.has(assistant.id)) {
+      next.assistantErrorIds = new Set(next.assistantErrorIds).add(assistant.id)
+    }
   }
   batch.timeline.push({ id: deps.createId(), kind: 'notice', content: errorMessage })
   finalizeReplyBatchTiming(batch, deps.now())
@@ -365,7 +383,7 @@ function reduceToolResult(state: ChatRuntimeState, data: ToolCallResultData, dep
   })
 }
 
-function reduceThinking(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { type: 'thinking_start' | 'thinking_chunk' | 'thinking_done' }>, deps: ChatRuntimeReducerDeps): ChatRuntimeState {
+function reduceThinking(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { type: 'thinking_start' | 'thinking_done' }>, deps: ChatRuntimeReducerDeps): ChatRuntimeState {
   return withCurrentBatch(state, (_next, batch) => {
     const data = event.data
     if (event.type === 'thinking_start') {
@@ -378,25 +396,53 @@ function reduceThinking(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent
       }
       return
     }
-    if (event.type === 'thinking_chunk') {
-      if (data.parentToolCallId && data.subagentRunId) {
-        appendSubagentThinkingChunk(batch, data.parentToolCallId, data.content || '', timestamp(data.startedAt, deps))
-        return
-      }
-      const entries = [...batch.timeline]
-      for (let index = entries.length - 1; index >= 0; index--) {
-        const entry = entries[index]!
-        if (entry.kind !== 'thinking' || entry.done) continue
-        entries[index] = { ...entry, content: entry.content + (data.content || '') }
-        break
-      }
-      batch.timeline = entries
-      return
-    }
     if (data.parentToolCallId && data.subagentRunId) {
       finishSubagentThinking(batch, data.parentToolCallId, timestamp(data.finishedAt, deps))
     } else {
       batch.timeline = markLastThinkingDone(batch.timeline, timestamp(data.finishedAt, deps))
+    }
+  })
+}
+
+export function reduceChatRuntimeChunks(
+  state: ChatRuntimeState,
+  chunks: readonly ChatRuntimeChunkEvent[],
+  deps: ChatRuntimeReducerDeps,
+): ChatRuntimeState {
+  return withCurrentBatch(state, (next, batch) => {
+    let assistant: MessageItem | undefined
+    for (const event of chunks) {
+      switch (event.type) {
+        case 'chunk':
+          assistant ??= cloneMessage(next, batch.assistantMessageId)
+          if (!assistant) break
+          assistant.content += event.chunk
+          appendTextChunkToBatch(batch, event.chunk)
+          next.streamingStarted = true
+          break
+        case 'thinking_chunk': {
+          const { content, parentToolCallId, subagentRunId, startedAt } = event.data
+          if (parentToolCallId && subagentRunId) {
+            appendSubagentThinkingChunk(batch, parentToolCallId, content || '', timestamp(startedAt, deps))
+          } else {
+            for (let index = batch.timeline.length - 1; index >= 0; index--) {
+              const entry = batch.timeline[index]!
+              if (entry.kind !== 'thinking' || entry.done) continue
+              entry.content += content || ''
+              break
+            }
+          }
+          break
+        }
+        case 'subagent_chunk': {
+          const parent = batch.toolCalls.find(tool => tool.toolCallId === event.data.parentToolCallId)
+          if (parent) parent.subagentStream = (parent.subagentStream ?? '') + event.data.content
+          break
+        }
+        case 'plan_chunk':
+          appendPlanChunkToBatch(batch, event.chunk)
+          break
+      }
     }
   })
 }
@@ -410,13 +456,10 @@ export function reduceChatRuntimeEvent(
     case 'start':
       return reduceStart(state, event, deps)
     case 'chunk':
-      return withCurrentBatch(state, (next, batch) => {
-        const assistant = next.messages.find(message => message.id === batch.assistantMessageId)
-        if (!assistant) return
-        assistant.content += event.chunk
-        appendTextChunkToBatch(batch, event.chunk)
-        next.streamingStarted = true
-      })
+    case 'thinking_chunk':
+    case 'subagent_chunk':
+    case 'plan_chunk':
+      return reduceChatRuntimeChunks(state, [event], deps)
     case 'steering':
     case 'steering_applied': {
       const id = event.data.messageId
@@ -430,6 +473,7 @@ export function reduceChatRuntimeEvent(
       const batch = currentBatch(next)
       if (!known) {
         const index = targetsActiveTurn && batch ? next.messages.findIndex(message => message.id === batch.assistantMessageId) : -1
+        next.messages = next.messages.slice()
         next.messages.splice(index < 0 ? next.messages.length : index, 0, {
           id,
           sessionId: event.sessionId,
@@ -448,7 +492,7 @@ export function reduceChatRuntimeEvent(
     case 'message_edited':
       if (!event.data.messageId || (state.pendingEditMessageId && event.data.messageId !== state.pendingEditMessageId)) return state
       return {
-        ...mutableState(state),
+        ...state,
         ...applyEditedUserMessage(state.messages, state.replyBatches, event.data.messageId, event.data.content, event.data.createdAt),
         currentBatchId: '',
         pendingPlanConfirmation: null,
@@ -518,13 +562,6 @@ export function reduceChatRuntimeEvent(
           batch.teamRuns = teams.runs
         }
       })
-    case 'subagent_chunk':
-      return withCurrentBatch(state, (_next, batch) => {
-        const parent = batch.toolCalls.find(tool => tool.toolCallId === event.data.parentToolCallId)
-        if (!parent) return
-        if (parent.subagentStream === undefined) parent.subagentStream = ''
-        parent.subagentStream += event.data.content
-      })
     case 'subagent_done':
       return withCurrentBatch(state, (_next, batch) => {
         finishSubagentThinking(batch, event.data.parentToolCallId, deps.now())
@@ -564,7 +601,6 @@ export function reduceChatRuntimeEvent(
         batch.teamRuns = teams.runs
       })
     case 'thinking_start':
-    case 'thinking_chunk':
     case 'thinking_done':
       return reduceThinking(state, event, deps)
     case 'plan_start':
@@ -572,8 +608,6 @@ export function reduceChatRuntimeEvent(
         finishOpenThinkingEntries(batch, deps.now())
         next.planGenerating = true
       })
-    case 'plan_chunk':
-      return withCurrentBatch(state, (_next, batch) => appendPlanChunkToBatch(batch, event.chunk))
     case 'plan_body':
       return withCurrentBatch(state, (next, batch) => {
         appendPlanBodyToBatch(batch, event.content)

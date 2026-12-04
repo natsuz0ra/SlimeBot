@@ -372,7 +372,6 @@ function toggleSubagentTimeline() {
   background:
     linear-gradient(90deg, var(--tool-section-bg, rgba(99, 102, 241, 0.04)), transparent),
     var(--glass-card);
-  backdrop-filter: var(--glass-blur-l2);
   box-shadow: var(--glass-rim);
   overflow: hidden;
   transition: border-color 150ms ease, box-shadow 150ms ease;
@@ -486,6 +485,8 @@ function toggleSubagentTimeline() {
   height: 14px;
   display: inline-block;
   animation: inline-spin 1s linear infinite;
+  will-change: transform;
+  contain: layout style paint;
   transform-origin: center;
 }
 

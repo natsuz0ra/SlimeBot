@@ -74,6 +74,89 @@ async function select(store: ReturnType<typeof useChatStore>, id: string) {
   return socket
 }
 
+test('stream chunks render once per frame and flush in wire order at event boundaries', async t => {
+  const frames = new Map<number, FrameRequestCallback>()
+  let frameId = 0
+  const { requestAnimationFrame, cancelAnimationFrame } = globalThis
+  Object.assign(globalThis, {
+    requestAnimationFrame: (callback: FrameRequestCallback) => {
+      frames.set(++frameId, callback)
+      return frameId
+    },
+    cancelAnimationFrame: (id: number) => { frames.delete(id) },
+  })
+  t.after(() => Object.assign(globalThis, { requestAnimationFrame, cancelAnimationFrame }))
+
+  const store = useChatStore()
+  const socket = await select(store, 'a')
+  socket.emit('start', 'a')
+  socket.emit('thinking_start', 'a')
+  const messages = store.messages
+  let batchChanges = 0
+  const unwatch = watch(() => store.replyBatches, () => { batchChanges++ }, { flush: 'sync' })
+  t.after(unwatch)
+  t.after(() => store.disconnectSocket())
+
+  socket.emit('thinking_chunk', 'a', { content: 'First ' })
+  socket.emit('thinking_chunk', 'a', { content: 'thought' })
+  assert.equal(batchChanges, 0)
+  assert.equal(frames.size, 1)
+  const [id, renderFrame] = [...frames][0]!
+  frames.delete(id)
+  renderFrame(0)
+  assert.equal(batchChanges, 1)
+  assert.equal(store.messages, messages)
+  const renderedThought = store.replyBatches[0]!.timeline[0]
+  assert.equal(renderedThought?.kind, 'thinking')
+  assert.equal(renderedThought.content, 'First thought')
+
+  socket.emit('thinking_chunk', 'a', { content: ' continued' })
+  socket.emit('chunk', 'a', { content: 'Answer' })
+  socket.emit('thinking_chunk', 'a', { content: 'too late' })
+  socket.emit('tool_call_start', 'a', { toolCallId: 'parent-a', toolName: 'subagent' })
+  const [thought, answer, toolStart] = store.replyBatches[0]!.timeline
+  assert.equal(frames.size, 0)
+  assert.equal(thought?.kind, 'thinking')
+  assert.equal(thought.content, 'First thought continued')
+  assert.equal(thought.done, true)
+  assert.equal(answer?.kind, 'text')
+  assert.equal(answer.content, 'Answer')
+  assert.equal(toolStart?.kind, 'tool_start')
+
+  socket.emit('tool_call_start', 'a', { toolCallId: 'parent-b', toolName: 'subagent' })
+  const workerA = { parentToolCallId: 'parent-a', subagentRunId: 'worker-a' }
+  const workerB = { parentToolCallId: 'parent-b', subagentRunId: 'worker-b' }
+  socket.emit('thinking_start', 'a', workerA)
+  socket.emit('thinking_start', 'a', workerB)
+  socket.emit('thinking_chunk', 'a', { ...workerA, content: 'Worker ' })
+  socket.emit('thinking_chunk', 'a', { ...workerB, content: 'Other worker' })
+  socket.emit('thinking_chunk', 'a', { ...workerA, content: 'A' })
+  socket.emit('thinking_done', 'a', workerA)
+  const [toolA, toolB] = store.replyBatches[0]!.toolCalls
+  assert.equal(frames.size, 0)
+  assert.equal(toolA?.subagentThinking?.content, 'Worker A')
+  assert.equal(toolA?.subagentThinking?.done, true)
+  assert.equal(toolB?.subagentThinking?.content, 'Other worker')
+  assert.equal(toolB?.subagentThinking?.done, false)
+
+  socket.emit('subagent_chunk', 'a', { ...workerB, content: 'Child output' })
+  socket.emit('plan_start', 'a')
+  assert.equal(store.replyBatches[0]!.toolCalls[1]?.subagentStream, 'Child output')
+  socket.emit('plan_chunk', 'a', { content: 'Draft ' })
+  socket.emit('plan_chunk', 'a', { content: 'plan' })
+  socket.emit('chunk', 'a', { content: ' ending' })
+  socket.emit('done', 'a')
+  assert.equal(frames.size, 0)
+  assert.equal(store.messages.at(-1)?.content, 'Answer ending')
+  const [plan, ending] = store.replyBatches[0]!.timeline
+    .filter(entry => entry.kind === 'plan' || entry.kind === 'text')
+    .slice(-2)
+  assert.equal(plan?.kind, 'plan')
+  assert.equal(plan.content, 'Draft plan')
+  assert.equal(ending?.kind, 'text')
+  assert.equal(ending.content, ' ending')
+})
+
 test('starting a draft from a project remembers that directory for the next draft', () => {
   const store = useChatStore()
   localStorage.setItem('slimebot:last-working-directory', 'G:/previous-project')

@@ -13,7 +13,9 @@ import { findLatestEditableUserMessageId } from '@/utils/messageEditing'
 import { createClientId } from '@/utils/uuid'
 import { useToast } from '@/composables/useToast'
 import {
+  reduceChatRuntimeChunks,
   reduceChatRuntimeEvent,
+  type ChatRuntimeChunkEvent,
   type ChatRuntimeEvent,
   type ChatRuntimeReducerDeps,
   type ChatRuntimeState,
@@ -67,44 +69,49 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const pendingQuestions = ref<ChatRuntimeState['pendingQuestions']>(null)
 
   const ws = new ChatSocket()
-  let bufferedChunk = ''
+  let bufferedChunks: ChatRuntimeChunkEvent[] = []
   let bufferedChunkFrame: number | null = null
 
-  function clearBufferedChunk() {
+  function flushBufferedChunks() {
     if (bufferedChunkFrame !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(bufferedChunkFrame)
     }
     bufferedChunkFrame = null
-    bufferedChunk = ''
+    if (bufferedChunks.length === 0) return
+    const pending = bufferedChunks
+    bufferedChunks = []
+    applyRuntimeState(reduceChatRuntimeChunks(runtimeState(), pending, reducerDeps))
   }
 
-  function flushBufferedChunk() {
-    if (bufferedChunkFrame !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(bufferedChunkFrame)
-      bufferedChunkFrame = null
-    }
-    if (!bufferedChunk) return
-    const pending = bufferedChunk
-    bufferedChunk = ''
-    applyRuntimeEvent({ type: 'chunk', chunk: pending })
-  }
-
-  function queueChunk(chunk: string) {
-    if (!chunk) return
+  function queueChunk(event: ChatRuntimeChunkEvent) {
+    if (event.type === 'chunk' && !event.chunk) return
     if (typeof requestAnimationFrame !== 'function') {
-      applyRuntimeEvent({ type: 'chunk', chunk })
+      applyRuntimeEvent(event)
       return
     }
-    bufferedChunk += chunk
+    // Only merge adjacent chunks, since text and plan chunks can close an open thinking entry.
+    const last = bufferedChunks[bufferedChunks.length - 1]
+    if (last?.type === event.type && 'chunk' in last && 'chunk' in event) {
+      last.chunk += event.chunk
+    } else if (last?.type === event.type && 'data' in last && 'data' in event
+      && last.data.parentToolCallId === event.data.parentToolCallId && last.data.subagentRunId === event.data.subagentRunId) {
+      if (event.data.content) {
+        last.data = last.data.content
+          ? { ...last.data, content: last.data.content + event.data.content }
+          : event.data
+      }
+    } else {
+      bufferedChunks.push(event)
+    }
     if (bufferedChunkFrame !== null) return
     bufferedChunkFrame = requestAnimationFrame(() => {
       bufferedChunkFrame = null
-      flushBufferedChunk()
+      flushBufferedChunks()
     })
   }
 
   function resetSessionRuntimeState() {
-    clearBufferedChunk()
+    flushBufferedChunks()
     backgroundTurnBatches.clear()
     replyBatches.value = []
     currentBatchId.value = ''
@@ -132,6 +139,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   function appendContextCompactedNotice(sessionId?: string) {
     if (!sessionId || sessionId !== currentSessionId.value) return
+    flushBufferedChunks()
     const batch = getCurrentBatch()
     if (!batch) return
     const content = i18n.global.t('contextCompactedNotice') as string
@@ -303,22 +311,22 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   function applyRuntimeState(next: ChatRuntimeState) {
-    messages.value = next.messages
-    replyBatches.value = next.replyBatches
-    currentBatchId.value = next.currentBatchId
-    activeTurnId.value = next.activeTurnId
-    waiting.value = next.waiting
-    streamingStarted.value = next.streamingStarted
-    planGenerating.value = next.planGenerating
-    assistantErrorIds.value = next.assistantErrorIds
-    failedUserMessageIds.value = next.failedUserMessageIds
-    pendingQuestions.value = next.pendingQuestions
-    pendingPlanConfirmation.value = next.pendingPlanConfirmation
-    pendingEditMessageId.value = next.pendingEditMessageId
+    if (messages.value !== next.messages) messages.value = next.messages
+    if (replyBatches.value !== next.replyBatches) replyBatches.value = next.replyBatches
+    if (currentBatchId.value !== next.currentBatchId) currentBatchId.value = next.currentBatchId
+    if (activeTurnId.value !== next.activeTurnId) activeTurnId.value = next.activeTurnId
+    if (waiting.value !== next.waiting) waiting.value = next.waiting
+    if (streamingStarted.value !== next.streamingStarted) streamingStarted.value = next.streamingStarted
+    if (planGenerating.value !== next.planGenerating) planGenerating.value = next.planGenerating
+    if (assistantErrorIds.value !== next.assistantErrorIds) assistantErrorIds.value = next.assistantErrorIds
+    if (failedUserMessageIds.value !== next.failedUserMessageIds) failedUserMessageIds.value = next.failedUserMessageIds
+    if (pendingQuestions.value !== next.pendingQuestions) pendingQuestions.value = next.pendingQuestions
+    if (pendingPlanConfirmation.value !== next.pendingPlanConfirmation) pendingPlanConfirmation.value = next.pendingPlanConfirmation
+    if (pendingEditMessageId.value !== next.pendingEditMessageId) pendingEditMessageId.value = next.pendingEditMessageId
   }
 
   function applyRuntimeEvent(event: ChatRuntimeEvent): boolean {
-    if (event.type !== 'chunk' && bufferedChunk) flushBufferedChunk()
+    flushBufferedChunks()
     const previous = runtimeState()
     const next = reduceChatRuntimeEvent(previous, event, reducerDeps)
     if (next === previous) return false
@@ -391,7 +399,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onChunk: (chunk, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
-        queueChunk(chunk)
+        queueChunk({ type: 'chunk', chunk })
       },
       onSessionTitle: (title, sessionId) => {
         if (!sessionId || !title) return
@@ -445,7 +453,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onSubagentChunk: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
-        applyRuntimeEvent({ type: 'subagent_chunk', data })
+        queueChunk({ type: 'subagent_chunk', data })
       },
       onSubagentDone: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
@@ -469,7 +477,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onThinkingChunk: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
-        applyRuntimeEvent({ type: 'thinking_chunk', data })
+        queueChunk({ type: 'thinking_chunk', data })
       },
       onThinkingDone: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
@@ -487,7 +495,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onPlanChunk: (chunk, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
-        applyRuntimeEvent({ type: 'plan_chunk', chunk })
+        queueChunk({ type: 'plan_chunk', chunk })
       },
       onPlanBody: (content, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
@@ -521,7 +529,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   function closeSocket() {
-    flushBufferedChunk()
+    flushBufferedChunks()
     connectionRequested = false
     ws.close()
   }

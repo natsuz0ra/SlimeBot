@@ -147,7 +147,6 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
   background:
     linear-gradient(90deg, var(--tool-section-bg, rgba(99, 102, 241, 0.04)), transparent),
     var(--glass-card, var(--card-bg));
-  backdrop-filter: var(--glass-blur-l2);
   box-shadow: var(--glass-rim);
   color: var(--text-primary);
   overflow: hidden;

@@ -6,27 +6,32 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/google/uuid"
 	"os"
 	"slices"
-	"slimebot/internal/domain"
-	"slimebot/internal/logging"
-	llm "slimebot/internal/services/llm"
 	"strings"
 	"sync"
 	"time"
+
+	"slimebot/internal/domain"
+	"slimebot/internal/logging"
+	llm "slimebot/internal/services/llm"
+
+	"github.com/google/uuid"
 )
 
 type Store interface {
+	GetContextHead(context.Context, string) (domain.ContextHead, error)
 	GetContextSnapshot(context.Context, string) (domain.ContextSnapshot, error)
-	SyncContextSeeds(context.Context, string, []domain.ContextSeed) error
+	SyncContextSeeds(context.Context, string, []domain.ContextSeed, ...domain.ContextPrefixUpdate) error
 	AppendContextEntries(context.Context, string, string, string, int64, int64, []llm.ChatMessage) ([]domain.ContextEntry, int64, error)
 	CreateContextAttempt(context.Context, *domain.ContextCheckpoint) error
 	FinishContextAttempt(context.Context, string, string, string) error
-	CommitContextCheckpoint(context.Context, *domain.ContextCheckpoint, []string) error
+	CommitContextCheckpoint(context.Context, *domain.ContextCheckpoint, []string, ...domain.ContextPrefixUpdate) error
 	BindContextRequest(context.Context, string, string, string) error
 	VerifyContextRevision(context.Context, string, int64, int64) error
 	RecordContextRequest(context.Context, string, int64, int64, llm.ModelRuntimeConfig, []llm.ToolDef) error
+	SaveContextCacheState(context.Context, string, int64, int64, string) error
+	SaveContextToolStubs(context.Context, string, int64, int64, string) error
 }
 
 type calibrationStore interface {
@@ -78,6 +83,8 @@ type Run struct {
 	service           *Service
 	snapshot          domain.ContextSnapshot
 	prefix            []llm.ChatMessage
+	prefixOptions     PrefixOptions
+	ephemeralTail     []llm.ChatMessage
 	scope, request    string
 	routeHash         string
 	messageSeq        int64
@@ -90,6 +97,11 @@ type Run struct {
 	model             string
 	cooldownUntil     time.Time
 	runtimeState      RuntimeState
+	cacheClock        PromptCacheClock
+	requestCacheTTL   string
+	maintenance       bool
+	cachePrepared     bool
+	emergencyPruned   bool
 }
 
 type Prepared struct {
@@ -104,7 +116,7 @@ type Prepared struct {
 	Reason                 string
 }
 
-func (s *Service) Begin(ctx context.Context, scope, request string, prefix []llm.ChatMessage, seeds []domain.ContextSeed) (*Run, error) {
+func (s *Service) Begin(ctx context.Context, scope, request string, prefix []llm.ChatMessage, seeds []domain.ContextSeed, options ...PrefixOptions) (*Run, error) {
 	if s.store == nil {
 		return nil, fmt.Errorf("context store unavailable")
 	}
@@ -116,7 +128,27 @@ func (s *Service) Begin(ctx context.Context, scope, request string, prefix []llm
 	case <-g.token:
 	}
 	defer func() { g.token <- struct{}{} }()
-	if err := s.store.SyncContextSeeds(ctx, scope, seeds); err != nil {
+	var prefixOptions PrefixOptions
+	var prefixUpdate []domain.ContextPrefixUpdate
+	if len(options) > 0 {
+		prefixOptions = options[0]
+		head, err := s.store.GetContextHead(ctx, scope)
+		if err != nil {
+			s.release(scope, g)
+			return nil, err
+		}
+		if _, frozen := FrozenPrefix(head, prefixOptions.WorkingDirectory); !frozen && prefixOptions.LoadedFrozen && prefixOptions.Rebuild != nil {
+			prefix, err = prefixOptions.Rebuild(ctx)
+			if err != nil {
+				s.release(scope, g)
+				return nil, err
+			}
+			prefixOptions.Memory = getPrefixLayer(prefix, "memory")
+			prefixOptions.Skills = getPrefixLayer(prefix, "skill_catalog")
+		}
+		prefix, seeds, prefixUpdate = preparePrefix(head, prefix, prefixOptions, seeds)
+	}
+	if err := s.store.SyncContextSeeds(ctx, scope, seeds, prefixUpdate...); err != nil {
 		s.release(scope, g)
 		return nil, err
 	}
@@ -125,13 +157,19 @@ func (s *Service) Begin(ctx context.Context, scope, request string, prefix []llm
 		s.release(scope, g)
 		return nil, err
 	}
+	if len(options) > 0 {
+		if frozen, ok := FrozenPrefix(snap.Head, prefixOptions.WorkingDirectory); ok {
+			prefix = frozen
+		}
+	}
 	seq := int64(0)
 	for _, seed := range seeds {
 		if seed.Seq > seq {
 			seq = seed.Seq
 		}
 	}
-	run := &Run{service: s, snapshot: snap, prefix: prefix, scope: scope, request: request, messageSeq: seq, gate: g, calibration: 1}
+	run := &Run{service: s, snapshot: snap, prefix: prefix, prefixOptions: prefixOptions, scope: scope, request: request, messageSeq: seq, gate: g, calibration: 1}
+	run.cacheClock = readCacheClock(snap.Head.CacheStateJSON)
 	if snap.Head.CompactionCooldownUntil != nil {
 		run.cooldownUntil = *snap.Head.CompactionCooldownUntil
 	}
@@ -142,11 +180,15 @@ func (s *Service) Begin(ctx context.Context, scope, request string, prefix []llm
 func Ephemeral(factory *llm.Factory, messages []llm.ChatMessage) *Run {
 	r := &Run{service: New(nil, factory), scope: uuid.NewString(), request: uuid.NewString(), calibration: 1}
 	for _, m := range messages {
+		if m.ContextLayer == "runtime_state" {
+			r.ephemeralTail = append(r.ephemeralTail, m)
+			continue
+		}
 		if m.Role == "system" || m.Role == "developer" {
 			r.prefix = append(r.prefix, m)
 			continue
 		}
-		b, _ := json.Marshal(m)
+		b, _ := json.Marshal(domain.CanonicalMessage(m))
 		r.snapshot.Entries = append(r.snapshot.Entries, domain.ContextEntry{ID: int64(len(r.snapshot.Entries) + 1), Payload: string(b), ToolCallID: m.ToolCallID, SourceKind: sourceKind(m, true)})
 	}
 	return r
@@ -191,7 +233,7 @@ func (r *Run) appendAt(ctx context.Context, seq int64, messages []llm.ChatMessag
 		r.snapshot.Entries = append(r.snapshot.Entries, es...)
 	} else {
 		for _, m := range messages {
-			b, err := json.Marshal(m)
+			b, err := json.Marshal(domain.CanonicalMessage(m))
 			if err != nil {
 				return err
 			}
@@ -245,7 +287,7 @@ func (r *Run) measure(ms []llm.ChatMessage, ts []llm.ToolDef) int {
 }
 
 func (r *Run) view(c llm.ModelRuntimeConfig, tools []llm.ToolDef, prune bool) ([]item, []llm.ChatMessage, error) {
-	items, err := project(r.snapshot.Entries, r.activeCheckpoints())
+	items, err := project(r.snapshot.Entries, r.activeCheckpoints(), readToolStubs(r.snapshot.Head.ToolStubsJSON))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -256,7 +298,7 @@ func (r *Run) view(c llm.ModelRuntimeConfig, tools []llm.ToolDef, prune bool) ([
 	}
 	latestUser := -1
 	for i, it := range items {
-		if isAnchor(it.kind) || (it.kind == "" && it.message.Role == "user") {
+		if isAnchor(it.kind) || it.kind == "background_resume" || (it.kind == "" && it.message.Role == "user") {
 			latestUser = i
 		}
 	}
@@ -266,7 +308,7 @@ func (r *Run) view(c llm.ModelRuntimeConfig, tools []llm.ToolDef, prune bool) ([
 		}
 		source := byID[items[i].ids[0]]
 		if source.SourceRouteHash != "" && source.SourceRouteHash != r.routeHash {
-			if i > latestUser {
+			if i > latestUser && !r.maintenance {
 				return nil, nil, fmt.Errorf("当前执行步骤属于另一模型配置，请在新回合切换模型")
 			}
 			items[i].message.ThinkingBlocks = nil
@@ -293,6 +335,8 @@ func (r *Run) view(c llm.ModelRuntimeConfig, tools []llm.ToolDef, prune bool) ([
 	messages = append(messages, rawMessages(items)...)
 	if state := r.managedState(512); len(r.activeCheckpoints()) > 0 && state != "" {
 		messages = append(messages, llm.ChatMessage{Role: "user", Content: state, ContextLayer: "runtime_state"})
+	} else {
+		messages = append(messages, r.ephemeralTail...)
 	}
 	if err := validatePairing(messages); err != nil {
 		return nil, nil, err
@@ -329,17 +373,44 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		return p, fmt.Errorf("当前回合不能切换模型配置，请在新回合切换模型")
 	}
 	r.routeHash = routeHash
+	r.maintenance = reason != ""
 	r.loadCalibration(ctx, c)
-	_, original, err := r.view(c, tools, false)
+	items, messages, err := r.view(c, tools, false)
 	if err != nil {
 		return p, err
 	}
-	p.BeforeTokens = r.measure(original, tools)
-	// Free pruning runs only under pressure; the original messages remain stored.
-	prune := force || p.BeforeTokens >= b.Pressure
-	items, messages, err := r.view(c, tools, prune)
-	if err != nil {
-		return p, err
+	p.BeforeTokens = r.measurePressure(messages, tools)
+	tokens := p.BeforeTokens
+	r.emergencyPruned = false
+	if !r.cachePrepared && !force && reason == "" {
+		stubbed, err := r.stubColdToolResults(ctx, items)
+		if err != nil {
+			return p, err
+		}
+		if stubbed {
+			items, messages, err = r.view(c, tools, false)
+			if err != nil {
+				return p, err
+			}
+			tokens = r.measure(messages, tools)
+		}
+	}
+	r.cachePrepared = true
+	emergencyPrune := func() error {
+		prunedItems, prunedMessages, err := r.view(c, tools, true)
+		if err != nil {
+			return err
+		}
+		if prunedTokens := r.measure(prunedMessages, tools); prunedTokens < r.measure(messages, tools) {
+			items, messages, tokens = prunedItems, prunedMessages, prunedTokens
+			r.emergencyPruned = true
+		}
+		return nil
+	}
+	if force && reason == "" {
+		if err := emergencyPrune(); err != nil {
+			return p, err
+		}
 	}
 	p.Reason = strings.TrimSpace(reason)
 	if p.Reason == "" {
@@ -356,8 +427,8 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 			_ = r.OnStatus("ready")
 		}
 	}()
-	for !r.service.disabled && (r.measure(messages, tools) >= b.Pressure || force || (calls > 0 && r.measure(messages, tools) > b.Target)) && calls < 4 {
-		if time.Now().Before(r.cooldownUntil) && (!force || p.Reason == "idle") && r.measure(messages, tools) <= b.HardInput {
+	for !r.service.disabled && (tokens >= b.Pressure || force || (calls > 0 && tokens > b.Target)) && calls < 4 {
+		if time.Now().Before(r.cooldownUntil) && (!force || p.Reason == "idle") && tokens <= b.HardInput {
 			break
 		}
 		// Summary itself is bounded, independently of the main request.
@@ -370,7 +441,7 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 			return p, err
 		}
 		inputLimit := int(float64(summaryBudget.HardInput-1024) / r.calibration)
-		start, end := region(items, inputLimit, max(256, (b.Window-b.Output)*16/100), force || r.measure(messages, tools) > b.HardInput)
+		start, end := region(items, inputLimit, max(256, (b.Window-b.Output)*16/100), force || tokens > b.HardInput)
 		if end <= start {
 			break
 		}
@@ -447,6 +518,11 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 			r.service.cacheResult(cacheKey(r.scope, cp.InputHash), summary, summaryErr)
 		}
 		commitFailed := false
+		var newPrefix []llm.ChatMessage
+		var prefixUpdate []domain.ContextPrefixUpdate
+		if summaryErr == nil {
+			newPrefix, prefixUpdate, summaryErr = r.checkpointPrefix(ctx)
+		}
 		if summaryErr == nil {
 			replaced := []string{}
 			for _, it := range items[start:end] {
@@ -458,10 +534,15 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 			if err := ctx.Err(); err != nil {
 				summaryErr = err
 			} else if r.service.store != nil {
-				summaryErr = r.service.store.CommitContextCheckpoint(ctx, &cp, replaced)
+				summaryErr = r.service.store.CommitContextCheckpoint(ctx, &cp, replaced, prefixUpdate...)
 				commitFailed = summaryErr != nil
 			}
 			if summaryErr == nil {
+				r.prefix = newPrefix
+				if len(prefixUpdate) > 0 {
+					r.snapshot.Head.FrozenPrefixJSON = prefixUpdate[0].FrozenPrefixJSON
+					r.snapshot.Head.PrefixMetaJSON = prefixUpdate[0].PrefixMetaJSON
+				}
 				keep := r.snapshot.Checkpoints[:0]
 				for _, existing := range r.snapshot.Checkpoints {
 					found := false
@@ -479,6 +560,9 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 				cp.UpdatedAt = time.Now()
 				r.snapshot.Checkpoints = append(keep, cp)
 				r.snapshot.Head.ProjectionRevision++
+				r.snapshot.Head.CacheStateJSON = ""
+				r.cacheClock.LastHitAt = time.Time{}
+				r.requestCacheTTL = "5m"
 				r.snapshot.Head.CompactionFailures = 0
 				r.snapshot.Head.CompactionCooldownUntil = nil
 				r.cooldownUntil = time.Time{}
@@ -498,22 +582,37 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 			r.snapshot.Head.CompactionFailures++
 			r.snapshot.Head.CompactionCooldownUntil = &r.cooldownUntil
 			logging.Warn("context_checkpoint_failed", "scope", r.scope, "attempt", cp.ID, "reason", "summary_or_commit_failed", "commit_failed", commitFailed, "ms", time.Since(attemptStart).Milliseconds(), "summary_cache_hit", hit)
-			if commitFailed || r.measure(messages, tools) > b.HardInput || force {
+			if commitFailed || force {
 				return p, fmt.Errorf("上下文整理失败: %w", summaryErr)
+			}
+			if tokens > b.HardInput {
+				if err := emergencyPrune(); err != nil {
+					return p, err
+				}
+				if tokens > b.HardInput {
+					return p, fmt.Errorf("上下文整理失败: %w", summaryErr)
+				}
 			}
 			break
 		}
 		force = false
-		items, messages, err = r.view(c, tools, true)
+		r.emergencyPruned = false
+		items, messages, err = r.view(c, tools, false)
 		if err != nil {
 			return p, err
 		}
-		if r.measure(messages, tools) <= b.Target {
+		tokens = r.measure(messages, tools)
+		if tokens <= b.Target {
 			break
 		}
 	}
+	if tokens > b.HardInput {
+		if err := emergencyPrune(); err != nil {
+			return p, err
+		}
+	}
 	p.Messages = messages
-	p.InputTokens = r.measure(messages, tools)
+	p.InputTokens = tokens
 	if p.InputTokens > b.HardInput {
 		return p, fmt.Errorf("上下文仍超过输入预算（估算 %d / %d，输出预留 %d）；当前输入和必要工具步骤已保留，请缩小输入或使用更大的上下文窗口", p.InputTokens, b.HardInput, b.Output)
 	}
@@ -521,6 +620,9 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		return p, err
 	}
 	if r.service.store != nil {
+		if reason != "" {
+			return p, r.service.store.VerifyContextRevision(ctx, r.scope, r.snapshot.Head.HistoryRevision, r.snapshot.Head.ProjectionRevision)
+		}
 		resolved, err := llm.ResolveRequestConfig(c)
 		if err != nil {
 			return p, err
@@ -567,7 +669,7 @@ func SnapshotView(snapshot domain.ContextSnapshot, prefix []llm.ChatMessage) ([]
 }
 
 func SnapshotViewWithState(snapshot domain.ContextSnapshot, prefix []llm.ChatMessage, runtime RuntimeState) ([]llm.ChatMessage, bool, string, error) {
-	items, err := project(snapshot.Entries, snapshot.Checkpoints)
+	items, err := project(snapshot.Entries, snapshot.Checkpoints, readToolStubs(snapshot.Head.ToolStubsJSON))
 	if err != nil {
 		return nil, false, "", err
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"slimebot/internal/domain"
 	llmsvc "slimebot/internal/services/llm"
 
 	"github.com/openai/openai-go/v3"
@@ -90,18 +91,23 @@ func (c *OpenAIClient) StreamChatWithTools(
 	}
 
 	cache := &llmsvc.ThinkingRefusals
+	promptCache := llmsvc.PlanPromptCache(ctx, modelConfig, messages, toolDefs)
 	openCode := llmsvc.OpenCodeEndpoint(target.BaseURL) != ""
 	bareBackoff := [...]time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
 	for retries, bareRetries := 0, 0; ; {
 		plan := llmsvc.ResolveThinkingPlan(modelConfig, cache)
 		attempt := params
-		if plan.ReplayDeepSeek || plan.ReplayMiniMax {
-			attempt.Messages = buildRequestMessages(messages, capabilities.SupportsDeveloperRole, plan)
+		if plan.ReplayDeepSeek || plan.ReplayMiniMax || promptCache.Explicit {
+			attempt.Messages = buildRequestMessages(messages, capabilities.SupportsDeveloperRole, plan, promptCache)
+		}
+		if promptCache.Key != "" {
+			attempt.PromptCacheKey = openai.String(promptCache.Key)
 		}
 		applyThinkingPlan(&attempt, plan)
 		var response *http.Response
 		result, sawStreamEvent, err := streamChatCompletion(ctx, client, attempt, callbacks, option.WithResponseInto(&response))
 		if err == nil {
+			result.PromptCacheTTL = promptCache.TTL
 			return result, nil
 		}
 		if !sawStreamEvent && openCode && isOpenCodeBareBadRequest(response) {
@@ -117,7 +123,13 @@ func (c *OpenAIClient) StreamChatWithTools(
 			continue
 		}
 		var upstream *openai.Error
-		if sawStreamEvent || retries >= llmsvc.MaxThinkingRetries || !errors.As(err, &upstream) {
+		if sawStreamEvent || !errors.As(err, &upstream) {
+			return nil, target.ClassifyError(err)
+		}
+		if promptCache.Downgrade(upstream.StatusCode, upstream.RawJSON()) {
+			continue
+		}
+		if retries >= llmsvc.MaxThinkingRetries {
 			return nil, target.ClassifyError(err)
 		}
 		retries++
@@ -181,13 +193,8 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 		sawStreamEvent = true
 		chunk := stream.Current()
 		acc.AddChunk(chunk)
-		if chunk.Usage.TotalTokens > 0 || chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0 {
-			tokenUsage = tokenUsageFromOpenAIChunkUsage(
-				chunk.Usage.PromptTokens,
-				chunk.Usage.PromptTokensDetails.CachedTokens,
-				chunk.Usage.CompletionTokens,
-				chunk.Usage.TotalTokens,
-			)
+		if usage := compatibleUsage(chunk.Usage); !usage.IsZero() {
+			tokenUsage = usage
 		}
 
 		if len(chunk.Choices) > 0 {
@@ -310,8 +317,12 @@ func extractReasoningContent(delta openai.ChatCompletionChunkChoiceDelta) string
 }
 
 // buildRequestMessages converts internal ChatMessages to SDK message params.
-func buildRequestMessages(messages []llmsvc.ChatMessage, supportDeveloperRole bool, plan llmsvc.ThinkingPlan) []openai.ChatCompletionMessageParamUnion {
+func buildRequestMessages(messages []llmsvc.ChatMessage, supportDeveloperRole bool, plan llmsvc.ThinkingPlan, caching ...llmsvc.PromptCachePlan) []openai.ChatCompletionMessageParamUnion {
 	var result []openai.ChatCompletionMessageParamUnion
+	var markers map[int]bool
+	if len(caching) > 0 && caching[0].Explicit {
+		markers = cacheMessageIndices(messages, caching[0])
+	}
 	for i, msg := range messages {
 		content := msg.Content
 
@@ -351,6 +362,9 @@ func buildRequestMessages(messages []llmsvc.ChatMessage, supportDeveloperRole bo
 				userParts := buildRequestUserContentParts(msg.ContentParts)
 				if len(userParts) > 0 {
 					result = append(result, openai.UserMessage(userParts))
+					if markers[i] {
+						markCachedMessage(&result[len(result)-1], caching[0].TTL)
+					}
 					continue
 				}
 			}
@@ -363,6 +377,9 @@ func buildRequestMessages(messages []llmsvc.ChatMessage, supportDeveloperRole bo
 				continue
 			}
 			result = append(result, openai.UserMessage(content))
+		}
+		if markers[i] {
+			markCachedMessage(&result[len(result)-1], caching[0].TTL)
 		}
 	}
 	return result
@@ -379,7 +396,7 @@ func buildAssistantMessageParam(msg llmsvc.ChatMessage, content string) *openai.
 					ID: tc.ID,
 					Function: openai.ChatCompletionMessageFunctionToolCallFunctionParam{
 						Name:      tc.Name,
-						Arguments: tc.Arguments,
+						Arguments: domain.CanonicalToolArguments(tc.Arguments),
 					},
 				},
 			})

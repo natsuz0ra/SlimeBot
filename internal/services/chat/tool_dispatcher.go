@@ -25,6 +25,7 @@ type ToolDispatcher struct {
 	mcpMeta            map[string]mcp.ToolMeta
 	contextRun         *contextsvc.Run
 	contextReadAllowed bool
+	unavailableTools   map[string]bool
 	callbacks          AgentCallbacks
 	runtime            tools.TurnToolRuntime
 
@@ -88,6 +89,12 @@ func (b *toolCallBatch) dispatch(ctx context.Context, calls []llmsvc.ToolCallInf
 }
 
 func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc.ToolCallInfo) error {
+	if b.unavailableTools[call.Name] {
+		return b.rejectCall(ctx, call, "This tool is no longer available in this session.")
+	}
+	if (call.Name == constants.PlanStartTool || call.Name == constants.PlanCompleteTool) && !b.opts.PlanMode {
+		return b.rejectCall(ctx, call, "This tool is available only while plan mode is active.")
+	}
 	if b.opts.Cooperative != nil && b.opts.Cooperative.known(call.Name) {
 		// Cooperative calls publish their events even if the preceding flush fails.
 		b.flushParallelJobs(ctx)

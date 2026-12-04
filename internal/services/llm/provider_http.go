@@ -156,8 +156,10 @@ func ResolveInferenceEndpoint(ctx context.Context, cfg ModelRuntimeConfig) Provi
 		(host == "api.kimi.ai" || host == "api.kimi.com") && endpointHasPath(target.BaseURL, "/coding"):
 		setDefault("User-Agent", "claude-code/0.1.0")
 	}
-	if sessionID != "" && (host == "api.x.ai" || cfg.PresetID == "xai") {
-		setDefault("X-Grok-Conv-Id", sessionID)
+	if IsSlotKeyedPromptCache(cfg) {
+		if slot := PromptCacheScopeFromContext(ctx).ScopeID; slot != "" {
+			setDefault("X-Grok-Conv-Id", slot)
+		}
 	}
 	if host == "openrouter.ai" || host == "ai-gateway.vercel.sh" || host == "api.kilo.ai" {
 		setDefault("Http-Referer", "https://slimebot.dev")
@@ -166,7 +168,7 @@ func ResolveInferenceEndpoint(ctx context.Context, cfg ModelRuntimeConfig) Provi
 	if host == "api.kilo.ai" && sessionID != "" {
 		setDefault(sessionAffinityHeader, sessionID)
 	}
-	if hostMatches(host, "aliyuncs.com") || hostMatches(host, "qianwenaiapi.com") || hostMatches(host, "qwencloudapi.com") {
+	if dashScopeHost(host) {
 		setDefault("X-Dashscope-Cachecontrol", "enable")
 	}
 	return target

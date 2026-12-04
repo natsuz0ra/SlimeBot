@@ -5,18 +5,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/google/uuid"
+	"slices"
 	"slimebot/internal/domain"
 	contextsvc "slimebot/internal/services/context"
 	llm "slimebot/internal/services/llm"
 )
 
 func (s *ChatService) beginContextRun(ctx context.Context, sessionID, requestID string, state *chatTurnState) (*contextsvc.Run, error) {
-	if s.contexts == nil || state.userMessageID == "" {
+	if s.contexts == nil || (state.userMessageID == "" && len(state.backgroundInput) == 0) {
+		if state.prefixOptions.PlanMode {
+			state.contextMessages = noteEphemeralPlanMode(state.contextMessages)
+		}
 		return contextsvc.Ephemeral(s.providerFactory, state.contextMessages), nil
 	}
 	history, err := s.store.ListAllSessionMessages(ctx, sessionID, -1)
 	if err != nil {
 		return nil, err
+	}
+	if len(history) == 0 && len(state.backgroundInput) > 0 {
+		return contextsvc.Ephemeral(s.providerFactory, state.contextMessages), nil
 	}
 	records, err := s.store.ListSessionToolCallRecordsByAssistantMessageIDs(ctx, sessionID, assistantMessageIDs(history))
 	if err != nil {
@@ -24,7 +31,7 @@ func (s *ChatService) beginContextRun(ctx context.Context, sessionID, requestID 
 	}
 	byID := topLevelToolRecordsByAssistantID(records)
 	seeds := make([]domain.ContextSeed, 0, len(history))
-	found := false
+	found := state.userMessageID == ""
 	for _, m := range history {
 		seed := domain.ContextSeed{MessageID: m.ID, Seq: m.Seq, SourceHash: domain.ContextMessageHash(m), Fidelity: "legacy_replay", Messages: historyToChatMessages([]domain.Message{m}, byID[m.ID])}
 		if m.ID == state.userMessageID {
@@ -47,7 +54,26 @@ func (s *ChatService) beginContextRun(ctx context.Context, sessionID, requestID 
 		requestID = uuid.NewString()
 	}
 	state.contextRequestID = requestID
-	return s.contexts.Begin(ctx, sessionID, requestID, prefix, seeds)
+	run, err := s.contexts.Begin(ctx, sessionID, requestID, prefix, seeds, state.prefixOptions)
+	if err != nil {
+		return nil, err
+	}
+	if err := run.Append(ctx, state.backgroundInput...); err != nil {
+		run.Close()
+		return nil, err
+	}
+	return run, nil
+}
+
+func noteEphemeralPlanMode(messages []llm.ChatMessage) []llm.ChatMessage {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" && messages[i].ContextLayer != "runtime_state" {
+			messages = slices.Clone(messages)
+			messages[i] = contextsvc.WithRuntimeNote(messages[i], "<runtime_delta>\n"+planModeGuidance+"\n</runtime_delta>")
+			break
+		}
+	}
+	return messages
 }
 
 func contextReadToolDef() llm.ToolDef {

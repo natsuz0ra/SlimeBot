@@ -44,7 +44,7 @@ func (r *Repository) SummarizeUsage(ctx context.Context, query domain.UsageQuery
 		db = db.Where("created_at < ?", *query.Until)
 	}
 	items := []domain.UsageSummary{}
-	// Anthropic reports uncached input separately. OpenAI and Gemini include cache reads in input_tokens.
+	// Anthropic reports uncached input separately. Older Anthropic totals omitted cache reads.
 	err := db.Select(selectColumns + `, COUNT(*) AS request_count,
 		SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
 		SUM(CASE WHEN LOWER(provider) = 'anthropic'
@@ -52,7 +52,9 @@ func (r *Repository) SummarizeUsage(ctx context.Context, query domain.UsageQuery
 			ELSE input_tokens END) AS total_input_tokens,
 		SUM(cache_creation_input_tokens) AS cache_creation_input_tokens,
 		SUM(cache_read_input_tokens) AS cache_read_input_tokens,
-		SUM(total_tokens) AS total_tokens`).
+		SUM(CASE WHEN LOWER(provider) = 'anthropic' AND total_tokens = input_tokens + output_tokens + cache_creation_input_tokens
+			THEN total_tokens + cache_read_input_tokens
+			ELSE total_tokens END) AS total_tokens`).
 		Group(groupColumns).Order("total_tokens DESC, group_key ASC").Scan(&items).Error
 	if err != nil {
 		return nil, err

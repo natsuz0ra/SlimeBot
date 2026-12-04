@@ -124,6 +124,10 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 	state.userMessageID = user.ID
 	state.modelConfig = model
 	state.contextMessages = history.messages
+	state.prefixOptions = history.prefixOptions
+	state.prefixOptions.UserMessageID = user.ID
+	state.prefixOptions.PlanMode = req.PlanMode
+	state.prefixOptions.PlanGuidance = planModeGuidance
 	state.contextUsage = history.usage
 	state.contextCompacted = history.compactedNow
 	state.enabledMCPConfigs = mcps

@@ -44,7 +44,7 @@ func TestObserverRecordsSuccessfulNonZeroUsageAndSnapshot(t *testing.T) {
 		t.Fatalf("records = %+v %v", store.records, err)
 	}
 	record := store.records[0]
-	if record.RootSessionID != "root" || record.SessionID != "child" || record.WorkingDirectory != "/work/project" || record.ModelConfigID != "model-config" || record.TotalTokens != 119 || record.CacheReadInputTokens != 40 {
+	if record.RootSessionID != "root" || record.SessionID != "child" || record.WorkingDirectory != "/work/project" || record.ModelConfigID != "model-config" || record.TotalTokens != 152 || record.CacheReadInputTokens != 40 || record.Purpose != "chat" {
 		t.Fatalf("snapshot = %+v", record)
 	}
 }

@@ -53,6 +53,7 @@ func TestToolDispatcherReplaysResultsInCallOrderAndDefersImages(t *testing.T) {
 		},
 	}
 	opts := AgentLoopOptions{
+		PlanMode:    true,
 		PlanStarted: &planStarted, PlanComplete: &planComplete,
 		AllowedToolFunctions: map[string]struct{}{todoUpdateFuncName: {}, "todo__list": {}},
 	}
@@ -116,7 +117,7 @@ func TestToolDispatcherSteeringSkipsSubsequentSpecialAndOrdinaryCalls(t *testing
 	if err := run.Append(ctx, assistant); err != nil {
 		t.Fatal(err)
 	}
-	opts := AgentLoopOptions{steering: inbox, PlanComplete: &planComplete}
+	opts := AgentLoopOptions{steering: inbox, PlanMode: true, PlanComplete: &planComplete}
 	if _, err := dispatcher.dispatch(ctx, opts, []llmsvc.ChatMessage{assistant}, calls); err != nil {
 		t.Fatal(err)
 	}

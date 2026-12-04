@@ -71,7 +71,7 @@ func (r *Repository) ListRecentPlatformChats(ctx context.Context, limit int) ([]
 		return entries, nil
 	}
 	recent := r.dbWithContext(ctx).Model(&domain.PlatformSession{}).
-		Select("platform_sessions.*, sessions.name, ROW_NUMBER() OVER (PARTITION BY conversation ORDER BY last_active_at DESC, session_id) AS route_rank").
+		Select("platform_sessions.*, sessions.name, ROW_NUMBER() OVER (PARTITION BY conversation ORDER BY last_active_at DESC, active DESC, session_id) AS route_rank").
 		Joins("JOIN sessions ON sessions.id = platform_sessions.session_id").
 		Where("platform <> '' AND chat_id <> '' AND last_active_at IS NOT NULL AND sessions.deleted_at IS NULL")
 	err := r.dbWithContext(ctx).Table("(?) AS recent", recent).Where("route_rank = 1").

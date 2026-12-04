@@ -5,13 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
+
+	"slimebot/internal/domain"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"slimebot/internal/domain"
-	"time"
 )
 
 var ErrContextConflict = errors.New("上下文已变化，请重新准备请求")
+
+func (r *Repository) GetContextHead(ctx context.Context, scope string) (domain.ContextHead, error) {
+	head := domain.ContextHead{ScopeID: scope}
+	err := r.dbWithContext(ctx).Where("scope_id = ?", scope).Take(&head).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = nil
+	}
+	return head, err
+}
 
 func bumpContextHistory(tx *gorm.DB, scope string) error {
 	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "scope_id"}}, DoUpdates: clause.Assignments(map[string]any{"history_revision": gorm.Expr("history_revision + 1"), "updated_at": time.Now()})}).Create(&domain.ContextHead{ScopeID: scope, HistoryRevision: 1}).Error
@@ -46,7 +58,7 @@ func (r *Repository) GetContextSnapshot(ctx context.Context, scope string) (doma
 
 // SyncContextSeeds imports legacy UI history and the current, actual user input.
 // Existing exact assistant steps are never reconstructed from the aggregated UI message.
-func (r *Repository) SyncContextSeeds(ctx context.Context, scope string, seeds []domain.ContextSeed) error {
+func (r *Repository) SyncContextSeeds(ctx context.Context, scope string, seeds []domain.ContextSeed, prefix ...domain.ContextPrefixUpdate) error {
 	return r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var session domain.Session
 		if err := tx.Where("id = ?", scope).Take(&session).Error; err != nil {
@@ -72,13 +84,40 @@ func (r *Repository) SyncContextSeeds(ctx context.Context, scope string, seeds [
 		for _, e := range all {
 			existing[e.SourceMessageID] = append(existing[e.SourceMessageID], e)
 		}
+		prefixUpdated := false
+		if len(prefix) > 0 {
+			update := prefix[0]
+			// The exact user entry and its delta hashes are written together.
+			// Retrying an already saved seed keeps the original note and metadata.
+			prefixUpdated = !slices.ContainsFunc(existing[update.UserMessageID], func(e domain.ContextEntry) bool {
+				return e.Fidelity == "exact"
+			})
+			if prefixUpdated {
+				if update.HistoryRevision == 0 && update.ProjectionRevision == 0 {
+					if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&domain.ContextHead{ScopeID: scope}).Error; err != nil {
+						return err
+					}
+				}
+				fields := map[string]any{"history_revision": gorm.Expr("history_revision + 1"), "updated_at": time.Now()}
+				if update.ResetCache {
+					fields["frozen_prefix_json"] = update.FrozenPrefixJSON
+					fields["cache_state_json"] = ""
+				}
+				if update.PrefixMetaJSON != "" {
+					fields["prefix_meta_json"] = update.PrefixMetaJSON
+				}
+				if err := updateContextHead(tx, scope, update.HistoryRevision, update.ProjectionRevision, fields); err != nil {
+					return err
+				}
+			}
+		}
 		changed := false
 		for _, seed := range seeds {
 			old := existing[seed.MessageID]
 			if len(old) > 0 {
 				// The expanded current input replaces only a previously imported user entry.
 				if seed.Fidelity == "exact" && len(seed.Messages) == 1 && seed.Messages[0].Role == "user" && len(old) == 1 && old[0].Fidelity == "legacy_replay" {
-					b, err := json.Marshal(seed.Messages[0])
+					b, err := json.Marshal(domain.CanonicalMessage(seed.Messages[0]))
 					if err != nil {
 						return err
 					}
@@ -90,7 +129,7 @@ func (r *Repository) SyncContextSeeds(ctx context.Context, scope string, seeds [
 				continue
 			}
 			for _, m := range seed.Messages {
-				b, err := json.Marshal(m)
+				b, err := json.Marshal(domain.CanonicalMessage(m))
 				if err != nil {
 					return err
 				}
@@ -101,7 +140,7 @@ func (r *Repository) SyncContextSeeds(ctx context.Context, scope string, seeds [
 				changed = true
 			}
 		}
-		if changed {
+		if changed && !prefixUpdated {
 			return bumpContextHistory(tx, scope)
 		}
 		return nil
@@ -119,7 +158,7 @@ func (r *Repository) AppendContextEntries(ctx context.Context, scope, request, r
 			return ErrContextConflict
 		}
 		for _, m := range messages {
-			b, err := json.Marshal(m)
+			b, err := json.Marshal(domain.CanonicalMessage(m))
 			if err != nil {
 				return err
 			}
@@ -182,26 +221,27 @@ func (r *Repository) FinishContextAttempt(ctx context.Context, id, status, reaso
 	})
 }
 
-func (r *Repository) CommitContextCheckpoint(ctx context.Context, c *domain.ContextCheckpoint, replaced []string) error {
+func (r *Repository) CommitContextCheckpoint(ctx context.Context, c *domain.ContextCheckpoint, replaced []string, prefix ...domain.ContextPrefixUpdate) error {
 	return r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&domain.ContextHead{}).Where("scope_id = ? AND history_revision = ? AND projection_revision = ?", c.ScopeID, c.HistoryRevision, c.ProjectionRevision).Updates(map[string]any{
-			"projection_revision":       c.ProjectionRevision + 1,
-			"compaction_failures":       0,
-			"compaction_cooldown_until": nil,
-			"updated_at":                time.Now(),
-		})
-		if result.Error != nil {
-			return result.Error
+		var update domain.ContextPrefixUpdate
+		if len(prefix) > 0 {
+			update = prefix[0]
 		}
-		if result.RowsAffected != 1 {
-			return ErrContextConflict
+		update.ResetCache = true
+		fields := contextPrefixFields(update)
+		fields["projection_revision"] = c.ProjectionRevision + 1
+		fields["compaction_failures"] = 0
+		fields["compaction_cooldown_until"] = nil
+		fields["updated_at"] = time.Now()
+		if err := updateContextHead(tx, c.ScopeID, c.HistoryRevision, c.ProjectionRevision, fields); err != nil {
+			return err
 		}
 		if len(replaced) > 0 {
 			if err := tx.Model(&domain.ContextCheckpoint{}).Where("scope_id = ? AND id IN ?", c.ScopeID, replaced).Updates(map[string]any{"active": false, "status": "superseded"}).Error; err != nil {
 				return err
 			}
 		}
-		result = tx.Model(&domain.ContextCheckpoint{}).Where("id = ? AND scope_id = ? AND status = ?", c.ID, c.ScopeID, "pending").Updates(map[string]any{"active": true, "status": "committed", "summary": c.Summary, "after_tokens": c.AfterTokens, "usage_json": c.UsageJSON, "updated_at": time.Now()})
+		result := tx.Model(&domain.ContextCheckpoint{}).Where("id = ? AND scope_id = ? AND status = ?", c.ID, c.ScopeID, "pending").Updates(map[string]any{"active": true, "status": "committed", "summary": c.Summary, "after_tokens": c.AfterTokens, "usage_json": c.UsageJSON, "updated_at": time.Now()})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -222,7 +262,31 @@ func invalidateContext(tx *gorm.DB, scope string, fromSeq int64) error {
 	if err := bumpContextHistory(tx, scope); err != nil {
 		return err
 	}
-	return tx.Model(&domain.ContextHead{}).Where("scope_id = ?", scope).Update("projection_revision", gorm.Expr("projection_revision + 1")).Error
+	fields := contextPrefixFields(domain.ContextPrefixUpdate{ResetCache: true})
+	fields["projection_revision"] = gorm.Expr("projection_revision + 1")
+	fields["pinned_tools_json"] = ""
+	fields["last_tools_json"] = ""
+	fields["tool_stubs_json"] = ""
+	return tx.Model(&domain.ContextHead{}).Where("scope_id = ?", scope).Updates(fields).Error
+}
+
+func contextPrefixFields(update domain.ContextPrefixUpdate) map[string]any {
+	fields := map[string]any{"frozen_prefix_json": update.FrozenPrefixJSON, "prefix_meta_json": update.PrefixMetaJSON}
+	if update.ResetCache {
+		fields["cache_state_json"] = ""
+	}
+	return fields
+}
+
+func updateContextHead(db *gorm.DB, scope string, history, projection int64, fields map[string]any) error {
+	result := db.Model(&domain.ContextHead{}).Where("scope_id = ? AND history_revision = ? AND projection_revision = ?", scope, history, projection).Updates(fields)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrContextConflict
+	}
+	return nil
 }
 
 func (r *Repository) VerifyContextRevision(ctx context.Context, scope string, history, projection int64) error {
@@ -255,12 +319,18 @@ func (r *Repository) RecordContextRequest(ctx context.Context, scope string, his
 	if err != nil {
 		return err
 	}
-	result := r.dbWithContext(ctx).Model(&domain.ContextHead{}).Where("scope_id = ? AND history_revision = ? AND projection_revision = ?", scope, history, projection).Updates(map[string]any{"last_tools_json": string(b), "last_config_id": c.ConfigID, "last_model": c.Model, "last_window": c.ContextSize, "last_output_reserve": c.MaxOutputTokens})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return ErrContextConflict
-	}
-	return nil
+	return updateContextHead(r.dbWithContext(ctx), scope, history, projection, map[string]any{
+		"last_tools_json": string(b), "pinned_tools_json": string(b), "last_config_id": c.ConfigID,
+		"last_model": c.Model, "last_window": c.ContextSize, "last_output_reserve": c.MaxOutputTokens,
+	})
+}
+
+func (r *Repository) SaveContextCacheState(ctx context.Context, scope string, history, projection int64, state string) error {
+	return updateContextHead(r.dbWithContext(ctx), scope, history, projection, map[string]any{"cache_state_json": state})
+}
+
+func (r *Repository) SaveContextToolStubs(ctx context.Context, scope string, history, projection int64, stubs string) error {
+	return updateContextHead(r.dbWithContext(ctx), scope, history, projection, map[string]any{
+		"tool_stubs_json": stubs, "projection_revision": projection + 1,
+	})
 }

@@ -88,8 +88,10 @@ func TestBuildRuntimeToolDefsIncludesHiddenBuiltinAndResource(t *testing.T) {
 	for _, def := range defs {
 		if def.Name == constants.ActivateSkillTool {
 			props := def.Parameters["properties"].(map[string]any)
-			names := props["name"].(map[string]any)["enum"].([]any)
-			if len(names) != 1 || names[0] != "slimebot:builtin:slimebot" || props["resource"] == nil {
+			name := props["name"].(map[string]any)
+			description, _ := name["description"].(string)
+			if name["enum"] != nil || name["type"] != "string" ||
+				!strings.Contains(description, "slimebot:builtin:slimebot") || props["resource"] == nil {
 				t.Fatalf("activation schema: %+v", def.Parameters)
 			}
 			return

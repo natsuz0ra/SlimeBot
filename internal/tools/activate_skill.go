@@ -71,18 +71,16 @@ func (a *activateSkillTool) activate(ctx context.Context, params map[string]any)
 	return &ExecuteResult{Output: content}, nil
 }
 
-// BuildActivateSkillToolDef builds the dynamic activate_skill definition.
+// BuildActivateSkillToolDef exposes a stable schema when activation is available.
 func BuildActivateSkillToolDef(skills []domain.Skill) *domain.ToolDef {
-	if len(skills) == 0 {
-		return nil
-	}
-	enumValues := make([]any, 0, len(skills))
+	enabled := false
 	for _, item := range skills {
 		if item.Enabled {
-			enumValues = append(enumValues, item.ID)
+			enabled = true
+			break
 		}
 	}
-	if len(enumValues) == 0 {
+	if !enabled {
 		return nil
 	}
 	return &domain.ToolDef{
@@ -93,8 +91,7 @@ func BuildActivateSkillToolDef(skills []domain.Skill) *domain.ToolDef {
 			"properties": map[string]any{
 				"name": map[string]any{
 					"type":        "string",
-					"description": "Skill name or ID to activate.",
-					"enum":        enumValues,
+					"description": "Skill name or ID from <available_skills>, such as slimebot:builtin:slimebot.",
 				},
 				"resource": map[string]any{"type": "string", "description": skillResourceDescription},
 			},

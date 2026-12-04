@@ -179,6 +179,7 @@ Quick index (feature -> first place to inspect):
 - Sandbox policy and command isolation: `internal/sandbox/`
 - LLM abstraction/provider wiring: `internal/services/llm/` (compatibility aliases and HTTP authentication), `internal/domain/llm_types.go` (provider-neutral values), `internal/services/openai/`, `internal/services/anthropic/`, `internal/services/gemini/`
 - Model reasoning capabilities and wire parameters: `internal/services/llm/catalog/`, `internal/services/llm/effort.go`, `internal/services/llm/thinking_plan.go`, `internal/services/llm/refusal_cache.go`
+- Prompt cache route policy lives in `internal/services/llm/prompt_cache.go`. See `internal/services/context/prefix.go` for frozen prompts and pinned tools, and `internal/services/context/cache_clock.go` for cache expiry, provider usage anchors, and durable tool stubs.
 - Provider presets and model discovery: `internal/services/config/provider_presets.go`, `internal/services/config/llm_discovery.go`, `frontend/src/components/settings/ProviderPresetDialog.vue`, CLI `/provider`
 - Turn tool execution: `internal/services/chat/tool_dispatcher.go`, `internal/services/chat/special_tool_handlers.go`, `internal/tools/runtime_context.go` (per-turn dependencies, tool batches, approvals, and special handlers)
 - Nested subagent execution: `internal/services/chat/agent_run_subagent.go` (shared executor contract and team lifecycle for cooperative and direct execution)

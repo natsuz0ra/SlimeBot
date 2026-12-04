@@ -29,6 +29,11 @@ func (e ContextEntry) Message() (ChatMessage, error) {
 }
 
 type ContextHead struct {
+	FrozenPrefixJSON        string `gorm:"type:text"`
+	PrefixMetaJSON          string `gorm:"type:text"`
+	PinnedToolsJSON         string `gorm:"type:text"`
+	CacheStateJSON          string `gorm:"type:text"`
+	ToolStubsJSON           string `gorm:"type:text"`
 	LastToolsJSON           string `gorm:"type:text"`
 	LastConfigID            string `gorm:"size:36"`
 	LastModel               string `gorm:"size:256"`
@@ -40,6 +45,14 @@ type ContextHead struct {
 	CompactionFailures      int    `gorm:"not null;default:0"`
 	CompactionCooldownUntil *time.Time
 	UpdatedAt               time.Time
+}
+
+// ContextPrefixUpdate couples prefix metadata with its exact user entry or checkpoint.
+type ContextPrefixUpdate struct {
+	HistoryRevision, ProjectionRevision int64
+	FrozenPrefixJSON, PrefixMetaJSON    string
+	UserMessageID                       string
+	ResetCache                          bool
 }
 
 // ContextCalibration persists the conservative local-to-provider token ratio.

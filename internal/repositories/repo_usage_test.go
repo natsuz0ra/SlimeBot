@@ -29,7 +29,7 @@ func TestUsageSummaryGroupsBySessionModelAndProject(t *testing.T) {
 		count int
 		total int64
 	}{
-		{domain.UsageGroupBySession, 2, 141}, {domain.UsageGroupByModel, 3, 141}, {domain.UsageGroupByProject, 2, 141},
+		{domain.UsageGroupBySession, 2, 149}, {domain.UsageGroupByModel, 3, 149}, {domain.UsageGroupByProject, 2, 149},
 	} {
 		items, err := repo.SummarizeUsage(ctx, domain.UsageQuery{GroupBy: test.group})
 		if err != nil || len(items) != test.count || totalUsage(items) != test.total {
@@ -37,7 +37,7 @@ func TestUsageSummaryGroupsBySessionModelAndProject(t *testing.T) {
 		}
 	}
 	items, err := repo.SummarizeUsage(ctx, domain.UsageQuery{GroupBy: domain.UsageGroupByProject, RootSessionID: "root"})
-	if err != nil || len(items) != 1 || items[0].RequestCount != 2 || items[0].CacheReadInputTokens != 48 || items[0].TotalInputTokens != 121 || items[0].TotalTokens != 138 {
+	if err != nil || len(items) != 1 || items[0].RequestCount != 2 || items[0].CacheReadInputTokens != 48 || items[0].TotalInputTokens != 121 || items[0].TotalTokens != 146 {
 		t.Fatalf("project summary: %+v %v", items, err)
 	}
 	if _, err := repo.SummarizeUsage(ctx, domain.UsageQuery{GroupBy: "day"}); err == nil {

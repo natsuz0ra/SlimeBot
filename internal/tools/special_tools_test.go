@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -60,6 +61,18 @@ func TestActivateSkillToolReadsReferenceAfterActivation(t *testing.T) {
 	}
 	if _, err := (&skillsTool{}).Execute(ctx, "view", map[string]any{"name": id}); err == nil {
 		t.Fatal("skills view disclosed the built-in skill")
+	}
+}
+
+func TestActivateSkillSchemaIsIndependentOfEnabledCatalog(t *testing.T) {
+	first := BuildActivateSkillToolDef([]domain.Skill{{ID: "alpha", Enabled: true}})
+	next := BuildActivateSkillToolDef([]domain.Skill{{ID: "alpha"}, {ID: "beta", Enabled: true}})
+	if first == nil || !reflect.DeepEqual(first, next) {
+		t.Fatalf("skill catalog changed tool schema: first=%+v next=%+v", first, next)
+	}
+	props := first.Parameters["properties"].(map[string]any)
+	if props["resource"] == nil || props["name"].(map[string]any)["enum"] != nil {
+		t.Fatalf("resource missing or names enumerated: %v", props)
 	}
 }
 

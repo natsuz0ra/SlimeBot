@@ -121,6 +121,9 @@ func (s *SkillRuntimeService) ListRuntimeSkills() ([]domain.Skill, error) {
 		return nil, err
 	}
 	sort.Slice(items, func(i, j int) bool {
+		if items[i].Name == items[j].Name {
+			return items[i].ID < items[j].ID
+		}
 		return items[i].Name < items[j].Name
 	})
 	return items, nil
@@ -188,6 +191,11 @@ func (s *SkillRuntimeService) BuildCatalogPrompt() (string, []domain.Skill, erro
 	}
 	s.catalogMu.RUnlock()
 
+	return s.BuildLiveCatalogPrompt()
+}
+
+// BuildLiveCatalogPrompt also picks up edits made outside SlimeBot between turns.
+func (s *SkillRuntimeService) BuildLiveCatalogPrompt() (string, []domain.Skill, error) {
 	items, err := s.enabledSkills()
 	if err != nil {
 		return "", nil, err

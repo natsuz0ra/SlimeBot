@@ -47,9 +47,10 @@ type contextCompressionResult struct {
 }
 
 type contextBuildResult struct {
-	messages     []llmsvc.ChatMessage
-	usage        ContextUsage
-	compactedNow bool
+	messages      []llmsvc.ChatMessage
+	prefixOptions contextsvc.PrefixOptions
+	usage         ContextUsage
+	compactedNow  bool
 }
 
 // BuildContextMessages builds the full message list for the model.
@@ -105,23 +106,20 @@ func (s *ChatService) buildContextMessagesDetailed(ctx context.Context, sessionI
 	buildStart := time.Now()
 	parallelStart := time.Now()
 	var (
-		stablePrefix []llmsvc.ChatMessage
-		history      []domain.Message
-		toolRecords  []domain.ToolCallRecord
-		loadErr      error
-		histErr      error
-		toolErr      error
+		snapshot    domain.ContextSnapshot
+		history     []domain.Message
+		toolRecords []domain.ToolCallRecord
+		loadErr     error
+		histErr     error
+		toolErr     error
 	)
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		prefix, err := s.buildStableContextPrefix(ctx)
-		if err != nil {
-			loadErr = err
-			return
+		if store, ok := s.store.(contextsvc.Store); ok {
+			snapshot, loadErr = store.GetContextSnapshot(ctx, sessionID)
 		}
-		stablePrefix = prefix
 	}()
 	go func() {
 		defer wg.Done()
@@ -145,19 +143,16 @@ func (s *ChatService) buildContextMessagesDetailed(ctx context.Context, sessionI
 		}
 	}
 
-	dynamicTail, err := s.buildDynamicContextTail(ctx, sessionID)
+	msgs, prefixOptions, err := s.sessionContextPrefix(ctx, sessionID, snapshot.Head)
 	if err != nil {
 		return contextBuildResult{}, err
 	}
-	msgs := make([]llmsvc.ChatMessage, 0, len(stablePrefix)+len(dynamicTail))
-	msgs = append(msgs, stablePrefix...)
-	msgs = append(msgs, dynamicTail...)
 
 	runtimeState, err := s.contextRuntimeState(ctx, sessionID)
 	if err != nil {
 		return contextBuildResult{}, err
 	}
-	compression, err := s.applyContextCompression(ctx, sessionID, modelConfig, msgs, history, toolRecords, runtimeState)
+	compression, err := s.applyContextCompression(snapshot, modelConfig, history, toolRecords, runtimeState)
 	if err != nil {
 		return contextBuildResult{}, err
 	}
@@ -206,7 +201,7 @@ func (s *ChatService) buildContextMessagesDetailed(ctx context.Context, sessionI
 		"cost_ms", time.Since(buildStart).Milliseconds(),
 	)
 	logging.Span("context_build_total", buildStart)
-	return contextBuildResult{messages: msgs, usage: usage, compactedNow: compression.compactedNow}, nil
+	return contextBuildResult{messages: msgs, prefixOptions: prefixOptions, usage: usage, compactedNow: compression.compactedNow}, nil
 }
 
 func (s *ChatService) buildStableContextPrefix(ctx context.Context) ([]llmsvc.ChatMessage, error) {
@@ -218,12 +213,24 @@ func (s *ChatService) buildStableContextPrefix(ctx context.Context) ([]llmsvc.Ch
 }
 
 func (s *ChatService) buildDynamicContextTail(ctx context.Context, sessionID string) ([]llmsvc.ChatMessage, error) {
+	ctx, workingDirectory, err := s.contextWorkspace(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	catalog, memory, err := s.liveContextCatalogAndMemory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.buildContextTail(ctx, workingDirectory, catalog, memory)
+}
+
+func (s *ChatService) contextWorkspace(ctx context.Context, sessionID string) (context.Context, string, error) {
 	workingDirectory := s.runContext.WorkingDir
 	if !s.runContext.IsCLI && sessionID != "" {
 		workingDirectory = ""
 		session, err := s.store.GetSessionByID(ctx, sessionID)
 		if err != nil && !errors.Is(err, apperrors.ErrNotFound) {
-			return nil, err
+			return ctx, "", err
 		}
 		if session != nil {
 			ctx = s.withSessionCLIWorkspace(ctx, session)
@@ -233,6 +240,54 @@ func (s *ChatService) buildDynamicContextTail(ctx context.Context, sessionID str
 			workingDirectory = sandboxpolicy.WorkingDirectoryFromContext(ctx)
 		}
 	}
+	return ctx, workingDirectory, nil
+}
+
+func (s *ChatService) sessionContextPrefix(ctx context.Context, sessionID string, head domain.ContextHead) ([]llmsvc.ChatMessage, contextsvc.PrefixOptions, error) {
+	ctx, directory, err := s.contextWorkspace(ctx, sessionID)
+	if err != nil {
+		return nil, contextsvc.PrefixOptions{}, err
+	}
+	catalog, memory, err := s.liveContextCatalogAndMemory(ctx)
+	if err != nil {
+		return nil, contextsvc.PrefixOptions{}, err
+	}
+	surface := constants.ClientSurfaceFromContext(ctx)
+	build := func(ctx context.Context, catalog, memory string) ([]llmsvc.ChatMessage, error) {
+		prefix, err := s.buildStableContextPrefix(ctx)
+		if err != nil {
+			return nil, err
+		}
+		tail, err := s.buildContextTail(ctx, directory, catalog, memory)
+		if err != nil {
+			return nil, err
+		}
+		return append(prefix, tail...), nil
+	}
+	options := contextsvc.PrefixOptions{
+		WorkingDirectory: directory, Surface: surface, Style: responseStyleHint(ctx), Memory: memory, Skills: catalog,
+		Rebuild: func(rebuildCtx context.Context) ([]llmsvc.ChatMessage, error) {
+			rebuildCtx = constants.WithClientSurface(rebuildCtx, surface)
+			rebuildCtx, _, err := s.contextWorkspace(rebuildCtx, sessionID)
+			if err != nil {
+				return nil, err
+			}
+			catalog, memory, err := s.liveContextCatalogAndMemory(rebuildCtx)
+			if err != nil {
+				return nil, err
+			}
+			return build(rebuildCtx, catalog, memory)
+		},
+	}
+	if frozen, ok := contextsvc.FrozenPrefix(head, directory); ok {
+		options.LoadedFrozen = true
+		return frozen, options, nil
+	}
+	prefix, err := build(ctx, catalog, memory)
+	return prefix, options, err
+}
+
+func (s *ChatService) buildContextTail(ctx context.Context, workingDirectory, catalog, memory string) ([]llmsvc.ChatMessage, error) {
 	messages := make([]llmsvc.ChatMessage, 0, 4)
 	if workingDirectory != "" && s.agents != nil {
 		content, err := s.agents.ReadProject(ctx, workingDirectory)
@@ -244,27 +299,31 @@ func (s *ChatService) buildDynamicContextTail(ctx context.Context, sessionID str
 			messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: projectPrompt, ContextLayer: "project"})
 		}
 	}
-	if runtime := s.skillRuntime.ForCLIWorkspace(ctx); runtime != nil {
-		catalog, _, err := runtime.BuildCatalogPrompt()
-		if err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(catalog) != "" {
-			messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: strings.TrimSpace(catalog), ContextLayer: "skill_catalog"})
-		}
+	if catalog != "" {
+		messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: catalog, ContextLayer: "skill_catalog"})
 	}
-	if s.memory != nil {
-		block, err := s.memory.FormatForSystemPrompt(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(block) != "" {
-			messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: strings.TrimSpace(block), ContextLayer: "memory"})
-		}
+	if memory != "" {
+		messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: memory, ContextLayer: "memory"})
 	}
 	runtimePrompt := strings.Join(nonEmptyStrings(s.buildRuntimeEnvironmentPrompt(workingDirectory), responseStyleHint(ctx)), "\n\n")
 	messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: runtimePrompt, ContextLayer: "runtime"})
 	return messages, nil
+}
+
+func (s *ChatService) liveContextCatalogAndMemory(ctx context.Context) (catalog, memory string, err error) {
+	if runtime := s.skillRuntime.ForCLIWorkspace(ctx); runtime != nil {
+		catalog, _, err = runtime.BuildLiveCatalogPrompt()
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if s.memory != nil {
+		memory, err = s.memory.FormatForSystemPrompt(ctx)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	return strings.TrimSpace(catalog), strings.TrimSpace(memory), nil
 }
 
 func responseStyleHint(ctx context.Context) string {
@@ -289,16 +348,8 @@ func nonEmptyStrings(values ...string) []string {
 }
 
 // Projection is read-only. Actual compaction happens after all runtime input and tool definitions are known.
-func (s *ChatService) applyContextCompression(ctx context.Context, sessionID string, modelConfig llmsvc.ModelRuntimeConfig, prefix []llmsvc.ChatMessage, history []domain.Message, toolRecords []domain.ToolCallRecord, runtimeState ...contextsvc.RuntimeState) (contextCompressionResult, error) {
+func (s *ChatService) applyContextCompression(snapshot domain.ContextSnapshot, modelConfig llmsvc.ModelRuntimeConfig, history []domain.Message, toolRecords []domain.ToolCallRecord, runtime contextsvc.RuntimeState) (contextCompressionResult, error) {
 	fallback := historyToChatMessages(history, toolRecords)
-	store, ok := s.store.(contextsvc.Store)
-	if !ok {
-		return contextCompressionResult{messages: fallback}, nil
-	}
-	snapshot, err := store.GetContextSnapshot(ctx, sessionID)
-	if err != nil {
-		return contextCompressionResult{}, err
-	}
 	if len(snapshot.Entries) == 0 {
 		return contextCompressionResult{messages: fallback}, nil
 	}
@@ -331,10 +382,6 @@ func (s *ChatService) applyContextCompression(ctx context.Context, sessionID str
 			snapshot.Entries = append(snapshot.Entries, domain.ContextEntry{ID: id, MessageSeq: m.Seq, Payload: string(b), SourceKind: kind})
 			id--
 		}
-	}
-	runtime := contextsvc.RuntimeState{}
-	if len(runtimeState) > 0 {
-		runtime = runtimeState[0]
 	}
 	messages, compacted, at, err := contextsvc.SnapshotViewWithState(snapshot, nil, runtime)
 	if err != nil {

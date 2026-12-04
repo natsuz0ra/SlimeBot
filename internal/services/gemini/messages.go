@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"slimebot/internal/domain"
 	"slimebot/internal/services/llm"
 )
 
@@ -84,7 +85,7 @@ func buildContents(messages []llm.ChatMessage) (system content, contents []conte
 				if n, err := strconv.Atoi(strings.TrimPrefix(call.ID, "call_")); err == nil {
 					lastCallNumber = max(lastCallNumber, n)
 				}
-				args := json.RawMessage(call.Arguments)
+				args := json.RawMessage(domain.CanonicalToolArguments(call.Arguments))
 				if len(args) == 0 {
 					args = json.RawMessage("{}")
 				}

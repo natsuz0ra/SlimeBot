@@ -7,9 +7,9 @@ import PlanBlock from '@/components/chat/PlanBlock.vue'
 import TypingDots from '@/components/chat/TypingDots.vue'
 import AgentTeamBlock from '@/components/chat/AgentTeamBlock.vue'
 import { renderMarkdown } from '@/utils/markdown'
-import type { MessageItem } from '@/api/chat'
+import type { MessageItem, ToolCallItem } from '@/api/chat'
 import { useChatContext } from '@/composables/chat/useChatContext'
-import { splitReplyActivity } from '@/utils/replyActivity'
+import { splitReplyActivity, type ReplyToolSegmentStep } from '@/utils/replyActivity'
 import { embedAgentTeamsInTimeline, findAgentTeamPendingTool } from '@/utils/agentTeam'
 import { shouldAutoExpandToolCall } from '@/utils/toolApprovalExpansion'
 import { useChatStore } from '@/stores/chat'
@@ -37,9 +37,16 @@ const showCollapseBar = computed(() => sections.value.activity.some(row => row.k
 const expandedSegments = reactive(new Set<string>())
 const toolSegments = computed(() => new Map(sections.value.activity.flatMap(row => {
   if (row.kind !== 'tools') return []
-  const items = row.toolCallIds.flatMap(id => ctx.getReplyToolItem(props.item.id, id) ?? [])
+  const items: ToolCallItem[] = []
+  const steps = row.steps.flatMap<ReplyToolSegmentStep>(step => {
+    if (step.kind === 'thinking') return [step]
+    const item = ctx.getReplyToolItem(props.item.id, step.toolCallId)
+    if (!item) return []
+    items.push(item)
+    return [{ kind: 'tool', id: step.id, item }]
+  })
   const needsApproval = items.some(tool => shouldAutoExpandToolCall(tool, ctx.getSubagentChildTools(props.item.id, tool.toolCallId)))
-  return [[row.id, { items, needsApproval }] as const]
+  return [[row.id, { items, steps, needsApproval }] as const]
 })))
 const renderedRows = computed(() => {
   const tools = replyBatch.value?.toolCalls ?? []
@@ -168,6 +175,7 @@ onUnmounted(() => {
             v-if="row.kind === 'tools'"
             :message-id="item.id"
             :items="toolSegments.get(row.id)?.items ?? []"
+            :steps="toolSegments.get(row.id)?.steps ?? []"
             :expanded="expandedSegments.has(row.id)"
             :needs-approval="toolSegments.get(row.id)?.needsApproval ?? false"
             @toggle="toggleToolSegment(row.id)"

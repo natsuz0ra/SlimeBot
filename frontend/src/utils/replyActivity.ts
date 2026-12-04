@@ -5,9 +5,13 @@ import { buildLightweightToolDisplay, type LightweightToolDisplay } from './tool
 
 type TimelineEntry = EmbeddedTimelineEntry<ReplyTimelineEntry>
 type DisplayEntry = Exclude<TimelineEntry, { kind: 'tool_result' }>
+type ReplyThinkingStep = { kind: 'thinking'; id: string; entry: Extract<TimelineEntry, { kind: 'thinking' }> }
+type ReplyActivityStep = ReplyThinkingStep | { kind: 'tool'; id: string; toolCallId: string }
+
+export type ReplyToolSegmentStep = ReplyThinkingStep | { kind: 'tool'; id: string; item: ToolCallItem }
 
 export type ReplyActivityRow =
-  | { kind: 'tools'; id: string; toolCallIds: string[] }
+  | { kind: 'tools'; id: string; toolCallIds: string[]; steps: ReplyActivityStep[] }
   | { kind: 'entry'; id: string; entry: Exclude<TimelineEntry, { kind: 'tool_start' | 'tool_result' }> }
 
 export function isTodoUpdateTool(tool: Pick<ToolCallItem, 'toolName' | 'command'>): boolean {
@@ -34,15 +38,33 @@ export function splitReplyActivity(timeline: TimelineEntry[]) {
   while (outputStart > 0 && isReplyOutput(entries[outputStart - 1]!)) outputStart--
 
   const activity: ReplyActivityRow[] = []
+  let steps: ReplyActivityStep[] = []
+  let toolCallIds: string[] = []
+
+  function flushWork() {
+    if (toolCallIds.length > 0) {
+      activity.push({ kind: 'tools', id: `tool-segment:${toolCallIds[0]}`, toolCallIds, steps })
+    } else {
+      for (const step of steps) {
+        if (step.kind === 'thinking') activity.push({ kind: 'entry', id: step.id, entry: step.entry })
+      }
+    }
+    steps = []
+    toolCallIds = []
+  }
+
   for (const entry of entries.slice(0, outputStart)) {
     if (entry.kind === 'tool_start') {
-      const last = activity[activity.length - 1]
-      if (last?.kind === 'tools') last.toolCallIds.push(entry.toolCallId)
-      else activity.push({ kind: 'tools', id: `tool-segment:${entry.toolCallId}`, toolCallIds: [entry.toolCallId] })
+      toolCallIds.push(entry.toolCallId)
+      steps.push({ kind: 'tool', id: entry.id, toolCallId: entry.toolCallId })
+    } else if (entry.kind === 'thinking') {
+      steps.push({ kind: 'thinking', id: entry.id, entry })
     } else {
+      flushWork()
       activity.push({ kind: 'entry', id: entry.id, entry })
     }
   }
+  flushWork()
 
   const output: ReplyActivityRow[] = entries.slice(outputStart).filter(isReplyOutput)
     .map(entry => ({ kind: 'entry', id: entry.id, entry }))

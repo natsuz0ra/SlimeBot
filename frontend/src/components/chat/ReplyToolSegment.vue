@@ -4,27 +4,38 @@ import { ChevronRight, LoaderCircle, Terminal, TriangleAlert, Wrench } from 'luc
 import { useI18n } from 'vue-i18n'
 import type { ToolCallItem } from '@/api/chat'
 import { useChatContext } from '@/composables/chat/useChatContext'
-import { summarizeReplyTools } from '@/utils/replyActivity'
+import { summarizeReplyTools, type ReplyToolSegmentStep } from '@/utils/replyActivity'
 import { buildLightweightToolGroupSummary } from '@/utils/toolDisplay'
+import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import ToolCallInline from '@/components/chat/ToolCallInline.vue'
 
-const props = defineProps<{ messageId: string; items: ToolCallItem[]; expanded: boolean; needsApproval: boolean }>()
+const props = defineProps<{
+  messageId: string
+  items: ToolCallItem[]
+  steps: ReplyToolSegmentStep[]
+  expanded: boolean
+  needsApproval: boolean
+}>()
 const emit = defineEmits<{ toggle: [] }>()
 const ctx = useChatContext()
 const { t, locale } = useI18n()
 const id = useId()
 
-const pending = computed(() => props.items.some(tool => tool.status === 'pending' || tool.status === 'reviewing' || tool.status === 'executing'))
+const hasPendingTools = computed(() => props.items.some(tool => tool.status === 'pending' || tool.status === 'reviewing' || tool.status === 'executing'))
 const hasFailure = computed(() => props.items.some(tool => tool.status === 'error' || tool.status === 'rejected'))
+const thinkingSteps = computed(() => props.steps.filter(step => step.kind === 'thinking'))
+const activeThinking = computed(() => thinkingSteps.value.some(step => !step.entry.done))
 const expanded = computed(() => props.expanded || props.needsApproval)
 const counts = computed(() => summarizeReplyTools(props.items))
 const summary = computed(() => {
   const { commands, edits, other, lightweight } = counts.value
+  const thinkingCount = thinkingSteps.value.length
   const parts: string[] = []
-  if (commands) parts.push(t(pending.value ? 'replyToolCommands' : 'replyToolCommandsRan', commands))
+  if (commands) parts.push(t(hasPendingTools.value ? 'replyToolCommands' : 'replyToolCommandsRan', commands))
   if (edits) parts.push(t('replyToolEdits', edits))
   if (lightweight.length) parts.push(buildLightweightToolGroupSummary(lightweight, locale.value.startsWith('zh') ? 'zh' : 'en'))
   if (other) parts.push(t('replyToolCalls', other))
+  if (thinkingCount) parts.push(t('replyToolThoughts', thinkingCount))
   return parts.join(' · ')
 })
 </script>
@@ -36,14 +47,22 @@ const summary = computed(() => {
       <component :is="counts.commands ? Terminal : Wrench" :size="13" aria-hidden="true" />
       <span class="reply-tool-segment-title" :title="summary">{{ summary }}</span>
       <span v-if="needsApproval" class="reply-tool-state reply-tool-state--approval">{{ t('toolWaitingApproval') }}</span>
-      <LoaderCircle v-else-if="pending" class="reply-tool-running" :size="13" :aria-label="t('toolCallExecuting')" />
+      <template v-else-if="activeThinking && !hasPendingTools">
+        <span class="reply-tool-state">{{ t('thinkingLabel') }}</span>
+        <LoaderCircle class="reply-tool-running" :size="13" aria-hidden="true" />
+      </template>
+      <LoaderCircle v-else-if="hasPendingTools" class="reply-tool-running" :size="13" :aria-label="t('toolCallExecuting')" />
       <TriangleAlert v-else-if="hasFailure" class="reply-tool-failed" :size="13" :aria-label="t('replyToolIssues')" />
       <ChevronRight class="reply-tool-segment-chevron" :size="13" aria-hidden="true" />
     </button>
     <div v-if="expanded" :id="id" class="reply-tool-segment-scroll sb-scrollbar" data-reply-tool-scroll role="region" :aria-labelledby="`${id}-label`" tabindex="0">
-      <ToolCallInline v-for="item in items" :key="item.toolCallId" :message-id="messageId" :item="item"
-        :nested-tools="ctx.getSubagentChildTools(messageId, item.toolCallId)"
-        @approve="ctx.approveToolCall($event, true)" @reject="ctx.approveToolCall($event, false)" />
+      <template v-for="step in steps" :key="step.id">
+        <ThinkingBlock v-if="step.kind === 'thinking'" class="reply-tool-segment-thinking" :content="step.entry.content"
+          :done="step.entry.done" :duration-ms="step.entry.durationMs" />
+        <ToolCallInline v-else :message-id="messageId" :item="step.item"
+          :nested-tools="ctx.getSubagentChildTools(messageId, step.item.toolCallId)"
+          @approve="ctx.approveToolCall($event, true)" @reject="ctx.approveToolCall($event, false)" />
+      </template>
     </div>
   </section>
 </template>
@@ -64,6 +83,7 @@ const summary = computed(() => {
 .reply-tool-segment-chevron { transition: transform 150ms ease; }
 .reply-tool-segment--expanded .reply-tool-segment-chevron { transform: rotate(90deg); }
 .reply-tool-segment-scroll { display: flex; flex-direction: column; gap: 4px; max-height: min(360px, 44dvh); overflow: auto; padding: 3px 6px 6px; scrollbar-gutter: stable; }
+.reply-tool-segment-thinking { flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) {
   .reply-tool-running { animation: none; }
   .reply-tool-segment-chevron { transition: none; }

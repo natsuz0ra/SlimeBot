@@ -65,7 +65,10 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const pendingPlanConfirmation = ref<ChatRuntimeState['pendingPlanConfirmation']>(null)
   const pendingApprovalToolCallIds = computed(() => replyBatches.value.flatMap((batch) => getBatchApprovalToolCallIds(batch.toolCalls)))
   const pendingEditMessageId = ref('')
-  const latestEditableUserMessageId = computed(() => (pendingEditMessageId.value || hasNewerHistory.value) ? '' : findLatestEditableUserMessageId(messages.value, waiting.value, failedUserMessageIds.value))
+  const latestEditableUserMessageId = computed(() => {
+    if (isMessagePlatformSessionId(currentSessionId.value) || pendingEditMessageId.value || hasNewerHistory.value) return ''
+    return findLatestEditableUserMessageId(messages.value, waiting.value, failedUserMessageIds.value)
+  })
   const pendingQuestions = ref<ChatRuntimeState['pendingQuestions']>(null)
 
   const ws = new ChatSocket()

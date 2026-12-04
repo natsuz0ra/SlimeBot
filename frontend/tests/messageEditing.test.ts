@@ -30,6 +30,23 @@ test('findLatestEditableUserMessageId returns the latest persisted user message'
   assert.equal(findLatestEditableUserMessageId(messages, false, new Set()), 'u2')
 })
 
+test('findLatestEditableUserMessageId blocks legacy and routed message platform sessions', () => {
+  for (const sessionId of [
+    'im-platform-session',
+    'im-platform-session:feishu',
+    'im-platform-session:telegram:3d375e45-7623-435a-b12e-dc69d4801b61',
+  ]) {
+    const messages = [{ ...message('u1', 'user', 1), sessionId }]
+    assert.equal(findLatestEditableUserMessageId(messages, false, new Set()), '', sessionId)
+  }
+})
+
+test('the chat runtime checks the current session before selecting an editable message', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../src/stores/chatSessionRuntime.ts'), 'utf8')
+
+  assert.match(source, /const latestEditableUserMessageId = computed\(\(\) => \{\s*if \(isMessagePlatformSessionId\(currentSessionId\.value\)/)
+})
+
 test('findLatestEditableUserMessageId blocks while waiting and failed local messages', () => {
   const messages = [message('u1', 'user', 1), message('failed', 'user')]
 

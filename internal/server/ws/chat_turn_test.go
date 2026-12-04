@@ -27,6 +27,34 @@ func (wsTurnProvider) StreamChatWithTools(_ context.Context, _ llmsvc.ModelRunti
 	return &llmsvc.StreamResult{Type: llmsvc.StreamResultText}, nil
 }
 
+func TestWSRejectsMessagePlatformEditsBeforeStartingTurn(t *testing.T) {
+	// Leave the chat service unset so any attempt to enter the turn path fails.
+	controller := NewController(nil, nil)
+	for _, sessionID := range []string{
+		"im-platform-session",
+		"im-platform-session:feishu",
+		"im-platform-session:telegram:3d375e45-7623-435a-b12e-dc69d4801b61",
+	} {
+		t.Run(sessionID, func(t *testing.T) {
+			var events []any
+			ok := controller.handleChatIncoming(t.Context(), func(payload any) bool {
+				events = append(events, payload)
+				return true
+			}, newApprovalBroker(), &activeChatCanceler{}, chatIncoming{
+				Type: "chat_edit", SessionID: sessionID, ModelID: "model", MessageID: "user-message", Content: "edited",
+			})
+			if !ok || len(events) != 1 {
+				t.Fatalf("handleChatIncoming = %t, events = %+v, want one error event and an open connection", ok, events)
+			}
+			event, ok := events[0].(wsError)
+			if !ok || event.Type != "error" || event.SessionID == nil || *event.SessionID != sessionID ||
+				event.Error != "Message platform session messages cannot be edited." {
+				t.Fatalf("unexpected edit response: %+v", events[0])
+			}
+		})
+	}
+}
+
 func TestWSAdaptsChatAndEditToRecordedTurns(t *testing.T) {
 	ctx := context.Background()
 	repo := repositories.New(repositories.NewSQLiteDBTest(t, "ws_chat_turns"))

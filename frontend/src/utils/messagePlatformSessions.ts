@@ -23,7 +23,7 @@ export function isMessagePlatformSessionId(id: string | undefined): boolean {
 }
 
 export function canManageSession(id: string): boolean {
-  return !isMessagePlatformSessionId(id) || isRoutedPlatformSessionId(id)
+  return Boolean(id.trim())
 }
 
 function platformBrand(platform: string): string {

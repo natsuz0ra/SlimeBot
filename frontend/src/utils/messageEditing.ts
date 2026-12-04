@@ -1,11 +1,13 @@
 import type { MessageItem } from '@/api/chat'
 import type { AssistantReplyBatch } from '@/utils/replyBatchBuilder'
+import { isMessagePlatformSessionId } from './messagePlatformSessions'
 
 export function findLatestEditableUserMessageId(messages: MessageItem[], waiting: boolean, failedMessageIds: Set<string>) {
   if (waiting) return ''
   for (let i = messages.length - 1; i >= 0; i--) {
     const item = messages[i]!
     if (item.role !== 'user') continue
+    if (isMessagePlatformSessionId(item.sessionId)) return ''
     if (failedMessageIds.has(item.id)) return ''
     if (typeof item.seq !== 'number') return ''
     return item.id

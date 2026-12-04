@@ -88,7 +88,7 @@ const isDragOver = computed(() => dragDepth.value > 0 && canAcceptChatDrop.value
 const checkpointSessionId = ref<string>()
 const checkpointSession = computed(() => {
   const session = sessions.currentSession
-  if (sessions.canManageCurrentSession && session?.workingDirectory?.trim() && !isTasksWorkspace.value) return session
+  if (sessions.canManageCurrentSession && !sessions.isMessagePlatformSession && session?.workingDirectory?.trim() && !isTasksWorkspace.value) return session
 })
 const privacyMappingTarget = ref<{ id: string; name: string; busy: boolean; error: string }>()
 const announcePrivacyMappingCleared = ref(false)

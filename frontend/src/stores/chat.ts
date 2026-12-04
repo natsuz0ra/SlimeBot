@@ -523,15 +523,15 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function sendEditedMessage(messageId: string, content: string, modelId: string, thinkingLevel: string = 'off', subagentModelId: string = '') {
+    const sessionId = currentSessionId.value
     const trimmed = content.trim()
-    if (!trimmed || !messageId || messageId !== latestEditableUserMessageId.value) {
+    if (isMessagePlatformSessionId(sessionId) || !trimmed || !messageId || messageId !== latestEditableUserMessageId.value) {
       return false
     }
     if (!modelId) {
       connectionError.value = 'modelId is required'
       return false
     }
-    const sessionId = currentSessionId.value
     if (!sessionId || !isSocketReady.value) {
       connectionError.value = 'socket is not connected'
       return false

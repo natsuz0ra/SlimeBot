@@ -3,10 +3,13 @@ package controller
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	"slimebot/internal/repositories"
 	sessionsvc "slimebot/internal/services/session"
 	"strings"
 	"testing"
@@ -26,6 +29,53 @@ func TestCreateSession_ReturnsBadRequestForMalformedJSON(t *testing.T) {
 
 	if resp.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d body=%s", resp.Code, resp.Body.String())
+	}
+}
+
+func TestLegacyPlatformSessionsCanBeRenamedAndDeleted(t *testing.T) {
+	ctx := context.Background()
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "legacy_platform_sessions"))
+	t.Cleanup(func() { _ = repo.Close() })
+	controller := NewHTTPController(sessionsvc.NewSessionService(repo), nil, nil, nil, nil, nil, nil, nil, nil)
+	router := chi.NewRouter()
+	router.Patch("/sessions/{id}/name", func(w http.ResponseWriter, r *http.Request) {
+		controller.RenameSession(NewChiContext(w, r))
+	})
+	router.Delete("/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		controller.DeleteSession(NewChiContext(w, r))
+	})
+
+	for _, id := range []string{"im-platform-session", "im-platform-session:feishu"} {
+		t.Run(id, func(t *testing.T) {
+			if _, err := repo.CreateSessionWithID(ctx, id, "Original name"); err != nil {
+				t.Fatal(err)
+			}
+
+			path := "/sessions/" + id
+			request := httptest.NewRequest(http.MethodPatch, path+"/name", strings.NewReader(`{"name":"New name"}`))
+			request.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != http.StatusNoContent {
+				t.Fatalf("rename status = %d, want %d: %s", response.Code, http.StatusNoContent, response.Body.String())
+			}
+			session, err := repo.GetSessionByID(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if session.Name != "New name" {
+				t.Fatalf("renamed session name = %q, want %q", session.Name, "New name")
+			}
+
+			response = httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, path, nil))
+			if response.Code != http.StatusNoContent {
+				t.Fatalf("delete status = %d, want %d: %s", response.Code, http.StatusNoContent, response.Body.String())
+			}
+			if _, err := repo.GetSessionByID(ctx, id); !errors.Is(err, apperrors.ErrNotFound) {
+				t.Fatalf("deleted session lookup error = %v, want %v", err, apperrors.ErrNotFound)
+			}
+		})
 	}
 }
 

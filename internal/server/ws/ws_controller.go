@@ -493,6 +493,9 @@ func (w *Controller) handleChatIncoming(
 	if sessionID == "" {
 		return enqueue(wsError{Type: "error", SessionID: new(""), Error: "sessionId is required"})
 	}
+	if incoming.Type == "chat_edit" && constants.IsMessagePlatformSessionID(sessionID) {
+		return enqueue(wsError{Type: "error", SessionID: new(sessionID), Error: "Message platform session messages cannot be edited."})
+	}
 
 	session, err := w.chatService.EnsureSession(sessionCtx, sessionID)
 	if err != nil {

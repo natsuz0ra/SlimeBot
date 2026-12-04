@@ -1125,7 +1125,7 @@ onUnmounted(() => {
                 :session-id="store.currentSessionId" :directory="workspaceDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"
                 :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed"
                 :requested-path="requestedPath" :requested-file="requestedFile"
-                :can-quote="!sessions.isMessagePlatformSession" :can-checkpoint="Boolean(checkpointSession)"
+                :can-quote="!sessions.isMessagePlatformSession" :can-checkpoint="Boolean(checkpointSession)" :editor-available="editorAvailable"
                 @refresh="refreshWorkspace" @quote="quoteWorkspacePath" @checkpoints="openCheckpoints"
               />
               <p v-else class="desktop-panel-empty">{{ t('slashNeedsWorkspace') }}</p>

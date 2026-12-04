@@ -119,16 +119,18 @@ func TestParseExecRunConfigSandboxPermissionsDefaultAndValidation(t *testing.T) 
 		t.Fatalf("expected default sandbox permissions, got %q", cfg.sandboxPermissions)
 	}
 
-	cfg, err = parseExecRunConfig(map[string]any{
-		"command":             "go version",
-		"description":         "Check Go version",
-		"sandbox_permissions": "required_approval",
-	})
-	if err != nil {
-		t.Fatalf("unexpected required_approval error: %v", err)
-	}
-	if cfg.sandboxPermissions != "required_approval" {
-		t.Fatalf("expected required_approval, got %q", cfg.sandboxPermissions)
+	for _, permissions := range []string{"required_approval", "require_approval", " REQUIRE_ESCALATED "} {
+		if got := NormalizeSandboxPermissions(permissions); got != "required_approval" {
+			t.Errorf("NormalizeSandboxPermissions(%q) = %q, want required_approval", permissions, got)
+		}
+		cfg, err := parseExecRunConfig(map[string]any{
+			"command":             "go version",
+			"description":         "Check Go version",
+			"sandbox_permissions": permissions,
+		})
+		if err != nil || cfg.sandboxPermissions != "required_approval" {
+			t.Errorf("sandbox_permissions %q parsed as %q, error: %v", permissions, cfg.sandboxPermissions, err)
+		}
 	}
 
 	_, err = parseExecRunConfig(map[string]any{

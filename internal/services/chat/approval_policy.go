@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"slimebot/internal/constants"
+	"slimebot/internal/tools"
 )
 
 type toolRiskTier int
@@ -240,8 +241,13 @@ func classifyFileMutationRisk(params map[string]any, workingDir string) (toolRis
 
 func extractMutationTargetPaths(params map[string]any) []string {
 	var paths []string
-	if single, ok := params["file_path"].(string); ok && strings.TrimSpace(single) != "" {
-		paths = append(paths, strings.TrimSpace(single))
+	single, _ := params["file_path"].(string)
+	single = strings.TrimSpace(single)
+	if params["writes"] == nil && params["edits"] == nil {
+		single = tools.SingleFilePathParam(params)
+	}
+	if single != "" {
+		paths = append(paths, single)
 	}
 	for _, key := range []string{"writes", "edits"} {
 		rawList, ok := params[key]

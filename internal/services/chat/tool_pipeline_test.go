@@ -77,6 +77,31 @@ func TestResolveToolInvocation_TodoUpdateAlias(t *testing.T) {
 	}
 }
 
+func TestResolveToolInvocation_BareSingleCommandTool(t *testing.T) {
+	invocation, err := resolveToolInvocation(llmsvc.ToolCallInfo{Name: "file_read"}, nil, constants.ApprovalModeStandard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if invocation.toolName != "file_read" || invocation.command != "read" || invocation.modelFuncName != "file_read__read" {
+		t.Fatalf("unexpected file_read invocation: %+v", invocation)
+	}
+}
+
+func TestResolveToolInvocation_SuggestsSupportedFunctions(t *testing.T) {
+	for name, want := range map[string]string{
+		"file_read__file_path": `unknown tool "file_read__file_path": use file_read__read`,
+		"todo__items":          `unknown tool "todo__items": supported functions: todo__list, todo_update`,
+		"activate_skill__name": `unknown tool "activate_skill__name": use activate_skill`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := resolveToolInvocation(llmsvc.ToolCallInfo{Name: name}, nil, constants.ApprovalModeStandard)
+			if err == nil || err.Error() != want {
+				t.Fatalf("error = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestResolveToolInvocation_MCPUsesDisplayNamesAndKeepsExecutionMetadata(t *testing.T) {
 	tc := llmsvc.ToolCallInfo{
 		ID:        "call_mcp",
@@ -298,15 +323,11 @@ func TestApplyParamApprovalPolicy_RequiredApprovalForcesManual(t *testing.T) {
 		requiresApproval: false,
 		approvalPolicy:   toolApprovalPolicyNone,
 	}
-	got := applyParamApprovalPolicy(invocation, map[string]any{"sandbox_permissions": "required_approval"})
-	if !got.requiresApproval {
-		t.Fatal("required_approval should force approval")
-	}
-	if !got.escalationGrant {
-		t.Fatal("explicit approval must carry an escalation grant")
-	}
-	if got.approvalPolicy != toolApprovalPolicyManual {
-		t.Fatalf("approval policy = %s, want manual", got.approvalPolicy)
+	for _, permissions := range []string{"required_approval", "require_approval", " REQUIRE_ESCALATED "} {
+		got := applyParamApprovalPolicy(invocation, map[string]any{"sandbox_permissions": permissions})
+		if !got.requiresApproval || !got.escalationGrant || got.approvalPolicy != toolApprovalPolicyManual {
+			t.Errorf("sandbox_permissions %q should require manual approval with an escalation grant: %+v", permissions, got)
+		}
 	}
 }
 

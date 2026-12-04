@@ -12,6 +12,45 @@ import (
 	llmsvc "slimebot/internal/services/llm"
 )
 
+func TestToolDispatcherRejectsUnknownCommandAndAdmitsAllowedAlias(t *testing.T) {
+	ctx := t.Context()
+	run := contextsvc.Ephemeral(nil, nil)
+	defer run.Close()
+	var started []string
+	dispatcher := &ToolDispatcher{
+		agent: NewAgentService(nil, nil, nil), contextRun: run,
+		callbacks: AgentCallbacks{OnToolCallStart: func(req ApprovalRequest) error {
+			started = append(started, req.ModelFuncName)
+			return nil
+		}},
+		unavailableTools: map[string]bool{"glob__find": true},
+	}
+	calls := []llmsvc.ToolCallInfo{
+		{ID: "unknown", Name: "file_read__file_path", Arguments: "{}"},
+		{ID: "alias", Name: "file_read", Arguments: "{}"},
+		{ID: "restricted", Name: "grep", Arguments: "{}"},
+		{ID: "unavailable", Name: "glob", Arguments: "{}"},
+	}
+	batch := toolCallBatch{ToolDispatcher: dispatcher, opts: AgentLoopOptions{
+		PlanMode: true, AllowedToolFunctions: map[string]struct{}{"file_read__read": {}, "glob__find": {}},
+	}}
+	if err := batch.dispatch(ctx, calls); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(started, []string{"file_read__read"}) {
+		t.Fatalf("tool starts = %v", started)
+	}
+	want := []string{"use file_read__read", "file_path is required", "restricted agent run", "no longer available"}
+	if len(batch.messages) != len(want) {
+		t.Fatalf("tool messages = %+v", batch.messages)
+	}
+	for i, message := range batch.messages {
+		if message.ToolCallID != calls[i].ID || !strings.Contains(message.Content, want[i]) {
+			t.Errorf("tool result = %+v, want call %s and text %q", message, calls[i].ID, want[i])
+		}
+	}
+}
+
 func TestToolDispatcherReplaysResultsInCallOrderAndDefersImages(t *testing.T) {
 	ctx := context.Background()
 	model := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}

@@ -17,6 +17,14 @@ const (
 	fileWriteMaxSizeBytes   = 1024 * 1024
 )
 
+// SingleFilePathParam returns the path supplied to a file tool in single-file mode.
+func SingleFilePathParam(params map[string]any) string {
+	if path := paramStringTrim(params, "file_path"); path != "" {
+		return path
+	}
+	return paramStringTrim(params, "path")
+}
+
 func resolveFilePath(raw string, contexts ...context.Context) (string, error) {
 	path := strings.TrimSpace(raw)
 	if path == "" {

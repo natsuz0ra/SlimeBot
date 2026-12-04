@@ -2,10 +2,12 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +119,58 @@ func TestGlobFindSortsLimitsAndTruncates(t *testing.T) {
 	}
 }
 
+func TestGlobFindExcludesNoiseUnlessExplicitlyRequested(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []string{
+		"root.txt", ".slimebot/settings.txt", ".git/git.txt", ".git/.git/inner.txt",
+		"nested/node_modules/dependency.txt", ".hg/hg.txt", ".svn/svn.txt",
+		"nested/__pycache__/cache.txt", ".venv/venv.txt", "node_modules_backup/backup.txt", "worktree/.git",
+	} {
+		path := filepath.Join(root, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, path, pattern string
+		want                []string
+	}{
+		{"broad pattern", root, "**/*.txt", []string{".slimebot/settings.txt", "node_modules_backup/backup.txt", "root.txt"}},
+		{"same-name file", root, "**/*", []string{".slimebot/settings.txt", "node_modules_backup/backup.txt", "root.txt", "worktree/.git"}},
+		{"explicit git pattern", root, ".git/**", []string{".git/.git/inner.txt", ".git/git.txt"}},
+		{"absolute git pattern", root, filepath.Join(root, ".git", "*.txt"), []string{".git/.git/inner.txt", ".git/git.txt"}},
+		{"explicit dependency pattern", root, "**/node_modules/**", []string{"nested/node_modules/dependency.txt"}},
+		{"explicit search root", filepath.Join(root, ".git"), "**/*.txt", []string{".git/inner.txt", "git.txt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := (&globTool{}).find(t.Context(), map[string]any{"path": tc.path, "pattern": tc.pattern})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, paths, _ := strings.Cut(res.Output, "\n")
+			got := strings.Split(filepath.ToSlash(paths), "\n")
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("files = %v, want %v\n%s", got, tc.want, res.Output)
+			}
+		})
+	}
+}
+
+func TestGlobFindWithMissingAbsolutePatternDirectory(t *testing.T) {
+	root := t.TempDir()
+	res, err := (&globTool{}).find(t.Context(), map[string]any{
+		"path": root, "pattern": filepath.Join(root, "missing", "*.go"),
+	})
+	if err != nil || res.Output != "No files found." {
+		t.Fatalf("glob result=%+v, err=%v", res, err)
+	}
+}
+
 func TestGlobFindReturnsPartialResultsWhenRipgrepHitsUnreadablePaths(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a shell script fake rg")
@@ -190,6 +244,45 @@ func TestRunRipgrepPartialModeKeepsInvalidPatternErrors(t *testing.T) {
 	_, err := runRipgrepWithOptions(context.Background(), []string{"--files"}, t.TempDir(), ripgrepRunOptions{allowPartialOutput: true})
 	if err == nil || !strings.Contains(err.Error(), "error parsing glob") {
 		t.Fatalf("expected invalid pattern error to be preserved, got %v", err)
+	}
+}
+
+func TestRunRipgrepReturnsPartialOutputOnTimeout(t *testing.T) {
+	const helperEnv = "SLIMEBOT_TEST_RIPGREP_TIMEOUT_HELPER"
+	if os.Getenv(helperEnv) == "1" {
+		fmt.Println("match.txt")
+		time.Sleep(time.Minute)
+		return
+	}
+
+	exeDir := t.TempDir()
+	vendor := filepath.Join(exeDir, "vendor", "ripgrep", ripgrepPlatformDir())
+	if err := os.MkdirAll(vendor, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(testExe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vendor, ripgrepExecutableName()), data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	restore := setRipgrepTestOverrides(ripgrepTestOverrides{
+		lookPath:   func(string) (string, error) { return "", exec.ErrNotFound },
+		executable: func() (string, error) { return filepath.Join(exeDir, "slimebot"), nil },
+	})
+	defer restore()
+	t.Setenv(helperEnv, "1")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	result, err := runRipgrepWithOptions(ctx, []string{"-test.run=^TestRunRipgrepReturnsPartialOutputOnTimeout$"}, "--", ripgrepRunOptions{allowPartialOutput: true})
+	if err != nil || !result.truncated || !slices.Equal(result.lines, []string{"match.txt"}) {
+		t.Fatalf("timeout result = %+v, err = %v", result, err)
 	}
 }
 

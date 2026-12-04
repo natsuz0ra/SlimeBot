@@ -280,7 +280,7 @@ func parseExecRunConfig(params map[string]any, contexts ...context.Context) (exe
 	if cfg.shell == "" {
 		cfg.shell = "auto"
 	}
-	cfg.sandboxPermissions = normalizeSandboxPermissions(paramString(params, "sandbox_permissions"))
+	cfg.sandboxPermissions = NormalizeSandboxPermissions(paramString(params, "sandbox_permissions"))
 	if cfg.sandboxPermissions == "" {
 		cfg.sandboxPermissions = execSandboxPermissionsDefault
 	}
@@ -316,8 +316,15 @@ func parseExecRunConfig(params map[string]any, contexts ...context.Context) (exe
 	return cfg, nil
 }
 
-func normalizeSandboxPermissions(raw string) string {
-	return strings.ToLower(strings.TrimSpace(raw))
+// NormalizeSandboxPermissions maps permission aliases to the canonical exec value.
+func NormalizeSandboxPermissions(raw string) string {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	switch value {
+	case "require_approval", "require_escalated":
+		return execSandboxPermissionsReqApproval
+	default:
+		return value
+	}
 }
 
 func resolveTimeoutMs(raw string) int {

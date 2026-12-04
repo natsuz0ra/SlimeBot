@@ -101,7 +101,7 @@ func parseFileWriteRequests(params map[string]any) ([]fileWriteRequest, error) {
 		}
 		return requests, nil
 	}
-	filePath := paramStringTrim(params, "file_path")
+	filePath := SingleFilePathParam(params)
 	if filePath == "" {
 		return nil, fmt.Errorf("file_path is required when writes is not provided")
 	}

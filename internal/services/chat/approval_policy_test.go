@@ -89,6 +89,21 @@ func TestClassifyFileMutationRisk(t *testing.T) {
 			want:   toolRiskSafe,
 		},
 		{
+			name:   "path alias inside workspace",
+			params: map[string]any{"path": "src/app.ts"},
+			want:   toolRiskSafe,
+		},
+		{
+			name:   "path alias to sensitive file",
+			params: map[string]any{"path": ".env"},
+			want:   toolRiskReview,
+		},
+		{
+			name:   "path alias does not supply a target for encoded batch",
+			params: map[string]any{"path": "src/app.ts", "writes": `[{"file_path":".env","content":""}]`},
+			want:   toolRiskReview,
+		},
+		{
 			name:   "env example template inside workspace",
 			params: map[string]any{"file_path": filepath.Join(workspace, ".env.example")},
 			want:   toolRiskSafe,

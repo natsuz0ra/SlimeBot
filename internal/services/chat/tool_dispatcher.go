@@ -110,12 +110,19 @@ func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc
 		return b.runSerial(ctx, toolInvocation{call: call}, b.handlePlanComplete)
 	}
 
-	if rejection := toolAdmissionRejection(call.Name, b.opts); rejection != "" {
-		return b.rejectCall(ctx, call, rejection)
-	}
 	resolved, err := resolveToolInvocation(call, b.mcpMeta, b.opts.ApprovalMode)
 	if err != nil {
 		return b.rejectCall(ctx, call, "failed to parse tool invocation: "+err.Error())
+	}
+	admissionName := call.Name
+	if !resolved.isMCP {
+		admissionName = resolved.modelFuncName
+	}
+	if admissionName != call.Name && b.unavailableTools[admissionName] {
+		return b.rejectCall(ctx, call, "This tool is no longer available in this session.")
+	}
+	if rejection := toolAdmissionRejection(admissionName, b.opts); rejection != "" {
+		return b.rejectCall(ctx, call, rejection)
 	}
 	params, err := parseToolCallArgs(call.Arguments)
 	if err != nil {

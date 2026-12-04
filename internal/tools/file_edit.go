@@ -144,7 +144,7 @@ func parseFileEditRequests(params map[string]any) ([]fileEditRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	filePath := paramStringTrim(params, "file_path")
+	filePath := SingleFilePathParam(params)
 	oldString := paramString(params, "old_string")
 	newString := paramString(params, "new_string")
 	strictMode := strings.TrimSpace(paramString(params, "strict_mode"))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"slimebot/internal/constants"
@@ -38,19 +39,9 @@ const (
 
 // resolveToolInvocation normalizes a model function name into a tool invocation.
 func resolveToolInvocation(tc llmsvc.ToolCallInfo, mcpToolMeta map[string]mcp.ToolMeta, approvalMode string) (resolvedToolInvocation, error) {
-	if meta, ok := tools.MetadataForFunction(tc.Name); ok && meta.StableName && meta.DefaultCommand != "" {
-		policy := determineToolApprovalPolicy(meta.Name, false, approvalMode)
-		return resolvedToolInvocation{
-			toolName:         meta.Name,
-			command:          meta.DefaultCommand,
-			isMCP:            false,
-			modelFuncName:    tc.Name,
-			requiresApproval: policy != toolApprovalPolicyNone,
-			approvalPolicy:   policy,
-		}, nil
-	}
-	toolName, command, err := parseToolCallName(tc.Name)
-	if mcpMeta, ok := mcpToolMeta[tc.Name]; ok {
+	meta, _ := tools.MetadataForTool(tc.Name)
+	stableName := meta.StableName && meta.DefaultCommand != ""
+	if mcpMeta, ok := mcpToolMeta[tc.Name]; ok && !stableName {
 		policy := determineToolApprovalPolicy(mcpMeta.ServerAlias, true, approvalMode)
 		serverName := strings.TrimSpace(mcpMeta.ServerName)
 		if serverName == "" {
@@ -70,6 +61,26 @@ func resolveToolInvocation(tc llmsvc.ToolCallInfo, mcpToolMeta map[string]mcp.To
 			approvalPolicy:   policy,
 		}, nil
 	}
+	toolName, command, modelFuncName := meta.Name, meta.DefaultCommand, tc.Name
+	var err error
+	if !stableName {
+		toolName, command, err = parseToolCallName(tc.Name)
+		if err != nil {
+			toolName = tc.Name
+		}
+	}
+	if tool, ok := tools.Get(toolName); ok {
+		commands := tool.Commands()
+		if err != nil && len(commands) == 1 {
+			toolName, command = tool.Name(), commands[0].Name
+			modelFuncName = tools.ModelFunctionName(toolName, command)
+			err = nil
+		} else if err == nil && !slices.ContainsFunc(commands, func(candidate tools.Command) bool {
+			return candidate.Name == command
+		}) {
+			return resolvedToolInvocation{}, invalidToolCommand(tc.Name, toolName, commands)
+		}
+	}
 	if err != nil {
 		return resolvedToolInvocation{}, err
 	}
@@ -81,10 +92,24 @@ func resolveToolInvocation(tc llmsvc.ToolCallInfo, mcpToolMeta map[string]mcp.To
 		toolName:         toolName,
 		command:          command,
 		isMCP:            false,
-		modelFuncName:    tc.Name,
+		modelFuncName:    modelFuncName,
 		requiresApproval: policy != toolApprovalPolicyNone,
 		approvalPolicy:   policy,
 	}, nil
+}
+
+func invalidToolCommand(name, toolName string, commands []tools.Command) error {
+	if tools.IsStableNameTool(toolName) {
+		return fmt.Errorf("unknown tool %q: use %s", name, toolName)
+	}
+	if len(commands) == 1 {
+		return fmt.Errorf("unknown tool %q: use %s", name, tools.ModelFunctionName(toolName, commands[0].Name))
+	}
+	functions := make([]string, 0, len(commands))
+	for _, command := range commands {
+		functions = append(functions, tools.ModelFunctionName(toolName, command.Name))
+	}
+	return fmt.Errorf("unknown tool %q: supported functions: %s", name, strings.Join(functions, ", "))
 }
 
 func applyParamApprovalPolicy(invocation resolvedToolInvocation, params map[string]any) resolvedToolInvocation {
@@ -92,7 +117,8 @@ func applyParamApprovalPolicy(invocation resolvedToolInvocation, params map[stri
 }
 
 func applyParamApprovalPolicyWithMode(invocation resolvedToolInvocation, approvalMode string, params map[string]any, noOSSandbox bool) resolvedToolInvocation {
-	if !invocation.isExecRun() || !strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", params["sandbox_permissions"])), "required_approval") {
+	permissions, _ := params["sandbox_permissions"].(string)
+	if !invocation.isExecRun() || tools.NormalizeSandboxPermissions(permissions) != "required_approval" {
 		return invocation
 	}
 	invocation.escalationGrant = true

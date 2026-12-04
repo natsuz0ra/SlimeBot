@@ -252,6 +252,17 @@ function showWindow() {
   window.focus()
 }
 
+function openExternalWebUrl(url) {
+  try {
+    const target = new URL(url)
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return false
+    void shell.openExternal(target.href)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function makeWindow(origin) {
   const dark = nativeTheme.shouldUseDarkColors
   const savedBounds = readWindowBounds()
@@ -303,10 +314,12 @@ function makeWindow(origin) {
     window.webContents.send('desktop:close-requested')
   })
   window.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(`${rendererOrigin}/`)) event.preventDefault()
+    if (url.startsWith(`${rendererOrigin}/`)) return
+    event.preventDefault()
+    openExternalWebUrl(url)
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url)
+    openExternalWebUrl(url)
     return { action: 'deny' }
   })
   void window.loadURL(origin)

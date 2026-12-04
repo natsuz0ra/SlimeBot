@@ -17,6 +17,7 @@ import (
 	schedulesvc "slimebot/internal/services/schedule"
 	sessionsvc "slimebot/internal/services/session"
 	settingssvc "slimebot/internal/services/settings"
+	skillsvc "slimebot/internal/services/skill"
 	subagentsvc "slimebot/internal/services/subagent"
 	"slimebot/internal/services/terminal"
 	"slimebot/internal/updater"
@@ -84,6 +85,7 @@ type skillPackageService interface {
 }
 
 type skillRuntimeService interface {
+	ForCLIWorkspace(context.Context) *skillsvc.SkillRuntimeService
 	ListSkills() ([]domain.Skill, error)
 	DeleteSkillByID(id string) error
 	SetSkillEnabled(id string, enabled bool) error
@@ -125,6 +127,7 @@ type HTTPController struct {
 	platforms        messagePlatformConfigService
 	platformManager  *platforms.Manager
 	platformConfigMu sync.Mutex
+	daemonDBPath     string
 	plans            planService
 	chatUsage        chatContextUsageService
 	schedule         *schedulesvc.Service

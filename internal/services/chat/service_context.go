@@ -5,15 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slimebot/internal/apperrors"
-	"slimebot/internal/logging"
-	"slimebot/internal/mcp"
 	"strings"
 	"sync"
 	"time"
 
+	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	"slimebot/internal/logging"
+	"slimebot/internal/mcp"
+	sandboxpolicy "slimebot/internal/sandbox"
 	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
 	"slimebot/internal/tools"
@@ -225,7 +226,11 @@ func (s *ChatService) buildDynamicContextTail(ctx context.Context, sessionID str
 			return nil, err
 		}
 		if session != nil {
+			ctx = s.withSessionCLIWorkspace(ctx, session)
 			workingDirectory = session.WorkingDirectory
+		}
+		if workingDirectory == "" && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceCLI {
+			workingDirectory = sandboxpolicy.WorkingDirectoryFromContext(ctx)
 		}
 	}
 	messages := make([]llmsvc.ChatMessage, 0, 4)
@@ -239,8 +244,8 @@ func (s *ChatService) buildDynamicContextTail(ctx context.Context, sessionID str
 			messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: projectPrompt, ContextLayer: "project"})
 		}
 	}
-	if s.skillRuntime != nil {
-		catalog, _, err := s.skillRuntime.BuildCatalogPrompt()
+	if runtime := s.skillRuntime.ForCLIWorkspace(ctx); runtime != nil {
+		catalog, _, err := runtime.BuildCatalogPrompt()
 		if err != nil {
 			return nil, err
 		}
@@ -257,10 +262,20 @@ func (s *ChatService) buildDynamicContextTail(ctx context.Context, sessionID str
 			messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: strings.TrimSpace(block), ContextLayer: "memory"})
 		}
 	}
-	if runtimePrompt := strings.TrimSpace(s.buildRuntimeEnvironmentPrompt(workingDirectory)); runtimePrompt != "" {
-		messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: runtimePrompt, ContextLayer: "runtime"})
-	}
+	runtimePrompt := strings.Join(nonEmptyStrings(s.buildRuntimeEnvironmentPrompt(workingDirectory), responseStyleHint(ctx)), "\n\n")
+	messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: runtimePrompt, ContextLayer: "runtime"})
 	return messages, nil
+}
+
+func responseStyleHint(ctx context.Context) string {
+	switch constants.ClientSurfaceFromContext(ctx) {
+	case constants.ClientSurfaceMessaging:
+		return "You are replying on a messaging platform. Keep paragraphs short and easy to scan on a phone.\nUse tight bullet points in place of wide Markdown tables or deeply nested headings. Omit filler."
+	case constants.ClientSurfaceScheduled:
+		return "You are running a scheduled task. Write concise, push-ready output without a conversational preamble.\nFollow any explicit instruction to suppress delivery."
+	default:
+		return "Use concise Markdown. Use clear file paths and code blocks when relevant."
+	}
 }
 
 func nonEmptyStrings(values ...string) []string {

@@ -37,6 +37,7 @@ func StripContentMarkers(input string) string {
 type ChatTurnRequest struct {
 	SessionID            string
 	RequestID            string
+	Surface              string
 	ReceivedAt           time.Time
 	Content              string
 	DisplayContent       string
@@ -47,6 +48,7 @@ type ChatTurnRequest struct {
 	SubagentModelID      string
 	ApprovalModeOverride string
 	EditMessageID        string
+	PlatformOrigin       *domain.ScheduledTaskDeliveryOrigin
 }
 
 type chatTurnState struct {
@@ -151,6 +153,7 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	if req.ReceivedAt.IsZero() {
 		req.ReceivedAt = time.Now()
 	}
+	ctx = constants.WithClientSurface(ctx, req.Surface)
 	sessionID, requestID := req.SessionID, req.RequestID
 	ctx = llmsvc.WithPrivacyScope(ctx, sessionID, requestID, "chat")
 	ctx = usagesvc.WithScope(ctx, usagesvc.Scope{RootSessionID: sessionID, SessionID: sessionID, RequestID: requestID, WorkingDirectory: sandboxpolicy.WorkingDirectoryFromContext(ctx)})
@@ -167,6 +170,14 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	}
 	if err != nil {
 		return nil, err
+	}
+	ctx = s.withSessionCLIWorkspace(ctx, session)
+	if !s.runContext.IsCLI && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceCLI && session.WorkingDirectory == "" {
+		if directory := sandboxpolicy.WorkingDirectoryFromContext(ctx); directory != "" {
+			copy := *session
+			copy.WorkingDirectory = directory
+			session = &copy
+		}
 	}
 	engine, err := s.resolveTurnEngine(session, req.ModelID)
 	if err != nil {

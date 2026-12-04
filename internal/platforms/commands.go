@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -468,6 +469,7 @@ func (d *Dispatcher) skillCommand(q commandRequest, known bool) (commandResult, 
 	if err != nil {
 		return commandResult{}, err
 	}
+	skills = slices.DeleteFunc(slices.Clone(skills), func(skill domain.Skill) bool { return skill.Hidden })
 	if q.name == "skills" {
 		lines := []string{"Enabled skills"}
 		for _, skill := range skills {

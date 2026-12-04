@@ -10,23 +10,24 @@ import (
 
 // InboundMessage is the normalized inbound shape from a platform.
 type InboundMessage struct {
-	Platform      string
-	ConfigID      string
-	SessionID     string
-	ChatID        string
-	SenderID      string
-	SenderName    string
-	MessageID     string
-	ThreadID      string
-	IsGroup       bool
-	IsMentioned   bool
-	Text          string
-	Attachments   []InboundAttachment
-	AttachmentIDs []string
-	Metadata      map[string]string
-	commandAdmin  bool
-	canRunCommand func(string) bool
-	choice        *commandChoice
+	Platform         string
+	ConfigID         string
+	SessionID        string
+	ChatID           string
+	SenderID         string
+	SenderName       string
+	MessageID        string
+	ThreadID         string
+	IsGroup          bool
+	IsMentioned      bool
+	Text             string
+	Attachments      []InboundAttachment
+	AttachmentIDs    []string
+	Metadata         map[string]string
+	ShowToolProgress bool
+	commandAdmin     bool
+	canRunCommand    func(string) bool
+	choice           *commandChoice
 }
 
 // InboundAttachment holds basic metadata for a platform-side attachment.

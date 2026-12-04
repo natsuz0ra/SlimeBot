@@ -39,12 +39,12 @@ func TestNDJSONAuthenticationOriginTagAndReplyTopic(t *testing.T) {
 				t.Errorf("unexpected ntfy query: %s", r.URL.RawQuery)
 				http.NotFound(w, r)
 			}
-		case "POST /outgoing":
+		case "POST /outgoing", "POST /scheduled-topic":
 			if r.Header.Get("X-SlimeBot-Origin") != "1" || r.Header.Get("X-Tags") != originTag {
 				t.Error("missing origin markers")
 			}
 			data, _ := io.ReadAll(r.Body)
-			sends <- string(data)
+			sends <- r.URL.Path + ": " + string(data)
 		default:
 			t.Errorf("unexpected ntfy request: %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
@@ -59,12 +59,22 @@ func TestNDJSONAuthenticationOriginTagAndReplyTopic(t *testing.T) {
 	a := rt.(*adapter)
 	platformtest.Probe(t, a)
 	platformtest.Start(t, a)
-	if got := platformtest.Await(t, sends); got != "reply: hello" {
+	if got := platformtest.Await(t, sends); got != "/outgoing: reply: hello" {
 		t.Fatalf("unexpected ntfy publish: %q", got)
 	}
 	platformtest.Stop(t, a)
 	platformtest.Await(t, stopped)
 	if len(sends) != 0 {
 		t.Fatal("duplicate or own ntfy message dispatched")
+	}
+	meta := map[string]string{platforms.ProactiveMetadataKey: "true"}
+	if err := a.SendTextWithContext(t.Context(), "scheduled-topic", "report", meta); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, sends); got != "/scheduled-topic: report" {
+		t.Fatalf("unexpected proactive notification: %q", got)
+	}
+	if err := a.SendTextWithContext(t.Context(), "../wrong", "report", meta); err == nil {
+		t.Fatal("accepted an invalid proactive topic")
 	}
 }

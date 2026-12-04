@@ -39,6 +39,7 @@ func TestServiceAccountJWTAndSpaceReply(t *testing.T) {
 	type outbound struct {
 		Text   string
 		Thread struct{ Name string }
+		Option string `json:"-"`
 	}
 	replies := make(chan outbound, 8)
 	var exchanges atomic.Int32
@@ -57,11 +58,12 @@ func TestServiceAccountJWTAndSpaceReply(t *testing.T) {
 			}
 			fmt.Fprint(w, `{"access_token":"mock-oauth","expires_in":3600}`)
 		case "POST /v1/spaces/room/messages":
-			if r.Header.Get("Authorization") != "Bearer mock-oauth" || r.URL.Query().Get("messageReplyOption") != "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD" {
+			if r.Header.Get("Authorization") != "Bearer mock-oauth" {
 				t.Errorf("reply headers or query: %v %v", r.Header, r.URL.Query())
 			}
 			var got outbound
 			if platformtest.JSON(t, r, &got) {
+				got.Option = r.URL.Query().Get("messageReplyOption")
 				replies <- got
 			}
 			fmt.Fprint(w, "{}")
@@ -93,8 +95,15 @@ func TestServiceAccountJWTAndSpaceReply(t *testing.T) {
 	if response := platformtest.Webhook(a, "POST", "/", body, nil); response.Code != http.StatusOK {
 		t.Fatalf("valid event returned %d", response.Code)
 	}
-	if got := platformtest.Await(t, replies); got.Text != "reply: hello" || got.Thread.Name != "spaces/room/threads/t" {
+	if got := platformtest.Await(t, replies); got.Text != "reply: hello" || got.Thread.Name != "spaces/room/threads/t" || got.Option != "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD" {
 		t.Fatalf("space reply: %+v", got)
+	}
+	meta := map[string]string{"thread": "spaces/room/threads/t", platforms.ProactiveMetadataKey: "true"}
+	if err := a.SendTextWithContext(t.Context(), "spaces/room", "report", meta); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, replies); got.Text != "report" || got.Thread.Name != meta["thread"] || got.Option != "REPLY_MESSAGE_OR_FAIL" {
+		t.Fatalf("proactive thread reply: %+v", got)
 	}
 	platformtest.Stop(t, a)
 	if exchanges.Load() != 1 || len(replies) != 0 {

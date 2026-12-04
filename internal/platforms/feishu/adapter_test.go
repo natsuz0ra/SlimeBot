@@ -22,6 +22,38 @@ import (
 	"slimebot/internal/platforms/platformtest"
 )
 
+func TestProactiveFeishuThreadResolvesReplyMessage(t *testing.T) {
+	calls := make(chan outboundCall, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/open-apis/im/v1/messages" {
+			q := r.URL.Query()
+			if q.Get("container_id_type") != "thread" || q.Get("container_id") != "omt_test" || r.Header.Get("Authorization") == "" {
+				t.Errorf("unexpected thread lookup: %s", r.URL)
+			}
+			fmt.Fprint(w, `{"code":0,"data":{"items":[{"message_id":"om_parent","chat_id":"room"}]}}`)
+			return
+		}
+		serveFeishuAPI(t, w, r, calls)
+	}))
+	t.Cleanup(server.Close)
+	rt, err := NewRuntimeAdapter(`{"appId":"app","appSecret":"mock-secret"}`, platforms.AdapterDeps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := rt.(*adapter)
+	a.api, a.client = server.URL, platformtest.Client(t, server)
+	meta := map[string]string{"threadID": "omt_test"}
+	if err := a.SendTextWithContext(t.Context(), "room", "report", meta); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, calls); got.path != "/open-apis/im/v1/messages/om_parent/reply" || !got.ReplyInThread || got.Content != `{"text":"report"}` {
+		t.Fatalf("unexpected thread reply: %+v", got)
+	}
+	if err := a.SendTextWithContext(t.Context(), "other-room", "report", meta); err == nil || len(calls) != 0 {
+		t.Fatalf("reply to unrelated chat: %v", err)
+	}
+}
+
 func TestPBBP2EventsAndCardCallbacks(t *testing.T) {
 	broker := platforms.NewApprovalBroker()
 	approve, reject, err := broker.RegisterForPlatform("feishu", "tool", "room", time.Minute)
@@ -260,7 +292,7 @@ func serveFeishuAPI(t *testing.T, w http.ResponseWriter, r *http.Request, calls 
 		fmt.Fprint(w, `{"code":0,"tenant_access_token":"tenant-token","expire":3600}`)
 	case "GET /open-apis/bot/v3/info":
 		fmt.Fprint(w, `{"code":0,"bot":{"open_id":"self-open","user_id":"self-user"}}`)
-	case "POST /open-apis/im/v1/messages", "POST /open-apis/im/v1/messages/incoming/reply":
+	case "POST /open-apis/im/v1/messages", "POST /open-apis/im/v1/messages/incoming/reply", "POST /open-apis/im/v1/messages/om_parent/reply":
 		msg := outboundCall{path: r.URL.Path, query: r.URL.Query().Get("receive_id_type")}
 		if platformtest.JSON(t, r, &msg) {
 			calls <- msg

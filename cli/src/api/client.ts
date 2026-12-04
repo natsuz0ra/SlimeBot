@@ -32,6 +32,14 @@ import type {
   UpdateJobStatus,
 } from "../types.js";
 
+export function daemonWorkspaceHeaders(): Record<string, string> {
+  const cwd = process.env.SLIMEBOT_CLI_CWD;
+  if (process.env.SLIMEBOT_DAEMON_ATTACHED === "1" && cwd) {
+    return { "X-CLI-Working-Directory": encodeURIComponent(cwd) };
+  }
+  return {};
+}
+
 export class APIClient {
   private baseURL: string;
   private cliToken: string;
@@ -46,6 +54,7 @@ export class APIClient {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "X-CLI-Token": this.cliToken,
+      ...daemonWorkspaceHeaders(),
       ...(options.headers as Record<string, string> ?? {}),
     };
 

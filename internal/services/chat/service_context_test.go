@@ -11,9 +11,11 @@ import (
 
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	sandboxpolicy "slimebot/internal/sandbox"
 	agentssvc "slimebot/internal/services/agents"
 	llmsvc "slimebot/internal/services/llm"
 	memorysvc "slimebot/internal/services/memory"
+	skillsvc "slimebot/internal/services/skill"
 )
 
 type stubAgentsInstructions struct {
@@ -751,4 +753,76 @@ func joinChatMessageContent(msgs []llmsvc.ChatMessage) string {
 		parts = append(parts, msg.Content)
 	}
 	return strings.Join(parts, "\n")
+}
+
+func TestResponseStyleUsesOnlyRuntimeLayer(t *testing.T) {
+	svc := NewChatService(newTestRepo(t), nil, nil, nil, nil)
+	base, err := svc.buildStableContextPrefix(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ surface, hint string }{
+		{constants.ClientSurfaceWeb, "Use concise Markdown"},
+		{constants.ClientSurfaceCLI, "Use concise Markdown"},
+		{constants.ClientSurfaceMessaging, "short and easy to scan on a phone"},
+		{constants.ClientSurfaceScheduled, "push-ready output"},
+	} {
+		ctx := constants.WithClientSurface(t.Context(), tc.surface)
+		msgs, err := svc.BuildContextMessages(ctx, "style-test", llmsvc.ModelRuntimeConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(msgs) != 2 || msgs[0].Content != base[0].Content || msgs[1].ContextLayer != "runtime" || !strings.Contains(msgs[1].Content, tc.hint) {
+			t.Errorf("surface %q did not preserve the stable prefix and add its runtime hint", tc.surface)
+		}
+	}
+}
+
+func TestAttachedCLISkillsAndSandboxUseSessionWorkspace(t *testing.T) {
+	ctx := constants.WithClientSurface(t.Context(), constants.ClientSurfaceCLI)
+	terminalDir, projectDir := t.TempDir(), t.TempDir()
+	for name, root := range map[string]string{"terminal-only": terminalDir, "session-only": projectDir} {
+		dir := filepath.Join(root, ".codex", "skills", name)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		content := "---\nname: " + name + "\ndescription: Test skill\n---\nSteps for " + name + "."
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	repo := newTestRepo(t)
+	ctx = sandboxpolicy.WithWorkingDirectory(ctx, terminalDir)
+	session, err := repo.CreateSession(ctx, "attached", projectDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillsRoot := t.TempDir()
+	skills := skillsvc.NewSkillRuntimeService(skillsvc.NewFileSystemSkillStore(skillsRoot), skillsRoot)
+	svc := NewChatService(repo, nil, nil, nil, skills)
+	tail, err := svc.buildDynamicContextTail(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, msg := range tail {
+		if msg.ContextLayer == "skill_catalog" {
+			found = strings.Contains(msg.Content, "session-only") && !strings.Contains(msg.Content, "terminal-only")
+		}
+	}
+	if !found {
+		t.Fatalf("session skill missing or terminal skill leaked: %+v", tail)
+	}
+
+	turnCtx := svc.withSessionCLIWorkspace(ctx, session)
+	policy, err := svc.resolveSandboxPolicy(turnCtx, session.WorkingDirectory)
+	if err != nil || policy.CWD() != projectDir {
+		t.Fatalf("sandbox policy = %v, err = %v", policy, err)
+	}
+	toolRuntime := svc.agent.newTurnToolRuntime(turnCtx, session.ID, policy, map[string]struct{}{})
+	content, _, err := toolRuntime.SkillRuntime.ActivateSkill("codex:project:session-only", toolRuntime.ActivatedSkills)
+	if err != nil || !strings.Contains(content, "Steps for session-only.") {
+		t.Fatalf("session skill activation = %q, err = %v", content, err)
+	}
 }

@@ -8,18 +8,19 @@ import (
 const WeixinDefaultBaseURL = "https://ilinkai.weixin.qq.com"
 
 type PlatformSpec struct {
-	ID              string          `json:"id"`
-	Name            string          `json:"name"`
-	Category        string          `json:"category"`
-	Transport       string          `json:"transport"`
-	Icon            string          `json:"icon"`
-	Description     string          `json:"description"`
-	DocsURL         string          `json:"docsUrl"`
-	WebhookPath     string          `json:"webhookPath,omitempty"`
-	SupportsButtons bool            `json:"supportsButtons"`
-	MaxMessageLen   int             `json:"maxMessageLen"`
-	MaxMessageUnit  string          `json:"maxMessageUnit"`
-	Fields          []PlatformField `json:"fields"`
+	ID                string          `json:"id"`
+	Name              string          `json:"name"`
+	Category          string          `json:"category"`
+	Transport         string          `json:"transport"`
+	Icon              string          `json:"icon"`
+	Description       string          `json:"description"`
+	DocsURL           string          `json:"docsUrl"`
+	WebhookPath       string          `json:"webhookPath,omitempty"`
+	SupportsButtons   bool            `json:"supportsButtons"`
+	MaxMessageLen     int             `json:"maxMessageLen"`
+	MaxMessageUnit    string          `json:"maxMessageUnit"`
+	ProactivePushMode string          `json:"proactivePushMode"`
+	Fields            []PlatformField `json:"fields"`
 }
 
 type PlatformField struct {
@@ -41,6 +42,7 @@ type PlatformFieldOption struct {
 }
 
 var accessFields = []PlatformField{
+	{Key: "showToolProgress", Label: "显示工具执行进度", Type: "boolean", Default: false, Help: "开启后在消息平台逐条发送工具开始与完成状态；默认仅在需要审批或出错时通知。", Section: "access"},
 	{Key: "allowedUsers", Label: "允许的用户", Type: "textarea", Help: "使用逗号或换行分隔用户 ID。填写后严格按白名单放行。", Section: "access"},
 	{Key: "commandAdmins", Label: "指令管理员", Type: "textarea", Help: "使用逗号或换行分隔可管理群聊会话的用户 ID。", Section: "access"},
 	{Key: "allowedCommands", Label: "群聊成员可执行的指令", Type: "textarea", Help: "使用逗号或换行分隔指令名，例如 model, reasoning。", Section: "access"},
@@ -148,6 +150,14 @@ func platformSpec(id, name, category, transport, description, docsURL string, bu
 	}
 	spec := PlatformSpec{ID: id, Name: name, Category: category, Transport: transport, Icon: "/im_icon/" + id + ".svg", Description: description,
 		DocsURL: docsURL, SupportsButtons: buttons, MaxMessageLen: limit, MaxMessageUnit: unit, Fields: append(fields, accessFields...)}
+	switch id {
+	case "dingtalk", "webhook":
+		spec.ProactivePushMode = "webhook_fallback"
+	case "weixin", "wecom", "qqbot", "yuanbao", "teams", "whatsapp_cloud":
+		spec.ProactivePushMode = "context_required"
+	default:
+		spec.ProactivePushMode = "native"
+	}
 	if transport == "webhook" || id == "feishu" || id == "whatsapp" {
 		spec.WebhookPath = "/api/webhooks/platforms/" + id
 	}

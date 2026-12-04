@@ -18,6 +18,7 @@ type MemoryStore interface {
 type ScheduleService interface {
 	Create(context.Context, domain.ScheduledTaskCreateInput) (*domain.ScheduledTask, error)
 	List(context.Context, bool) ([]domain.ScheduledTask, error)
+	ListRuns(context.Context, string, string, int, int) (domain.ScheduledTaskRunPage, error)
 	Get(context.Context, string) (*domain.ScheduledTask, error)
 	Pause(context.Context, string) error
 	Resume(context.Context, string) (*domain.ScheduledTask, error)
@@ -29,6 +30,7 @@ type ScheduleService interface {
 type SkillRuntime interface {
 	ListSkills() ([]domain.Skill, error)
 	ActivateSkill(string, map[string]struct{}) (string, bool, error)
+	ReadSkillResource(string, string) (string, error)
 }
 
 // SubagentRunRequest is the tool-layer input passed to the chat agent runner.
@@ -46,16 +48,18 @@ type SubagentRunner interface {
 // TurnToolRuntime carries the dependencies of a tool execution. Value copies
 // share the concurrency-safe session stores. Each child owns its skill map.
 type TurnToolRuntime struct {
-	SessionID       string
-	SandboxPolicy   *sandbox.Policy
-	ReadFileState   *ReadFileState
-	TodoState       *TodoState
-	ProcessManager  *ProcessManager
-	SkillRuntime    SkillRuntime
-	ActivatedSkills map[string]struct{}
-	Memory          MemoryStore
-	Schedule        ScheduleService
-	SubagentRunner  SubagentRunner
+	SessionID               string
+	SandboxPolicy           *sandbox.Policy
+	ReadFileState           *ReadFileState
+	TodoState               *TodoState
+	ProcessManager          *ProcessManager
+	SkillRuntime            SkillRuntime
+	ActivatedSkills         map[string]struct{}
+	Memory                  MemoryStore
+	Schedule                ScheduleService
+	PlatformOrigin          *domain.ScheduledTaskDeliveryOrigin
+	PlatformDeliveryTargets domain.PlatformDeliveryTargetLister
+	SubagentRunner          SubagentRunner
 }
 
 func (r TurnToolRuntime) WithSubagentRunner(runner SubagentRunner) TurnToolRuntime {

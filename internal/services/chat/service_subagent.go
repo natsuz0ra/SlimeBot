@@ -40,8 +40,8 @@ func (s *ChatService) BuildSubagentMessages(ctx context.Context, sessionID, task
 
 	msgs := []llmsvc.ChatMessage{{Role: "system", Content: systemPrompt, ContextLayer: "system"}}
 	msgs = append(msgs, llmsvc.ChatMessage{Role: "system", Content: subagentConstraintSystemBlock(), ContextLayer: "system"})
-	if s.skillRuntime != nil {
-		catalog, _, catalogErr := s.skillRuntime.BuildCatalogPrompt()
+	if runtime := s.skillRuntime.ForCLIWorkspace(ctx); runtime != nil {
+		catalog, _, catalogErr := runtime.BuildCatalogPrompt()
 		if catalogErr != nil {
 			return nil, catalogErr
 		}

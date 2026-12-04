@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	workspaceruntime "slimebot/internal/runtime/workspace"
+	"slimebot/internal/sandbox"
 	"slimebot/internal/services/workspace"
 )
 
@@ -19,6 +20,9 @@ func (h *HTTPController) workspaceDirectory(c WebContext) (string, bool) {
 		return "", false
 	}
 	if strings.TrimSpace(session.WorkingDirectory) == "" {
+		if cwd := sandbox.WorkingDirectoryFromContext(c.Request().Context()); cwd != "" {
+			return cwd, true
+		}
 		jsonError(c, http.StatusBadRequest, "This session has no working directory.")
 		return "", false
 	}

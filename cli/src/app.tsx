@@ -106,7 +106,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
 
   const [state, dispatch] = useReducer(
     reducer,
-    createInitialState(apiURL, cliToken, process.cwd(), version),
+    createInitialState(apiURL, cliToken, process.env.SLIMEBOT_CLI_CWD || process.cwd(), version),
   );
   const stateRef = useRef(state);
   stateRef.current = state;

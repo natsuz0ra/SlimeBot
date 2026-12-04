@@ -187,7 +187,11 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 	payload := map[string]any{}
 	if thread := meta["thread"]; thread != "" {
 		payload["thread"] = map[string]string{"name": thread}
-		endpoint += "?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"
+		replyOption := "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"
+		if meta[platforms.ProactiveMetadataKey] == "true" {
+			replyOption = "REPLY_MESSAGE_OR_FAIL"
+		}
+		endpoint += "?messageReplyOption=" + replyOption
 	}
 	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
 		token, err := a.access(ctx)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+	"time"
 
 	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
@@ -30,7 +31,7 @@ func (r *Repository) CreatePlatformSession(ctx context.Context, conversation, pl
 		name = "New Chat"
 	}
 	id := constants.MessagePlatformSessionPrefix + url.PathEscape(platform) + ":" + uuid.NewString()
-	entry := domain.PlatformSession{SessionID: id, Conversation: conversation, Active: true, Revision: 1}
+	entry := domain.PlatformSession{SessionID: id, Conversation: conversation, Platform: platform, Active: true, Revision: 1}
 	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := deactivatePlatformSession(tx, conversation); err != nil {
 			return err
@@ -45,6 +46,37 @@ func (r *Repository) CreatePlatformSession(ctx context.Context, conversation, pl
 
 func (r *Repository) RenamePlatformSession(ctx context.Context, sessionID, name string) error {
 	return r.RenameSessionByUser(ctx, sessionID, name)
+}
+
+func (r *Repository) UpdatePlatformSessionRoute(ctx context.Context, sessionID string, route domain.ScheduledTaskDeliveryOrigin) error {
+	return r.dbWithContext(ctx).Model(&domain.PlatformSession{}).Where("session_id = ?", sessionID).
+		Updates(map[string]any{
+			"platform": route.Platform, "config_id": route.ConfigID, "chat_id": route.ChatID,
+			"thread_id": route.ThreadID, "last_active_at": time.Now().UTC(),
+		}).Error
+}
+
+func (r *Repository) GetPlatformSessionBySessionID(ctx context.Context, sessionID string) (domain.PlatformSession, error) {
+	var entry domain.PlatformSession
+	err := r.dbWithContext(ctx).Where("session_id = ?", sessionID).Take(&entry).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = apperrors.ErrNotFound
+	}
+	return entry, err
+}
+
+func (r *Repository) ListRecentPlatformChats(ctx context.Context, limit int) ([]domain.PlatformSessionEntry, error) {
+	var entries []domain.PlatformSessionEntry
+	if limit <= 0 {
+		return entries, nil
+	}
+	recent := r.dbWithContext(ctx).Model(&domain.PlatformSession{}).
+		Select("platform_sessions.*, sessions.name, ROW_NUMBER() OVER (PARTITION BY conversation ORDER BY last_active_at DESC, session_id) AS route_rank").
+		Joins("JOIN sessions ON sessions.id = platform_sessions.session_id").
+		Where("platform <> '' AND chat_id <> '' AND last_active_at IS NOT NULL AND sessions.deleted_at IS NULL")
+	err := r.dbWithContext(ctx).Table("(?) AS recent", recent).Where("route_rank = 1").
+		Order("last_active_at DESC, session_id").Limit(limit).Scan(&entries).Error
+	return entries, err
 }
 
 func (r *Repository) ListPlatformSessions(ctx context.Context, conversation string) ([]domain.PlatformSessionEntry, error) {

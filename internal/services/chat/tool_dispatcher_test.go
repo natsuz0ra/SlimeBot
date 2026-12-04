@@ -38,7 +38,7 @@ func TestToolDispatcherReplaysResultsInCallOrderAndDefersImages(t *testing.T) {
 	var todoUpdated, planStarted, planComplete bool
 	dispatcher := ToolDispatcher{
 		agent: agent, model: model, contextRun: run, contextReadAllowed: true,
-		runtime: agent.newTurnToolRuntime("session", nil, nil),
+		runtime: agent.newTurnToolRuntime(t.Context(), "session", nil, nil),
 		callbacks: AgentCallbacks{
 			OnTodoUpdate: func(update TodoUpdate) error {
 				todoUpdated = len(update.Items) == 1 && update.Items[0].ID == "1"

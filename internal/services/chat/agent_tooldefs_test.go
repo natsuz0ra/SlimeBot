@@ -78,6 +78,26 @@ func TestBuildRuntimeToolDefs_ExposesActivateSkillOnlyWhenSkillsExist(t *testing
 	}
 }
 
+func TestBuildRuntimeToolDefsIncludesHiddenBuiltinAndResource(t *testing.T) {
+	root := t.TempDir()
+	runtime := skillsvc.NewSkillRuntimeServiceWithOptions(skillsvc.NewFileSystemSkillStore(root), root, skillsvc.SkillRuntimeOptions{IncludeBuiltin: true})
+	defs, _, err := NewAgentService(nil, nil, runtime).buildRuntimeToolDefs(t.Context(), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, def := range defs {
+		if def.Name == constants.ActivateSkillTool {
+			props := def.Parameters["properties"].(map[string]any)
+			names := props["name"].(map[string]any)["enum"].([]any)
+			if len(names) != 1 || names[0] != "slimebot:builtin:slimebot" || props["resource"] == nil {
+				t.Fatalf("activation schema: %+v", def.Parameters)
+			}
+			return
+		}
+	}
+	t.Fatal("activation tool is missing")
+}
+
 func TestRunSubagentToolDef_EncouragesBoundedDelegationWithIsolation(t *testing.T) {
 	def := tools.BuildRunSubagentToolDef()
 	desc := def.Description

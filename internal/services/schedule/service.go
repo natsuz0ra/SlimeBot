@@ -32,17 +32,22 @@ type CreateInput = domain.ScheduledTaskCreateInput
 type UpdateInput = domain.ScheduledTaskUpdateInput
 
 type RunResult struct {
-	RequestID  string
-	SessionID  string
-	Success    bool
-	Answer     string
-	Error      string
-	StartedAt  time.Time
-	FinishedAt time.Time
+	RequestID              string
+	SessionID              string
+	Success                bool
+	Answer                 string
+	Error                  string
+	DeliveryStatus         string
+	DeliveryResolvedTarget string
+	DeliveryError          string
+	StartedAt              time.Time
+	FinishedAt             time.Time
 }
 
 type Options struct {
-	Now func() time.Time
+	Now                   func() time.Time
+	KnownPlatform         func(string) bool
+	PlatformSessionLookup func(context.Context, string) (domain.PlatformSession, error)
 }
 
 type Store interface {
@@ -53,7 +58,7 @@ type Store interface {
 	UpdateScheduledTask(ctx context.Context, id string, updates map[string]any) error
 	DeleteScheduledTask(ctx context.Context, id string) error
 	CreateScheduledTaskRun(ctx context.Context, run *domain.ScheduledTaskRun) error
-	ClaimScheduledTaskRun(ctx context.Context, taskID string, claimedAt time.Time, nextRunAt *time.Time, run *domain.ScheduledTaskRun) (bool, error)
+	ClaimScheduledTaskRun(ctx context.Context, task domain.ScheduledTask, claimedAt time.Time, nextRunAt *time.Time, run *domain.ScheduledTaskRun) (bool, error)
 	CompleteScheduledTaskRun(ctx context.Context, taskID, runID string, run *domain.ScheduledTaskRun, taskUpdates map[string]any) (bool, error)
 	ListScheduledTaskRuns(ctx context.Context, taskID, status string, limit, offset int) ([]domain.ScheduledTaskRun, error)
 	GetScheduledTaskRun(ctx context.Context, id string) (*domain.ScheduledTaskRun, error)
@@ -66,9 +71,11 @@ type Runner interface {
 }
 
 type Service struct {
-	store  Store
-	runner Runner
-	now    func() time.Time
+	store                 Store
+	runner                Runner
+	now                   func() time.Time
+	knownPlatform         func(string) bool
+	platformSessionLookup func(context.Context, string) (domain.PlatformSession, error)
 }
 
 func NewService(store Store, runner Runner, opts Options) *Service {
@@ -76,7 +83,7 @@ func NewService(store Store, runner Runner, opts Options) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{store: store, runner: runner, now: now}
+	return &Service{store: store, runner: runner, now: now, knownPlatform: opts.KnownPlatform, platformSessionLookup: opts.PlatformSessionLookup}
 }
 
 func (s *Service) SetRunner(runner Runner) {
@@ -92,6 +99,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*domain.Schedu
 	}
 	if prompt == "" {
 		return nil, fmt.Errorf("prompt is required")
+	}
+	if strings.TrimSpace(input.Timezone) != "" {
+		input.Schedule.Timezone = input.Timezone
 	}
 	spec, err := normalizeSpec(input.Schedule, s.now())
 	if err != nil {
@@ -112,23 +122,34 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*domain.Schedu
 	if !isValidApprovalMode(approval) {
 		return nil, fmt.Errorf("invalid approval_mode: %s", approval)
 	}
+	target, originJSON, err := s.normalizeDelivery(ctx, input.DeliveryTarget, input.DeliveryOriginJSON, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	thread, err := normalizeDeliveryThread(input.DeliveryThreadID)
+	if err != nil {
+		return nil, err
+	}
 	task := &domain.ScheduledTask{
-		ID:               uuid.NewString(),
-		Name:             name,
-		WorkingDirectory: strings.TrimSpace(input.WorkingDirectory),
-		Prompt:           prompt,
-		SessionID:        sessionID,
-		ScheduleKind:     string(spec.Kind),
-		RunAt:            timePtrOrNil(spec.RunAt),
-		IntervalMinutes:  spec.IntervalMinutes,
-		CronExpr:         spec.CronExpr,
-		Timezone:         spec.Timezone,
-		ModelConfigID:    strings.TrimSpace(input.ModelConfigID),
-		ThinkingLevel:    thinking,
-		ApprovalMode:     approval,
-		MaxRuns:          max(0, input.MaxRuns),
-		Status:           domain.ScheduledTaskStatusScheduled,
-		NextRunAt:        nextRun,
+		ID:                 uuid.NewString(),
+		Name:               name,
+		WorkingDirectory:   strings.TrimSpace(input.WorkingDirectory),
+		Prompt:             prompt,
+		SessionID:          sessionID,
+		ScheduleKind:       string(spec.Kind),
+		RunAt:              timePtrOrNil(spec.RunAt),
+		IntervalMinutes:    spec.IntervalMinutes,
+		CronExpr:           spec.CronExpr,
+		Timezone:           spec.Timezone,
+		ModelConfigID:      strings.TrimSpace(input.ModelConfigID),
+		ThinkingLevel:      thinking,
+		ApprovalMode:       approval,
+		MaxRuns:            max(0, input.MaxRuns),
+		DeliveryTarget:     target,
+		DeliveryThreadID:   thread,
+		DeliveryOriginJSON: originJSON,
+		Status:             domain.ScheduledTaskStatusScheduled,
+		NextRunAt:          nextRun,
 	}
 	if err := s.store.CreateScheduledTask(ctx, task); err != nil {
 		return nil, err
@@ -144,12 +165,14 @@ func (s *Service) Get(ctx context.Context, id string) (*domain.ScheduledTask, er
 	return s.store.GetScheduledTask(ctx, strings.TrimSpace(id))
 }
 
-type RunHistoryPage struct {
-	Runs    []domain.ScheduledTaskRun `json:"runs"`
-	HasMore bool                      `json:"hasMore"`
-}
+type RunHistoryPage = domain.ScheduledTaskRunPage
 
 func (s *Service) ListRuns(ctx context.Context, taskID, status string, limit, offset int) (RunHistoryPage, error) {
+	switch status {
+	case "", domain.ScheduledTaskRunStatusRunning, domain.ScheduledTaskRunStatusOK, domain.ScheduledTaskRunStatusError, domain.ScheduledTaskRunStatusInterrupted:
+	default:
+		return RunHistoryPage{}, fmt.Errorf("invalid run status: %s", status)
+	}
 	if limit <= 0 {
 		limit = 20
 	}
@@ -236,6 +259,10 @@ func (s *Service) Trigger(ctx context.Context, id string) (*domain.ScheduledTask
 }
 
 func (s *Service) Update(ctx context.Context, id string, input UpdateInput) (*domain.ScheduledTask, error) {
+	task, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	updates := map[string]any{}
 	if input.Name != nil {
 		name := strings.TrimSpace(*input.Name)
@@ -257,6 +284,10 @@ func (s *Service) Update(ctx context.Context, id string, input UpdateInput) (*do
 			return nil, fmt.Errorf("session_id cannot be empty")
 		}
 		updates["session_id"] = sessionID
+		task.SessionID = sessionID
+	}
+	if input.WorkingDirectory != nil {
+		updates["working_directory"] = strings.TrimSpace(*input.WorkingDirectory)
 	}
 	if input.ModelConfigID != nil {
 		updates["model_config_id"] = strings.TrimSpace(*input.ModelConfigID)
@@ -278,25 +309,59 @@ func (s *Service) Update(ctx context.Context, id string, input UpdateInput) (*do
 	if input.MaxRuns != nil {
 		updates["max_runs"] = max(0, *input.MaxRuns)
 	}
-	if input.Schedule != nil {
-		spec, err := normalizeSpec(*input.Schedule, s.now())
+	if input.DeliveryTarget != nil || input.DeliveryOriginJSON != nil {
+		if input.DeliveryTarget != nil {
+			task.DeliveryTarget = *input.DeliveryTarget
+		}
+		if input.DeliveryOriginJSON != nil {
+			task.DeliveryOriginJSON = *input.DeliveryOriginJSON
+		}
+		target, originJSON, err := s.normalizeDelivery(ctx, task.DeliveryTarget, task.DeliveryOriginJSON, task.SessionID)
 		if err != nil {
 			return nil, err
 		}
-		nextRun, err := computeNextRun(spec, s.now(), nil)
+		updates["delivery_target"], updates["delivery_origin_json"] = target, originJSON
+	}
+	if input.DeliveryThreadID != nil {
+		thread, err := normalizeDeliveryThread(*input.DeliveryThreadID)
 		if err != nil {
 			return nil, err
+		}
+		updates["delivery_thread_id"] = thread
+	}
+	if input.Schedule != nil || input.Timezone != nil {
+		spec := specFromTask(*task)
+		if input.Schedule != nil {
+			spec = *input.Schedule
+			if spec.Timezone == "" {
+				spec.Timezone = task.Timezone
+			}
+		}
+		if input.Timezone != nil {
+			spec.Timezone = *input.Timezone
+		}
+		spec, err := normalizeSpec(spec, s.now())
+		if err != nil {
+			return nil, err
+		}
+		if input.Schedule != nil || spec.Kind == ScheduleKindCron && task.Status == domain.ScheduledTaskStatusScheduled {
+			nextRun, err := computeNextRun(spec, s.now(), nil)
+			if err != nil {
+				return nil, err
+			}
+			updates["next_run_at"] = nextRun
+		}
+		if input.Schedule != nil && task.Status != domain.ScheduledTaskStatusRunning {
+			updates["status"] = domain.ScheduledTaskStatusScheduled
 		}
 		updates["schedule_kind"] = string(spec.Kind)
 		updates["run_at"] = timePtrOrNil(spec.RunAt)
 		updates["interval_minutes"] = spec.IntervalMinutes
 		updates["cron_expr"] = spec.CronExpr
 		updates["timezone"] = spec.Timezone
-		updates["next_run_at"] = nextRun
-		updates["status"] = domain.ScheduledTaskStatusScheduled
 	}
 	if len(updates) == 0 {
-		return s.Get(ctx, id)
+		return task, nil
 	}
 	if err := s.store.UpdateScheduledTask(ctx, strings.TrimSpace(id), updates); err != nil {
 		return nil, err
@@ -399,15 +464,18 @@ func (s *Service) markRunComplete(ctx context.Context, taskID, runID string, res
 		runSessionID = task.SessionID
 	}
 	run := &domain.ScheduledTaskRun{
-		ID:         uuid.NewString(),
-		TaskID:     task.ID,
-		SessionID:  runSessionID,
-		RequestID:  requestID,
-		Status:     status,
-		Answer:     domain.StripContentMarkers(result.Answer),
-		Error:      result.Error,
-		StartedAt:  startedAt,
-		FinishedAt: &finishedAt,
+		ID:                     uuid.NewString(),
+		TaskID:                 task.ID,
+		SessionID:              runSessionID,
+		RequestID:              requestID,
+		Status:                 status,
+		Answer:                 domain.StripContentMarkers(result.Answer),
+		Error:                  result.Error,
+		DeliveryStatus:         result.DeliveryStatus,
+		DeliveryResolvedTarget: result.DeliveryResolvedTarget,
+		DeliveryError:          result.DeliveryError,
+		StartedAt:              startedAt,
+		FinishedAt:             &finishedAt,
 	}
 	if runID != "" {
 		run.ID = runID
@@ -435,7 +503,7 @@ func (s *Service) markRunComplete(ctx context.Context, taskID, runID string, res
 		updates["status"] = domain.ScheduledTaskStatusCompleted
 		nextRun = nil
 	}
-	if !result.Success && isRecurring(spec.Kind) {
+	if !result.Success && isRecurring(spec.Kind) && nextRun != nil {
 		// Keep recurring failed tasks scheduled for the next computed run.
 		updates["status"] = domain.ScheduledTaskStatusScheduled
 	}
@@ -485,7 +553,7 @@ func (s *Service) RunDue(ctx context.Context) error {
 			}
 		}
 		run := &domain.ScheduledTaskRun{ID: uuid.NewString(), TaskID: task.ID, Status: domain.ScheduledTaskRunStatusRunning, StartedAt: claimedAt}
-		claimed, err := s.store.ClaimScheduledTaskRun(ctx, task.ID, claimedAt, nextRun, run)
+		claimed, err := s.store.ClaimScheduledTaskRun(ctx, task, claimedAt, nextRun, run)
 		if err != nil {
 			return err
 		}
@@ -852,18 +920,18 @@ func (m *MemoryStore) CreateScheduledTaskRun(_ context.Context, run *domain.Sche
 	return nil
 }
 
-func (m *MemoryStore) ClaimScheduledTaskRun(_ context.Context, taskID string, claimedAt time.Time, nextRunAt *time.Time, run *domain.ScheduledTaskRun) (bool, error) {
+func (m *MemoryStore) ClaimScheduledTaskRun(_ context.Context, snapshot domain.ScheduledTask, claimedAt time.Time, nextRunAt *time.Time, run *domain.ScheduledTaskRun) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	task, ok := m.tasks[taskID]
-	if !ok || task.Status != domain.ScheduledTaskStatusScheduled || task.NextRunAt == nil || task.NextRunAt.After(claimedAt) {
+	task, ok := m.tasks[snapshot.ID]
+	if !ok || !task.UpdatedAt.Equal(snapshot.UpdatedAt) || task.Status != domain.ScheduledTaskStatusScheduled || task.NextRunAt == nil || task.NextRunAt.After(claimedAt) {
 		return false, nil
 	}
 	task.Status = domain.ScheduledTaskStatusRunning
 	task.NextRunAt = nextRunAt
 	task.UpdatedAt = time.Now()
-	m.tasks[taskID] = task
-	run.TaskID = taskID
+	m.tasks[task.ID] = task
+	run.TaskID = task.ID
 	run.Status = domain.ScheduledTaskRunStatusRunning
 	m.runs = append(m.runs, *run)
 	return true, nil
@@ -893,6 +961,9 @@ func (m *MemoryStore) CompleteScheduledTaskRun(_ context.Context, taskID, runID 
 			m.runs[i].Status = run.Status
 			m.runs[i].Answer = run.Answer
 			m.runs[i].Error = run.Error
+			m.runs[i].DeliveryStatus = run.DeliveryStatus
+			m.runs[i].DeliveryResolvedTarget = run.DeliveryResolvedTarget
+			m.runs[i].DeliveryError = run.DeliveryError
 			m.runs[i].StartedAt = run.StartedAt
 			m.runs[i].FinishedAt = run.FinishedAt
 			found = true
@@ -916,6 +987,8 @@ func patchTask(task *domain.ScheduledTask, updates map[string]any) {
 			task.Prompt, _ = value.(string)
 		case "session_id":
 			task.SessionID, _ = value.(string)
+		case "working_directory":
+			task.WorkingDirectory, _ = value.(string)
 		case "schedule_kind":
 			task.ScheduleKind, _ = value.(string)
 		case "run_at":
@@ -934,6 +1007,12 @@ func patchTask(task *domain.ScheduledTask, updates map[string]any) {
 			task.ApprovalMode, _ = value.(string)
 		case "max_runs":
 			task.MaxRuns, _ = value.(int)
+		case "delivery_target":
+			task.DeliveryTarget, _ = value.(string)
+		case "delivery_thread_id":
+			task.DeliveryThreadID, _ = value.(string)
+		case "delivery_origin_json":
+			task.DeliveryOriginJSON, _ = value.(string)
 		case "completed_runs":
 			task.CompletedRuns, _ = value.(int)
 		case "status":

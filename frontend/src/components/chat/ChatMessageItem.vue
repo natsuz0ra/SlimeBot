@@ -21,6 +21,7 @@ import type { MessageItem } from '@/api/chat'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import AssistantMessageBody from '@/components/chat/AssistantMessageBody.vue'
+import FileReferenceText from '@/components/chat/FileReferenceText.vue'
 import { formatSize } from '@/utils/format'
 import { formatMessageTime } from '@/utils/messageTime'
 import { useChatContext } from '@/composables/chat/useChatContext'
@@ -419,7 +420,7 @@ function handleEditKeydown(event: KeyboardEvent) {
                 :class="{ 'user-message-body--collapsed': isCollapsed }"
                 :style="isCollapsed ? { maxHeight: `${USER_MESSAGE_COLLAPSED_MAX_HEIGHT_PX}px` } : undefined"
               >
-                <div ref="userMessageContentRef" class="user-message-content">{{ item.content }}</div>
+                <div ref="userMessageContentRef" class="user-message-content"><FileReferenceText :content="item.content" /></div>
               </div>
               <button
                 v-if="isCollapsible"

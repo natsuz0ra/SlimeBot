@@ -542,9 +542,10 @@ test('reply tool segments bound their expanded height and expose approvals witho
   assert.match(source, /\.reply-tool-segment-scroll \{[^}]*max-height:[^}]*overflow: auto/)
 })
 
-test('reply tool activity keeps its label and loading spinner vertically aligned', () => {
+test('reply tool summary and activity labels stay vertically aligned with their icons', () => {
   const source = readFileSync(resolve(import.meta.dirname, '../src/components/chat/ReplyToolSegment.vue'), 'utf8')
 
+  assert.match(source, /\.reply-tool-segment-title\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*height:\s*13px;[^}]*line-height:\s*13px;/)
   assert.match(source, /<span v-else-if="activeHint" class="reply-tool-activity">/)
   assert.match(source, /\.reply-tool-activity\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/)
   assert.match(source, /\.reply-tool-state\s*\{[^}]*height:\s*13px;[^}]*line-height:\s*13px;/)

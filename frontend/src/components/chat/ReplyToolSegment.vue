@@ -79,7 +79,7 @@ const summary = computed(() => {
 .reply-tool-segment-summary[aria-disabled='true'] { cursor: default; }
 .reply-tool-segment-summary:focus-visible, .reply-tool-segment-scroll:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
 .reply-tool-segment-summary svg { flex-shrink: 0; }
-.reply-tool-segment-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-tool-segment-title { display: inline-flex; align-items: center; flex: 1; min-width: 0; height: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 13px; }
 .reply-tool-activity { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: min(45%, 220px); flex: 0 1 auto; }
 .reply-tool-state { min-width: 0; max-width: min(45%, 220px); height: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 13px; }
 .reply-tool-activity .reply-tool-state { max-width: 100%; }

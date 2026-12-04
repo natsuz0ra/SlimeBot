@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
-import { mdiClose, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
+import { mdiCheck, mdiClose, mdiMicrophoneOutline, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
+import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import { formatSize } from '@/utils/format'
@@ -22,6 +23,8 @@ import { findFileMention, insertFileMention } from '../../../../shared/chat-prot
 import { filterSlashCommands, slashQuery, type SlashCommand, type WorkspaceCommand } from '@/utils/slashCommands'
 import { composerModelTriggerLabels } from '@/utils/composerModelMenu'
 import { normalizePromptSuggestion, shouldShowPromptSuggestion } from '@/utils/promptSuggestion'
+import { useVoiceInput } from '@/composables/chat/useVoiceInput'
+import { formatRecordingDuration, insertTranscriptAtCursor } from '@/utils/voiceInput'
 
 const props = defineProps<{
   modelValue: string
@@ -78,6 +81,34 @@ const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const { t } = useI18n()
 const toast = useToast()
+const voiceButtonRef = ref<HTMLButtonElement | null>(null)
+const {
+  voiceStatus, state: voiceState, elapsedSeconds, audioLevels, interimTranscript,
+  cancel: cancelVoice, onPointerDown: onVoicePointerDown, onPointerUp: onVoicePointerUp,
+  onPointerCancel: onVoicePointerCancel, onClick: onVoiceClick,
+} = useVoiceInput(text => { void insertVoiceTranscript(text) })
+const voiceButtonLabel = computed(() => t(voiceState.value === 'recording'
+  ? 'voiceFinishRecording'
+  : voiceState.value === 'transcribing' ? 'voiceTranscribing' : 'voiceStartRecording'))
+
+async function insertVoiceTranscript(text: string) {
+  const field = textareaRef.value
+  if (!field || props.planConfirmationVisible) return
+  const result = insertTranscriptAtCursor(field.value, field.selectionStart, field.selectionEnd, text)
+  emit('update:modelValue', result.value)
+  await nextTick()
+  if (textareaRef.value !== field) return
+  field.focus()
+  field.setSelectionRange(result.caret, result.caret)
+  resizeTextarea(field)
+  syncCaret()
+}
+
+function onVoiceCancelClick() {
+  cancelVoice()
+  voiceButtonRef.value?.focus()
+}
+
 const showStopAction = computed(() => props.isStreaming && props.sendDisabled)
 const primaryActionDisabled = computed(() => (showStopAction.value ? props.stopDisabled : props.sendDisabled))
 const primaryActionLabel = computed(() => {
@@ -372,6 +403,7 @@ const modelTriggerTitle = computed(() => [triggerLabels.value.model, triggerLabe
 
 watch([() => props.sessionId, () => props.planConfirmationVisible], () => {
   menuOpen.value = false
+  cancelVoice()
 })
 
 watch(
@@ -497,6 +529,9 @@ onUnmounted(() => {
         </div>
       </Transition>
     </div>
+    <p v-if="interimTranscript" class="composer-voice-preview truncate px-4 pt-1 text-xs" :title="interimTranscript">
+      {{ interimTranscript }}
+    </p>
     <div class="relative flex items-center justify-between gap-2 px-3 pt-0.5 pb-2 z-10">
       <div class="flex min-w-0 items-center gap-1.5">
         <div class="relative z-[120] shrink-0 group/upload-tip">
@@ -550,6 +585,46 @@ onUnmounted(() => {
           <span class="min-w-0 max-w-[150px] truncate">{{ triggerLabels.model }}</span>
           <span v-if="triggerLabels.thinking" class="composer-model-thinking min-w-0 truncate">{{ triggerLabels.thinking }}</span>
         </button>
+        <div
+          v-if="voiceStatus?.enabled !== false"
+          class="composer-voice-controls flex h-8 shrink-0 items-center"
+          :class="{ 'composer-voice-controls--recording': voiceState === 'recording' }"
+        >
+          <template v-if="voiceState === 'recording'">
+            <span class="composer-voice-levels" aria-hidden="true">
+              <span v-for="(level, index) in audioLevels" :key="index" :style="{ transform: `scaleY(${0.22 + level * 0.78})` }" />
+            </span>
+            <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(elapsedSeconds) }}</span>
+            <button
+              type="button"
+              class="composer-voice-cancel flex size-6 items-center justify-center rounded-lg cursor-pointer"
+              :title="t('voiceCancelRecording')"
+              :aria-label="t('voiceCancelRecording')"
+              @click="onVoiceCancelClick"
+            >
+              <MdiIcon :path="mdiClose" :size="13" />
+            </button>
+          </template>
+          <button
+            ref="voiceButtonRef"
+            type="button"
+            class="composer-voice-trigger flex w-8 h-8 items-center justify-center rounded-xl cursor-pointer"
+            :class="{ 'attach-btn': voiceState === 'idle' }"
+            :title="voiceState === 'idle' ? t('voiceRecordingHint') : voiceButtonLabel"
+            :aria-label="voiceButtonLabel"
+            :aria-busy="voiceState === 'transcribing' ? true : undefined"
+            :disabled="voiceState === 'transcribing'"
+            @pointerdown="onVoicePointerDown"
+            @pointerup="onVoicePointerUp"
+            @pointercancel="onVoicePointerCancel"
+            @lostpointercapture="onVoicePointerCancel"
+            @contextmenu.prevent
+            @click="onVoiceClick"
+          >
+            <LoadingSpinner v-if="voiceState === 'transcribing'" size-class="w-3.5 h-3.5" aria-hidden="true" />
+            <MdiIcon v-else :path="voiceState === 'recording' ? mdiCheck : mdiMicrophoneOutline" :size="15" />
+          </button>
+        </div>
         <button
           type="button"
           :title="showStopAction || isStreaming ? primaryActionLabel : undefined"
@@ -696,6 +771,63 @@ onUnmounted(() => {
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 400;
+}
+
+.composer-voice-trigger {
+  touch-action: none;
+  user-select: none;
+  color: var(--text-secondary);
+}
+
+.composer-voice-trigger:disabled {
+  cursor: wait;
+}
+
+.composer-voice-controls--recording {
+  gap: 2px;
+  padding-left: 6px;
+  border-radius: 12px;
+  background: var(--danger-alpha-04);
+  color: var(--color-danger);
+}
+
+.composer-voice-controls--recording .composer-voice-trigger {
+  width: 25px;
+  height: 26px;
+  color: inherit;
+}
+
+.composer-voice-controls--recording button:hover {
+  background: var(--danger-alpha-20);
+}
+
+.composer-voice-controls button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.composer-voice-levels {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+}
+
+.composer-voice-levels span {
+  width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.composer-voice-timer {
+  min-width: 25px;
+  font-size: 11px;
+  text-align: center;
+}
+
+.composer-voice-preview {
+  color: var(--text-secondary);
 }
 
 .input-container.glass-card {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { cooperativeError, cooperativeReport, cooperativeStatus, latestAgentTurns, latestCooperativeRootId, orderedAgentTree, partitionRailAgents } from '../src/utils/cooperative'
+import { computeCenteredHorizontalScrollLeft, cooperativeError, cooperativeReport, cooperativeStatus, latestAgentTurns, latestCooperativeRootId, measureHorizontalScrollEdges, orderedAgentTree, partitionRailAgents } from '../src/utils/cooperative'
 import type { CooperativeAgent, CooperativeSnapshot, CooperativeTurn } from '../src/api/cooperative'
 
 const turn = (id: string, agentId: string, createdAt: string, revision = 1): CooperativeTurn => ({ id, agentId, createdAt, revision, requestId: 'request', status: 'running', inputTokens: 0, outputTokens: 0 })
@@ -114,4 +115,47 @@ test('action errors preserve server details and explain recovery', () => {
   assert.equal(cooperativeError({ response: { data: { error: 'artifact must pass validation before integration' } }, message: 'Request failed with status code 409' }), '成果尚未通过验证，请先运行验证。')
   assert.equal(cooperativeError({ response: { data: { error: 'specific conflict details' } } }), 'specific conflict details')
   assert.equal(cooperativeError(new Error('Network Error'), true), 'Connection unavailable. Please retry shortly.')
+})
+
+test('the selected pill is centered within the available horizontal range', () => {
+  assert.equal(computeCenteredHorizontalScrollLeft(140, 61, 180, 420), 80.5)
+  assert.equal(computeCenteredHorizontalScrollLeft(4, 60, 180, 420), 0)
+  assert.equal(computeCenteredHorizontalScrollLeft(354, 60, 180, 420), 240)
+  assert.equal(computeCenteredHorizontalScrollLeft(80, 60, 180, 150), 0)
+})
+
+test('pill scroll edges allow two pixels of tolerance on either side', () => {
+  assert.deepEqual(measureHorizontalScrollEdges(0, 180, 180), { canScrollLeft: false, canScrollRight: false })
+  assert.deepEqual(measureHorizontalScrollEdges(0, 180, 182), { canScrollLeft: false, canScrollRight: false })
+  assert.deepEqual(measureHorizontalScrollEdges(2, 180, 420), { canScrollLeft: false, canScrollRight: true })
+  assert.deepEqual(measureHorizontalScrollEdges(2.5, 180, 420), { canScrollLeft: true, canScrollRight: true })
+  assert.deepEqual(measureHorizontalScrollEdges(237.5, 180, 420), { canScrollLeft: true, canScrollRight: true })
+  assert.deepEqual(measureHorizontalScrollEdges(238, 180, 420), { canScrollLeft: true, canScrollRight: false })
+})
+
+const panelSource = readFileSync(new URL('../src/components/chat/CooperativePanel.vue', import.meta.url), 'utf8')
+
+test('only the modal shows collaboration subtabs and inline mode keeps its stop action', () => {
+  assert.match(panelSource, /<div v-if="!inline" class="coop-subbar">/)
+  assert.match(panelSource, /<template v-if="inline \|\| tab === 'agents'">/)
+  assert.match(panelSource, /<div v-if="inline && \(tree\.length \|\| rootRunning\)" class="coop-agent-bar">/)
+  assert.match(panelSource, /<button\s+v-if="inline && rootRunning"[^>]*class="coop-stop coop-stop--compact"[^>]*v-tooltip=/)
+})
+
+test('the inline pill bar wires wheel scrolling and both overflow buttons', () => {
+  assert.match(panelSource, /<nav\s+ref="agentPillsRef"[^>]*class="coop-agent-pills"[^>]*@scroll\.passive="updatePillScrollEdges"[^>]*@wheel="onAgentPillsWheel"/)
+  assert.match(panelSource, /event\.preventDefault\(\)\s+container\.scrollLeft \+= event\.deltaY/)
+  assert.match(panelSource, /new ResizeObserver\(updatePillScrollEdges\)/)
+  assert.match(panelSource, /v-if="pillScrollEdges\.canScrollLeft"[^>]*v-tooltip=[^>]*@click="scrollAgentPills\(-1\)"\s*>\s*<ChevronLeft\b/)
+  assert.match(panelSource, /v-if="pillScrollEdges\.canScrollRight"[^>]*v-tooltip=[^>]*@click="scrollAgentPills\(1\)"\s*>\s*<ChevronRight\b/)
+  assert.doesNotMatch(panelSource, /\s(?:v-bind:|:)?title\s*=/)
+})
+
+test('the inline bar watches selection and centers the selected pill within its own viewport', () => {
+  assert.match(panelSource, /class="coop-agent-pill"[^>]*:data-agent-id="item\.id"[^>]*v-tooltip=/)
+  assert.match(panelSource, /watch\(\[selected, displayed, \(\) => tree\.value\.length\]/)
+  assert.match(panelSource, /container\.querySelector<HTMLButtonElement>\(`\[data-agent-id=/)
+  assert.match(panelSource, /container\.scrollTo\(\{\s*left: computeCenteredHorizontalScrollLeft\(/)
+  assert.match(panelSource, /matchMedia\('\(prefers-reduced-motion: reduce\)'\)/)
+  assert.doesNotMatch(panelSource, /\.scrollIntoView\(/)
 })

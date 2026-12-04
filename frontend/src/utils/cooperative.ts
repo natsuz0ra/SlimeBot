@@ -15,6 +15,20 @@ export interface RailAgentSummary {
   approvals: number
 }
 
+export function computeCenteredHorizontalScrollLeft(itemLeft: number, itemWidth: number, containerWidth: number, scrollWidth: number): number {
+  const centered = itemLeft + (itemWidth - containerWidth) / 2
+  return Math.max(0, Math.min(centered, scrollWidth - containerWidth))
+}
+
+export function measureHorizontalScrollEdges(scrollLeft: number, clientWidth: number, scrollWidth: number): { canScrollLeft: boolean; canScrollRight: boolean } {
+  const maxScrollLeft = Math.max(0, scrollWidth - clientWidth)
+  const tolerance = 2
+  return {
+    canScrollLeft: maxScrollLeft > tolerance && scrollLeft > tolerance,
+    canScrollRight: maxScrollLeft > tolerance && maxScrollLeft - scrollLeft > tolerance,
+  }
+}
+
 export function isLiveCooperativeStatus(status: string): boolean {
   return status === 'running' || status === 'waiting' || status === 'stopping'
 }

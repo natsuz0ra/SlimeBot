@@ -46,7 +46,7 @@ export const isToolCallStatus = oneOf('pending', 'reviewing', 'rejected', 'execu
 export type ToolCallStatus = ValueOf<typeof isToolCallStatus>
 
 const todoItem = object({ id, content: string, status: oneOf('pending', 'in_progress', 'completed') })
-const backgroundTask = object({ taskId: id, processId: string, status: string })
+const backgroundTask = object({ taskId: id, processId: string, status: string, command: optional(string) })
 const skillLearning = object({ skillId: optional(string), status: string, message: string })
 const contextLayer = object({ layer: string, tokens: number })
 
@@ -121,7 +121,7 @@ const eventShapes = {
   context_usage: contextUsage,
   context_compacted: { usage: object(contextUsage) },
   background_tasks: { tasks: array(backgroundTask) },
-  background_task: { taskId: id, processId: optional(string), status: string },
+  background_task: { taskId: id, processId: optional(string), status: string, command: optional(string) },
   background_error: { error: string },
   steer_accepted: { change: steeringChange },
   steer_applied: { change: steeringChange },

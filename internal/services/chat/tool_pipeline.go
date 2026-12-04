@@ -25,6 +25,7 @@ type resolvedToolInvocation struct {
 	approvalPolicy   toolApprovalPolicy
 	escalationGrant  bool
 	windowsHost      bool
+	flaggedReason    string
 }
 
 type toolApprovalPolicy string
@@ -84,12 +85,38 @@ func resolveToolInvocation(tc llmsvc.ToolCallInfo, mcpToolMeta map[string]mcp.To
 }
 
 func applyParamApprovalPolicy(invocation resolvedToolInvocation, params map[string]any) resolvedToolInvocation {
-	if invocation.isExecRun() && strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", params["sandbox_permissions"])), "required_approval") {
+	return applyParamApprovalPolicyWithMode(invocation, constants.ApprovalModeStandard, params, false)
+}
+
+func applyParamApprovalPolicyWithMode(invocation resolvedToolInvocation, approvalMode string, params map[string]any, noOSSandbox bool) resolvedToolInvocation {
+	if !invocation.isExecRun() || !strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", params["sandbox_permissions"])), "required_approval") {
+		return invocation
+	}
+	invocation.escalationGrant = true
+	switch approvalMode {
+	case constants.ApprovalModeAuto, constants.ApprovalModeScheduledAuto:
+		// Auto modes execute commands without prompting while carrying the escalation grant.
+		return invocation
+	case constants.ApprovalModeAutoReview:
+		// Hardline commands stay manual. When no OS sandbox is active (Windows host fallback
+		// or danger-full-access), redundant required_approval hints on safe commands stay on the fast path.
+		if invocation.approvalPolicy == toolApprovalPolicyManual {
+			return invocation
+		}
+		if (invocation.windowsHost || noOSSandbox) && !invocation.requiresApproval {
+			return invocation
+		}
+		invocation.requiresApproval = true
+		invocation.approvalPolicy = toolApprovalPolicyAutoReview
+		if invocation.flaggedReason == "" {
+			invocation.flaggedReason = "sandbox escalation requested (required_approval)"
+		}
+		return invocation
+	default:
 		invocation.requiresApproval = true
 		invocation.approvalPolicy = toolApprovalPolicyManual
-		invocation.escalationGrant = true
+		return invocation
 	}
-	return invocation
 }
 
 func (invocation resolvedToolInvocation) isExecRun() bool {
@@ -100,10 +127,32 @@ func applyWindowsHostApproval(invocation resolvedToolInvocation, approvalMode st
 	if needsFallback && invocation.isExecRun() {
 		invocation.windowsHost = true
 		invocation.escalationGrant = true
-		if approvalMode != constants.ApprovalModeAuto && approvalMode != constants.ApprovalModeScheduledAuto {
+		if approvalMode != constants.ApprovalModeAuto &&
+			approvalMode != constants.ApprovalModeScheduledAuto &&
+			approvalMode != constants.ApprovalModeAutoReview {
 			invocation.requiresApproval = true
 			invocation.approvalPolicy = toolApprovalPolicyManual
 		}
+	}
+	return invocation
+}
+
+func applyAutoReviewClassification(invocation resolvedToolInvocation, approvalMode string, params map[string]any, workingDir string) resolvedToolInvocation {
+	if approvalMode != constants.ApprovalModeAutoReview || invocation.approvalPolicy != toolApprovalPolicyAutoReview {
+		return invocation
+	}
+	tier, reason := classifyToolActionRisk(invocation, params, workingDir)
+	switch tier {
+	case toolRiskSafe:
+		invocation.requiresApproval = false
+		invocation.approvalPolicy = toolApprovalPolicyNone
+		invocation.flaggedReason = ""
+	case toolRiskHardline:
+		invocation.requiresApproval = true
+		invocation.approvalPolicy = toolApprovalPolicyManual
+		invocation.flaggedReason = reason
+	default:
+		invocation.flaggedReason = reason
 	}
 	return invocation
 }
@@ -236,6 +285,8 @@ func runApprovalReview(
 			Params:           params,
 			Preamble:         preamble,
 			WorkingDirectory: sandbox.WorkingDirectoryFromContext(ctx),
+			FlaggedReason:    invocation.flaggedReason,
+			WindowsHost:      invocation.windowsHost,
 		}); err == nil && got != nil {
 			result = normalizeApprovalReviewResult(got)
 		}

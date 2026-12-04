@@ -188,7 +188,7 @@ function togglePlatformSessions(platform: string) {
         <span>{{ t('scheduleSettings') }}</span>
       </button>
     </nav>
-    <div :ref="setSidebarListRef" class="scroll-area flex-1 overflow-y-auto py-2 px-1">
+    <div :ref="setSidebarListRef" class="sidebar-scroll-area flex-1 overflow-y-auto overflow-x-hidden py-2 px-1">
       <div v-if="directoryOptions.length > 2 || directoryFilter !== 'all'" class="px-1 pb-2">
         <SidebarDirectoryFilter
           v-model="directoryFilter"
@@ -289,11 +289,11 @@ function togglePlatformSessions(platform: string) {
       </div>
       <div class="desktop-accordion" :data-collapsed="platformCollapsed" :inert="platformCollapsed">
         <div class="min-w-0">
-          <div class="platform-dock-panel scroll-area max-h-[42vh] overflow-y-auto px-1 py-1.5">
+          <div class="platform-dock-panel sidebar-scroll-area max-h-[42vh] overflow-y-auto overflow-x-hidden px-1 py-1.5">
             <div v-for="group in platformGroups" :key="group.platform" class="px-0.5">
               <button
                 type="button"
-                class="workspace-group flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-semibold cursor-pointer"
+                class="workspace-group flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-normal cursor-pointer"
                 :title="group.label"
                 :aria-expanded="isPlatformExpanded(group.platform)"
                 @click="togglePlatformGroup(group.platform)"
@@ -370,6 +370,16 @@ function togglePlatformSessions(platform: string) {
 </template>
 
 <style scoped>
+.sidebar-scroll-area {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.sidebar-scroll-area::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 .sidebar-primary-nav { padding: 8px 8px 4px; }
 .sidebar-task-link { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--text-secondary); cursor: pointer; transition: background 150ms, color 150ms; }
 .sidebar-task-link:hover { background: var(--bg-hover); color: var(--text-primary); }

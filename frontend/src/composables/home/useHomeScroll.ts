@@ -1,6 +1,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { useChatStore } from '@/stores/chat'
 import { getLiveReplyContentSignature } from '@/utils/liveReplyTimeline'
+import { USER_MESSAGE_VISIBILITY_CHANGE_EVENT } from '@/utils/userMessageCollapse'
 
 const BOTTOM_STICK_THRESHOLD_PX = 32
 const TOP_LOAD_THRESHOLD_PX = 200
@@ -384,10 +385,14 @@ export function useHomeScroll(options: {
     await store.loadMoreSessions()
   }
 
-  watch(messagesRef, (el, prev) => {
+  watch(messagesRef, (el, prev, onCleanup) => {
     if (prev) unbindScrollFade(prev)
     if (prev) unobserveMessagesContentSize()
     if (el) {
+      // Recheck the viewport before the resize observer follows the bottom.
+      const onMessageVisibilityChange = () => syncAutoStickToBottom(el)
+      el.addEventListener(USER_MESSAGE_VISIBILITY_CHANGE_EVENT, onMessageVisibilityChange)
+      onCleanup(() => el.removeEventListener(USER_MESSAGE_VISIBILITY_CHANGE_EVENT, onMessageVisibilityChange))
       bindScrollFade(el, () => {
         syncAutoStickToBottom(el)
         void maybeLoadOlderMessages(el)

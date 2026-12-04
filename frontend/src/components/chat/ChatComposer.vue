@@ -10,9 +10,10 @@ import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import { formatSize } from '@/utils/format'
 import { extractPastedFiles, isImageFile, MAX_CHAT_UPLOAD_FILES, mergePendingFiles } from '@/utils/chatAttachments'
 import { useToast } from '@/composables/useToast'
-import type { ContextUsageData } from '@/api/chatSocket'
+import type { BackgroundTaskData, ContextUsageData } from '@/api/chatSocket'
 import type { ApprovalMode } from '@/types/settings'
 import WorkspacePicker from '@/components/chat/WorkspacePicker.vue'
+import BackgroundTasksBar from '@/components/chat/BackgroundTasksBar.vue'
 import ContextUsagePopover from '@/components/chat/ContextUsagePopover.vue'
 import SlashCommandMenu from '@/components/chat/SlashCommandMenu.vue'
 import FileMentionMenu from '@/components/chat/FileMentionMenu.vue'
@@ -36,6 +37,7 @@ const props = defineProps<{
   sendDisabled: boolean
   stopDisabled: boolean
   isStreaming: boolean
+  backgroundTasks?: BackgroundTaskData[]
   backgroundTaskCount?: number
   pendingFiles: File[]
   placeholder: string
@@ -57,6 +59,7 @@ const emit = defineEmits<{
   send: []
   stop: []
   stopBackground: []
+  stopBackgroundTask: [taskId: string]
   filesChange: [files: File[]]
   removeFile: [index: number]
   modelChange: [modelId: string]
@@ -494,6 +497,12 @@ onUnmounted(() => {
 
 <template>
   <WorkspacePicker v-if="workspaceEditable" :path="workingDirectory" :editable="workspaceEditable" @select="emit('workspaceChange', $event)" />
+  <BackgroundTasksBar
+    v-else-if="backgroundTasks && backgroundTasks.length > 0"
+    :tasks="backgroundTasks"
+    @stop-task="emit('stopBackgroundTask', $event)"
+    @stop-all="emit('stopBackground')"
+  />
   <div class="input-container glass-card focus-ring rounded-xl">
     <FileMentionMenu
       v-if="mention" :id="mentionMenuId" :files="mentionFiles" :active="mentionIndex" :status="t(mentionStatus)"
@@ -639,7 +648,6 @@ onUnmounted(() => {
         >
           <MdiIcon :path="mdiTuneVariant" :size="14" />
         </button>
-        <button v-if="backgroundTaskCount" type="button" class="text-xs px-2 py-1 rounded-lg attach-btn" :title="t('backgroundStopHint')" @click="emit('stopBackground')">{{ t('backgroundStop', { count: backgroundTaskCount }) }}</button>
         <button
           type="button"
           :title="showStopAction || isStreaming ? primaryActionLabel : undefined"

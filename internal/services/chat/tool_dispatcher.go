@@ -118,8 +118,14 @@ func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc
 	if policy == nil {
 		policy, _ = sandbox.FromContext(ctx)
 	}
+	workingDir := sandbox.WorkingDirectoryFromContext(ctx)
+	if workingDir == "" && policy != nil {
+		workingDir = policy.CWD()
+	}
+	noOSSandbox := policy != nil && policy.Mode() == sandbox.ModeDangerFullAccess
 	resolved = applyWindowsHostApproval(resolved, b.opts.ApprovalMode, sandbox.NeedsWindowsHostFallback(policy))
-	invocation := toolInvocation{call: call, resolvedToolInvocation: applyParamApprovalPolicy(resolved, params), params: params}
+	resolved = applyAutoReviewClassification(resolved, b.opts.ApprovalMode, params, workingDir)
+	invocation := toolInvocation{call: call, resolvedToolInvocation: applyParamApprovalPolicyWithMode(resolved, b.opts.ApprovalMode, params, noOSSandbox), params: params}
 	switch {
 	case call.Name == constants.ActivateSkillTool && b.runtime.SkillRuntime != nil:
 		return b.runSerial(ctx, invocation, b.handleActivateSkill)
@@ -240,8 +246,17 @@ func (i toolInvocation) startRequest() ApprovalRequest {
 	if i.approvalPolicy == toolApprovalPolicyAutoReview {
 		request.ReviewStatus = string(ApprovalReviewStatusReviewing)
 	}
-	if i.windowsHost && i.requiresApproval {
-		request.Preamble = "Windows will run this command on the host without sandbox isolation."
+	if i.requiresApproval {
+		var notes []string
+		if i.approvalPolicy == toolApprovalPolicyManual && i.flaggedReason != "" {
+			notes = append(notes, "Flagged as high-risk: "+i.flaggedReason+".")
+		}
+		if i.windowsHost {
+			notes = append(notes, "Windows will run this command on the host without sandbox isolation.")
+		}
+		if len(notes) > 0 {
+			request.Preamble = strings.Join(notes, " ")
+		}
 	}
 	return request
 }

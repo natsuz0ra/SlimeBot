@@ -72,6 +72,7 @@ type BackgroundTaskEvent struct {
 	TaskID    string `json:"taskId"`
 	ProcessID string `json:"processId"`
 	Status    string `json:"status"`
+	Command   string `json:"command,omitempty"`
 }
 
 type BackgroundStartEvent struct {
@@ -118,6 +119,7 @@ type backgroundRuntime struct {
 	tasks        map[string]map[string]backgroundTask
 	replay       map[string]*backgroundReplay
 	activeCancel map[string]context.CancelFunc
+	activeTaskID map[string]string
 	factory      func(string, func(any) bool) AgentCallbacks
 	wg           sync.WaitGroup
 }
@@ -134,7 +136,7 @@ func backgroundTaskStatus(status string) bool {
 func (s *ChatService) backgrounds() *backgroundRuntime {
 	s.backgroundOnce.Do(func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		s.background = &backgroundRuntime{service: s, ctx: ctx, cancel: cancel, subscribers: map[string]map[chan any]struct{}{}, queued: map[string]int{}, queueDone: map[string]chan struct{}{}, queues: map[string][]backgroundWake{}, workers: map[string]bool{}, epochs: map[string]uint64{}, tasks: map[string]map[string]backgroundTask{}, replay: map[string]*backgroundReplay{}, activeCancel: map[string]context.CancelFunc{}}
+		s.background = &backgroundRuntime{service: s, ctx: ctx, cancel: cancel, subscribers: map[string]map[chan any]struct{}{}, queued: map[string]int{}, queueDone: map[string]chan struct{}{}, queues: map[string][]backgroundWake{}, workers: map[string]bool{}, epochs: map[string]uint64{}, tasks: map[string]map[string]backgroundTask{}, replay: map[string]*backgroundReplay{}, activeCancel: map[string]context.CancelFunc{}, activeTaskID: map[string]string{}}
 	})
 	return s.background
 }
@@ -208,6 +210,9 @@ func (s *ChatService) SubscribeSessionEvents(sessionID string) (<-chan any, func
 		persisted, err := store.ListBackgroundTasks(context.Background(), sessionID, 100)
 		if err == nil {
 			for _, item := range persisted {
+				if !backgroundTaskStatus(item.Status) {
+					continue
+				}
 				found := false
 				for _, active := range items {
 					if active.ID == item.ID {
@@ -216,7 +221,7 @@ func (s *ChatService) SubscribeSessionEvents(sessionID string) (<-chan any, func
 					}
 				}
 				if !found {
-					items = append(items, item)
+					items = append(items, newBackgroundTask(item).BackgroundTask)
 				}
 			}
 		}
@@ -309,7 +314,7 @@ func (b *backgroundRuntime) task(sessionID string, task backgroundTask) {
 			logging.Warn("background_task_persist_failed", "task", item.ID, "err", err)
 		}
 	}
-	b.publish(sessionID, BackgroundTaskEvent{Type: "background_task", SessionID: sessionID, TaskID: task.TaskID, ProcessID: task.ProcessID, Status: task.Status})
+	b.publish(sessionID, BackgroundTaskEvent{Type: "background_task", SessionID: sessionID, TaskID: task.TaskID, ProcessID: task.ProcessID, Status: item.Status, Command: item.Command})
 }
 
 func mergeBackgroundTask(target *domain.BackgroundTask, update domain.BackgroundTask) {
@@ -530,6 +535,7 @@ func (b *backgroundRuntime) work(sessionID string) {
 			}
 			factory := b.factory
 			b.activeCancel[sessionID] = cancel
+			b.activeTaskID[sessionID] = wake.taskID
 			b.mu.Unlock()
 			callbacks := AgentCallbacks{}
 			if factory != nil {
@@ -546,6 +552,7 @@ func (b *backgroundRuntime) work(sessionID string) {
 			result, err := b.service.resumeBackground(wakeCtx, wake, callbacks)
 			b.mu.Lock()
 			delete(b.activeCancel, sessionID)
+			delete(b.activeTaskID, sessionID)
 			b.mu.Unlock()
 			if errors.Is(err, ErrTurnBusy) {
 				select {
@@ -586,9 +593,26 @@ func (s *ChatService) CancelBackground(sessionID string) {
 	b.mu.Lock()
 	b.epochs[sessionID]++
 	cancel := b.activeCancel[sessionID]
-	items := b.tasks[sessionID]
+	b.queues[sessionID] = nil
+	items := make(map[string]backgroundTask, len(b.tasks[sessionID]))
+	for id, item := range b.tasks[sessionID] {
+		items[id] = item
+	}
 	delete(b.tasks, sessionID)
 	b.mu.Unlock()
+	if store, ok := b.service.store.(domain.BackgroundTaskStore); ok {
+		if persisted, err := store.ListBackgroundTasks(context.Background(), sessionID, 100); err == nil {
+			for _, item := range persisted {
+				if !backgroundTaskStatus(item.Status) {
+					continue
+				}
+				bt := newBackgroundTask(item)
+				if _, exists := items[bt.TaskID]; !exists {
+					items[bt.TaskID] = bt
+				}
+			}
+		}
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -599,7 +623,7 @@ func (s *ChatService) CancelBackground(sessionID string) {
 		manager.StopAll()
 	}
 	for _, item := range items {
-		item.Status = "stopped"
+		item.Status = domain.BackgroundStatusStopped
 		b.task(sessionID, item)
 	}
 }

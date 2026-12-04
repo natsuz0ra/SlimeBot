@@ -271,6 +271,8 @@ export const sessionAPI = {
     ).data,
   compactContext: async (id: string, modelId: string) =>
     (await apiClient.post<ContextCompactionResult>(`/api/sessions/${id}/context/compact`, { modelId })).data,
+  stopBackgroundTask: async (taskId: string) =>
+    (await apiClient.post(`/api/background-tasks/${encodeURIComponent(taskId)}/actions`, { action: 'stop' })).data,
   uploadAttachments: async (id: string, files: File[]) => {
     const formData = new FormData()
     files.forEach((file) => formData.append('files', file))

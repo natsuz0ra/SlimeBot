@@ -55,6 +55,8 @@ type ApprovalReviewRequest struct {
 	Params           map[string]any
 	Preamble         string
 	WorkingDirectory string
+	FlaggedReason    string
+	WindowsHost      bool
 }
 
 type ApprovalReviewResult struct {

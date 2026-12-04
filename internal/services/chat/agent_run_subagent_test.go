@@ -242,7 +242,7 @@ func TestHandleRunSubagentTool_ChildExecApprovalUsesParentCallbacksWithSubagentS
 	}
 }
 
-func TestHandleRunSubagentTool_ChildExecRequiredApprovalUsesManualApproval(t *testing.T) {
+func TestHandleRunSubagentTool_ChildExecRequiredApprovalUsesAutoReview(t *testing.T) {
 	provider := &subagentExecProvider{autoReviewApproves: true}
 	agent := NewAgentService(llmsvc.NewFactory(provider), nil, nil)
 	agent.SetSubagentHost(&stubSubagentHost{})
@@ -285,11 +285,11 @@ func TestHandleRunSubagentTool_ChildExecRequiredApprovalUsesManualApproval(t *te
 	if err != nil {
 		t.Fatalf("handleRunSubagentTool failed: %v", err)
 	}
-	if !waited {
-		t.Fatal("required_approval child exec should wait for manual approval even in auto_review mode")
+	if waited {
+		t.Fatal("approved auto_review child exec should not block on manual approval")
 	}
-	if len(reviewStatuses) != 0 {
-		t.Fatalf("required_approval should bypass auto-review and require manual approval, got statuses %v", reviewStatuses)
+	if strings.Join(reviewStatuses, ",") != "reviewing,approved" {
+		t.Fatalf("expected auto_review lifecycle reviewing,approved, got statuses %v", reviewStatuses)
 	}
 	for _, event := range reviewEvents {
 		if event.ParentToolCallID != "call-subagent" || event.SubagentRunID == "" {
@@ -297,7 +297,7 @@ func TestHandleRunSubagentTool_ChildExecRequiredApprovalUsesManualApproval(t *te
 		}
 	}
 	if approvalReq == nil || approvalReq.Params["sandbox_permissions"] != "required_approval" {
-		t.Fatalf("manual approval request missing child exec audit params: %+v", approvalReq)
+		t.Fatalf("approval request missing child exec audit params: %+v", approvalReq)
 	}
 }
 

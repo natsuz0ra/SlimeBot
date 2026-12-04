@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {
   mdiAlert,
+  mdiChevronDown,
+  mdiChevronUp,
   mdiClose,
   mdiContentCopy,
   mdiFile,
@@ -13,7 +15,7 @@ import {
   mdiPencilOutline,
   mdiSend,
 } from '@mdi/js'
-import { computed, nextTick, ref, unref } from 'vue'
+import { computed, nextTick, ref, unref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { MessageItem } from '@/api/chat'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
@@ -24,6 +26,12 @@ import { useChatContext } from '@/composables/chat/useChatContext'
 import { useToast } from '@/composables/useToast'
 import { openImageLightbox } from '@/composables/useImageLightbox'
 import { copyTextToClipboard } from '@/utils/clipboard'
+import {
+  isLikelyLongUserMessage,
+  shouldCollapseUserMessageHeight,
+  USER_MESSAGE_COLLAPSED_MAX_HEIGHT_PX,
+  USER_MESSAGE_VISIBILITY_CHANGE_EVENT,
+} from '@/utils/userMessageCollapse'
 
 const props = defineProps<{
   item: MessageItem
@@ -43,6 +51,10 @@ const draftContent = ref('')
 const messageItemRef = ref<HTMLElement | null>(null)
 const bubbleRef = ref<HTMLElement | null>(null)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
+const userMessageContentRef = ref<HTMLElement | null>(null)
+const userMessageContentId = useId()
+const measuredCollapsible = ref<boolean | null>(null)
+const isExpanded = ref(false)
 
 const isEditing = computed(() => bubbleMode.value === 'edit')
 const isBubbleAnimating = computed(() => bubbleTransitionStage.value !== 'idle')
@@ -51,6 +63,57 @@ const isBubbleContentHidden = computed(
 )
 const canEdit = computed(() => props.item.role === 'user' && props.item.id === unref(ctx.latestEditableUserMessageId))
 const canSendEdit = computed(() => draftContent.value.trim() !== '' && !unref(ctx.waiting) && !isBubbleAnimating.value)
+const isCollapsible = computed(() =>
+  props.item.role === 'user' && !isEditing.value && props.item.content !== ''
+  && (measuredCollapsible.value ?? isLikelyLongUserMessage(props.item.content)),
+)
+const isCollapsed = computed(() => isCollapsible.value && !isExpanded.value)
+
+function measureUserMessage() {
+  const content = userMessageContentRef.value
+  // During the edit morph, the bubble interpolates through temporary widths.
+  if (content?.clientWidth && !bubbleRef.value?.style.width) {
+    measuredCollapsible.value = shouldCollapseUserMessageHeight(content.scrollHeight)
+  }
+}
+
+watch(() => props.item.id, () => {
+  isExpanded.value = false
+  measuredCollapsible.value = null
+})
+
+watch(userMessageContentRef, (content, _, onCleanup) => {
+  if (!content) {
+    measuredCollapsible.value = null
+    return
+  }
+  measureUserMessage()
+  if (typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(measureUserMessage)
+  observer.observe(content)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
+
+watch([() => props.item.id, () => props.item.content], measureUserMessage, { flush: 'post' })
+
+async function toggleUserMessage() {
+  if (!isCollapsible.value || isBubbleAnimating.value) return
+
+  const item = messageItemRef.value
+  const scroller = item?.closest<HTMLElement>('.messages-section, .coop-agent-conversation')
+  const restoreTop = isExpanded.value && item && scroller
+    && item.getBoundingClientRect().top < scroller.getBoundingClientRect().top
+  isExpanded.value = !isExpanded.value
+  if (!item || !scroller) return
+
+  await nextTick()
+  if (!item.isConnected) return
+  if (restoreTop) {
+    const offset = item.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    if (offset < 0) scroller.scrollTop += offset - 24
+  }
+  scroller.dispatchEvent(new Event(USER_MESSAGE_VISIBILITY_CHANGE_EVENT))
+}
 
 function wait(ms: number) {
   return new Promise<void>(resolve => window.setTimeout(resolve, ms))
@@ -135,6 +198,7 @@ async function switchBubbleMode(nextMode: BubbleMode, options: { clearDraftAfter
     await Promise.all(transitions)
     if (messageItem) clearSizeTransitionStyles(messageItem)
     if (bubble) clearSizeTransitionStyles(bubble)
+    measureUserMessage()
   } else {
     await wait(360)
   }
@@ -339,7 +403,28 @@ function handleEditKeydown(event: KeyboardEvent) {
                 </button>
               </div>
             </div>
-            <div v-else-if="item.content !== ''" class="user-message-content">{{ item.content }}</div>
+            <template v-else-if="item.content !== ''">
+              <div
+                :id="userMessageContentId"
+                class="user-message-body"
+                :class="{ 'user-message-body--collapsed': isCollapsed }"
+                :style="isCollapsed ? { maxHeight: `${USER_MESSAGE_COLLAPSED_MAX_HEIGHT_PX}px` } : undefined"
+              >
+                <div ref="userMessageContentRef" class="user-message-content">{{ item.content }}</div>
+              </div>
+              <button
+                v-if="isCollapsible"
+                type="button"
+                class="user-message-toggle"
+                :aria-expanded="isExpanded"
+                :aria-controls="userMessageContentId"
+                :disabled="isBubbleAnimating"
+                @click="toggleUserMessage"
+              >
+                <span>{{ t(isExpanded ? 'collapseMessage' : 'expandMessage') }}</span>
+                <MdiIcon :path="isExpanded ? mdiChevronUp : mdiChevronDown" :size="16" />
+              </button>
+            </template>
             <div v-else class="user-message-content user-message-content--empty" />
           </div>
         </template>
@@ -409,6 +494,47 @@ function handleEditKeydown(event: KeyboardEvent) {
 .user-bubble-content--hidden {
   opacity: 0;
   pointer-events: none;
+}
+
+.user-message-body--collapsed {
+  position: relative;
+  overflow: hidden;
+}
+
+.user-message-body--collapsed::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2rem;
+  background: linear-gradient(to bottom, transparent, var(--user-bubble-bg));
+  pointer-events: none;
+}
+
+.user-message-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  margin-top: 4px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.user-message-toggle:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.user-message-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.user-message-toggle:disabled {
+  cursor: default;
 }
 
 .user-message-shell--editing {

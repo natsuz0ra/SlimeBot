@@ -310,6 +310,65 @@ func TestApplyParamApprovalPolicy_RequiredApprovalForcesManual(t *testing.T) {
 	}
 }
 
+func TestApplyParamApprovalPolicyWithMode_RespectsAutoAndAutoReview(t *testing.T) {
+	params := map[string]any{"sandbox_permissions": "required_approval"}
+
+	auto := applyParamApprovalPolicyWithMode(resolvedToolInvocation{
+		toolName:         constants.ExecToolName,
+		command:          "run",
+		requiresApproval: false,
+		approvalPolicy:   toolApprovalPolicyNone,
+	}, constants.ApprovalModeAuto, params, false)
+	if auto.requiresApproval || auto.approvalPolicy != toolApprovalPolicyNone || !auto.escalationGrant {
+		t.Fatalf("auto mode should carry escalation grant without prompting: %+v", auto)
+	}
+
+	winSafe := applyParamApprovalPolicyWithMode(resolvedToolInvocation{
+		toolName:         constants.ExecToolName,
+		command:          "run",
+		requiresApproval: false,
+		approvalPolicy:   toolApprovalPolicyNone,
+		windowsHost:      true,
+		escalationGrant:  true,
+	}, constants.ApprovalModeAutoReview, params, false)
+	if winSafe.requiresApproval || winSafe.approvalPolicy != toolApprovalPolicyNone || !winSafe.escalationGrant {
+		t.Fatalf("safe command on Windows auto_review should stay on fast path: %+v", winSafe)
+	}
+
+	fullAccessSafe := applyParamApprovalPolicyWithMode(resolvedToolInvocation{
+		toolName:         constants.ExecToolName,
+		command:          "run",
+		requiresApproval: false,
+		approvalPolicy:   toolApprovalPolicyNone,
+	}, constants.ApprovalModeAutoReview, params, true)
+	if fullAccessSafe.requiresApproval || fullAccessSafe.approvalPolicy != toolApprovalPolicyNone || !fullAccessSafe.escalationGrant {
+		t.Fatalf("safe command under danger-full-access auto_review should stay on fast path: %+v", fullAccessSafe)
+	}
+
+	unixEscalation := applyParamApprovalPolicyWithMode(resolvedToolInvocation{
+		toolName:         constants.ExecToolName,
+		command:          "run",
+		requiresApproval: false,
+		approvalPolicy:   toolApprovalPolicyNone,
+		windowsHost:      false,
+	}, constants.ApprovalModeAutoReview, params, false)
+	if !unixEscalation.requiresApproval || unixEscalation.approvalPolicy != toolApprovalPolicyAutoReview || !unixEscalation.escalationGrant {
+		t.Fatalf("non-Windows escalation in auto_review should go through guardian review: %+v", unixEscalation)
+	}
+
+	hardline := applyParamApprovalPolicyWithMode(resolvedToolInvocation{
+		toolName:         constants.ExecToolName,
+		command:          "run",
+		requiresApproval: true,
+		approvalPolicy:   toolApprovalPolicyManual,
+		windowsHost:      true,
+		flaggedReason:    "recursive delete of root",
+	}, constants.ApprovalModeAutoReview, params, true)
+	if !hardline.requiresApproval || hardline.approvalPolicy != toolApprovalPolicyManual {
+		t.Fatalf("hardline command must remain manual: %+v", hardline)
+	}
+}
+
 func TestDispatchWindowsHostFallbackApproval(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("requires Windows")
@@ -325,7 +384,7 @@ func TestDispatchWindowsHostFallbackApproval(t *testing.T) {
 	}{
 		{"approved", constants.ApprovalModeStandard, constants.ToolCallStatusCompleted, true, true},
 		{"denied", constants.ApprovalModeStandard, constants.ToolCallStatusRejected, false, true},
-		{"auto-review requires a user", constants.ApprovalModeAutoReview, constants.ToolCallStatusCompleted, true, true},
+		{"auto-review fast-paths safe command", constants.ApprovalModeAutoReview, constants.ToolCallStatusCompleted, false, false},
 		{"auto approval", constants.ApprovalModeAuto, constants.ToolCallStatusCompleted, false, false},
 		{"unattended schedule", constants.ApprovalModeScheduledAuto, constants.ToolCallStatusCompleted, false, false},
 	} {

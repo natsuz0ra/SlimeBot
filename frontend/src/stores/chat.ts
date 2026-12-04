@@ -549,6 +549,18 @@ export const useChatStore = defineStore('chat', () => {
     return !!currentSessionId.value && activeRuntime.value.ws.cancelBackground(currentSessionId.value)
   }
 
+  async function stopBackgroundTask(taskId: string) {
+    if (!taskId) return false
+    const runtime = activeRuntime.value
+    try {
+      await sessionAPI.stopBackgroundTask(taskId)
+      runtime.removeBackgroundTask(taskId)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   function stopCurrentResponse() {
     const sessionId = currentSessionId.value
     if (!sessionId || !waiting.value) return false
@@ -706,8 +718,10 @@ export const useChatStore = defineStore('chat', () => {
     connectSocket,
     ensureSessionReady,
     activeTurnId: computed(() => activeRuntime.value.activeTurnId.value),
+    backgroundTasks: computed(() => activeRuntime.value.backgroundTaskList.value),
     backgroundTaskCount: computed(() => activeRuntime.value.backgroundTaskCount.value),
     stopBackgroundTasks,
+    stopBackgroundTask,
     sendMessage,
     sendEditedMessage,
     stopCurrentResponse,

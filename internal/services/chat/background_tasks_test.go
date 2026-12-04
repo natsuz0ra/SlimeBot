@@ -462,3 +462,53 @@ func TestBackgroundContinuationCanLaunchAnotherWake(t *testing.T) {
 		t.Fatal("second completion was lost")
 	}
 }
+
+func TestSubscribeSessionEventsSkipsCompletedTasksAndStopTargetsSingleTask(t *testing.T) {
+	p := &backgroundCaptureProvider{}
+	s, sid, _, _, _, _ := backgroundFixture(t, p)
+	store, ok := s.store.(domain.BackgroundTaskStore)
+	if !ok {
+		t.Fatal("expected BackgroundTaskStore")
+	}
+	if err := store.SaveBackgroundTask(context.Background(), &domain.BackgroundTask{
+		ID: "background:done-1", TaskID: "background:done-1", ProcessID: "done-1",
+		SessionID: sid, Command: "echo done", Status: domain.BackgroundStatusCompleted,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveBackgroundTask(context.Background(), &domain.BackgroundTask{
+		ID: "background:run-1", TaskID: "background:run-1", ProcessID: "run-1",
+		SessionID: sid, Command: "sleep 60", Status: domain.BackgroundStatusRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveBackgroundTask(context.Background(), &domain.BackgroundTask{
+		ID: "background:run-2", TaskID: "background:run-2", ProcessID: "run-2",
+		SessionID: sid, Command: "npm run dev", Status: domain.BackgroundStatusRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	events, unsubscribe := s.SubscribeSessionEvents(sid)
+	defer unsubscribe()
+	raw := <-events
+	snapshot, ok := raw.(BackgroundTasksEvent)
+	if !ok {
+		t.Fatalf("expected BackgroundTasksEvent, got %T", raw)
+	}
+	if len(snapshot.Tasks) != 2 {
+		t.Fatalf("expected only 2 active tasks in snapshot (skipping completed), got %d: %+v", len(snapshot.Tasks), snapshot.Tasks)
+	}
+
+	stopped, err := s.StopBackgroundTask(context.Background(), "background:run-1")
+	if err != nil {
+		t.Fatalf("StopBackgroundTask failed: %v", err)
+	}
+	if stopped.Status != domain.BackgroundStatusStopped {
+		t.Fatalf("stopped status = %q, want %q", stopped.Status, domain.BackgroundStatusStopped)
+	}
+	other, err := s.GetBackgroundTask(context.Background(), "background:run-2")
+	if err != nil || other.Status != domain.BackgroundStatusRunning {
+		t.Fatalf("unrelated task should remain running, got %+v err=%v", other, err)
+	}
+}

@@ -205,9 +205,23 @@ func (s *ChatService) StopBackgroundTask(ctx context.Context, id string) (*domai
 	}
 	b := s.backgrounds()
 	b.mu.Lock()
-	b.epochs[task.SessionID]++
-	cancel := b.activeCancel[task.SessionID]
-	b.queues[task.SessionID] = nil
+	var cancel context.CancelFunc
+	if b.activeTaskID[task.SessionID] == task.ID {
+		cancel = b.activeCancel[task.SessionID]
+	}
+	if queued := b.queues[task.SessionID]; len(queued) > 0 {
+		filtered := queued[:0]
+		for _, wake := range queued {
+			if wake.taskID != task.ID {
+				filtered = append(filtered, wake)
+			}
+		}
+		if len(filtered) == 0 {
+			delete(b.queues, task.SessionID)
+		} else {
+			b.queues[task.SessionID] = filtered
+		}
+	}
 	b.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -216,7 +230,6 @@ func (s *ChatService) StopBackgroundTask(ctx context.Context, id string) (*domai
 		manager := s.agent.getSessionProcessManager(task.SessionID)
 		if _, ok := manager.Get(task.ProcessID); ok {
 			manager.Stop(task.ProcessID)
-			return s.GetBackgroundTask(ctx, task.ID)
 		}
 	}
 	b.task(task.SessionID, backgroundTask{domain.BackgroundTask{ID: task.ID, TaskID: task.ID, ProcessID: task.ProcessID, SessionID: task.SessionID, Status: domain.BackgroundStatusStopped}})

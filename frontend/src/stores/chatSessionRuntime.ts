@@ -32,8 +32,10 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   let connectionRequested = false
   const messages = ref<MessageItem[]>([])
   const historyNavItems = ref<HistoryNavItem[]>([])
+  const TERMINAL_BACKGROUND_STATUSES = new Set(['completed', 'finished', 'failed', 'stopped', 'interrupted'])
   const backgroundTasks = ref<Record<string, BackgroundTaskData>>({})
-  const backgroundTaskCount = computed(() => Object.keys(backgroundTasks.value).length)
+  const backgroundTaskList = computed(() => Object.values(backgroundTasks.value))
+  const backgroundTaskCount = computed(() => backgroundTaskList.value.length)
   const backgroundTurnBatches = new Map<string, string>()
   const activeTurnId = ref('')
   const waiting = ref(false)
@@ -350,13 +352,21 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onBackgroundTasks: (tasks, sessionId) => {
         if (sessionId !== currentSessionId.value) return
-        backgroundTasks.value = Object.fromEntries(tasks.map(task => [task.taskId, task]))
+        backgroundTasks.value = Object.fromEntries(
+          tasks
+            .filter(task => !TERMINAL_BACKGROUND_STATUSES.has(task.status))
+            .map(task => [task.taskId, task]),
+        )
         if (sessionId && !waiting.value) callbacks.onBackgroundSnapshot(sessionId)
       },
       onBackgroundTask: (task, sessionId) => {
         if (sessionId !== currentSessionId.value) return
-        if (['finished', 'failed', 'stopped'].includes(task.status)) delete backgroundTasks.value[task.taskId]
-        else backgroundTasks.value[task.taskId] = task
+        if (TERMINAL_BACKGROUND_STATUSES.has(task.status)) {
+          delete backgroundTasks.value[task.taskId]
+        } else {
+          const prev = backgroundTasks.value[task.taskId]
+          backgroundTasks.value[task.taskId] = { ...prev, ...task, command: task.command || prev?.command }
+        }
         if (sessionId && !waiting.value && !backgroundTaskCount.value) callbacks.onBackgroundIdle(sessionId)
       },
       onSteering: (data, sessionId) => {
@@ -516,9 +526,16 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     ws.close()
   }
 
+  function removeBackgroundTask(taskId: string) {
+    if (!(taskId in backgroundTasks.value)) return
+    delete backgroundTasks.value[taskId]
+    const sid = currentSessionId.value
+    if (sid && !waiting.value && !backgroundTaskCount.value) callbacks.onBackgroundIdle(sid)
+  }
+
   return {
     sessionId: currentSessionId, ws, connectSocket, closeSocket,
-    messages, historyNavItems, activeTurnId, backgroundTaskCount, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
+    messages, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
     resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,
   }

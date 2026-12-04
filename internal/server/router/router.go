@@ -63,6 +63,8 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Post("/working-directory/validate", adapt(httpController.ValidateWorkingDirectory))
 			api.Get("/working-directory/browse", adapt(httpController.BrowseWorkingDirectory))
 			api.Get("/working-directory/files", adapt(httpController.WorkspaceFiles))
+			api.Get("/working-directory/tree", adapt(httpController.WorkspaceTree))
+			api.Get("/working-directory/file", adapt(httpController.WorkspaceFile))
 			api.Get("/sessions/{id}", adapt(httpController.GetSession))
 			api.Patch("/sessions/{id}/name", adapt(httpController.RenameSession))
 			api.Patch("/sessions/{id}/pin", adapt(httpController.PinSession))

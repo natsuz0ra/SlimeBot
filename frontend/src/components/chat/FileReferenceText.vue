@@ -4,7 +4,7 @@ import { mdiFileOutline } from '@mdi/js'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import { splitMessageFileReferences } from '@/utils/messageFileReferences'
 
-const props = defineProps<{ content: string }>()
+const props = defineProps<{ content: string; openFile?: (path: string) => void }>()
 const segments = computed(() => splitMessageFileReferences(props.content))
 
 function tooltip(path: string, name: string): string {
@@ -14,14 +14,17 @@ function tooltip(path: string, name: string): string {
 
 <template>
   <template v-for="(segment, index) in segments" :key="index">
-    <span
+    <component
       v-if="segment.kind === 'reference'"
+      :is="openFile ? 'button' : 'span'"
+      :type="openFile ? 'button' : undefined"
       class="message-file-token"
       :data-sb-tooltip="tooltip(segment.path, segment.name)"
+      @click="openFile?.(segment.path)"
     >
       <MdiIcon class="message-file-token-icon" :path="mdiFileOutline" :size="13" aria-hidden="true" />
       <span class="message-file-token-link">{{ segment.name }}</span>
-    </span>
+    </component>
     <span v-else>{{ segment.text }}</span>
   </template>
 </template>
@@ -40,8 +43,17 @@ function tooltip(path: string, name: string): string {
   transition: background-color 140ms ease;
 }
 
-.message-file-token:hover {
+button.message-file-token {
+  cursor: pointer;
+}
+
+button.message-file-token:hover {
   background: var(--primary-alpha-10);
+}
+
+button.message-file-token:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .message-file-token-icon {

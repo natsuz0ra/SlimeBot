@@ -10,6 +10,7 @@ import (
 
 	workspaceruntime "slimebot/internal/runtime/workspace"
 	"slimebot/internal/sandbox"
+	sessionsvc "slimebot/internal/services/session"
 	"slimebot/internal/services/workspace"
 )
 
@@ -27,6 +28,18 @@ func (h *HTTPController) workspaceDirectory(c WebContext) (string, bool) {
 		return "", false
 	}
 	return session.WorkingDirectory, true
+}
+
+func (h *HTTPController) workspacePreviewDirectory(c WebContext) (string, bool) {
+	if c.Param("id") != "" {
+		return h.workspaceDirectory(c)
+	}
+	directory, err := sessionsvc.ValidateWorkingDirectory(c.Query("workingDirectory"))
+	if err != nil {
+		jsonError(c, http.StatusBadRequest, err.Error())
+		return "", false
+	}
+	return directory, true
 }
 
 func workspaceResult(c WebContext, data any, err error) {
@@ -131,7 +144,7 @@ func (h *HTTPController) WorkspaceTree(c WebContext) {
 	if !valid {
 		return
 	}
-	if root, ok := h.workspaceDirectory(c); ok {
+	if root, ok := h.workspacePreviewDirectory(c); ok {
 		data, err := workspace.OpenTree(root, c.Query("path"), showHidden)
 		workspaceResult(c, data, err)
 	}
@@ -154,7 +167,7 @@ func (h *HTTPController) WorkspaceFiles(c WebContext) {
 }
 
 func (h *HTTPController) WorkspaceFile(c WebContext) {
-	if root, ok := h.workspaceDirectory(c); ok {
+	if root, ok := h.workspacePreviewDirectory(c); ok {
 		data, err := workspace.ReadFile(root, c.Query("path"))
 		workspaceResult(c, data, err)
 	}

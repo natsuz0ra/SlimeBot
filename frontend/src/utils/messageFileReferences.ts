@@ -1,6 +1,6 @@
 export type MessageFileReferenceSegment =
   | { kind: 'text'; text: string }
-  | { kind: 'reference'; path: string; name: string }
+  | { kind: 'reference'; path: string; name: string; raw: string }
 
 const FILE_MENTION_PATTERN = /(?<![a-zA-Z0-9_.+/@-])@(?:"((?:\\.|[^"\r\n])*)"|([^\s@"()[\]{},，。；]+))/g
 
@@ -20,10 +20,15 @@ export function splitMessageFileReferences(value: string): MessageFileReferenceS
     const raw = match[0]
     let path = match[2] ?? ''
     if (match[1] !== undefined) {
-      try {
-        path = JSON.parse(raw.slice(1)) as string
-      } catch {
-        path = ''
+      // A literal drive path may contain sequences such as \t or \n.
+      if (/^[a-z]:\\(?!\\)/i.test(match[1])) {
+        path = match[1]
+      } else {
+        try {
+          path = JSON.parse(raw.slice(1)) as string
+        } catch {
+          path = ''
+        }
       }
     }
     pushText(value.slice(cursor, start))
@@ -33,7 +38,7 @@ export function splitMessageFileReferences(value: string): MessageFileReferenceS
       continue
     }
     const parts = path.split(/[\\/]/).filter(Boolean)
-    segments.push({ kind: 'reference', path, name: parts[parts.length - 1] || path })
+    segments.push({ kind: 'reference', path, name: parts[parts.length - 1] || path, raw })
   }
   pushText(value.slice(cursor))
   return segments

@@ -161,7 +161,7 @@ function loadFolder(path: string) {
   const controller = new AbortController()
   loading.add(path)
   folderErrors.delete(path)
-  const done = workspaceAPI.tree(props.sessionId, path, hidden.value, controller.signal)
+  const done = workspaceAPI.tree(props.sessionId, path, hidden.value, controller.signal, props.directory)
     .then(items => {
       if (!controller.signal.aborted) folders.set(path, items)
     })
@@ -192,7 +192,7 @@ async function selectFile(path: string, lines?: Pick<LocalFileTarget, 'lineStart
   previewRequest = request
   previewBusy.value = true
   try {
-    const content = await workspaceAPI.file(props.sessionId, path, request.signal)
+    const content = await workspaceAPI.file(props.sessionId, path, request.signal, props.directory)
     if (!request.signal.aborted) file.value = content
   } catch {
     if (!request.signal.aborted) previewFailed.value = true

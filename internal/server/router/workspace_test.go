@@ -44,6 +44,7 @@ func TestWorkspaceRoutesUseOnlyPersistedSessionDirectory(t *testing.T) {
 	req := localRequest(http.MethodGet, base+"file?path=file.txt", nil)
 	q := req.URL.Query()
 	q.Set("cwd", other)
+	q.Set("workingDirectory", other)
 	req.URL.RawQuery = q.Encode()
 	req.Header.Set("X-CLI-Token", token)
 	w := httptest.NewRecorder()
@@ -70,6 +71,38 @@ func TestWorkspaceRoutesUseOnlyPersistedSessionDirectory(t *testing.T) {
 		if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != tc.want {
 			t.Fatalf("%s = %d %s", tc.endpoint, w.Code, w.Body)
 		}
+	}
+}
+
+func TestDraftWorkspacePreviewRoutes(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "draft notes.md"), []byte("draft preview"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const token = "draft-preview-test"
+	h := controller.NewHTTPController(nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	mux := New(h, ws.NewController(nil, nil), nil, RouterConfig{Headless: true, CLIToken: token})
+	preview := func(method, path, directory, credential string) *httptest.ResponseRecorder {
+		query := url.Values{"path": {path}, "workingDirectory": {directory}}
+		req := localRequest(http.MethodGet, "/api/working-directory/"+method+"?"+query.Encode(), nil)
+		req.Header.Set("X-CLI-Token", credential)
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, req)
+		return response
+	}
+	for _, path := range []string{"draft notes.md", filepath.Join(root, "draft notes.md")} {
+		if response := preview("file", path, root, token); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "draft preview") {
+			t.Fatalf("file preview for %q = %d %s", path, response.Code, response.Body)
+		}
+	}
+	if response := preview("tree", "", root, token); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "draft notes.md") {
+		t.Fatalf("file tree = %d %s", response.Code, response.Body)
+	}
+	if response := preview("file", "draft notes.md", "relative", token); response.Code != http.StatusBadRequest {
+		t.Fatalf("relative working directory accepted: %d %s", response.Code, response.Body)
+	}
+	if response := preview("file", "draft notes.md", root, ""); response.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated preview = %d %s", response.Code, response.Body)
 	}
 }
 

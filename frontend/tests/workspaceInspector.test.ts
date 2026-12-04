@@ -97,6 +97,10 @@ test('file previews retain relative workspace paths and allow normalized absolut
   assert.equal(resolveWorkspaceFilePreviewPath('C:\\Project', '..\\outside\\README.txt', true), 'C:/outside/README.txt')
   assert.equal(resolveWorkspaceFilePreviewPath('/src/project', '../../outside.ts'), '/outside.ts')
   assert.equal(resolveWorkspaceFilePreviewPath('/src/project', '../../../outside.ts'), undefined)
+  assert.equal(resolveWorkspaceFilePreviewPath('', 'notes.md'), undefined)
+  assert.equal(resolveWorkspaceFilePreviewPath('', '/home/alex/notes.md'), '/home/alex/notes.md')
+  assert.equal(resolveWorkspaceFilePreviewPath('', 'D:\\Downloads\\meeting notes.md'), 'D:/Downloads/meeting notes.md')
+  assert.equal(resolveWorkspaceFilePreviewPath('', '\\\\Host\\Share\\notes.md'), '//Host/Share/notes.md')
 })
 
 test('the rail disables VS Code until the desktop reports an installed editor', () => {

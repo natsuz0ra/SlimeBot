@@ -3,7 +3,7 @@ import type { LocalFileTarget } from './localFileLink'
 
 export type InspectorTab = 'diff' | 'agents' | 'files' | 'launcher'
 export type InspectorAction = InspectorTab | 'terminal' | 'checkpoints'
-export type WorkspaceFileRequest = LocalFileTarget & { nonce: number }
+export type WorkspaceFileRequest = LocalFileTarget & { nonce: number; directory?: string }
 
 export interface AgentInspectorTarget {
   agentId?: string
@@ -97,12 +97,13 @@ export function resolveWorkspacePath(directory: string, path: string, caseInsens
 export function resolveWorkspaceFilePreviewPath(directory: string, path: string, caseInsensitive = false) {
   const inside = resolveWorkspacePath(directory, path, caseInsensitive)
   if (inside) return inside
-  if (!directory || !path) return
+  if (!path) return
 
   const windowsPath = isWindowsWorkspacePath(directory) || isWindowsWorkspacePath(path)
   const normalizeSlashes = (value: string) => windowsPath || caseInsensitive ? value.replace(/\\/g, '/') : value
   const target = normalizeSlashes(path)
   const absolute = /^(?:[a-z]:\/|\/)/i.test(target)
+  if (!absolute && !directory) return
   const combined = absolute ? target : `${normalizeSlashes(directory).replace(/\/+$/, '')}/${target}`
   const source = normalizeSlashes(combined)
   const volume = source.startsWith('//') && windowsPath
@@ -120,7 +121,7 @@ export function resolveWorkspaceFilePreviewPath(directory: string, path: string,
       parts.push(part)
     }
   }
-  return parts.length > 0 ? volume + parts.join('/') : volume
+  return parts.length > 0 ? volume.replace(/\/?$/, '/') + parts.join('/') : volume
 }
 
 export function isWindowsWorkspacePath(path: string) {

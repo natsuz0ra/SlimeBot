@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useId, watch } from 'vue'
-import { mdiChevronLeft, mdiChevronRight, mdiClose, mdiPaperclip, mdiSend, mdiStop, mdiTuneVariant } from '@mdi/js'
+import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
+import { mdiClose, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
-import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
@@ -15,13 +14,13 @@ import type { ApprovalMode } from '@/types/settings'
 import WorkspacePicker from '@/components/chat/WorkspacePicker.vue'
 import BackgroundTasksBar from '@/components/chat/BackgroundTasksBar.vue'
 import ContextUsagePopover from '@/components/chat/ContextUsagePopover.vue'
+import ComposerModelMenu from '@/components/chat/ComposerModelMenu.vue'
 import SlashCommandMenu from '@/components/chat/SlashCommandMenu.vue'
 import FileMentionMenu from '@/components/chat/FileMentionMenu.vue'
 import { workspaceAPI } from '@/api/workspace'
 import { findFileMention, insertFileMention } from '../../../../shared/chat-protocol/fileMentions.js'
 import { filterSlashCommands, slashQuery, type SlashCommand, type WorkspaceCommand } from '@/utils/slashCommands'
-import { getApprovalModeLabelKey, getApprovalModeOptions, getApprovalModeTone } from '@/utils/approvalMode'
-import { isACPEngine } from '@/utils/acp'
+import { composerModelTriggerLabels } from '@/utils/composerModelMenu'
 import { normalizePromptSuggestion, shouldShowPromptSuggestion } from '@/utils/promptSuggestion'
 
 const props = defineProps<{
@@ -351,113 +350,29 @@ function getFileExt(name: string) {
   return parts[parts.length - 1]?.toUpperCase() || ''
 }
 
-// --- Settings menu ---
 const menuOpen = ref(false)
-const submenuKey = ref<string | null>(null)
-const menuTriggerRef = ref<HTMLElement | null>(null)
-const menuPanelRef = ref<HTMLElement | null>(null)
-const menuStyle = ref<Record<string, string>>({})
-const settingsMenuWidth = 224
-const approvalTooltipState = reactive({
-  visible: false,
-  text: '',
-  x: 0,
-  y: 0,
-})
-
+const menuTriggerRef = ref<HTMLButtonElement | null>(null)
+const modelMenuId = useId()
 const currentModel = computed(() => props.modelSelectOptions.find(option => option.value === props.selectedModelId))
 const currentModelLabel = computed(() => currentModel.value?.label || props.selectedModelId)
+const selectedThinkingLabel = computed(() => props.thinkingSelectOptions.find(option => option.value === props.selectedThinkingLevel)?.label)
+const currentThinkingLabel = computed(() => props.externalEngine
+  ? t('thinkingUnsupported')
+  : props.thinkingStatus || selectedThinkingLabel.value || t('thinkingUnsupported'))
+const triggerLabels = computed(() => composerModelTriggerLabels({
+  modelLabel: currentModelLabel.value,
+  fallbackLabel: t('model'),
+  selectedThinkingLevel: props.selectedThinkingLevel,
+  selectedThinkingLabel: selectedThinkingLabel.value,
+  thinkingStatus: props.thinkingStatus,
+  unsupportedThinkingLabel: t('thinkingUnsupported'),
+  externalEngine: props.externalEngine,
+}))
+const modelTriggerTitle = computed(() => [triggerLabels.value.model, triggerLabels.value.thinking].filter(Boolean).join(' · '))
 
-const currentThinkingLabel = computed(() => {
-  const found = props.thinkingSelectOptions.find((o) => o.value === props.selectedThinkingLevel)
-  return props.thinkingStatus || found?.label || props.selectedThinkingLevel
-})
-
-const currentSubagentModelLabel = computed(() => {
-  const found = props.subagentModelSelectOptions.find((o) => o.value === props.selectedSubagentModelId)
-  return found?.label || props.selectedSubagentModelId
-})
-
-const approvalModeOptions = getApprovalModeOptions()
-const currentApprovalModeLabel = computed(() => t(getApprovalModeLabelKey(props.approvalMode)))
-const currentApprovalModeTone = computed(() => getApprovalModeTone(props.approvalMode))
-
-function calcMenuStyle() {
-  if (!menuTriggerRef.value) return
-  const rect = menuTriggerRef.value.getBoundingClientRect()
-  menuStyle.value = {
-    position: 'fixed',
-    bottom: `${window.innerHeight - rect.top + 6}px`,
-    left: `${Math.max(8, Math.min(rect.right, window.innerWidth - 8) - settingsMenuWidth)}px`,
-  }
-}
-
-function toggleMenu() {
-  if (!menuOpen.value) {
-    calcMenuStyle()
-    submenuKey.value = null
-  }
-  menuOpen.value = !menuOpen.value
-}
-
-function closeMenu() {
+watch([() => props.sessionId, () => props.planConfirmationVisible], () => {
   menuOpen.value = false
-  submenuKey.value = null
-  hideApprovalTooltip()
-}
-
-function onSelectModel(value: string) {
-  emit('modelChange', value)
-  closeMenu()
-}
-
-function onSelectThinking(value: string) {
-  emit('thinkingChange', value)
-  closeMenu()
-}
-
-function onSelectSubagentModel(value: string) {
-  emit('subagentModelChange', value)
-  closeMenu()
-}
-
-function onSelectApprovalMode(value: ApprovalMode) {
-  emit('approvalModeChange', value)
-  closeMenu()
-}
-
-function showApprovalTooltip(event: MouseEvent | FocusEvent, text: string) {
-  const el = event.currentTarget as HTMLElement
-  const rect = el.getBoundingClientRect()
-  approvalTooltipState.visible = true
-  approvalTooltipState.text = text
-  approvalTooltipState.x = rect.left + rect.width / 2
-  approvalTooltipState.y = rect.top - 8
-}
-
-function hideApprovalTooltip() {
-  approvalTooltipState.visible = false
-}
-
-function onGlobalMenuClick(e: MouseEvent) {
-  const target = e.target as Node
-  if (
-    menuTriggerRef.value && !menuTriggerRef.value.contains(target) &&
-    menuPanelRef.value && !menuPanelRef.value.contains(target)
-  ) {
-    closeMenu()
-  }
-}
-
-function onMenuKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    if (submenuKey.value) {
-      submenuKey.value = null
-    } else if (menuOpen.value) {
-      closeMenu()
-    }
-  }
-}
+})
 
 watch(
   () => props.modelValue,
@@ -470,24 +385,7 @@ watch(
   },
 )
 
-function onScrollCapture(e: Event) {
-  const target = e.target as Node
-  if (menuPanelRef.value && menuPanelRef.value.contains(target)) return
-  closeMenu()
-}
-
-onMounted(() => {
-  document.addEventListener('click', onGlobalMenuClick, true)
-  document.addEventListener('keydown', onMenuKeydown)
-  window.addEventListener('resize', closeMenu)
-  window.addEventListener('scroll', onScrollCapture, true)
-})
-
 onUnmounted(() => {
-  document.removeEventListener('click', onGlobalMenuClick, true)
-  document.removeEventListener('keydown', onMenuKeydown)
-  window.removeEventListener('resize', closeMenu)
-  window.removeEventListener('scroll', onScrollCapture, true)
   for (const url of imagePreviewMap.values()) {
     URL.revokeObjectURL(url)
   }
@@ -600,8 +498,8 @@ onUnmounted(() => {
       </Transition>
     </div>
     <div class="relative flex items-center justify-between gap-2 px-3 pt-0.5 pb-2 z-10">
-      <div class="flex items-center gap-1.5">
-        <div class="relative z-[120] group/upload-tip">
+      <div class="flex min-w-0 items-center gap-1.5">
+        <div class="relative z-[120] shrink-0 group/upload-tip">
           <button
             type="button"
             class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0 attach-btn"
@@ -621,14 +519,14 @@ onUnmounted(() => {
         <button
           v-if="planMode"
           type="button"
-          class="composer-plan-chip group/plan-chip"
+          class="composer-plan-chip min-w-0 group/plan-chip"
           @click="emit('planToggle')"
         >
-          <span class="composer-plan-chip-label">{{ t('planModeLabel') }}</span>
+          <span class="composer-plan-chip-label truncate">{{ t('planModeLabel') }}</span>
           <MdiIcon :path="mdiClose" :size="12" class="composer-plan-chip-icon" />
         </button>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex min-w-0 items-center gap-2">
         <ContextUsagePopover
           v-if="contextUsage"
           :usage="contextUsage"
@@ -640,13 +538,17 @@ onUnmounted(() => {
         <button
           ref="menuTriggerRef"
           type="button"
-          class="composer-settings-btn w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer"
-          :aria-label="t('model')"
+          class="composer-model-trigger flex min-w-0 items-center rounded-lg transition-colors duration-150 cursor-pointer"
+          :aria-label="modelTriggerTitle"
           :aria-expanded="menuOpen"
-          :title="currentModelLabel || t('model')"
-          @click.stop="toggleMenu"
+          :aria-controls="menuOpen ? modelMenuId : undefined"
+          aria-haspopup="dialog"
+          :title="modelTriggerTitle"
+          @click="menuOpen = !menuOpen"
         >
-          <MdiIcon :path="mdiTuneVariant" :size="14" />
+          <ProviderIcon v-if="currentModel?.icon || currentModel?.providerProtocol" :icon="currentModel.icon" :protocol="currentModel.providerProtocol" :size="15" />
+          <span class="min-w-0 max-w-[150px] truncate">{{ triggerLabels.model }}</span>
+          <span v-if="triggerLabels.thinking" class="composer-model-thinking min-w-0 truncate">{{ triggerLabels.thinking }}</span>
         </button>
         <button
           type="button"
@@ -661,202 +563,30 @@ onUnmounted(() => {
         </button>
       </div>
     </div>
+    <ComposerModelMenu
+      :id="modelMenuId"
+      :open="menuOpen"
+      :trigger="menuTriggerRef"
+      :model-select-options="modelSelectOptions"
+      :selected-model-id="selectedModelId"
+      :current-model-label="currentModelLabel"
+      :thinking-select-options="thinkingSelectOptions"
+      :selected-thinking-level="selectedThinkingLevel"
+      :current-thinking-label="currentThinkingLabel"
+      :subagent-model-select-options="subagentModelSelectOptions"
+      :selected-subagent-model-id="selectedSubagentModelId"
+      :external-engine="externalEngine"
+      :plan-mode="planMode"
+      :approval-mode="approvalMode"
+      @close="menuOpen = false"
+      @model-change="emit('modelChange', $event)"
+      @thinking-change="emit('thinkingChange', $event)"
+      @subagent-model-change="emit('subagentModelChange', $event)"
+      @plan-toggle="emit('planToggle')"
+      @approval-mode-change="emit('approvalModeChange', $event)"
+    />
     </template>
   </div>
-
-  <!-- Settings menu panel -->
-  <Teleport to="body">
-    <Transition name="composer-menu">
-      <div
-        v-if="menuOpen"
-        ref="menuPanelRef"
-        :style="{ ...menuStyle, width: `${settingsMenuWidth}px` }"
-        class="composer-settings-panel z-[9999] rounded-xl overflow-hidden"
-        @click.stop
-      >
-        <!-- Submenu: model -->
-        <Transition name="composer-submenu">
-          <div v-if="submenuKey === 'model'" class="composer-submenu sb-scrollbar">
-            <button type="button" class="composer-submenu-header" @click="submenuKey = null">
-              <MdiIcon :path="mdiChevronLeft" :size="16" />
-              <span>{{ t('model') }}</span>
-            </button>
-            <template v-for="(opt, index) in modelSelectOptions" :key="opt.value">
-              <div v-if="opt.group && (index === 0 || modelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="17" /><span>{{ opt.group }}</span></div>
-              <button
-                type="button"
-                class="composer-submenu-option"
-                :class="opt.value === selectedModelId ? 'composer-submenu-option-active' : ''"
-                @click="onSelectModel(opt.value)"
-              >
-                <span class="composer-option-label">{{ opt.label }}</span>
-                <span v-if="isACPEngine(opt.value)" class="composer-acp-pill">{{ t('acpEnginePill') }}</span>
-                <span v-if="opt.value === selectedModelId" class="composer-option-dot" aria-hidden="true" />
-              </button>
-            </template>
-          </div>
-        </Transition>
-
-        <!-- Submenu: subagent model -->
-        <Transition name="composer-submenu">
-          <div v-if="submenuKey === 'subagent'" class="composer-submenu sb-scrollbar">
-            <button type="button" class="composer-submenu-header" @click="submenuKey = null">
-              <MdiIcon :path="mdiChevronLeft" :size="16" />
-              <span>{{ t('subagentModelLabel') }}</span>
-            </button>
-            <template v-for="(opt, index) in subagentModelSelectOptions" :key="opt.value">
-              <div v-if="opt.group && (index === 0 || subagentModelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="17" /><span>{{ opt.group }}</span></div>
-              <button
-                type="button"
-                class="composer-submenu-option"
-                :class="opt.value === selectedSubagentModelId ? 'composer-submenu-option-active' : ''"
-                @click="onSelectSubagentModel(opt.value)"
-              >
-                <span class="composer-option-label">{{ opt.label }}</span>
-                <span v-if="opt.value === selectedSubagentModelId" class="composer-option-dot" aria-hidden="true" />
-              </button>
-            </template>
-          </div>
-        </Transition>
-
-        <!-- Submenu: thinking -->
-        <Transition name="composer-submenu">
-          <div v-if="submenuKey === 'thinking' && thinkingSelectOptions.length" class="composer-submenu sb-scrollbar">
-            <button type="button" class="composer-submenu-header" @click="submenuKey = null">
-              <MdiIcon :path="mdiChevronLeft" :size="16" />
-              <span>{{ t('thinkingStrength') }}</span>
-            </button>
-            <button
-              v-for="opt in thinkingSelectOptions"
-              :key="opt.value"
-              type="button"
-              class="composer-submenu-option"
-              :class="opt.value === selectedThinkingLevel ? 'composer-submenu-option-active' : ''"
-              @click="onSelectThinking(opt.value)"
-            >
-              <span class="min-w-0 flex-1">{{ opt.label }}</span>
-              <span v-if="opt.value === selectedThinkingLevel" class="composer-option-dot" aria-hidden="true" />
-            </button>
-          </div>
-        </Transition>
-
-        <!-- Submenu: approval mode -->
-        <Transition name="composer-submenu">
-          <div v-if="submenuKey === 'approval'" class="composer-submenu sb-scrollbar">
-            <button type="button" class="composer-submenu-header" @click="submenuKey = null">
-              <MdiIcon :path="mdiChevronLeft" :size="16" />
-              <span>{{ t('approvalMode') }}</span>
-            </button>
-            <button
-              v-for="opt in approvalModeOptions"
-              :key="opt.value"
-              type="button"
-              class="composer-submenu-option"
-              :class="[
-                `approval-mode-option--${opt.tone}`,
-                opt.value === approvalMode ? 'composer-submenu-option-active' : '',
-              ]"
-              @click="onSelectApprovalMode(opt.value)"
-            >
-              <span
-                class="approval-mode-dot flex-shrink-0"
-                :class="`approval-mode-dot--${opt.tone}`"
-              />
-              <span class="approval-mode-option-label">{{ t(opt.labelKey) }}</span>
-              <span
-                class="approval-mode-help ml-auto flex-shrink-0"
-                tabindex="0"
-                :aria-label="t(opt.descriptionKey)"
-                @click.stop
-                @mouseenter="showApprovalTooltip($event, t(opt.descriptionKey))"
-                @mouseleave="hideApprovalTooltip"
-                @focus="showApprovalTooltip($event, t(opt.descriptionKey))"
-                @blur="hideApprovalTooltip"
-              >
-                <span class="approval-mode-help-icon">?</span>
-              </span>
-            </button>
-          </div>
-        </Transition>
-
-        <!-- Main menu body -->
-        <div class="composer-menu-body" :class="submenuKey ? 'invisible' : ''">
-          <button
-            type="button"
-            class="composer-menu-item"
-            :disabled="modelOptionsCount === 0"
-            @click="submenuKey = 'model'"
-          >
-            <div>
-              <div class="composer-menu-item-label">{{ t('model') }}</div>
-              <div class="composer-menu-item-value flex items-center gap-1.5">
-                <ProviderIcon v-if="currentModel?.icon || currentModel?.providerProtocol" :icon="currentModel.icon" :protocol="currentModel.providerProtocol" :size="14" />
-                {{ currentModelLabel }}
-                <span v-if="externalEngine" class="composer-acp-pill">{{ t('acpEnginePill') }}</span>
-              </div>
-            </div>
-            <MdiIcon :path="mdiChevronRight" :size="14" class="sb-text-muted" />
-          </button>
-          <template v-if="!externalEngine">
-            <div class="composer-menu-divider" />
-            <button
-              type="button"
-              class="composer-menu-item"
-              :disabled="modelOptionsCount === 0"
-              @click="submenuKey = 'subagent'"
-            >
-              <div>
-                <div class="composer-menu-item-label">{{ t('subagentModelLabel') }}</div>
-                <div class="composer-menu-item-value">{{ currentSubagentModelLabel }}</div>
-              </div>
-              <MdiIcon :path="mdiChevronRight" :size="14" class="sb-text-muted" />
-            </button>
-          </template>
-          <div class="composer-menu-divider" />
-          <button type="button" class="composer-menu-item" :disabled="!thinkingSelectOptions.length" @click="submenuKey = 'thinking'">
-            <div>
-              <div class="composer-menu-item-label">{{ t('thinkingStrength') }}</div>
-              <div class="composer-menu-item-value">{{ currentThinkingLabel }}</div>
-            </div>
-            <MdiIcon v-if="thinkingSelectOptions.length" :path="mdiChevronRight" :size="14" class="sb-text-muted" />
-          </button>
-          <div class="composer-menu-divider" />
-          <button type="button" class="composer-menu-item" @click="submenuKey = 'approval'">
-            <div>
-              <div class="composer-menu-item-label">{{ t('approvalMode') }}</div>
-              <div
-                class="composer-menu-item-value approval-mode-current-value"
-                :class="`approval-mode-current-value--${currentApprovalModeTone}`"
-              >
-                {{ currentApprovalModeLabel }}
-              </div>
-            </div>
-            <MdiIcon :path="mdiChevronRight" :size="14" class="sb-text-muted" />
-          </button>
-          <div class="composer-menu-divider" />
-          <button type="button" class="composer-menu-item" @click="emit('planToggle')">
-            <div>
-              <div class="composer-menu-item-label">{{ t('planModeLabel') }}</div>
-            </div>
-            <ToggleSwitch
-              :model-value="planMode"
-              @click.stop
-              @update:model-value="emit('planToggle')"
-            />
-          </button>
-        </div>
-      </div>
-    </Transition>
-    <Transition name="approval-tooltip-fade">
-      <div
-        v-if="approvalTooltipState.visible"
-        class="approval-mode-tooltip"
-        :style="{ left: approvalTooltipState.x + 'px', top: approvalTooltipState.y + 'px' }"
-      >
-        {{ approvalTooltipState.text }}
-      </div>
-    </Transition>
-  </Teleport>
 </template>
 
 <style scoped>
@@ -941,15 +671,33 @@ onUnmounted(() => {
   }
 }
 
-/* --- Settings menu --- */
-
-.composer-settings-btn {
+.composer-model-trigger {
+  min-height: 30px;
+  gap: 6px;
+  padding: 2px 7px;
   color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
 }
-.composer-settings-btn:hover {
+
+.composer-model-trigger:hover,
+.composer-model-trigger[aria-expanded='true'] {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
+
+.composer-model-trigger:focus-visible {
+  outline: 1px solid var(--sb-brand);
+  outline-offset: -1px;
+}
+
+.composer-model-thinking {
+  max-width: min(76px, 18vw);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
 .input-container.glass-card {
   background: var(--glass-composer);
   backdrop-filter: blur(20px) saturate(125%);
@@ -1132,260 +880,4 @@ onUnmounted(() => {
   color: #fcd34d;
 }
 
-.composer-settings-panel {
-  background: var(--glass-composer-menu);
-  backdrop-filter: var(--glass-blur-l3);
-  border: 1px solid var(--border-default);
-  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
-}
-
-.composer-menu-body {
-  padding: 4px 0;
-}
-
-.composer-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 8px 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background 100ms ease;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-}
-.composer-menu-item:hover {
-  background: var(--bg-hover);
-}
-.composer-menu-item:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.composer-menu-item-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.composer-menu-item-value {
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-top: 1px;
-}
-
-.composer-menu-divider {
-  height: 1px;
-  margin: 2px 12px;
-  background: var(--menu-border);
-}
-
-.composer-submenu {
-  position: absolute;
-  inset: 0;
-  background: var(--menu-bg);
-  border-radius: inherit;
-  padding: 4px 0;
-  overflow-y: auto;
-  z-index: 1;
-}
-
-.composer-submenu-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 8px 12px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-  cursor: pointer;
-  border: none;
-  background: transparent;
-}
-.composer-submenu-header:hover {
-  background: var(--bg-hover);
-}
-
-.composer-model-group {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 9px 12px 5px;
-  border-top: 1px solid var(--menu-border);
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.composer-option-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composer-acp-pill {
-  flex-shrink: 0;
-  margin-left: auto;
-  padding: 1px 5px;
-  border: 1px solid var(--primary-alpha-22);
-  border-radius: 6px;
-  background: var(--primary-alpha-08);
-  color: var(--sb-brand);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: .04em;
-}
-
-.composer-submenu-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  padding: 6px 12px;
-  font-size: 13px;
-  cursor: pointer;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  transition: background 100ms ease;
-}
-.composer-submenu-option:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.composer-submenu-option-active {
-  background: var(--primary-alpha-10);
-  color: var(--sb-brand);
-  font-weight: 500;
-}
-
-.approval-mode-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  box-shadow: 0 0 0 3px var(--approval-mode-soft);
-  background: var(--approval-mode-color);
-}
-
-.approval-mode-option--safe,
-.approval-mode-current-value--safe {
-  --approval-mode-color: var(--tool-success-dot);
-  --approval-mode-soft: var(--tool-success-bg);
-  --approval-mode-text: var(--tool-success-text);
-}
-
-.approval-mode-option--review,
-.approval-mode-current-value--review {
-  --approval-mode-color: var(--color-warning);
-  --approval-mode-soft: var(--warning-alpha-12);
-  --approval-mode-text: #b45309;
-}
-
-.dark .approval-mode-option--review,
-.dark .approval-mode-current-value--review {
-  --approval-mode-text: #fbbf24;
-}
-
-.approval-mode-option--auto,
-.approval-mode-current-value--auto {
-  --approval-mode-color: var(--tool-error-dot);
-  --approval-mode-soft: var(--tool-error-bg);
-  --approval-mode-text: var(--tool-error-text);
-}
-
-.approval-mode-option-label {
-  min-width: 0;
-  color: inherit;
-}
-
-.approval-mode-option--safe.composer-submenu-option-active,
-.approval-mode-option--review.composer-submenu-option-active,
-.approval-mode-option--auto.composer-submenu-option-active {
-  background: var(--approval-mode-soft);
-  color: var(--approval-mode-text);
-  font-weight: 600;
-}
-
-.approval-mode-current-value {
-  color: var(--approval-mode-text);
-  font-weight: 600;
-}
-
-.approval-mode-help {
-  display: inline-flex;
-  align-items: center;
-  cursor: help;
-}
-
-.approval-mode-help-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  background: var(--approval-mode-soft);
-  color: var(--approval-mode-text);
-}
-
-.approval-mode-tooltip {
-  position: fixed;
-  transform: translate(-50%, -100%);
-  width: 240px;
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 12px;
-  line-height: 20px;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.78);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  z-index: 10000;
-  pointer-events: none;
-}
-
-.approval-tooltip-fade-enter-active,
-.approval-tooltip-fade-leave-active {
-  transition: opacity 150ms;
-}
-
-.approval-tooltip-fade-enter-from,
-.approval-tooltip-fade-leave-to {
-  opacity: 0;
-}
-
-/* --- Menu transitions --- */
-
-.composer-menu-enter-active,
-.composer-menu-leave-active {
-  transition: opacity 130ms ease-out;
-}
-.composer-menu-enter-from,
-.composer-menu-leave-to {
-  opacity: 0;
-}
-
-.composer-submenu-enter-active,
-.composer-submenu-leave-active {
-  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), opacity 120ms ease-out;
-}
-.composer-submenu-enter-from,
-.composer-submenu-leave-to {
-  transform: translateX(30px);
-  opacity: 0;
-}
 </style>

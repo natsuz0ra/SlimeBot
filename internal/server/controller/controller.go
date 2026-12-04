@@ -11,6 +11,7 @@ import (
 	"slimebot/internal/platforms"
 	agentssvc "slimebot/internal/services/agents"
 	chatsvc "slimebot/internal/services/chat"
+	computersvc "slimebot/internal/services/computer"
 	configsvc "slimebot/internal/services/config"
 	memorysvc "slimebot/internal/services/memory"
 	privacysvc "slimebot/internal/services/privacy"
@@ -134,6 +135,7 @@ type HTTPController struct {
 	cooperative      *subagentsvc.Service
 	update           updateService
 	privacy          *privacysvc.Service
+	computer         *computersvc.Service
 	backgroundTasks  backgroundTaskService
 	taskCenter       taskCenterService
 	usage            usageService
@@ -188,4 +190,8 @@ func (h *HTTPController) SetMemoryService(service memoryService) {
 func (h *HTTPController) SetScheduleService(service *schedulesvc.Service) { h.schedule = service }
 func (h *HTTPController) SetPrivacyService(service *privacysvc.Service) {
 	h.privacy = service
+}
+
+func (h *HTTPController) SetComputerService(service *computersvc.Service) {
+	h.computer = service
 }

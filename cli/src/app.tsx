@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { runPrivacyCommand } from "./utils/privacy.js";
+import { runComputerCommand } from "./utils/computer.js";
 ﻿/**
  * App — Ink CLI root component.
  * Centralizes state, WebSocket events, menu behavior, and keyboard input dispatch.
@@ -517,6 +518,11 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const privacy = useCallback(async (input: string) => {
     try { appendSystem(await runPrivacyCommand(apiRef.current, input, sessionRef.current.id)); }
     catch (error) { appendSystem(`Privacy: ${(error as Error).message}`); }
+  }, [appendSystem]);
+
+  const computer = useCallback(async (input: string) => {
+    try { appendSystem(await runComputerCommand(apiRef.current, input)); }
+    catch (error) { appendSystem(`Computer Use: ${(error as Error).message}`); }
   }, [appendSystem]);
 
   const loadBackgroundTasksMenu = useCallback(async () => {
@@ -1222,6 +1228,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         appendSystem("Usage: /background [stop [taskId] | retry <taskId> | continue <taskId>]");
       },
       privacy,
+      computer,
       resetMemory,
       openTeamDetail: () => dispatch({ type: "OPEN_TEAM_DETAIL" } as AppAction),
       showHelp,
@@ -1243,6 +1250,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     loadProviders,
     loadMemory,
     privacy,
+    computer,
     loadSandboxSettings,
     loadSessions,
     loadSkills,

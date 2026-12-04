@@ -21,6 +21,7 @@ import (
 	agentssvc "slimebot/internal/services/agents"
 	antsvc "slimebot/internal/services/anthropic"
 	chatsvc "slimebot/internal/services/chat"
+	computersvc "slimebot/internal/services/computer"
 	configsvc "slimebot/internal/services/config"
 	geminisvc "slimebot/internal/services/gemini"
 	llmsvc "slimebot/internal/services/llm"
@@ -65,6 +66,7 @@ type Core struct {
 	UpdateService    *updater.Service
 	TeamService      *teamsvc.Service
 	PrivacyService   *privacysvc.Service
+	ComputerService  *computersvc.Service
 	UsageService     *usagesvc.Service
 
 	warmupOnce    sync.Once
@@ -153,6 +155,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		return nil, err
 	}
 	acpManager := acpclient.NewManager(repo)
+	computerService := computersvc.NewService()
 	chatService := chatsvc.NewChatServiceWithDeps(chatsvc.ChatServiceDeps{
 		Store:                repo,
 		SettingsStore:        repo,
@@ -163,6 +166,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		SkillRuntime:         skillRuntime,
 		SkillLearning:        skillLearning,
 		Memory:               memoryService,
+		Computer:             computerService,
 		Schedule:             scheduleService,
 		Usage:                usageService,
 		TeamService:          teamService,
@@ -210,6 +214,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		UpdateService:    updateService,
 		TeamService:      teamService,
 		PrivacyService:   privacyService,
+		ComputerService:  computerService,
 		UsageService:     usageService,
 		warmupDone:       make(chan struct{}),
 	}, nil
@@ -255,6 +260,9 @@ func (c *Core) Close(ctx context.Context) {
 	}
 	if c.PrivacyService != nil {
 		c.PrivacyService.Close()
+	}
+	if c.ComputerService != nil {
+		c.ComputerService.Close()
 	}
 	if c.Repo != nil {
 		if err := c.Repo.Close(); err != nil {

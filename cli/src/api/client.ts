@@ -1,4 +1,5 @@
 import type { PrivacyConfig, PrivacyPreview, PrivacySnapshot } from "../types/privacy.js";
+import type { ComputerDoctorReport, ComputerInstallState, ComputerStatus } from "../utils/computer.js";
 /**
  * HTTP API client for the Go backend REST API.
  * CLI mode uses X-CLI-Token header for bypass auth.
@@ -219,6 +220,18 @@ export class APIClient {
   installPrivacyModel(): Promise<unknown> { return this.request("/api/privacy/model/install", { method: "POST" }); }
   cancelPrivacyModel(): Promise<unknown> { return this.request("/api/privacy/model/cancel", { method: "POST" }); }
   removePrivacyModel(): Promise<void> { return this.request("/api/privacy/model", { method: "DELETE" }); }
+  getComputerStatus(refresh = false): Promise<ComputerStatus> {
+    return this.request(refresh ? "/api/computer-use/status?refresh=true" : "/api/computer-use/status");
+  }
+  installComputerDriver(): Promise<ComputerInstallState> {
+    return this.request("/api/computer-use/install", { method: "POST" });
+  }
+  updateComputerDriver(): Promise<ComputerInstallState> {
+    return this.request("/api/computer-use/update", { method: "POST" });
+  }
+  doctorComputerUse(): Promise<ComputerDoctorReport> {
+    return this.request("/api/computer-use/doctor", { method: "POST" });
+  }
   destroySessionPrivacyMappings(sessionId: string): Promise<void> {
     return this.request(`/api/sessions/${encodeURIComponent(sessionId)}/privacy-mappings`, { method: "DELETE" }).then(() => {});
   }

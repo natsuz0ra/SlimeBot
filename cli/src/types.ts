@@ -563,6 +563,7 @@ export const SUPPORTED_COMMANDS: CommandMeta[] = [
   { command: "/approval", description: "Cycle approval mode (standard/auto review/auto)", category: "safety" },
   { command: "/sandbox", description: "Configure sandbox mode and network access", category: "safety" },
   { command: "/privacy", description: "Local masking settings, preview, and destroy", category: "safety", acceptsArgs: true },
+  { command: "/computer", description: "Desktop driver status, installation, update, and diagnostics", category: "safety", acceptsArgs: true },
   { command: "/usage", description: "View token usage summary", category: "system" },
   { command: "/update", description: "Check and apply SlimeBot updates", category: "system" },
   { command: "/help", description: "Show available commands and shortcuts", category: "system" },

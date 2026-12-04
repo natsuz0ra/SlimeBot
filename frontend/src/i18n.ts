@@ -1,6 +1,7 @@
 import { createI18n } from 'vue-i18n'
 import { privacyMessages } from './privacyMessages'
 import { checkpointMessages } from './checkpointMessages'
+import { computerUseMessages } from './computerUseMessages'
 import { terminalMessages } from './terminalMessages'
 import { workbenchMessages } from './workbenchMessages'
 
@@ -45,6 +46,7 @@ const messages = {
     ...terminalMessages['zh-CN'],
     ...workbenchMessages['zh-CN'],
     ...checkpointMessages['zh-CN'],
+    ...computerUseMessages['zh-CN'],
     sessionRunning: '正在运行',
     sessionUnread: '有未读回复',
     sessionMenu: '会话菜单',
@@ -910,6 +912,7 @@ const messages = {
     ...terminalMessages['en-US'],
     ...workbenchMessages['en-US'],
     ...checkpointMessages['en-US'],
+    ...computerUseMessages['en-US'],
     sessionRunning: 'Running',
     sessionUnread: 'Unread reply',
     sessionMenu: 'Session menu',

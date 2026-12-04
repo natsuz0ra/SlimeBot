@@ -22,6 +22,7 @@ import (
 	subagentsvc "slimebot/internal/services/subagent"
 	teamsvc "slimebot/internal/services/team"
 	usagesvc "slimebot/internal/services/usage"
+	"slimebot/internal/tools"
 )
 
 type agentsInstructionsReader interface {
@@ -120,6 +121,7 @@ type ChatServiceDeps struct {
 	SkillRuntime         *skillsvc.SkillRuntimeService
 	SkillLearning        *skillsvc.LearningService
 	Memory               *memorysvc.Service
+	Computer             tools.ComputerService
 	Schedule             *schedulesvc.Service
 	Usage                *usagesvc.Service
 	TeamService          *teamsvc.Service
@@ -163,6 +165,7 @@ func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 	s.agent = NewAgentService(deps.ProviderFactory, deps.MCPManager, deps.SkillRuntime)
 	s.agent.SetSubagentHost(s)
 	s.agent.SetMemoryService(deps.Memory)
+	s.agent.computer = deps.Computer
 	s.agent.SetScheduleService(deps.Schedule)
 	if deps.Usage != nil && deps.ProviderFactory != nil {
 		deps.ProviderFactory.SetRequestObserver(deps.Usage.ObserveRequest)

@@ -57,6 +57,7 @@ type TurnToolRuntime struct {
 	ActivatedSkills         map[string]struct{}
 	Memory                  MemoryStore
 	Schedule                ScheduleService
+	Computer                ComputerService
 	PlatformOrigin          *domain.ScheduledTaskDeliveryOrigin
 	PlatformDeliveryTargets domain.PlatformDeliveryTargetLister
 	SubagentRunner          SubagentRunner

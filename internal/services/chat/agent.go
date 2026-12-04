@@ -30,6 +30,7 @@ type AgentService struct {
 	providerFactory         *llmsvc.Factory
 	mcp                     *mcp.Manager
 	memory                  *memorysvc.Service
+	computer                tools.ComputerService
 	schedule                *schedulesvc.Service
 	platformDeliveryTargets domain.PlatformDeliveryTargetLister
 	skillRuntime            *skillsvc.SkillRuntimeService

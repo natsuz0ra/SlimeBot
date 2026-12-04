@@ -87,6 +87,7 @@ internal/
 ├─ services/
 │  ├─ anthropic/             # Anthropic provider integration
 │  ├─ chat/                  # Chat orchestration, tool dispatch, subagent execution, and active-turn steering
+│  ├─ computer/              # Managed cua-driver releases, MCP stdio, desktop observations and actions, and Doctor
 │  ├─ context/               # Model transcript projection, per-request budgets, pruning, and atomic checkpoints
 │  ├─ config/                # Configuration, LLM provider presets, and model discovery
 │  ├─ gemini/                # Native Google Gemini streaming and tool calling
@@ -207,6 +208,7 @@ Quick index (feature -> first place to inspect):
 - CLI collaboration: `cli/src/components/CooperativeView.tsx`, `/agents` routing in `cli/src/controllers/commands.ts` and `cli/src/app.tsx`
 - Legacy Agent Team compatibility: `internal/services/team/`, `internal/services/chat/team_runtime.go`
 - Tool implementations: `internal/tools/`
+- Computer Use and cua-driver lifecycle: `internal/services/computer/`, `internal/tools/computer.go`, `internal/server/controller/computer_use.go`, `frontend/src/components/settings/SettingsComputerUseTab.vue`, and `cli/src/utils/computer.ts` (`slimebot computer` and Ink `/computer`)
 - Update checking/apply flow: `internal/updater/`, `internal/server/controller/update.go`
 - Build/version metadata: `internal/version/`
 - Desktop settings page UI: `frontend/src/components/settings/`, `frontend/src/composables/settings/`, `frontend/src/pages/`

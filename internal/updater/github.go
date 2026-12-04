@@ -28,7 +28,8 @@ func (e *githubRateLimitError) Error() string {
 	return "GitHub release API rate limited until " + e.until.UTC().Format(time.RFC3339)
 }
 
-func githubToken(explicit string) string {
+// ResolveGitHubToken resolves the token used by SlimeBot's GitHub release clients.
+func ResolveGitHubToken(explicit string) string {
 	if token := strings.TrimSpace(explicit); token != "" {
 		return token
 	}
@@ -40,7 +41,8 @@ func githubToken(explicit string) string {
 	return ""
 }
 
-func rateLimitDeadline(now time.Time, header http.Header) time.Time {
+// GitHubRateLimitDeadline reads GitHub's rate-limit reset and retry headers.
+func GitHubRateLimitDeadline(now time.Time, header http.Header) time.Time {
 	var reset time.Time
 	if seconds, err := strconv.ParseInt(strings.TrimSpace(header.Get("X-RateLimit-Reset")), 10, 64); err == nil {
 		reset = time.Unix(seconds, 0)
@@ -59,7 +61,8 @@ func rateLimitDeadline(now time.Time, header http.Header) time.Time {
 	return now.Add(defaultRateLimitWait)
 }
 
-func isGitHubRateLimited(resp *http.Response) bool {
+// IsGitHubRateLimited identifies a GitHub API rate-limit response.
+func IsGitHubRateLimited(resp *http.Response) bool {
 	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
 		return false
 	}
@@ -128,10 +131,10 @@ func (s *Service) fetchAPIRelease(ctx context.Context, path string, cached apiRe
 		return cached, nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if !isGitHubRateLimited(resp) {
+		if !IsGitHubRateLimited(resp) {
 			return apiRelease{}, fmt.Errorf("GitHub release API returned HTTP %d", resp.StatusCode)
 		}
-		until := c.recordRateLimit(rateLimitDeadline(time.Now(), resp.Header))
+		until := c.recordRateLimit(GitHubRateLimitDeadline(time.Now(), resp.Header))
 		return apiRelease{}, &githubRateLimitError{until: until}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))

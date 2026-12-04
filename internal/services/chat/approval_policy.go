@@ -123,7 +123,7 @@ var sensitiveFileNames = map[string]struct{}{
 	"id_rsa":          {},
 	"id_ed25519":      {},
 	"id_ecdsa":        {},
-	"id_dsa":          {},
+	"id_dsa":           {},
 	"authorized_keys": {},
 	"known_hosts":     {},
 }
@@ -147,6 +147,22 @@ func classifyToolActionRisk(invocation resolvedToolInvocation, params map[string
 	case constants.ScheduleToolName:
 		return toolRiskReview, "scheduled task modification"
 	case "computer":
+		switch invocation.command {
+		case "observe", "list_windows", "list_apps", "wait":
+			return toolRiskSafe, ""
+		case "setup":
+			switch params["action"] {
+			case "status", "doctor":
+				return toolRiskSafe, ""
+			case "install":
+				return toolRiskReview, "download and install cua-driver from github.com/trycua/cua"
+			case "update":
+				return toolRiskReview, "download and update cua-driver from github.com/trycua/cua"
+			}
+		}
+		if params["delivery_mode"] == "foreground" || params["bring_to_front"] == true || invocation.command == "focus_app" {
+			return toolRiskReview, "desktop UI automation action with a foreground focus switch"
+		}
 		return toolRiskReview, "desktop UI automation action"
 	default:
 		return toolRiskReview, fmt.Sprintf("approval-sensitive tool %s", invocation.toolName)

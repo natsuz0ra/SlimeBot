@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/signal"
 
 	"slimebot/internal/app"
 	"slimebot/internal/cliapp"
@@ -12,6 +13,7 @@ import (
 	"slimebot/internal/logging"
 	"slimebot/internal/runtime"
 	"slimebot/internal/servicecontrol"
+	"slimebot/internal/services/computer"
 	"slimebot/internal/updater"
 	buildversion "slimebot/internal/version"
 
@@ -28,6 +30,7 @@ func main() {
 		Service:    runService,
 		RunACP:     runACP,
 		Update:     runUpdate,
+		Computer:   runComputer,
 		Version: command.VersionInfo{
 			Version: info.Version,
 			Commit:  info.Commit,
@@ -58,6 +61,17 @@ func runUpdate(args []string, stdout io.Writer) error {
 	info := buildversion.Info()
 	service := updater.NewService(updater.ServiceOptions{CurrentVersion: info.Version})
 	return updater.RunCommand(context.Background(), args, stdout, service)
+}
+
+func runComputer(args []string, stdout io.Writer) error {
+	if err := runtime.EnsureAndLoadEnv(); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	service := computer.NewService()
+	defer service.Close()
+	return computer.RunCommand(ctx, args, stdout, service)
 }
 
 func runCLI() error {

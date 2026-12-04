@@ -141,6 +141,15 @@ func applyWindowsHostApproval(invocation resolvedToolInvocation, approvalMode st
 }
 
 func applyAutoReviewClassification(invocation resolvedToolInvocation, approvalMode string, params map[string]any, workingDir string) resolvedToolInvocation {
+	if invocation.toolName == "computer" && !invocation.isMCP {
+		tier, reason := classifyToolActionRisk(invocation, params, workingDir)
+		if tier == toolRiskSafe {
+			invocation.requiresApproval = false
+			invocation.approvalPolicy = toolApprovalPolicyNone
+		}
+		invocation.flaggedReason = reason
+		return invocation
+	}
 	if approvalMode != constants.ApprovalModeAutoReview || invocation.approvalPolicy != toolApprovalPolicyAutoReview {
 		return invocation
 	}

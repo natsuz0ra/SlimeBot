@@ -334,6 +334,7 @@ func (a *AgentService) newTurnToolRuntime(ctx context.Context, sessionID string,
 		ReadFileState:           a.getSessionReadFileState(sessionID),
 		TodoState:               a.getSessionTodoState(sessionID),
 		ProcessManager:          a.getSessionProcessManager(sessionID),
+		Computer:                a.computer,
 		PlatformDeliveryTargets: a.platformDeliveryTargets,
 	}
 	if skills := a.skillRuntime.ForCLIWorkspace(ctx); skills != nil {

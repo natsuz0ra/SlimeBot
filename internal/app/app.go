@@ -425,6 +425,7 @@ func wireHTTPController(core *Core) *controller.HTTPController {
 	httpController.SetBackgroundTaskService(core.ChatService)
 	httpController.SetUsageService(core.UsageService)
 	httpController.SetPrivacyService(core.PrivacyService)
+	httpController.SetComputerService(core.ComputerService)
 	return httpController
 }
 

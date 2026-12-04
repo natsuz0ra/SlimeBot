@@ -253,6 +253,8 @@ export const sessionAPI = {
   browseWorkingDirectory: async (path = '') => (await apiClient.get<{ path: string; parent: string; directories: { name: string; path: string }[]; places: { kind: string; path: string }[] }>('/api/working-directory/browse', { params: { path } })).data,
   rename: async (id: string, name: string) => apiClient.patch(`/api/sessions/${id}/name`, { name }),
   remove: async (id: string) => apiClient.delete(`/api/sessions/${id}`),
+  rollbackMessage: async (sessionId: string, messageId: string): Promise<{ messageId: string; content: string; seq: number }> =>
+    (await apiClient.post(`/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/rollback`)).data,
   history: async (id: string, query: SessionHistoryQuery = {}) =>
     (
       await apiClient.get<SessionHistoryPayload>(`/api/sessions/${id}/messages`, {

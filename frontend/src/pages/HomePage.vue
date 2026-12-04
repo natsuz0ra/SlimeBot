@@ -65,6 +65,8 @@ const searchVisible = ref(false)
 const shortcutsHelpVisible = ref(false)
 const settingsInitialTab = ref<SettingsTabKey>('basic')
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
+const rollingBackMessage = ref(false)
+const rollbackComposerSessionId = ref('')
 const composerFooterRef = ref<HTMLElement | null>(null)
 const composerFooterHeight = ref(0)
 watch(composerFooterRef, (footer, _, onCleanup) => {
@@ -188,6 +190,7 @@ const gitStatus = ref<WorkspaceGitStatus>()
 const gitLoading = ref(false)
 const gitFailed = ref(false)
 const workspaceDirectory = computed(() => store.currentWorkingDirectory.trim())
+const previewDirectory = computed(() => workspaceDirectory.value || requestedFile.value?.directory || '')
 const layout = computed(() => inspectionState(railVisible.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen))
 const platform = window.slimebotDesktop?.platform
 const editorAvailable = ref(false)
@@ -246,16 +249,13 @@ function openInspector(action: InspectorAction, focus?: string) {
 }
 
 function openWorkspaceFile(path: string, lineStart?: number, lineEnd?: number) {
-  if (!store.currentSessionId || !workspaceDirectory.value) {
-    toast.warning(t('slashNeedsWorkspace'))
-    return
-  }
   const previewPath = resolveWorkspaceFilePreviewPath(workspaceDirectory.value, path, platform === 'win32')
   if (!previewPath) {
-    toast.warning(t('workspaceInvalid'))
+    toast.warning(t(workspaceDirectory.value ? 'workspaceInvalid' : 'slashNeedsWorkspace'))
     return
   }
-  requestedFile.value = { path: previewPath, lineStart, lineEnd, nonce: ++fileRequestNonce }
+  const directory = workspaceDirectory.value || previewPath.slice(0, previewPath.lastIndexOf('/') + 1)
+  requestedFile.value = { path: previewPath, lineStart, lineEnd, nonce: ++fileRequestNonce, directory }
   openInspector('files')
 }
 
@@ -489,6 +489,29 @@ async function appendToComposer(text: string) {
   composerRef.value?.focusAtEnd()
 }
 
+async function rollbackMessageForEdit(messageId: string) {
+  const sessionId = store.currentSessionId
+  if (!sessionId || rollingBackMessage.value) return
+  rollingBackMessage.value = true
+  try {
+    const result = await store.rollbackMessageForEdit(messageId)
+    if (!result || store.currentSessionId !== sessionId || isTasksWorkspace.value) return
+    // Keep editing in the footer even after rolling back the entire history.
+    if (store.messages.length === 0) rollbackComposerSessionId.value = sessionId
+    const sameValue = composer.inputValue === result.content
+    composer.inputValue = result.content
+    await nextTick()
+    if (store.currentSessionId !== sessionId || isTasksWorkspace.value) return
+    if (sameValue) composerRef.value?.restoreEditorValue()
+    composerRef.value?.focusAtEnd()
+    if (!models.externalEngine) void store.refreshContextUsage(models.selectedModelId)
+  } catch {
+    toast.error(t('messageEditFailed'))
+  } finally {
+    rollingBackMessage.value = false
+  }
+}
+
 watch([() => store.currentSessionId, isTasksWorkspace], () => {
   checkpointSessionId.value = undefined
   privacyMappingTarget.value = undefined
@@ -672,7 +695,8 @@ provideChatContext({
   },
   waiting: computed(() => store.waiting),
   planGenerating: computed(() => store.planGenerating),
-  latestEditableUserMessageId: computed(() => store.latestEditableUserMessageId),
+  canEditUserMessage: store.isEditableUserMessage,
+  rollingBackMessage: computed(() => rollingBackMessage.value || store.rollingBackMessage),
   isStreamingMessage: store.isStreamingMessage,
   getReplyToolCount: tools.getReplyToolCount,
   getReplyToolSummary: tools.getReplyToolSummary,
@@ -690,7 +714,7 @@ provideChatContext({
   approveToolCall: store.approveToolCall,
   approveAllPendingToolCalls: store.approveAllPendingToolCalls,
   rejectAllPendingToolCalls: store.rejectAllPendingToolCalls,
-  sendEditedMessage: (messageId, content) => store.sendEditedMessage(messageId, content, models.selectedModelId, models.thinkingLevel, models.subagentModelId),
+  rollbackMessageForEdit,
   isFailedUserMessage: store.isFailedUserMessage,
   isAssistantErrorMessage: store.isAssistantErrorMessage,
   isChatAssistantAvatarAnimated,
@@ -938,7 +962,7 @@ onUnmounted(() => {
             </div>
           </Transition>
           <!-- ───── Empty session: welcome + composer ───── -->
-          <template v-if="ui.isEmptySession">
+          <template v-if="ui.isEmptySession && store.currentSessionId !== rollbackComposerSessionId">
           <div class="welcome-stage flex-1 flex flex-col items-center justify-center px-4 pb-8">
             <!-- Loading -->
             <div v-if="ui.loading" class="sb-text-muted flex items-center gap-2 text-sm mb-8">
@@ -991,6 +1015,7 @@ onUnmounted(() => {
                     :slash-commands="slashCommands"
                   :external-engine="models.externalEngine"
                   @slash-action="runSlashAction"
+                  @open-file="openWorkspaceFile"
                   @send="composer.sendMessage"
                   @stop="composer.stopMessage"
                   @stop-background="store.stopBackgroundTasks"
@@ -1068,6 +1093,7 @@ onUnmounted(() => {
                 :external-engine="models.externalEngine"
                 :prompt-suggestion="composer.promptSuggestion"
                 @slash-action="runSlashAction"
+                @open-file="openWorkspaceFile"
                 @dismiss-prompt-suggestion="composer.clearPromptSuggestion"
                 @send="composer.sendMessage"
                 @stop="composer.stopMessage"
@@ -1121,8 +1147,8 @@ onUnmounted(() => {
             :truncated="gitStatus?.truncated" :active-agents="agentSummary.active" :pending-approvals="agentSummary.approvals"
             :can-checkpoint="Boolean(checkpointSession)" @select="openInspector" @widen="inspectorWide = !inspectorWide" @custom-resize="inspectorWide = false" @close="closeInspector()">
             <template #workspace>
-              <WorkspaceDrawer v-if="store.currentSessionId && workspaceDirectory"
-                :session-id="store.currentSessionId" :directory="workspaceDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"
+              <WorkspaceDrawer v-if="(store.currentSessionId && workspaceDirectory) || (inspectorTab === 'files' && previewDirectory)"
+                :session-id="workspaceDirectory ? store.currentSessionId || '' : ''" :directory="previewDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"
                 :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed"
                 :requested-path="requestedPath" :requested-file="requestedFile"
                 :can-quote="!sessions.isMessagePlatformSession" :can-checkpoint="Boolean(checkpointSession)" :editor-available="editorAvailable"

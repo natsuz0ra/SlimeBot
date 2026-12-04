@@ -22,6 +22,7 @@ import {
   insertTextAtSelection,
   isComposerVisuallyEmpty,
   placeComposerCaretAtEnd,
+  renderFileReferencesToComposer,
   renderPlainTextToComposer,
   replaceSerializedRangeWithFileTokens,
   replaceSerializedRangeWithText,
@@ -94,6 +95,7 @@ const emit = defineEmits<{
   compactContext: []
   slashAction: [command: WorkspaceCommand]
   dismissPromptSuggestion: []
+  openFile: [path: string]
 }>()
 
 const editorRef = ref<HTMLDivElement | null>(null)
@@ -116,9 +118,9 @@ function syncEditorEmpty() {
 
 function syncCaret() {
   const editor = editorRef.value
-  caret.value = editor
-    ? getSerializedCaretOffset(editor, editor.ownerDocument.defaultView?.getSelection() ?? null)
-    : -1
+  const selection = editor?.ownerDocument.defaultView?.getSelection() ?? null
+  caret.value = editor ? getSerializedCaretOffset(editor, selection) : -1
+  caretAfterFileToken.value = !!editor && !!findAdjacentFileToken(editor, selection, 'backward')
 }
 
 function emitEditorValue() {
@@ -179,6 +181,7 @@ const slashMenuId = useId()
 const inputFocused = ref(false)
 const composing = ref(false)
 const caret = ref(0)
+const caretAfterFileToken = ref(false)
 const slashDismissed = ref(false)
 const slashIndex = ref(0)
 const slashMatches = computed(() => {
@@ -191,7 +194,7 @@ const mentionDismissed = ref(false)
 const mentionIndex = ref(0)
 const mentionFiles = ref<string[]>([])
 const mentionStatus = ref('')
-const mention = computed(() => inputFocused.value && !composing.value && !mentionDismissed.value && !props.planConfirmationVisible
+const mention = computed(() => inputFocused.value && !composing.value && !mentionDismissed.value && !caretAfterFileToken.value && !props.planConfirmationVisible
   ? findFileMention(props.modelValue, caret.value)
   : undefined)
 const normalizedPromptSuggestion = computed(() => normalizePromptSuggestion(props.promptSuggestion))
@@ -243,19 +246,18 @@ watch(() => props.modelValue, value => {
   slashDismissed.value = false
   mentionDismissed.value = false
   slashIndex.value = 0
-  const editor = editorRef.value
-  if (editor && serializeComposerNodes(editor) === value) {
-    lastEmittedValue.value = value
-    syncEditorEmpty()
-    return
-  }
   if (value === lastEmittedValue.value) return
+  restoreEditorValue(value)
+})
+
+function restoreEditorValue(value = props.modelValue) {
   lastEmittedValue.value = value
+  const editor = editorRef.value
   if (!editor) return
-  renderPlainTextToComposer(editor, value)
+  renderFileReferencesToComposer(editor, value)
   syncEditorEmpty()
   syncCaret()
-})
+}
 
 async function selectMention(path: string) {
   const activeMention = mention.value
@@ -321,6 +323,14 @@ function onEditorInput() {
   emitEditorValue()
 }
 
+function onEditorClick(event: MouseEvent) {
+  const path = event.target instanceof Element
+    ? event.target.closest<HTMLElement>('.composer-file-token')?.dataset.fileRefPath
+    : undefined
+  if (path) emit('openFile', path)
+  else syncCaret()
+}
+
 function onCompositionStart() {
   composing.value = true
   editorRef.value?.removeAttribute('data-empty')
@@ -373,6 +383,7 @@ function onEditorBeforeInput(event: InputEvent) {
 
 function onEditorKeydown(e: KeyboardEvent) {
   if (e.isComposing || e.keyCode === 229) return
+  if (e.target instanceof Element && e.target.closest('.composer-file-token')) return
   const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
   if (plainKey && mention.value) {
     const count = mentionFiles.value.length
@@ -520,7 +531,7 @@ function focusAtEnd() {
   syncCaret()
 }
 
-defineExpose({ focus, focusAtEnd, addFiles, insertReferences })
+defineExpose({ focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences })
 
 function getFileExt(name: string) {
   const parts = name.split('.')
@@ -553,12 +564,7 @@ watch([() => props.sessionId, () => props.planConfirmationVisible], () => {
   voiceInput?.cancel()
 })
 
-onMounted(() => {
-  const editor = editorRef.value
-  if (!editor) return
-  renderPlainTextToComposer(editor, props.modelValue)
-  syncEditorEmpty()
-})
+onMounted(() => restoreEditorValue())
 
 onUnmounted(() => {
   for (const url of imagePreviewMap.values()) {
@@ -648,7 +654,7 @@ onUnmounted(() => {
         @compositionstart="onCompositionStart"
         @compositionend="onCompositionEnd"
         @keyup="syncCaret"
-        @click="syncCaret"
+        @click="onEditorClick"
         @mouseup="syncCaret"
         :aria-controls="mentionFiles.length ? mentionMenuId : slashMatches.length ? slashMenuId : undefined"
         :aria-activedescendant="mentionFiles.length ? `${mentionMenuId}-${mentionIndex}` : slashMatches.length ? `${slashMenuId}-${slashIndex}` : undefined"
@@ -1009,12 +1015,17 @@ onUnmounted(() => {
   border-radius: 4px;
   vertical-align: baseline;
   user-select: none;
-  cursor: default;
+  cursor: pointer;
   transition: background-color 140ms ease;
 }
 
 .composer-rich-input :deep(.composer-file-token:hover) {
   background: var(--primary-alpha-06);
+}
+
+.composer-rich-input :deep(.composer-file-token:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .composer-rich-input :deep(.composer-file-token-icon) {

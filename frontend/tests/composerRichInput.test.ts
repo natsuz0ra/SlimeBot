@@ -7,6 +7,7 @@ import {
   findAdjacentFileToken,
   getSerializedCaretOffset,
   isComposerVisuallyEmpty,
+  renderFileReferencesToComposer,
   serializeComposerNodes,
 } from '../src/utils/composerRichInput'
 import { formatFileReferenceTooltip } from '../src/utils/droppedFiles'
@@ -42,6 +43,9 @@ class MockText extends MockNode {
 
 class MockElement extends MockNode {
   nodeType = 1
+  className = ''
+  type = ''
+  ownerDocument = mockDocument
   dataset: Record<string, string> = {}
   private attributes = new Map<string, string>()
 
@@ -55,7 +59,23 @@ class MockElement extends MockNode {
 
   setAttribute(name: string, value: string) {
     this.attributes.set(name, value)
+    if (name === 'data-file-ref-path') this.dataset.fileRefPath = value
   }
+
+  appendChild(node: MockNode) {
+    append(this, node)
+  }
+
+  replaceChildren() {
+    for (const child of this.childNodes) child.parentNode = null
+    this.childNodes = []
+  }
+}
+
+const mockDocument = {
+  createElement: (tagName: string) => new MockElement(tagName.toUpperCase()),
+  createElementNS: (_namespace: string, tagName: string) => new MockElement(tagName),
+  createTextNode: (value: string) => new MockText(value),
 }
 
 function append<T extends MockNode>(parent: T, ...children: MockNode[]): T {
@@ -122,6 +142,30 @@ test('serializes browser block elements with newline boundaries and ignores fill
   )
   assert.equal(serializeComposerNodes(root), 'first\nsecond')
   assert.equal(serializeComposerNodes(element('DIV', element('BR'))), '')
+})
+
+test('restores persisted file mentions as atomic tokens and preserves the original wire text', () => {
+  const root = element('DIV', text('previous draft'))
+  const windowsPath = 'C:\\dir\\meeting notes.md'
+  const value = 'Review @docs/a.txt and ' + '@"' + windowsPath + '"'
+  renderFileReferencesToComposer(root, value)
+  const tokens = Array.from(root.childNodes).filter((node): node is HTMLElement =>
+    node.nodeType === 1 && (node as HTMLElement).className === 'composer-file-token',
+  )
+  assert.deepEqual(tokens.map(node => node.dataset.fileRefPath), ['docs/a.txt', windowsPath])
+  assert.ok(tokens.every(node => node.contentEditable === 'false' && node.tagName === 'BUTTON' && (node as HTMLButtonElement).type === 'button'))
+  assert.equal(serializeComposerNodes(root), value)
+  const caret = collapsedCaret(root, root.childNodes.length)
+  assert.equal(getSerializedCaretOffset(root, caret), value.length)
+  assert.equal(findAdjacentFileToken(root, caret, 'backward'), tokens[1])
+
+  const withTrailingNewline = '@"docs/a.txt" ' + formatFileMention(windowsPath) + '\n'
+  renderFileReferencesToComposer(root, withTrailingNewline)
+  assert.equal((root.childNodes[root.childNodes.length - 1] as HTMLElement).tagName, 'BR')
+  assert.equal(serializeComposerNodes(root), withTrailingNewline)
+
+  renderFileReferencesToComposer(root, '')
+  assert.equal(isComposerVisuallyEmpty(root), true)
 })
 
 test('maps caret offsets before and after atomic tokens and inside text', () => {
@@ -203,7 +247,8 @@ test('composer source keeps rich tokens, atomic deletion and shared picked-file 
   assert.match(composer, /:disabled="isStreaming"/)
   assert.doesNotMatch(composer, /MAX_CHAT_UPLOAD_FILES|skippedOverflow/)
   assert.match(composer, /@beforeinput="onEditorBeforeInput"/)
-  assert.match(composer, /serializeComposerNodes\(editor\) === value/)
+  assert.match(composer, /if \(value === lastEmittedValue\.value\) return\s+restoreEditorValue\(value\)/)
+  assert.match(composer, /renderFileReferencesToComposer\(editor, value\)/)
   assert.match(composer, /uploadAttachLabel/)
   assert.match(i18n, /uploadAttachLabel: '添加附件'/)
   assert.match(i18n, /uploadAttachLabel: 'Add attachment'/)

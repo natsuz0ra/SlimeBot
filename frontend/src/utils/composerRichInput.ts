@@ -1,6 +1,7 @@
 import { formatFileMention } from '../../../shared/chat-protocol/fileMentions.js'
 import { formatSize } from './format'
 import { formatFileReferenceTooltip, type DroppedFileReference } from './droppedFiles'
+import { splitMessageFileReferences } from './messageFileReferences'
 
 const ELEMENT_NODE = 1
 const TEXT_NODE = 3
@@ -25,7 +26,7 @@ function isBlock(node: Node): boolean {
 }
 
 function tokenMention(node: HTMLElement): string {
-  return formatFileMention(node.dataset.fileRefPath ?? '')
+  return node.dataset.fileRefMention ?? formatFileMention(node.dataset.fileRefPath ?? '')
 }
 
 function blockBoundary(value: string, node: Node, previous: Node | undefined): string {
@@ -278,7 +279,8 @@ function appendSvgIcon(token: HTMLElement, isDirectory: boolean) {
 
 export function createComposerFileToken(ref: DroppedFileReference, ownerDocument?: Document): HTMLElement {
   const document = ownerDocument ?? window.document
-  const token = document.createElement('span')
+  const token = document.createElement('button')
+  token.type = 'button'
   token.className = 'composer-file-token'
   token.contentEditable = 'false'
   token.setAttribute('contenteditable', 'false')
@@ -357,6 +359,26 @@ export function renderPlainTextToComposer(root: HTMLElement, value: string) {
   root.replaceChildren()
   if (value) root.appendChild(root.ownerDocument.createTextNode(value))
   if (!value || value.endsWith('\n')) root.appendChild(root.ownerDocument.createElement('br'))
+}
+
+export function renderFileReferencesToComposer(root: HTMLElement, value: string) {
+  const document = root.ownerDocument
+  root.replaceChildren()
+  for (const segment of splitMessageFileReferences(value)) {
+    if (segment.kind === 'text') {
+      root.appendChild(document.createTextNode(segment.text))
+    } else {
+      const token = createComposerFileToken({
+        path: segment.path,
+        fullPath: segment.path,
+        name: segment.name,
+        isDirectory: false,
+      }, document)
+      token.dataset.fileRefMention = segment.raw
+      root.appendChild(token)
+    }
+  }
+  if (!value || value.endsWith('\n')) root.appendChild(document.createElement('br'))
 }
 
 export function placeComposerCaretAtEnd(root: HTMLElement) {

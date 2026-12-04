@@ -34,7 +34,7 @@ export function useHomeChatPage() {
   })
   const isMessagePlatformSession = computed(() => isMessagePlatformSessionId(store.currentSessionId))
   const canSend = computed(() => {
-    if (isMessagePlatformSession.value) return false
+    if (isMessagePlatformSession.value || store.rollingBackMessage) return false
     const hasInput = uiState.inputValue.value.trim() !== '' || uiState.pendingFiles.value.length > 0
     return modelState.hasModel.value && !!modelState.selectedModelId.value && hasInput && (!store.waiting || (!!store.activeTurnId && uiState.pendingFiles.value.length === 0)) && store.isSocketReady
   })

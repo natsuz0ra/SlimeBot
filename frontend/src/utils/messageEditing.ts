@@ -2,6 +2,36 @@ import type { MessageItem } from '@/api/chat'
 import type { AssistantReplyBatch } from '@/utils/replyBatchBuilder'
 import { isMessagePlatformSessionId } from './messagePlatformSessions'
 
+export function canEditUserMessage(message: MessageItem, options: {
+  sessionId: string
+  waiting: boolean
+  failedUserMessageIds: ReadonlySet<string>
+}): boolean {
+  return message.role === 'user'
+    && !!message.id
+    && typeof message.seq === 'number'
+    && !options.waiting
+    && !isMessagePlatformSessionId(options.sessionId)
+    && !isMessagePlatformSessionId(message.sessionId)
+    && !options.failedUserMessageIds.has(message.id)
+}
+
+export function rollbackMessagesFromUserMessage(
+  messages: MessageItem[],
+  replyBatches: AssistantReplyBatch[],
+  messageId: string,
+) {
+  const targetIndex = messages.findIndex((item) => item.id === messageId && item.role === 'user')
+  if (targetIndex < 0) return null
+  const keptMessages = messages.slice(0, targetIndex)
+  const keptMessageIds = new Set(keptMessages.map((item) => item.id))
+  return {
+    messages: keptMessages,
+    replyBatches: replyBatches.filter((batch) => keptMessageIds.has(batch.assistantMessageId)),
+    removedMessage: messages[targetIndex]!,
+  }
+}
+
 export function findLatestEditableUserMessageId(messages: MessageItem[], waiting: boolean, failedMessageIds: Set<string>) {
   if (waiting) return ''
   for (let i = messages.length - 1; i >= 0; i--) {

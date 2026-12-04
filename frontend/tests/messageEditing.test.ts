@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 
 import type { MessageItem } from '../src/api/chat'
 import type { AssistantReplyBatch } from '../src/utils/replyBatchBuilder'
-import { applyEditedUserMessage, findLatestEditableUserMessageId, reconcilePersistedUserMessages } from '../src/utils/messageEditing'
+import { applyEditedUserMessage, canEditUserMessage, findLatestEditableUserMessageId, reconcilePersistedUserMessages, rollbackMessagesFromUserMessage } from '../src/utils/messageEditing'
 import { createEmptyChatRuntimeState, reduceChatRuntimeEvent, type ChatRuntimeReducerDeps } from '../src/stores/chatSessionReducer'
 
 function message(id: string, role: MessageItem['role'], seq?: number): MessageItem {
@@ -105,12 +105,51 @@ test('message_edited reducer prunes only the acknowledged edit', () => {
   assert.equal(confirmed.pendingEditMessageId, '')
 })
 
-test('message edit textarea uses Enter to send and Shift Enter to keep newline', () => {
+test('message edit action rolls back into the chat composer', () => {
   const messageItemSource = readFileSync(resolve(import.meta.dirname, '../src/components/chat/ChatMessageItem.vue'), 'utf8')
+  const homeSource = readFileSync(resolve(import.meta.dirname, '../src/pages/HomePage.vue'), 'utf8')
 
-  assert.match(messageItemSource, /function handleEditKeydown\(event: KeyboardEvent\)/)
-  assert.match(messageItemSource, /event\.key !== 'Enter' \|\| event\.shiftKey/)
-  assert.match(messageItemSource, /@keydown="handleEditKeydown"/)
+  assert.match(messageItemSource, /@click="onEditMessage"/)
+  assert.match(messageItemSource, /ctx\.rollbackMessageForEdit\(props\.item\.id\)/)
+  assert.match(messageItemSource, /:disabled="unref\(ctx\.rollingBackMessage\)"/)
+  assert.doesNotMatch(messageItemSource, /<textarea\b|message-edit-box|draftContent/)
+  assert.match(homeSource, /await store\.rollbackMessageForEdit\(messageId\)/)
+  assert.match(homeSource, /composer\.inputValue = result\.content[\s\S]*?await nextTick\(\)[\s\S]*?composerRef\.value\?\.focusAtEnd\(\)/)
+  assert.match(homeSource, /ui\.isEmptySession && store\.currentSessionId !== rollbackComposerSessionId/)
+})
+
+test('rolls back the target user message and every later message or reply batch', () => {
+  const messages = [
+    message('u1', 'user', 1),
+    message('a1', 'assistant', 2),
+    message('u2', 'user', 3),
+    message('a2', 'assistant', 4),
+    message('u3', 'user', 5),
+    message('a3', 'assistant', 6),
+  ]
+  const replyBatches = messages.filter(item => item.role === 'assistant').map(item => ({
+    id: item.id, sessionId: item.sessionId, assistantMessageId: item.id,
+    toolCalls: [], teamRuns: [], timeline: [], collapsed: false,
+  }))
+  const result = rollbackMessagesFromUserMessage(messages, replyBatches, 'u2')
+  assert.deepEqual(result?.messages, messages.slice(0, 2))
+  assert.deepEqual(result?.replyBatches, replyBatches.slice(0, 1))
+  assert.equal(result?.removedMessage, messages[2])
+  assert.equal(rollbackMessagesFromUserMessage(messages, replyBatches, 'a2'), null)
+  assert.equal(rollbackMessagesFromUserMessage(messages, replyBatches, 'missing'), null)
+})
+
+test('allows any persisted user message when idle and excludes platform or optimistic messages', () => {
+  const idle = { sessionId: 's1', waiting: false, failedUserMessageIds: new Set(['failed']) }
+  const first = message('u1', 'user', 1)
+  assert.equal(canEditUserMessage(first, idle), true)
+  assert.equal(canEditUserMessage(message('u2', 'user', 3), idle), true)
+  assert.equal(canEditUserMessage(message('a1', 'assistant', 2), idle), false)
+  assert.equal(canEditUserMessage(message('local', 'user'), idle), false)
+  assert.equal(canEditUserMessage(message('failed', 'user', 4), idle), false)
+  assert.equal(canEditUserMessage(first, { ...idle, waiting: true }), false)
+  assert.equal(canEditUserMessage(first, { ...idle, sessionId: 'im-platform-session' }), false)
+  assert.equal(canEditUserMessage({ ...first, sessionId: 'im-platform-session:telegram:chat' }, idle), false)
 })
 
 test('reconcilePersistedUserMessages hydrates optimistic user message id and seq immediately', () => {

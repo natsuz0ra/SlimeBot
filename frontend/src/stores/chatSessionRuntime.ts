@@ -9,7 +9,7 @@ import { buildReplyBatchesFromHistory, type AssistantReplyBatch } from '@/utils/
 import { describeChatWSDiagnostic } from '../../../shared/chat-protocol/events.js'
 import { getBatchApprovalToolCallIds } from '@/utils/toolApprovals'
 import { materializeStoppedMessages } from '@/utils/chatMessages'
-import { findLatestEditableUserMessageId } from '@/utils/messageEditing'
+import { canEditUserMessage, findLatestEditableUserMessageId, rollbackMessagesFromUserMessage } from '@/utils/messageEditing'
 import { createClientId } from '@/utils/uuid'
 import { useToast } from '@/composables/useToast'
 import {
@@ -65,6 +65,8 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const pendingPlanConfirmation = ref<ChatRuntimeState['pendingPlanConfirmation']>(null)
   const pendingApprovalToolCallIds = computed(() => replyBatches.value.flatMap((batch) => getBatchApprovalToolCallIds(batch.toolCalls)))
   const pendingEditMessageId = ref('')
+  const rollingBackMessage = ref(false)
+  const historyRollbackRevision = ref(0)
   const latestEditableUserMessageId = computed(() => {
     if (isMessagePlatformSessionId(currentSessionId.value) || pendingEditMessageId.value || hasNewerHistory.value) return ''
     return findLatestEditableUserMessageId(messages.value, waiting.value, failedUserMessageIds.value)
@@ -130,6 +132,61 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     promptSuggestion.value = ''
   }
 
+  function isEditableUserMessage(message: MessageItem) {
+    const sessionId = currentSessionId.value
+    return !!sessionId && canEditUserMessage(message, {
+      sessionId,
+      waiting: waiting.value,
+      failedUserMessageIds: failedUserMessageIds.value,
+    })
+  }
+
+  async function rollbackMessageForEdit(messageId: string) {
+    const sessionId = currentSessionId.value
+    const target = messages.value.find((item) => item.id === messageId)
+    if (!sessionId || rollingBackMessage.value || !target || !isEditableUserMessage(target)) return null
+
+    rollingBackMessage.value = true
+    try {
+      const result = await sessionAPI.rollbackMessage(sessionId, messageId)
+      flushBufferedChunks()
+      historyRollbackRevision.value++
+      const rolledBack = rollbackMessagesFromUserMessage(messages.value, replyBatches.value, result.messageId)
+      const keptMessages = rolledBack?.messages ?? messages.value.filter((item) => typeof item.seq === 'number' && item.seq < result.seq)
+      const keptIds = new Set(keptMessages.map((item) => item.id))
+      messages.value = keptMessages
+      replyBatches.value = rolledBack?.replyBatches ?? replyBatches.value.filter((batch) => keptIds.has(batch.assistantMessageId))
+      currentBatchId.value = ''
+      backgroundTurnBatches.clear()
+      pendingEditMessageId.value = ''
+      pendingPlanConfirmation.value = null
+      pendingQuestions.value = null
+      planGenerating.value = false
+      clearRuntimeTodos()
+      clearPromptSuggestion()
+      clearContextUsage()
+      hasNewerHistory.value = false
+      focusedMessageId.value = ''
+      loadingOlderHistory.value = false
+      loadingNewerMessages.value = false
+      assistantErrorIds.value = new Set([...assistantErrorIds.value].filter(id => keptIds.has(id)))
+      failedUserMessageIds.value = new Set([...failedUserMessageIds.value].filter(id => keptIds.has(id)))
+      historyNavItems.value = historyNavItems.value.filter((item) => item.seq < result.seq)
+      if (keptMessages.length === 0 && result.seq > 1) {
+        // The target may be the first item of a paginated history window.
+        const history = await sessionAPI.history(sessionId).catch(() => null)
+        if (history && messages.value.length === 0) {
+          messages.value = materializeMessages(history.messages)
+          hasMoreHistory.value = history.hasMore
+          rebuildReplyBatchesFromHistory(sessionId, history)
+        }
+      }
+      return { content: result.content }
+    } finally {
+      rollingBackMessage.value = false
+    }
+  }
+
   function clearContextUsage() {
     contextUsage.value = null
   }
@@ -153,15 +210,16 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   async function refreshContextUsage(modelId: string) {
     const sessionId = currentSessionId.value
+    const revision = historyRollbackRevision.value
     if (!sessionId || !modelId || isMessagePlatformSessionId(sessionId)) {
       clearContextUsage()
       return
     }
     try {
       const usage = await sessionAPI.contextUsage(sessionId, modelId)
-      if (currentSessionId.value === sessionId) contextUsage.value = usage
+      if (currentSessionId.value === sessionId && revision === historyRollbackRevision.value) contextUsage.value = usage
     } catch {
-      clearContextUsage()
+      if (revision === historyRollbackRevision.value) clearContextUsage()
     }
   }
 
@@ -549,5 +607,6 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     messages, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
     resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,
+    rollingBackMessage, historyRollbackRevision, isEditableUserMessage, rollbackMessageForEdit,
   }
 }

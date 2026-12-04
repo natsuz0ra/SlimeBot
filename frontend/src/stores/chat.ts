@@ -105,9 +105,10 @@ export const useChatStore = defineStore('chat', () => {
     if (!id) return
     const runtime = sessionRuntimes.get(id)
     if (!runtime) return
+    const revision = runtime.historyRollbackRevision.value
     try {
       const items = await sessionAPI.historyNav(id)
-      if (sessionRuntimes.get(id) !== runtime) return
+      if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision) return
       runtime.historyNavItems.value = items
       reconcilePersistedUserMessages(runtime.messages.value, items, runtime.failedUserMessageIds.value)
       return
@@ -120,7 +121,7 @@ export const useChatStore = defineStore('chat', () => {
     if (!hasOptimisticUser) return
     try {
       const payload = await sessionAPI.history(id, { limit: 6 })
-      if (sessionRuntimes.get(id) !== runtime) return
+      if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision) return
       const persistedUsers = (payload.messages || []).filter((msg) => msg.role === 'user')
       reconcilePersistedUserMessages(runtime.messages.value, persistedUsers, runtime.failedUserMessageIds.value)
     } catch {
@@ -142,7 +143,7 @@ export const useChatStore = defineStore('chat', () => {
     for (const [id, runtime] of sessionRuntimes) {
       if (sessionRuntimes.size <= 20) break
       const latest = runtime.messages.value[runtime.messages.value.length - 1]
-      if (id === currentSessionId.value || runtime.waiting.value || runtime.backgroundTaskCount.value > 0 || runtime.pendingPlanConfirmation.value || unreadSessionIds.value.has(id) || (latest && runtime.assistantErrorIds.value.has(latest.id))) continue
+      if (id === currentSessionId.value || runtime.waiting.value || runtime.rollingBackMessage.value || runtime.backgroundTaskCount.value > 0 || runtime.pendingPlanConfirmation.value || unreadSessionIds.value.has(id) || (latest && runtime.assistantErrorIds.value.has(latest.id))) continue
       runtime.closeSocket()
       sessionRuntimes.delete(id)
       sessionMetadata.delete(id)
@@ -193,6 +194,8 @@ export const useChatStore = defineStore('chat', () => {
   const isSocketReady = computed(() => activeRuntime.value.isSocketReady.value)
   const pendingApprovalToolCallIds = computed(() => activeRuntime.value.pendingApprovalToolCallIds.value)
   const latestEditableUserMessageId = computed(() => activeRuntime.value.latestEditableUserMessageId.value)
+  const rollingBackMessage = computed(() => activeRuntime.value.rollingBackMessage.value)
+  const isEditableUserMessage = (message: MessageItem) => activeRuntime.value.isEditableUserMessage(message)
   const resetSessionRuntimeState = (...args: Parameters<ReturnType<typeof createSessionRuntime>['resetSessionRuntimeState']>) => activeRuntime.value.resetSessionRuntimeState(...args)
   const clearPromptSuggestion = (...args: Parameters<ReturnType<typeof createSessionRuntime>['clearPromptSuggestion']>) => activeRuntime.value.clearPromptSuggestion(...args)
   const clearContextUsage = (...args: Parameters<ReturnType<typeof createSessionRuntime>['clearContextUsage']>) => activeRuntime.value.clearContextUsage(...args)
@@ -314,6 +317,7 @@ export const useChatStore = defineStore('chat', () => {
     loadingOlderHistory.value = false
     loadingNewerMessages.value = false
     const cached = sessionRuntimes.get(id)
+    const rollbackRevision = cached?.historyRollbackRevision.value
     const latestCachedMessage = cached?.messages.value[cached.messages.value.length - 1]
     const preserveRuntime = () => cached && (cached.waiting.value || cached.backgroundTaskCount.value > 0 || cached.pendingPlanConfirmation.value || (latestCachedMessage && cached.assistantErrorIds.value.has(latestCachedMessage.id)))
     if (preserveRuntime() && cached && cached.messages.value.length > 0 && (!target?.messageId || cached.messages.value.some((item) => item.id === target.messageId))) {
@@ -334,7 +338,7 @@ export const useChatStore = defineStore('chat', () => {
       const newer = target?.messageId ? await sessionAPI.history(id, {
         limit: INITIAL_HISTORY_PAGE_SIZE, after: target.createdAt, afterSeq: target.seq,
       }) : undefined
-      if (generation !== historyGeneration) return
+      if (generation !== historyGeneration || rollbackRevision !== cached?.historyRollbackRevision.value) return
       if (target?.messageId && !history.messages.some((item) => item.id === target.messageId)) {
         throw new Error('Search result no longer exists')
       }
@@ -394,6 +398,8 @@ export const useChatStore = defineStore('chat', () => {
 
   async function loadOlderMessages(limit?: number) {
     const generation = historyGeneration
+    const runtime = activeRuntime.value
+    const revision = runtime.historyRollbackRevision.value
     const sessionId = currentSessionId.value
     const first = messages.value[0]
     const loading = activeRuntime.value.loadingOlderHistory
@@ -406,18 +412,20 @@ export const useChatStore = defineStore('chat', () => {
         before: first.createdAt,
         beforeSeq: first.seq,
       })
-      if (currentSessionId.value !== sessionId || generation !== historyGeneration || messages.value[0]?.id !== first.id) return false
+      if (currentSessionId.value !== sessionId || generation !== historyGeneration || revision !== runtime.historyRollbackRevision.value || messages.value[0]?.id !== first.id) return false
       prependUniqueMessages(materializeMessages(history.messages))
       hasMoreHistory.value = history.hasMore
       mergeReplyBatchesFromHistory(sessionId, history, 'prepend')
       return messages.value[0]?.id !== first.id
     } finally {
-      if (generation === historyGeneration) loading.value = false
+      if (generation === historyGeneration && revision === runtime.historyRollbackRevision.value) loading.value = false
     }
   }
 
   async function loadNewMessagesForSession(sessionId: string, fromBackgroundSnapshot = false) {
     const generation = historyGeneration
+    const runtime = activeRuntime.value
+    const revision = runtime.historyRollbackRevision.value
     const activeSessionID = currentSessionId.value
     if (!activeSessionID || activeSessionID !== sessionId || loadingNewerMessages.value) return false
     loadingNewerMessages.value = true
@@ -429,7 +437,7 @@ export const useChatStore = defineStore('chat', () => {
         after: latest.createdAt,
         afterSeq: latest.seq,
       })
-      if (currentSessionId.value !== sessionId || generation !== historyGeneration) return false
+      if (currentSessionId.value !== sessionId || generation !== historyGeneration || revision !== runtime.historyRollbackRevision.value) return false
       if (fromBackgroundSnapshot && (activeRuntime.value.waiting.value || messages.value[messages.value.length - 1]?.id !== latest.id)) return false
       hasNewerHistory.value = history.hasMore
       appendUniqueMessages(materializeMessages(history.messages))
@@ -437,7 +445,7 @@ export const useChatStore = defineStore('chat', () => {
       void refreshHistoryNav(sessionId)
       return history.messages.length > 0
     } finally {
-      if (generation === historyGeneration) loadingNewerMessages.value = false
+      if (generation === historyGeneration && revision === runtime.historyRollbackRevision.value) loadingNewerMessages.value = false
     }
   }
 
@@ -477,6 +485,7 @@ export const useChatStore = defineStore('chat', () => {
     const trimmed = content.trim()
     if (!trimmed && files.length === 0) return false
     const current = activeRuntime.value
+    if (current.rollingBackMessage.value) return false
     if (current.waiting.value) {
       const sessionId = currentSessionId.value
       if (!sessionId || !current.activeTurnId.value || files.length > 0) return false
@@ -491,8 +500,12 @@ export const useChatStore = defineStore('chat', () => {
     if (!sessionId) return false
     const runtime = sessionRuntimes.get(sessionId)
     if (!runtime) return false
-    if (runtime.waiting.value) return false
-    if (runtime.hasNewerHistory.value) await selectSession(sessionId)
+    if (runtime.waiting.value || runtime.rollingBackMessage.value) return false
+    if (runtime.hasNewerHistory.value) {
+      const revision = runtime.historyRollbackRevision.value
+      await selectSession(sessionId)
+      if (runtime.waiting.value || runtime.rollingBackMessage.value || revision !== runtime.historyRollbackRevision.value) return false
+    }
     runtime.focusedMessageId.value = ''
     if (!runtime.isSocketReady.value) {
       runtime.connectionError.value = 'socket is not connected'
@@ -528,7 +541,7 @@ export const useChatStore = defineStore('chat', () => {
   async function sendEditedMessage(messageId: string, content: string, modelId: string, thinkingLevel: string = 'off', subagentModelId: string = '') {
     const sessionId = currentSessionId.value
     const trimmed = content.trim()
-    if (isMessagePlatformSessionId(sessionId) || !trimmed || !messageId || messageId !== latestEditableUserMessageId.value) {
+    if (rollingBackMessage.value || isMessagePlatformSessionId(sessionId) || !trimmed || !messageId || messageId !== latestEditableUserMessageId.value) {
       return false
     }
     if (!modelId) {
@@ -551,6 +564,16 @@ export const useChatStore = defineStore('chat', () => {
     waiting.value = true
     streamingStarted.value = false
     return true
+  }
+
+  async function rollbackMessageForEdit(messageId: string) {
+    const sessionId = currentSessionId.value
+    if (!sessionId || !messageId || isMessagePlatformSessionId(sessionId)) return null
+    const result = await activeRuntime.value.rollbackMessageForEdit(messageId)
+    if (!result) return null
+    void refreshHistoryNav(sessionId)
+    void loadSessions(true).catch(() => {})
+    return result
   }
 
   function stopBackgroundTasks() {
@@ -645,7 +668,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function approvePlan(modelId: string, displayContent: string) {
-    if (!pendingPlanConfirmation.value || !isSocketReady.value) return
+    if (rollingBackMessage.value || !pendingPlanConfirmation.value || !isSocketReady.value) return
     const { planId } = pendingPlanConfirmation.value
     const sessionId = currentSessionId.value
     if (!sessionId) return
@@ -668,7 +691,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function rejectPlan() {
-    if (!pendingPlanConfirmation.value || !isSocketReady.value) return
+    if (rollingBackMessage.value || !pendingPlanConfirmation.value || !isSocketReady.value) return
     const { planId } = pendingPlanConfirmation.value
     const sessionId = currentSessionId.value
     if (!sessionId) return
@@ -706,6 +729,8 @@ export const useChatStore = defineStore('chat', () => {
     isAssistantErrorMessage,
     isStreamingMessage,
     latestEditableUserMessageId,
+    isEditableUserMessage,
+    rollingBackMessage,
     isFailedUserMessage,
     replyBatches,
     currentBatchId,
@@ -732,6 +757,7 @@ export const useChatStore = defineStore('chat', () => {
     stopBackgroundTask,
     sendMessage,
     sendEditedMessage,
+    rollbackMessageForEdit,
     stopCurrentResponse,
     approveToolCall,
     disconnectSocket,

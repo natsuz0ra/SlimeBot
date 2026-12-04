@@ -32,3 +32,21 @@ test('Windows link preprocessing leaves examples inside code spans intact', () =
   assert.ok(html.includes('<code>' + example + '</code>'))
   assert.doesNotMatch(html, /markdown-file-link/)
 })
+
+test('automatic links stop at Chinese punctuation without splitting the following sources together', () => {
+  const html = renderMarkdown('主要来源：中国天气网（weather.com.cn/weather/101280701.shtml）、中央气象台（nmc.cn）、和风天气（qweather.com）。')
+
+  assert.match(html, /<a href="http:\/\/weather\.com\.cn\/weather\/101280701\.shtml"[^>]*>weather\.com\.cn\/weather\/101280701\.shtml<\/a>）、中央气象台（/)
+  assert.match(html, /<a href="http:\/\/nmc\.cn"[^>]*>nmc\.cn<\/a>）、和风天气（/)
+  assert.match(html, /<a href="http:\/\/qweather\.com"[^>]*>qweather\.com<\/a>）。/)
+  assert.doesNotMatch(html, /%EF%BC%89|%E3%80%81/)
+
+  const explicit = renderMarkdown('https://example.com/path）、下一个（example.org）。')
+  assert.match(explicit, /<a href="https:\/\/example\.com\/path"[^>]*>https:\/\/example\.com\/path<\/a>）、下一个（/)
+  assert.match(explicit, /<a href="http:\/\/example\.org"[^>]*>example\.org<\/a>）。/)
+})
+
+test('automatic links preserve non-punctuation Chinese URL paths', () => {
+  const html = renderMarkdown('https://example.com/天气/珠海')
+  assert.match(html, /<a href="https:\/\/example\.com\/%E5%A4%A9%E6%B0%94\/%E7%8F%A0%E6%B5%B7"[^>]*>https:\/\/example\.com\/天气\/珠海<\/a>/)
+})

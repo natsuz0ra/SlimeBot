@@ -128,6 +128,68 @@ const md = new MarkdownIt({
 const defaultValidateLink = md.validateLink
 md.validateLink = url => defaultValidateLink(url) || (/^file:\/\//i.test(url) && !!parseLocalFileLink(url))
 
+type LinkifyMatch = NonNullable<ReturnType<typeof md.linkify.match>>[number]
+
+// linkify-it accepts CJK punctuation in URL paths. Treat prose punctuation as a
+// boundary so adjacent bare domains separated by Chinese text become distinct links.
+const CJK_LINK_BOUNDARY_RE = /[。，、；：？！（）【】《》「」『』…]/
+
+function truncateLinkAtCjkBoundary(match: LinkifyMatch): { match: LinkifyMatch; truncated: boolean } {
+  const boundary = match.raw.search(CJK_LINK_BOUNDARY_RE)
+  if (boundary <= 0) return { match, truncated: false }
+  const raw = match.raw.slice(0, boundary)
+  const urlPrefix = match.url.endsWith(match.raw)
+    ? match.url.slice(0, match.url.length - match.raw.length)
+    : ''
+  return {
+    match: {
+      ...match,
+      raw,
+      text: raw,
+      url: urlPrefix + raw,
+      lastIndex: match.index + boundary,
+    },
+    truncated: true,
+  }
+}
+
+const defaultLinkifyMatch = md.linkify.match.bind(md.linkify)
+md.linkify.match = text => {
+  const result: LinkifyMatch[] = []
+  let offset = 0
+
+  while (offset < text.length) {
+    const matches = defaultLinkifyMatch(text.slice(offset))
+    if (!matches?.length) break
+    let restartAt: number | undefined
+
+    for (const candidate of matches) {
+      const shifted = offset === 0 ? candidate : {
+        ...candidate,
+        index: candidate.index + offset,
+        lastIndex: candidate.lastIndex + offset,
+      }
+      const truncated = truncateLinkAtCjkBoundary(shifted)
+      result.push(truncated.match)
+      if (truncated.truncated) {
+        restartAt = truncated.match.lastIndex
+        break
+      }
+    }
+
+    if (restartAt === undefined || restartAt <= offset) break
+    offset = restartAt
+  }
+
+  return result.length > 0 ? result : null
+}
+
+const defaultLinkifyMatchAtStart = md.linkify.matchAtStart.bind(md.linkify)
+md.linkify.matchAtStart = text => {
+  const match = defaultLinkifyMatchAtStart(text)
+  return match ? truncateLinkAtCjkBoundary(match).match : null
+}
+
 interface MarkdownRenderEnv {
   codeCopyButton?: boolean
   terminalLabel?: string

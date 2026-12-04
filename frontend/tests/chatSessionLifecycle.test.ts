@@ -38,7 +38,7 @@ class MockWebSocket {
 
 before(async () => {
   // Vite resolves the app's aliases and import.meta.env, so these tests exercise the actual store and socket dispatcher.
-  server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' })
+  server = await createServer({ server: { middlewareMode: true, ws: false }, appType: 'custom' })
   ;({ useChatStore } = await server.ssrLoadModule('/src/stores/chat.ts'))
   ;({ sessionAPI } = await server.ssrLoadModule('/src/api/chat.ts'))
   ;({ toastState } = await server.ssrLoadModule('/src/composables/useToast.ts'))
@@ -266,6 +266,38 @@ test('starting a draft from a project remembers that directory for the next draf
   assert.equal(localStorage.getItem('slimebot:last-working-directory'), 'G:/current-project')
   store.resetToNewSession()
   assert.equal(store.currentWorkingDirectory, 'G:/current-project')
+})
+
+test('reopening a draft keeps its WebSocket and updates the working directory', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const sessionSocket = await select(store, 'a')
+  store.resetToNewSession('G:/first-project')
+  const draftSocket = MockWebSocket.instances.at(-1)!
+  assert.equal(sessionSocket.closed, true)
+  assert.equal(store.currentSessionId, undefined)
+  assert.equal(store.currentWorkingDirectory, 'G:/first-project')
+
+  store.resetToNewSession()
+  assert.equal(store.connectionStatus, 'reconnecting')
+  assert.deepEqual(MockWebSocket.instances, [sessionSocket, draftSocket])
+  draftSocket.open()
+
+  const statusChanges: string[] = []
+  const unwatch = watch(() => store.connectionStatus, status => statusChanges.push(status), { flush: 'sync' })
+  t.after(unwatch)
+  store.resetToNewSession()
+  assert.equal(store.connectionStatus, 'connected')
+  assert.equal(store.currentWorkingDirectory, 'G:/first-project')
+  store.resetToNewSession('G:/second-project')
+  assert.equal(store.connectionStatus, 'connected')
+  assert.equal(store.currentWorkingDirectory, 'G:/second-project')
+  store.resetToNewSession()
+  assert.equal(store.currentWorkingDirectory, 'G:/second-project')
+  assert.equal(localStorage.getItem('slimebot:last-working-directory'), 'G:/second-project')
+  assert.equal(draftSocket.closed, false)
+  assert.deepEqual(MockWebSocket.instances, [sessionSocket, draftSocket])
+  assert.deepEqual(statusChanges, [])
 })
 
 test('manual context compaction stays with its session while navigating', async () => {

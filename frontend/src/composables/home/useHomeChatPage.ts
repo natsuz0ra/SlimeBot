@@ -92,7 +92,6 @@ export function useHomeChatPage() {
     approvalMode.value = mode
     try {
       await settingAPI.update({ approvalMode: mode })
-      toast.success(t('saveSuccess'))
     } catch {
       approvalMode.value = previous
       toast.error(t('approvalModeSaveFailed'))

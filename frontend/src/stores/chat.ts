@@ -267,12 +267,15 @@ export const useChatStore = defineStore('chat', () => {
   function resetToNewSession(workingDirectory?: string) {
     historyGeneration++
     searchSelection.value = undefined
-    releaseIdleSocket()
-    // Keep any running session's channel alive when opening a new draft.
-    draftRuntime.value.closeSocket()
-    draftRuntime.value = createSessionRuntime()
+    const alreadyDraft = !currentSessionId.value
+    if (!alreadyDraft || draftRuntime.value.waiting.value || !socketEnabled) {
+      releaseIdleSocket()
+      draftRuntime.value.closeSocket()
+      draftRuntime.value = createSessionRuntime()
+    }
     currentSessionId.value = undefined
-    if (socketEnabled) connectSocket()
+    if (socketEnabled && connectionStatus.value === 'disconnected') connectSocket()
+    if (connectionStatus.value === 'connected') connectionError.value = ''
     if (workingDirectory !== undefined) rememberDraftWorkingDirectory(workingDirectory)
     else draftWorkingDirectory.value = window.localStorage.getItem('slimebot:last-working-directory') ?? ''
     messages.value = []

@@ -212,7 +212,8 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
       linkToken.attrSet('data-local-file-path', path)
       if (lineStart !== undefined) linkToken.attrSet('data-line-start', String(lineStart))
       if (lineEnd !== undefined) linkToken.attrSet('data-line-end', String(lineEnd))
-      linkToken.attrSet('title', path + (lineStart === undefined ? '' : ':' + lineStart) + (lineEnd === undefined ? '' : '-' + lineEnd))
+      linkToken.attrs = (linkToken.attrs ?? []).filter(([name]) => name !== 'title')
+      linkToken.attrSet('data-sb-tooltip', path + (lineStart === undefined ? '' : ':' + lineStart) + (lineEnd === undefined ? '' : '-' + lineEnd))
     } else {
       linkToken.attrSet('target', '_blank')
       linkToken.attrSet('rel', 'noopener noreferrer nofollow')
@@ -353,6 +354,7 @@ function sanitizeHtml(raw: string): string {
       'data-local-file-path',
       'data-line-start',
       'data-line-end',
+      'data-sb-tooltip',
     ],
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|\/api\/sessions\/|data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
   })

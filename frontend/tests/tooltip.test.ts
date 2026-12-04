@@ -53,6 +53,8 @@ const readSource = (path: string) => readFileSync(join(src, path), 'utf8')
 
 test('desktop tooltip triggers and the shared layer use the approval menu theme', () => {
   assert.match(readSource('main.ts'), /app\.directive\('tooltip', tooltipDirective\)/)
+  assert.match(readSource('main.ts'), /initializeDelegatedTooltips\(\)/)
+  assert.match(readSource('directives/tooltip.ts'), /closest<HTMLElement>\('\[data-sb-tooltip\]'\)/)
   const css = readSource('styles/base.css').match(/\.sb-tooltip\s*\{([^}]+)\}/)?.[1] ?? ''
   for (const rule of ['background: var(--menu-bg)', 'border: 1px solid var(--menu-border)',
     'box-shadow: var(--menu-shadow)', 'color: var(--text-primary)', 'border-radius: 8px',

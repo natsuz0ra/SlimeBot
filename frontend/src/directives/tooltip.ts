@@ -132,6 +132,40 @@ function syncTarget(element: Element, binding: DirectiveBinding<TooltipBinding>)
   anchor.addEventListener('blur', onLeave)
 }
 
+function delegatedAnchor(event: Event) {
+  const target = event.target instanceof Element ? event.target : null
+  return target?.closest<HTMLElement>('[data-sb-tooltip]') ?? undefined
+}
+
+function remainsInside(anchor: HTMLElement, related: EventTarget | null) {
+  return related instanceof Node && anchor.contains(related)
+}
+
+function showDelegatedTooltip(event: MouseEvent | FocusEvent, immediate: boolean) {
+  const anchor = delegatedAnchor(event)
+  if (!anchor || anchor === active?.anchor || remainsInside(anchor, event.relatedTarget)) return
+  const config = normalizeTooltipBinding(anchor.dataset.sbTooltip)
+  if (!config) return
+  activate({ anchor, config, cleanup() {} }, immediate)
+}
+
+function hideDelegatedTooltip(event: MouseEvent | FocusEvent) {
+  const anchor = delegatedAnchor(event)
+  if (!anchor || anchor !== active?.anchor || remainsInside(anchor, event.relatedTarget)) return
+  hide()
+}
+
+let delegatedInitialized = false
+
+export function initializeDelegatedTooltips() {
+  if (delegatedInitialized) return
+  delegatedInitialized = true
+  document.addEventListener('pointerover', event => showDelegatedTooltip(event, false))
+  document.addEventListener('pointerout', hideDelegatedTooltip)
+  document.addEventListener('focusin', event => showDelegatedTooltip(event, true))
+  document.addEventListener('focusout', hideDelegatedTooltip)
+}
+
 export const tooltipDirective: ObjectDirective<Element, TooltipBinding> = {
   mounted: syncTarget,
   updated: syncTarget,

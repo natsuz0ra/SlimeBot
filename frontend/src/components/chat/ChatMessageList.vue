@@ -5,6 +5,7 @@ import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
 import { useChatStore } from '@/stores/chat'
+import { OLDER_HISTORY_SPINNER_GRACE_MS, shouldShowOlderHistorySpinner } from '@/utils/historyPagination'
 
 const props = defineProps<{
   messages: MessageItem[]
@@ -28,6 +29,26 @@ const emit = defineEmits<{
 
 const scroller = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
+const olderHistoryScrollTop = ref(Infinity)
+const olderHistoryGraceElapsed = ref(false)
+const showOlderHistorySpinner = computed(() => shouldShowOlderHistorySpinner(
+  props.loadingOlderHistory, olderHistoryScrollTop.value, olderHistoryGraceElapsed.value,
+))
+
+watch([() => props.loadingOlderHistory, scroller], ([loading, el], _, onCleanup) => {
+  if (!loading || !el) return
+  const updateScrollTop = () => { olderHistoryScrollTop.value = el.scrollTop }
+  updateScrollTop()
+  el.addEventListener('scroll', updateScrollTop, { passive: true })
+  const timer = window.setTimeout(() => { olderHistoryGraceElapsed.value = true }, OLDER_HISTORY_SPINNER_GRACE_MS)
+  onCleanup(() => {
+    window.clearTimeout(timer)
+    el.removeEventListener('scroll', updateScrollTop)
+    olderHistoryGraceElapsed.value = false
+    olderHistoryScrollTop.value = Infinity
+  })
+}, { flush: 'post' })
+
 const loadedUserMessages = computed(() => props.messages.filter(message => message.role === 'user'))
 const messagesById = computed(() => new Map(props.messages.map(message => [message.id, message])))
 const steeringOwners = computed(() => {
@@ -203,7 +224,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
   </section>
 
   <div
-    v-if="loadingOlderHistory"
+    v-if="showOlderHistorySpinner"
     class="older-history-spinner pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center justify-center rounded-full px-2.5 py-1.5"
     role="status"
     aria-live="polite"

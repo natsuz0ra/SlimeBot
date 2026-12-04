@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
-import { watch } from 'vue'
+import { createRenderer, nextTick, watch } from 'vue'
 import { createServer, type ViteDevServer } from 'vite'
 
 let server: ViteDevServer
@@ -73,6 +73,107 @@ async function select(store: ReturnType<typeof useChatStore>, id: string) {
   socket.open()
   return socket
 }
+
+test('jumping to older history and back to latest keeps the session connected without a network notice', async t => {
+  const store = useChatStore()
+  const { useHomeNetworkNotice } = await server.ssrLoadModule('/src/composables/home/useHomeNetworkNotice.ts') as typeof import('../src/composables/home/useHomeNetworkNotice')
+  const { i18n } = await server.ssrLoadModule('/src/i18n.ts') as typeof import('../src/i18n')
+  const warning = t.mock.fn<(message: string) => void>()
+  let badge = ''
+  const renderer = createRenderer({
+    createComment: () => ({}), createElement: () => ({}),
+    createText: text => { badge = text; return {} },
+    setText: (_node, text) => { badge = text }, setElementText: () => {},
+    insert: () => {}, remove: () => {}, patchProp: () => {},
+    parentNode: () => null, nextSibling: () => null,
+  })
+  const app = renderer.createApp({
+    setup() {
+      const { networkStatusText } = useHomeNetworkNotice({
+        store,
+        t: key => i18n.global.t(key),
+        toast: { warning, info: () => {}, success: () => {}, error: () => {} },
+      })
+      return () => networkStatusText.value
+    },
+  })
+  app.mount({})
+  const older = { id: 'older', sessionId: 'a', role: 'user', content: 'Older message', seq: 1, createdAt: '2026-01-01T00:00:00Z' } as const
+  const following = { ...older, id: 'following', content: 'Following message', seq: 2, createdAt: '2026-01-01T00:00:01Z' }
+  const latest = { ...older, id: 'latest', content: 'Latest message', seq: 3, createdAt: '2026-01-01T00:00:02Z' }
+  t.mock.method(sessionAPI, 'historyNav', async () => [older, following, latest])
+  sessionAPI.history = async (_id, query) => {
+    let messages = [latest]
+    if (query?.beforeSeq) messages = [older]
+    if (query?.afterSeq) messages = [following]
+    return { messages, toolCallsByAssistantMessageId: {}, hasMore: !query?.beforeSeq }
+  }
+  const socket = await select(store, 'a')
+  await nextTick()
+  const statusChanges: string[] = []
+  const stopWatching = watch(() => store.connectionStatus, status => statusChanges.push(status), { flush: 'sync' })
+  t.after(() => {
+    stopWatching()
+    app.unmount()
+    store.disconnectSocket()
+  })
+  assert.deepEqual(store.messages.map(message => message.id), [latest.id])
+
+  await store.selectSession('a', {
+    sessionId: 'a', sessionName: 'a', messageId: older.id, snippet: older.content,
+    createdAt: older.createdAt, seq: older.seq,
+  })
+  assert.deepEqual(store.messages.map(message => message.id), [older.id, following.id])
+  assert.equal(store.focusedMessageId, older.id)
+  assert.equal(store.hasNewerHistory, true)
+  assert.equal(store.connectionStatus, 'connected')
+  assert.equal(badge, '')
+  assert.equal(warning.mock.callCount(), 0)
+
+  await store.selectSession('a')
+  assert.deepEqual(store.messages.map(message => message.id), [latest.id])
+  assert.equal(store.hasNewerHistory, false)
+  assert.equal(socket.closed, false)
+  assert.deepEqual(MockWebSocket.instances, [socket])
+  assert.deepEqual(socket.sent, [{ type: 'watch_session', sessionId: 'a' }])
+  assert.deepEqual(statusChanges, [])
+  assert.equal(badge, '')
+  assert.equal(warning.mock.callCount(), 0)
+
+  socket.close()
+  await nextTick()
+  assert.equal(badge, '网络重连中')
+  assert.deepEqual(warning.mock.calls.map(call => call.arguments), [['网络重连中']])
+})
+
+test('switching to a different session releases the previous idle socket', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const a = await select(store, 'a')
+  const b = await select(store, 'b')
+  assert.notEqual(a, b)
+  assert.equal(a.closed, true)
+  assert.equal(b.closed, false)
+  assert.deepEqual(b.sent, [{ type: 'watch_session', sessionId: 'b' }])
+})
+
+test('a missing platform history preserves its connection until opening a new draft', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const id = 'im-platform-session'
+  const socket = await select(store, id)
+  sessionAPI.history = async () => { throw new Error('missing history') }
+
+  await store.selectSession(id)
+  assert.equal(store.currentSessionId, id)
+  assert.equal(store.connectionStatus, 'connected')
+  assert.equal(socket.closed, false)
+  assert.deepEqual(MockWebSocket.instances, [socket])
+
+  store.resetToNewSession()
+  assert.equal(store.currentSessionId, undefined)
+  assert.equal(socket.closed, true)
+})
 
 test('stream chunks render once per frame and flush in wire order at event boundaries', async t => {
   const frames = new Map<number, FrameRequestCallback>()

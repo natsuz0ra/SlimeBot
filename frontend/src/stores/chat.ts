@@ -8,9 +8,10 @@ import { isImageFile } from '@/utils/chatAttachments'
 import { reconcilePersistedUserMessages } from '@/utils/messageEditing'
 import { markToolApprovalDecision } from '@/utils/toolApprovals'
 import { acpAgentIdFromEngine } from '@/utils/acp'
+import { clampOlderHistoryPageSize } from '@/utils/historyPagination'
 import { createChatSessionRuntime } from './chatSessionRuntime'
 
-const HISTORY_PAGE_SIZE = 10
+const INITIAL_HISTORY_PAGE_SIZE = 20
 const MAX_SESSION_PAGE_SIZE = 100
 
 export const useChatStore = defineStore('chat', () => {
@@ -132,8 +133,11 @@ export const useChatStore = defineStore('chat', () => {
     activeRuntime.value.connectSocket()
   }
 
-  function releaseIdleSocket() {
-    if (!activeRuntime.value.waiting.value && !activeRuntime.value.backgroundTaskCount.value) activeRuntime.value.closeSocket()
+  function releaseIdleSocket(nextSessionId?: string) {
+    const leavingSession = !nextSessionId || nextSessionId !== currentSessionId.value
+    if (leavingSession && !activeRuntime.value.waiting.value && !activeRuntime.value.backgroundTaskCount.value) {
+      activeRuntime.value.closeSocket()
+    }
     if (sessionRuntimes.size <= 20) return
     for (const [id, runtime] of sessionRuntimes) {
       if (sessionRuntimes.size <= 20) break
@@ -310,7 +314,7 @@ export const useChatStore = defineStore('chat', () => {
     const latestCachedMessage = cached?.messages.value[cached.messages.value.length - 1]
     const preserveRuntime = () => cached && (cached.waiting.value || cached.backgroundTaskCount.value > 0 || cached.pendingPlanConfirmation.value || (latestCachedMessage && cached.assistantErrorIds.value.has(latestCachedMessage.id)))
     if (preserveRuntime() && cached && cached.messages.value.length > 0 && (!target?.messageId || cached.messages.value.some((item) => item.id === target.messageId))) {
-      releaseIdleSocket()
+      releaseIdleSocket(id)
       currentSessionId.value = id
       focusedMessageId.value = target?.messageId || ''
       searchSelection.value = sessionMetadata.get(id)
@@ -322,16 +326,16 @@ export const useChatStore = defineStore('chat', () => {
     try {
       const selected = !isMessagePlatformSessionId(id) || isRoutedPlatformSessionId(id) ? await sessionAPI.get(id) : undefined
       const history = await sessionAPI.history(id, target?.messageId ? {
-        limit: HISTORY_PAGE_SIZE, before: target.createdAt, beforeSeq: target.seq! + 1,
-      } : { limit: HISTORY_PAGE_SIZE })
+        limit: INITIAL_HISTORY_PAGE_SIZE, before: target.createdAt, beforeSeq: target.seq! + 1,
+      } : { limit: INITIAL_HISTORY_PAGE_SIZE })
       const newer = target?.messageId ? await sessionAPI.history(id, {
-        limit: HISTORY_PAGE_SIZE, after: target.createdAt, afterSeq: target.seq,
+        limit: INITIAL_HISTORY_PAGE_SIZE, after: target.createdAt, afterSeq: target.seq,
       }) : undefined
       if (generation !== historyGeneration) return
       if (target?.messageId && !history.messages.some((item) => item.id === target.messageId)) {
         throw new Error('Search result no longer exists')
       }
-      releaseIdleSocket()
+      releaseIdleSocket(id)
       if (selected) {
         sessionMetadata.set(id, selected)
         const listItem = sessions.value.find((session) => session.id === id)
@@ -373,7 +377,7 @@ export const useChatStore = defineStore('chat', () => {
       if (generation !== historyGeneration) return
       // Message-platform session may have no DB row before the first platform message; show read-only empty state first.
       if (isMessagePlatformSessionId(id) && !target?.messageId) {
-        releaseIdleSocket()
+        releaseIdleSocket(id)
         currentSessionId.value = id
         messages.value = []
         clearContextUsage()
@@ -385,26 +389,27 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function loadOlderMessages() {
+  async function loadOlderMessages(limit?: number) {
     const generation = historyGeneration
     const sessionId = currentSessionId.value
     const first = messages.value[0]
-    if (!sessionId || !first || typeof first.seq !== 'number' || !hasMoreHistory.value || loadingOlderHistory.value)
+    const loading = activeRuntime.value.loadingOlderHistory
+    if (!sessionId || !first || typeof first.seq !== 'number' || !hasMoreHistory.value || loading.value)
       return false
-    loadingOlderHistory.value = true
+    loading.value = true
     try {
       const history = await sessionAPI.history(sessionId, {
-        limit: HISTORY_PAGE_SIZE,
+        limit: clampOlderHistoryPageSize(limit),
         before: first.createdAt,
         beforeSeq: first.seq,
       })
-      if (currentSessionId.value !== sessionId || generation !== historyGeneration) return false
+      if (currentSessionId.value !== sessionId || generation !== historyGeneration || messages.value[0]?.id !== first.id) return false
       prependUniqueMessages(materializeMessages(history.messages))
       hasMoreHistory.value = history.hasMore
       mergeReplyBatchesFromHistory(sessionId, history, 'prepend')
-      return history.messages.length > 0
+      return messages.value[0]?.id !== first.id
     } finally {
-      if (generation === historyGeneration) loadingOlderHistory.value = false
+      if (generation === historyGeneration) loading.value = false
     }
   }
 

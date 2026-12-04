@@ -580,15 +580,17 @@ function handleEditKeydown(event: KeyboardEvent) {
   align-items: center;
   gap: 8px;
   width: max-content;
-  min-height: 16px;
+  height: 16px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.22s ease;
 }
 
 .user-message-action-buttons {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
   gap: 4px;
+  height: 16px;
 }
 
 .message-timestamp {
@@ -599,6 +601,13 @@ function handleEditKeydown(event: KeyboardEvent) {
   white-space: nowrap;
   user-select: none;
   letter-spacing: 0.01em;
+}
+
+.user-message-actions .message-timestamp {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  line-height: 1;
 }
 
 .assistant-message-meta {
@@ -671,9 +680,14 @@ function handleEditKeydown(event: KeyboardEvent) {
 .message-action-icon {
   width: 16px;
   height: 16px;
+  line-height: 0;
   padding: 0;
   border-radius: 0;
   background: transparent;
+}
+
+.message-action-icon :deep(svg) {
+  display: block;
 }
 
 .message-action-icon:hover {

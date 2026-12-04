@@ -36,3 +36,11 @@ test('message timestamps are positioned outside the layout and assistant placeho
   assert.match(itemSource, /\.assistant-message-shell:hover \.assistant-message-meta,\s*\.assistant-message-shell:focus-within \.assistant-message-meta\s*\{\s*opacity:\s*1;/)
   assert.match(itemSource, /@media \(hover: none\), \(pointer: coarse\)\s*\{[\s\S]*?\.assistant-message-meta\s*\{\s*opacity:\s*0\.72;/)
 })
+
+test('user message timestamps and icon buttons share a centered 16px row', () => {
+  assert.match(itemSource, /\.user-message-actions\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*\bheight:\s*16px;/)
+  assert.match(itemSource, /\.user-message-action-buttons\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*height:\s*16px;/)
+  assert.match(itemSource, /\.user-message-actions \.message-timestamp\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*height:\s*16px;[^}]*line-height:\s*1;/)
+  assert.match(itemSource, /\.message-action-icon\s*\{[^}]*width:\s*16px;[^}]*height:\s*16px;[^}]*line-height:\s*0;/)
+  assert.match(itemSource, /\.message-action-icon :deep\(svg\)\s*\{[^}]*display:\s*block;/)
+})

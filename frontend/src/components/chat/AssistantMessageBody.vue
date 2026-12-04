@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TransitionGroup, computed, onUnmounted, reactive, ref, watch } from 'vue'
+import { Transition, computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ReplyToolSegment from '@/components/chat/ReplyToolSegment.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
@@ -9,7 +9,7 @@ import AgentTeamBlock from '@/components/chat/AgentTeamBlock.vue'
 import { renderMarkdown } from '@/utils/markdown'
 import type { MessageItem, ToolCallItem } from '@/api/chat'
 import { useChatContext } from '@/composables/chat/useChatContext'
-import { splitReplyActivity, type ReplyToolSegmentStep } from '@/utils/replyActivity'
+import { splitReplyActivity, type ReplyActivityRow, type ReplyToolSegmentStep } from '@/utils/replyActivity'
 import { embedAgentTeamsInTimeline, findAgentTeamPendingTool } from '@/utils/agentTeam'
 import { shouldAutoExpandToolCall } from '@/utils/toolApprovalExpansion'
 import { useChatStore } from '@/stores/chat'
@@ -50,16 +50,38 @@ const toolSegments = computed(() => new Map(sections.value.activity.flatMap(row 
 })))
 const renderedRows = computed(() => {
   const tools = replyBatch.value?.toolCalls ?? []
-  const rows = sections.value.activity.filter(row => {
+  function staysVisible(row: ReplyActivityRow) {
     if (row.kind === 'tools') {
-      const segment = toolSegments.value.get(row.id)
-      return Boolean(segment?.items.length && (isExpanded.value || segment.needsApproval))
+      return toolSegments.value.get(row.id)?.needsApproval ?? false
     }
     const entry = row.entry
-    if (isExpanded.value || entry.kind === 'notice' || entry.kind === 'plan' || entry.kind === 'steering') return true
+    if (entry.kind === 'notice' || entry.kind === 'plan' || entry.kind === 'steering') return true
     return entry.kind === 'agent_team' && entry.team.members.some(member => findAgentTeamPendingTool(member, tools))
+  }
+
+  const activity = sections.value.activity
+    .filter(row => row.kind !== 'tools' || toolSegments.value.get(row.id)?.items.length)
+    .map(row => ({ ...row, activity: true, visible: isExpanded.value || staysVisible(row) }))
+  const output = sections.value.output.map(row => ({ ...row, activity: false, visible: true }))
+  let previous: { kind: string; activity: boolean } | undefined
+  return [...activity, ...output].map(row => {
+    const kind = row.kind === 'tools' ? 'tools' : row.entry.kind
+    // Use visible neighbors so spacing can settle during the leave animation.
+    let spacing = 0
+    if (row.visible) {
+      if (!previous) {
+        spacing = showCollapseBar.value ? 6 : 0
+      } else if ((previous.activity && kind === 'plan') || (row.activity && previous.kind === 'plan')) {
+        spacing = 6
+      } else if (previous.activity && row.activity) {
+        spacing = previous.kind === 'text' || kind === 'text' ? 6 : 2
+      } else {
+        spacing = previous.kind === 'text' && kind === 'text' ? 8 : 10
+      }
+      previous = { kind, activity: row.activity }
+    }
+    return { ...row, segmentKind: kind, spacing }
   })
-  return [...rows.map(row => ({ ...row, activity: true })), ...sections.value.output.map(row => ({ ...row, activity: false }))]
 })
 const pendingApprovalIds = computed(() => fullTimeline.value
   .filter((entry) => entry.kind === 'tool_start')
@@ -154,72 +176,65 @@ onUnmounted(() => {
       </svg>
     </button>
 
-    <TransitionGroup
-      v-if="renderedRows.length > 0"
-      name="reply-segment"
-      tag="div"
-      class="assistant-reply-timeline"
-    >
-      <div
-        v-for="(row, index) in renderedRows"
-        :key="row.id"
-        class="assistant-reply-segment"
-        :class="[
-          `assistant-reply-segment--${row.kind === 'tools' ? 'tools' : row.entry.kind}`,
-          { 'assistant-reply-segment--activity': row.activity },
-          index === 0 ? 'assistant-reply-segment--first-visible' : '',
-        ]"
-      >
-        <div class="assistant-reply-segment-inner">
-          <ReplyToolSegment
-            v-if="row.kind === 'tools'"
-            :message-id="item.id"
-            :items="toolSegments.get(row.id)?.items ?? []"
-            :steps="toolSegments.get(row.id)?.steps ?? []"
-            :expanded="expandedSegments.has(row.id)"
-            :needs-approval="toolSegments.get(row.id)?.needsApproval ?? false"
-            @toggle="toggleToolSegment(row.id)"
-          />
+    <div v-if="renderedRows.length > 0" class="assistant-reply-timeline">
+      <Transition v-for="row in renderedRows" :key="row.id" name="reply-segment">
+        <div
+          v-if="row.visible"
+          class="assistant-reply-segment"
+          :class="[`assistant-reply-segment--${row.segmentKind}`, { 'assistant-reply-segment--activity': row.activity }]"
+          :style="{ '--reply-segment-spacing': `${row.spacing}px` }"
+        >
+          <div class="assistant-reply-segment-inner">
+            <ReplyToolSegment
+              v-if="row.kind === 'tools'"
+              :message-id="item.id"
+              :items="toolSegments.get(row.id)?.items ?? []"
+              :steps="toolSegments.get(row.id)?.steps ?? []"
+              :expanded="expandedSegments.has(row.id)"
+              :needs-approval="toolSegments.get(row.id)?.needsApproval ?? false"
+              @toggle="toggleToolSegment(row.id)"
+            />
 
-          <AgentTeamBlock
-            v-else-if="row.entry.kind === 'agent_team'"
-            :team="row.entry.team"
-            :tool-calls="replyBatch?.toolCalls ?? []"
-            @approve="ctx.approveToolCall($event, true)"
-            @reject="ctx.approveToolCall($event, false)"
-          />
+            <AgentTeamBlock
+              v-else-if="row.entry.kind === 'agent_team'"
+              :team="row.entry.team"
+              :tool-calls="replyBatch?.toolCalls ?? []"
+              @approve="ctx.approveToolCall($event, true)"
+              @reject="ctx.approveToolCall($event, false)"
+            />
 
-          <ThinkingBlock
-            v-else-if="row.entry.kind === 'thinking'"
-            :content="row.entry.content"
-            :done="row.entry.done"
-            :duration-ms="row.entry.durationMs"
-          />
+            <ThinkingBlock
+              v-else-if="row.entry.kind === 'thinking'"
+              :content="row.entry.content"
+              :done="row.entry.done"
+              :duration-ms="row.entry.durationMs"
+            />
 
-          <div
-            v-else-if="row.entry.kind === 'text'"
-            class="bubble-markdown sb-text-primary"
-            :class="{ 'assistant-process-text sb-scrollbar': row.activity }"
-            v-html="renderMarkdown(row.entry.content, { codeCopyButton: true, terminalLabel: sendToTerminal ? t('terminalStage') : undefined, sessionId: item.sessionId, streaming: isStreaming })"
-            @click="handleMarkdownClick"
-            @error.capture="handleMarkdownError"
-          />
+            <div
+              v-else-if="row.entry.kind === 'text'"
+              class="bubble-markdown sb-text-primary"
+              :class="{ 'assistant-process-text sb-scrollbar': row.activity }"
+              v-html="renderMarkdown(row.entry.content, { codeCopyButton: true, terminalLabel: sendToTerminal ? t('terminalStage') : undefined, sessionId: item.sessionId, streaming: isStreaming })"
+              @click="handleMarkdownClick"
+              @error.capture="handleMarkdownError"
+            />
 
-          <div v-else-if="row.entry.kind === 'notice'" class="assistant-context-notice">
-            {{ row.entry.content }}
+            <div v-else-if="row.entry.kind === 'notice'" class="assistant-context-notice">
+              {{ row.entry.content }}
+            </div>
+
+            <PlanBlock
+              v-else-if="row.entry.kind === 'plan'"
+              :content="row.entry.content"
+              :generating="row.entry.generating ?? false"
+              :active-target="currentSessionHasPendingPlanConfirmation && row.entry.id === lastReadyPlanId"
+            />
+
+            <slot v-else-if="row.entry.kind === 'steering'" name="steering" :message-id="row.entry.messageId" />
           </div>
-
-          <PlanBlock
-            v-else-if="row.entry.kind === 'plan'"
-            :content="row.entry.content"
-            :generating="row.entry.generating ?? false"
-            :active-target="currentSessionHasPendingPlanConfirmation && row.entry.id === lastReadyPlanId"
-          />
-
-          <slot v-else-if="row.entry.kind === 'steering'" name="steering" :message-id="row.entry.messageId" />
         </div>
-      </div>
-    </TransitionGroup>
+      </Transition>
+    </div>
 
     <div v-if="showBatchApprovalActions" class="reply-approval-actions">
       <button type="button" class="reply-approval-btn reply-approval-btn--approve" @click="ctx.approveAllPendingToolCalls()">
@@ -240,8 +255,11 @@ onUnmounted(() => {
 .assistant-reply-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   max-width: 100%;
+}
+
+.assistant-reply-body > :is(.reply-approval-actions, .assistant-typing-placeholder):not(:first-child) {
+  margin-top: 6px;
 }
 
 .assistant-reply-timeline {
@@ -288,28 +306,14 @@ onUnmounted(() => {
   display: grid;
   grid-template-rows: 1fr;
   min-width: 0;
-  margin-top: 10px;
+  margin-top: var(--reply-segment-spacing);
   overflow: hidden;
-}
-
-.assistant-reply-segment--activity + .assistant-reply-segment--activity {
-  margin-top: 2px;
-}
-
-.assistant-reply-segment--activity + .assistant-reply-segment--text.assistant-reply-segment--activity,
-.assistant-reply-segment--text.assistant-reply-segment--activity + .assistant-reply-segment--activity,
-.assistant-reply-segment--activity + .assistant-reply-segment--plan,
-.assistant-reply-segment--plan + .assistant-reply-segment--activity {
-  margin-top: 6px;
-}
-
-.assistant-reply-segment:first-child,
-.assistant-reply-segment--first-visible {
-  margin-top: 0;
+  transition: margin-top 200ms var(--ease-out-expo);
 }
 
 .assistant-reply-segment-inner {
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -374,10 +378,6 @@ onUnmounted(() => {
   transform: rotate(0deg);
 }
 
-.assistant-reply-segment--text + .assistant-reply-segment--text {
-  margin-top: 8px;
-}
-
 .assistant-reply-segment--thinking,
 .assistant-reply-segment--tools,
 .assistant-reply-segment--agent_team,
@@ -429,28 +429,20 @@ onUnmounted(() => {
   padding: 4px 8px;
 }
 
-.assistant-reply-segment--steering:not(.reply-segment-enter-active):not(.reply-segment-leave-active),
+.assistant-reply-segment--steering,
 .assistant-reply-segment--steering .assistant-reply-segment-inner { overflow: visible; }
 
 .reply-segment-enter-active,
 .reply-segment-leave-active {
   transition:
-    grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-top 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 220ms ease,
-    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.reply-segment-move {
-  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    grid-template-rows 200ms var(--ease-out-expo),
+    margin-top 200ms var(--ease-out-expo);
 }
 
 .reply-segment-enter-from,
 .reply-segment-leave-to {
   grid-template-rows: 0fr;
   margin-top: 0;
-  opacity: 0;
-  transform: translateY(-6px);
 }
 
 .reply-segment-leave-active {
@@ -460,9 +452,9 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .reply-collapse-bar,
   .reply-collapse-arrow,
+  .assistant-reply-segment,
   .reply-segment-enter-active,
-  .reply-segment-leave-active,
-  .reply-segment-move {
+  .reply-segment-leave-active {
     transition: none;
   }
 }

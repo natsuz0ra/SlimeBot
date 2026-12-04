@@ -4,7 +4,8 @@ import type { ToolCallItem } from '../src/api/chat'
 import { i18n } from '../src/i18n'
 import type { ReplyTimelineEntry } from '../src/types/chat'
 import type { EmbeddedTimelineEntry } from '../src/utils/agentTeam'
-import { getReplyToolSegmentActivity, omitTodoUpdateTimeline, splitReplyActivity, summarizeReplyTools, type ReplyToolSegmentStep } from '../src/utils/replyActivity'
+import { getReplyRows, getReplyTimestampVisibility, getReplyToolSegmentActivity, omitTodoUpdateTimeline, splitReplyActivity, summarizeReplyTools, type ReplyToolSegmentStep } from '../src/utils/replyActivity'
+import { shouldAutoExpandToolCall } from '../src/utils/toolApprovalExpansion'
 
 const tool = (toolCallId: string, toolName: string, command = 'read', status: ToolCallItem['status'] = 'completed'): ToolCallItem =>
   ({ toolCallId, toolName, command, status, params: {}, requiresApproval: false })
@@ -85,6 +86,88 @@ test('thinking-only runs stay standalone during streaming and before a final ans
   assert.deepEqual(splitReplyActivity([first, final, answer]), {
     activity: [first, final].map(entry => ({ kind: 'entry', id: entry.id, entry })),
     output: [{ kind: 'entry', id: answer.id, entry: answer }],
+  })
+})
+
+test('timestamps follow persistent reply rows when collapsed, expanded, or streaming', () => {
+  type Timeline = EmbeddedTimelineEntry<ReplyTimelineEntry>[]
+  const thinking = { kind: 'thinking', id: 'thinking', content: 'Reviewing', done: false } as const
+  const process: Timeline = [
+    { kind: 'text', id: 'preamble', content: 'I will inspect the files.' },
+    { kind: 'tool_start', id: 'read', toolCallId: 'read' },
+    thinking,
+  ]
+  const answer = { kind: 'text', id: 'answer', content: 'Ready.' } as const
+  const plan = { kind: 'plan', id: 'plan', content: 'Check the files.' } as const
+  const notice = { kind: 'notice', id: 'notice', content: 'Context updated.' } as const
+  const steering = { kind: 'steering', id: 'steering', messageId: 'change' } as const
+  const member = {
+    id: 'member', teamRunId: 'team', toolCallId: 'member-tool', title: 'Review', task: 'Inspect',
+    status: 'succeeded', createdAt: '', updatedAt: '',
+  } as const
+  const completedTeam = {
+    kind: 'agent_team', id: 'agent-team:team', team: {
+      id: 'team', sessionId: 'session', requestId: 'request', status: 'succeeded', maxMembers: 1,
+      maxParallel: 1, startedAt: '', createdAt: '', updatedAt: '', members: [member],
+    },
+  } satisfies Timeline[number]
+  const waitingTeam = {
+    ...completedTeam,
+    team: { ...completedTeam.team, status: 'running', members: [{ ...member, status: 'running' }] },
+  } satisfies Timeline[number]
+  const completedTool = tool('read', 'file_read')
+  const pendingTool = { ...completedTool, status: 'pending', requiresApproval: true } as const
+  const pendingTeamTool = { ...pendingTool, toolCallId: 'approval', parentToolCallId: 'member-tool' }
+
+  const cases: { name: string; timeline: Timeline; persistentIds: string[]; tools?: ToolCallItem[] }[] = [
+    { name: 'streaming thinking', timeline: [thinking], persistentIds: [] },
+    { name: 'collapsible activity only', timeline: [...process, completedTeam], persistentIds: [] },
+    { name: 'trailing text', timeline: [...process, answer], persistentIds: ['answer'] },
+    { name: 'trailing plan', timeline: [...process, plan], persistentIds: ['plan'] },
+    { name: 'trailing notice', timeline: [...process, notice], persistentIds: ['notice'] },
+    { name: 'activity steering', timeline: [steering, ...process], persistentIds: ['steering'] },
+    { name: 'activity plan', timeline: [plan, ...process], persistentIds: ['plan'] },
+    { name: 'activity notice', timeline: [notice, ...process], persistentIds: ['notice'] },
+    { name: 'tool awaiting approval', timeline: process, persistentIds: ['tool-segment:read'], tools: [pendingTool] },
+    { name: 'team awaiting approval', timeline: [waitingTeam], persistentIds: [waitingTeam.id], tools: [pendingTeamTool] },
+  ]
+
+  for (const { name, timeline, persistentIds, tools = [completedTool] } of cases) {
+    const sections = splitReplyActivity(timeline)
+    const items = tools.filter(item => item.toolCallId === 'read')
+    const toolSegments = new Map([['tool-segment:read', {
+      items,
+      needsApproval: items.some(item => shouldAutoExpandToolCall(item, [])),
+    }]])
+    for (const isExpanded of [false, true]) {
+      const rows = getReplyRows(sections, { isExpanded, toolSegments, tools })
+      const state = `${name}, ${isExpanded ? 'expanded' : 'collapsed'}`
+      assert.deepEqual(rows.filter(row => row.alwaysVisible).map(row => row.id), persistentIds, state)
+      assert.deepEqual(rows.filter(row => row.visible).map(row => row.id),
+        isExpanded ? rows.map(row => row.id) : persistentIds, state)
+      assert.deepEqual(getReplyTimestampVisibility(rows, {
+        showCollapseBar: true, hasMessageTime: true, isEmptyPlaceholder: false,
+      }), {
+        showCollapseBarTimestamp: persistentIds.length === 0,
+        showBottomTimestamp: persistentIds.length > 0,
+      }, state)
+    }
+  }
+})
+
+test('plain replies show a bottom timestamp and empty placeholders omit it', () => {
+  const options = { isExpanded: true, toolSegments: new Map(), tools: [] }
+  const plain = getReplyRows(splitReplyActivity([{ kind: 'text', id: 'answer', content: 'Ready.' }]), options)
+  const placeholder = getReplyRows(splitReplyActivity([]), options)
+  const display = { showCollapseBar: false, hasMessageTime: true, isEmptyPlaceholder: false }
+  assert.deepEqual(getReplyTimestampVisibility(plain, display), {
+    showCollapseBarTimestamp: false, showBottomTimestamp: true,
+  })
+  assert.deepEqual(getReplyTimestampVisibility(placeholder, { ...display, isEmptyPlaceholder: true }), {
+    showCollapseBarTimestamp: false, showBottomTimestamp: false,
+  })
+  assert.deepEqual(getReplyTimestampVisibility(placeholder, { ...display, showCollapseBar: true, hasMessageTime: false }), {
+    showCollapseBarTimestamp: false, showBottomTimestamp: false,
   })
 })
 

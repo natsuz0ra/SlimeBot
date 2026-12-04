@@ -1,7 +1,7 @@
 import type { ToolCallItem } from '@/api/chat'
 import type { ReplyTimelineEntry } from '@/types/chat'
 import { getToolCallCommandLabel, getToolCallLabel, getToolCallStatusLabel } from '../composables/chat/useToolCallDisplay'
-import type { EmbeddedTimelineEntry } from './agentTeam'
+import { findAgentTeamPendingTool, type EmbeddedTimelineEntry } from './agentTeam'
 import { buildLightweightToolDisplay, type LightweightToolDisplay } from './toolDisplay'
 
 type TimelineEntry = EmbeddedTimelineEntry<ReplyTimelineEntry>
@@ -70,6 +70,45 @@ export function splitReplyActivity(timeline: TimelineEntry[]) {
   const output: ReplyActivityRow[] = entries.slice(outputStart).filter(isReplyOutput)
     .map(entry => ({ kind: 'entry', id: entry.id, entry }))
   return { activity, output }
+}
+
+export function getReplyRows(
+  sections: ReturnType<typeof splitReplyActivity>,
+  { isExpanded, toolSegments, tools }: {
+    isExpanded: boolean
+    toolSegments: ReadonlyMap<string, { items: ToolCallItem[]; needsApproval: boolean }>
+    tools: ToolCallItem[]
+  },
+) {
+  function staysVisible(row: ReplyActivityRow) {
+    if (row.kind === 'tools') return toolSegments.get(row.id)?.needsApproval ?? false
+    const entry = row.entry
+    if (entry.kind === 'notice' || entry.kind === 'plan' || entry.kind === 'steering') return true
+    return entry.kind === 'agent_team' && entry.team.members.some(member => findAgentTeamPendingTool(member, tools))
+  }
+
+  const activity = sections.activity
+    .filter(row => row.kind !== 'tools' || toolSegments.get(row.id)?.items.length)
+    .map(row => {
+      const alwaysVisible = staysVisible(row)
+      return { ...row, activity: true, alwaysVisible, visible: isExpanded || alwaysVisible }
+    })
+  const output = sections.output.map(row => ({ ...row, activity: false, alwaysVisible: true, visible: true }))
+  return [...activity, ...output]
+}
+
+export function getReplyTimestampVisibility(
+  rows: readonly { alwaysVisible: boolean }[],
+  { showCollapseBar, hasMessageTime, isEmptyPlaceholder }: {
+    showCollapseBar: boolean
+    hasMessageTime: boolean
+    isEmptyPlaceholder: boolean
+  },
+) {
+  const hasPersistentRows = rows.some(row => row.alwaysVisible)
+  const showCollapseBarTimestamp = showCollapseBar && !hasPersistentRows && hasMessageTime
+  const showBottomTimestamp = !showCollapseBarTimestamp && hasMessageTime && !isEmptyPlaceholder
+  return { showCollapseBarTimestamp, showBottomTimestamp }
 }
 
 export function summarizeReplyTools(tools: ToolCallItem[]) {

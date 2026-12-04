@@ -4,6 +4,7 @@ import test from 'node:test'
 
 const listSource = readFileSync(new URL('../src/components/chat/ChatMessageList.vue', import.meta.url), 'utf8')
 const itemSource = readFileSync(new URL('../src/components/chat/ChatMessageItem.vue', import.meta.url), 'utf8')
+const assistantBodySource = readFileSync(new URL('../src/components/chat/AssistantMessageBody.vue', import.meta.url), 'utf8')
 
 test('history and search focus highlight user bubbles, including steering messages', () => {
   assert.match(listSource, /'search-message-focus': item\.role !== 'user' && item\.id === focusedMessageId/)
@@ -26,15 +27,19 @@ test('loaded history jumps expire locally and unloaded jumps still request a fet
   assert.doesNotMatch(listSource, /store\.focusedMessageId\s*=/)
 })
 
-test('message timestamps are positioned outside the layout and assistant placeholders omit them', () => {
-  const timeMarkup = /class="message-timestamp" :datetime="item\.createdAt" :title="messageTime\.full"/g
-  assert.equal([...itemSource.matchAll(timeMarkup)].length, 2)
-  assert.match(itemSource, /class="user-message-actions"[^>]*>\s*<time v-if="messageTime"/)
-  assert.match(itemSource, /v-else-if="item\.role === 'assistant' && messageTime && !ctx\.isEmptyPlaceholder\(item\.id\)" class="assistant-message-meta"/)
+test('message timestamps place collapse-bar times on the bar and keep bottom timestamps outside layout flow', () => {
+  assert.match(itemSource, /class="user-message-actions"[^>]*>\s*<time v-if="messageTime" class="message-timestamp" :datetime="item\.createdAt" :title="messageTime\.full"/)
+  assert.match(itemSource, /\.assistant-message-item\s*\{\s*margin-bottom:\s*8px;\s*\}/)
   assert.match(itemSource, /\.user-message-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 5px\);/)
-  assert.match(itemSource, /\.assistant-message-meta\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 4px\);[^}]*opacity:\s*0;/)
-  assert.match(itemSource, /\.assistant-message-shell:hover \.assistant-message-meta,\s*\.assistant-message-shell:focus-within \.assistant-message-meta\s*\{\s*opacity:\s*1;/)
-  assert.match(itemSource, /@media \(hover: none\), \(pointer: coarse\)\s*\{[\s\S]*?\.assistant-message-meta\s*\{\s*opacity:\s*0\.72;/)
+  assert.match(assistantBodySource, /class="reply-collapse-bar"[\s\S]*?<time[\s\S]*?class="reply-collapse-timestamp"[\s\S]*?:datetime="item\.createdAt"[\s\S]*?:title="messageTime\.full"/)
+  assert.match(assistantBodySource, /\.reply-collapse-timestamp\s*\{[^}]*margin-left:\s*auto;[^}]*opacity:\s*0;/)
+  assert.match(assistantBodySource, /const timestampVisibility = computed\(\(\) => getReplyTimestampVisibility\(renderedRows\.value, \{\s*showCollapseBar: showCollapseBar\.value,\s*hasMessageTime: Boolean\(messageTime\.value\),\s*isEmptyPlaceholder: ctx\.isEmptyPlaceholder\(props\.item\.id\),\s*\}\)\)/)
+  assert.match(assistantBodySource, /v-if="timestampVisibility\.showCollapseBarTimestamp && messageTime"[\s\S]*?class="reply-collapse-timestamp"/)
+  assert.match(assistantBodySource, /v-if="timestampVisibility\.showBottomTimestamp && messageTime" class="assistant-message-meta"/)
+  assert.match(assistantBodySource, /\.assistant-message-meta\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 6px\);[^}]*opacity:\s*0;/)
+  assert.match(assistantBodySource, /\.assistant-reply-body:hover \.reply-collapse-timestamp,\s*\.assistant-reply-body:focus-within \.reply-collapse-timestamp\s*\{\s*opacity:\s*1;/)
+  assert.match(assistantBodySource, /\.assistant-reply-body:hover \.assistant-message-meta,\s*\.assistant-reply-body:focus-within \.assistant-message-meta\s*\{\s*opacity:\s*1;/)
+  assert.match(assistantBodySource, /@media \(hover: none\), \(pointer: coarse\)\s*\{[\s\S]*?\.reply-collapse-timestamp,\s*\.assistant-message-meta\s*\{\s*opacity:\s*0\.72;/)
 })
 
 test('user message timestamps and icon buttons share a centered 16px row', () => {

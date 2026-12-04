@@ -7,10 +7,11 @@ import PlanBlock from '@/components/chat/PlanBlock.vue'
 import TypingDots from '@/components/chat/TypingDots.vue'
 import AgentTeamBlock from '@/components/chat/AgentTeamBlock.vue'
 import { renderMarkdown } from '@/utils/markdown'
+import { formatMessageTime } from '@/utils/messageTime'
 import type { MessageItem, ToolCallItem } from '@/api/chat'
 import { useChatContext } from '@/composables/chat/useChatContext'
-import { splitReplyActivity, type ReplyActivityRow, type ReplyToolSegmentStep } from '@/utils/replyActivity'
-import { embedAgentTeamsInTimeline, findAgentTeamPendingTool } from '@/utils/agentTeam'
+import { getReplyRows, getReplyTimestampVisibility, splitReplyActivity, type ReplyToolSegmentStep } from '@/utils/replyActivity'
+import { embedAgentTeamsInTimeline } from '@/utils/agentTeam'
 import { shouldAutoExpandToolCall } from '@/utils/toolApprovalExpansion'
 import { useChatStore } from '@/stores/chat'
 import { useMarkdownCodeCopy } from '@/composables/chat/useMarkdownCodeCopy'
@@ -49,22 +50,13 @@ const toolSegments = computed(() => new Map(sections.value.activity.flatMap(row 
   return [[row.id, { items, steps, needsApproval }] as const]
 })))
 const renderedRows = computed(() => {
-  const tools = replyBatch.value?.toolCalls ?? []
-  function staysVisible(row: ReplyActivityRow) {
-    if (row.kind === 'tools') {
-      return toolSegments.value.get(row.id)?.needsApproval ?? false
-    }
-    const entry = row.entry
-    if (entry.kind === 'notice' || entry.kind === 'plan' || entry.kind === 'steering') return true
-    return entry.kind === 'agent_team' && entry.team.members.some(member => findAgentTeamPendingTool(member, tools))
-  }
-
-  const activity = sections.value.activity
-    .filter(row => row.kind !== 'tools' || toolSegments.value.get(row.id)?.items.length)
-    .map(row => ({ ...row, activity: true, visible: isExpanded.value || staysVisible(row) }))
-  const output = sections.value.output.map(row => ({ ...row, activity: false, visible: true }))
+  const rows = getReplyRows(sections.value, {
+    isExpanded: isExpanded.value,
+    toolSegments: toolSegments.value,
+    tools: replyBatch.value?.toolCalls ?? [],
+  })
   let previous: { kind: string; activity: boolean } | undefined
-  return [...activity, ...output].map(row => {
+  return rows.map(row => {
     const kind = row.kind === 'tools' ? 'tools' : row.entry.kind
     // Use visible neighbors so spacing can settle during the leave animation.
     let spacing = 0
@@ -90,6 +82,12 @@ const pendingApprovalIds = computed(() => fullTimeline.value
   .map((tool) => tool!.toolCallId))
 const showBatchApprovalActions = computed(() => pendingApprovalIds.value.length > 1)
 const isTypingPlaceholder = computed(() => ctx.isEmptyPlaceholder(props.item.id) && ctx.waiting)
+const messageTime = computed(() => formatMessageTime(props.item.createdAt))
+const timestampVisibility = computed(() => getReplyTimestampVisibility(renderedRows.value, {
+  showCollapseBar: showCollapseBar.value,
+  hasMessageTime: Boolean(messageTime.value),
+  isEmptyPlaceholder: ctx.isEmptyPlaceholder(props.item.id),
+}))
 const currentSessionHasPendingPlanConfirmation = computed(() => (
   !!store.pendingPlanConfirmation &&
   store.pendingPlanConfirmation.sessionId === store.currentSessionId
@@ -174,6 +172,12 @@ onUnmounted(() => {
       >
         <path d="M4 6l4 4 4-4" />
       </svg>
+      <time
+        v-if="timestampVisibility.showCollapseBarTimestamp && messageTime"
+        class="reply-collapse-timestamp"
+        :datetime="item.createdAt"
+        :title="messageTime.full"
+      >{{ messageTime.label }}</time>
     </button>
 
     <div v-if="renderedRows.length > 0" class="assistant-reply-timeline">
@@ -248,11 +252,16 @@ onUnmounted(() => {
     <div v-if="isTypingPlaceholder" class="assistant-typing-placeholder">
       <TypingDots />
     </div>
+
+    <div v-if="timestampVisibility.showBottomTimestamp && messageTime" class="assistant-message-meta">
+      <time class="assistant-message-timestamp" :datetime="item.createdAt" :title="messageTime.full">{{ messageTime.label }}</time>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .assistant-reply-body {
+  position: relative;
   display: flex;
   flex-direction: column;
   max-width: 100%;
@@ -378,6 +387,65 @@ onUnmounted(() => {
   transform: rotate(0deg);
 }
 
+.reply-collapse-timestamp {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  letter-spacing: 0.01em;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.assistant-reply-body:hover .reply-collapse-timestamp,
+.assistant-reply-body:focus-within .reply-collapse-timestamp {
+  opacity: 1;
+}
+
+.assistant-message-meta {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.assistant-reply-body:hover .assistant-message-meta,
+.assistant-reply-body:focus-within .assistant-message-meta {
+  opacity: 1;
+}
+
+.assistant-message-timestamp {
+  display: block;
+  margin-top: -6px;
+  padding-top: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  letter-spacing: 0.01em;
+}
+
+.assistant-reply-body:hover .assistant-message-timestamp,
+.assistant-reply-body:focus-within .assistant-message-timestamp {
+  pointer-events: auto;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .reply-collapse-timestamp,
+  .assistant-message-meta {
+    opacity: 0.72;
+  }
+}
+
 .assistant-reply-segment--thinking,
 .assistant-reply-segment--tools,
 .assistant-reply-segment--agent_team,
@@ -452,6 +520,8 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .reply-collapse-bar,
   .reply-collapse-arrow,
+  .reply-collapse-timestamp,
+  .assistant-message-meta,
   .assistant-reply-segment,
   .reply-segment-enter-active,
   .reply-segment-leave-active {

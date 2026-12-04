@@ -301,7 +301,7 @@ function handleEditKeydown(event: KeyboardEvent) {
     class="flex min-w-0"
     :class="[
       animate ? 'message-animate' : '',
-      item.role === 'user' ? 'user-message-item flex-row-reverse gap-3' : 'flex-row',
+      item.role === 'user' ? 'user-message-item flex-row-reverse gap-3' : 'assistant-message-item flex-row',
       item.role === 'user' && ctx.isFailedUserMessage(item.id)
         ? 'items-end'
         : 'items-start',
@@ -453,9 +453,6 @@ function handleEditKeydown(event: KeyboardEvent) {
           </button>
         </div>
       </div>
-      <div v-else-if="item.role === 'assistant' && messageTime && !ctx.isEmptyPlaceholder(item.id)" class="assistant-message-meta">
-        <time class="message-timestamp" :datetime="item.createdAt" :title="messageTime.full">{{ messageTime.label }}</time>
-      </div>
     </div>
   </div>
 </template>
@@ -463,6 +460,10 @@ function handleEditKeydown(event: KeyboardEvent) {
 <style scoped>
 .user-message-item {
   margin-block: 2px 8px;
+}
+
+.assistant-message-item {
+  margin-bottom: 8px;
 }
 
 .user-message-shell,
@@ -610,32 +611,6 @@ function handleEditKeydown(event: KeyboardEvent) {
   line-height: 1;
 }
 
-.assistant-message-meta {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.assistant-message-shell:hover .assistant-message-meta,
-.assistant-message-shell:focus-within .assistant-message-meta {
-  opacity: 1;
-}
-
-.assistant-message-meta .message-timestamp {
-  /* Extend the hover target across the gap so the native title stays reachable. */
-  display: block;
-  margin-top: -4px;
-  padding-top: 4px;
-}
-
-.assistant-message-shell:hover .message-timestamp,
-.assistant-message-shell:focus-within .message-timestamp {
-  pointer-events: auto;
-}
-
 .user-message-shell:hover .user-message-actions,
 .user-message-shell:focus-within .user-message-actions {
   opacity: 1;
@@ -658,10 +633,6 @@ function handleEditKeydown(event: KeyboardEvent) {
   .user-message-actions--hidden {
     opacity: 0;
     pointer-events: none;
-  }
-
-  .assistant-message-meta {
-    opacity: 0.72;
   }
 }
 
@@ -822,8 +793,7 @@ function handleEditKeydown(event: KeyboardEvent) {
 
 @media (prefers-reduced-motion: reduce) {
   .user-bubble,
-  .user-message-actions,
-  .assistant-message-meta {
+  .user-message-actions {
     transition: none;
   }
 }

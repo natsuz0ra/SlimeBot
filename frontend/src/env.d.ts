@@ -9,6 +9,7 @@ interface Window {
     platform: string
     setTitleBarTheme: (theme: 'dark' | 'light') => Promise<void>
     openPath: (directory: string) => Promise<void>
+    getPathForFile: (file: File) => string
     isEditorAvailable: () => Promise<boolean>
     openInEditor: (directory: string) => Promise<void>
     updateCheck: (force?: boolean) => Promise<import('@/types/update').UpdateCheckResult>

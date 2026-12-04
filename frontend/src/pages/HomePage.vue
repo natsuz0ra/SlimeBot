@@ -35,6 +35,7 @@ import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
 import { useTerminalStore } from '@/stores/terminal'
 import { extractTerminalCommand, canStageTerminalCommand } from '@/utils/terminalLink'
+import { classifyDroppedFiles, extractDroppedFiles } from '@/utils/droppedFiles'
 import { acpAPI } from '@/api/acp'
 import { messagePlatformAPI } from '@/api/messagePlatform'
 import { skillsAPI } from '@/api/skills'
@@ -602,29 +603,16 @@ function onChatDrop(event: DragEvent) {
   }
   const dt = event.dataTransfer
   if (!dt) return
-  const droppedFiles: File[] = []
-  let hasDirectory = false
-  if (dt.items && dt.items.length > 0) {
-    for (let i = 0; i < dt.items.length; i += 1) {
-      const item = dt.items[i]
-      if (!item || item.kind !== 'file') continue
-      const entry = (item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }).webkitGetAsEntry?.()
-      if (entry?.isDirectory) {
-        hasDirectory = true
-        continue
-      }
-      const file = item.getAsFile()
-      if (file) droppedFiles.push(file)
-    }
-  } else if (dt.files && dt.files.length > 0) {
-    droppedFiles.push(...Array.from(dt.files))
-  }
-  if (hasDirectory) {
+  const candidates = extractDroppedFiles(dt, file => window.slimebotDesktop?.getPathForFile?.(file) || '')
+  if (candidates.some(candidate => candidate.isDirectory && !candidate.path)) {
     toast.warning(t('uploadFolderNotSupported'))
   }
-  if (droppedFiles.length > 0) {
-    composerRef.value?.addFiles(droppedFiles)
-  }
+  const { attachments, references } = classifyDroppedFiles(candidates, {
+    workspaceDirectory: workspaceDirectory.value,
+    isWindows: window.slimebotDesktop?.platform === 'win32',
+  })
+  if (attachments.length > 0) composerRef.value?.addFiles(attachments)
+  if (references.length > 0) void composerRef.value?.insertReferences(references)
 }
 function onWindowDragOver(event: DragEvent) {
   if (hasFileTransfer(event)) event.preventDefault()
@@ -945,7 +933,7 @@ onUnmounted(() => {
               <div class="chat-drop-card">
                 <Paperclip :size="24" :stroke-width="1.75" aria-hidden="true" />
                 <div class="chat-drop-title">{{ store.waiting ? t('uploadDropBlockedStreaming') : t('uploadDropTitle') }}</div>
-                <div v-if="!store.waiting" class="chat-drop-hint">{{ t('uploadTipLine2') }}</div>
+                <div v-if="!store.waiting" class="chat-drop-hint">{{ t('uploadDropHint') }}</div>
               </div>
             </div>
           </Transition>

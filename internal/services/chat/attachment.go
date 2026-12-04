@@ -79,11 +79,34 @@ func buildUserMessageContentParts(userText string, attachments []UploadedAttachm
 		}
 		parts = append(parts, part)
 	}
+	if len(fallbackMeta) > 0 {
+		fallbackText := buildUserPromptWithAttachments(userText, attachments)
+		parts = replaceUserTextContentPart(parts, fallbackText)
+	}
 	return parts, fallbackMeta
 }
 
+// replaceUserTextContentPart keeps multimodal parts in sync when some uploads
+// need textual fallback. Providers consume ContentParts instead of Content.
+func replaceUserTextContentPart(parts []llmsvc.ChatMessageContentPart, text string) []llmsvc.ChatMessageContentPart {
+	result := make([]llmsvc.ChatMessageContentPart, 0, len(parts)+1)
+	if strings.TrimSpace(text) != "" {
+		result = append(result, llmsvc.ChatMessageContentPart{
+			Type: llmsvc.ChatMessageContentPartTypeText,
+			Text: text,
+		})
+	}
+	for _, part := range parts {
+		if part.Type != llmsvc.ChatMessageContentPartTypeText {
+			result = append(result, part)
+		}
+	}
+	return result
+}
+
 // buildAttachmentContentPart converts one upload to a model part.
-// Rules: image -> data URL; wav/mp3 -> input_audio; everything else -> file part.
+// Rules: image -> data URL; wav/mp3 -> input_audio; PDF -> file part.
+// Other documents return an error so the caller can use text metadata/excerpts.
 func buildAttachmentContentPart(file UploadedAttachment) (llmsvc.ChatMessageContentPart, error) {
 	if strings.TrimSpace(file.Path) == "" {
 		return llmsvc.ChatMessageContentPart{}, fmt.Errorf("empty file path")
@@ -91,15 +114,26 @@ func buildAttachmentContentPart(file UploadedAttachment) (llmsvc.ChatMessageCont
 	if file.SizeBytes > maxInlineAttachmentBytes && !file.inlineImage {
 		return llmsvc.ChatMessageContentPart{}, fmt.Errorf("attachment too large for inline content")
 	}
+	category := strings.TrimSpace(file.Category)
+	if category == "" {
+		category = classifyAttachmentCategory(file.MimeType, file.Ext)
+	}
+	switch category {
+	case attachmentCategoryImage:
+	case attachmentCategoryAudio:
+		if _, ok := resolveInputAudioFormat(file.MimeType, file.Ext); !ok {
+			return llmsvc.ChatMessageContentPart{}, fmt.Errorf("unsupported inline audio format")
+		}
+	default:
+		if !isPDFAttachment(file) {
+			return llmsvc.ChatMessageContentPart{}, fmt.Errorf("only PDF documents support inline file content")
+		}
+	}
 	raw, err := os.ReadFile(file.Path)
 	if err != nil {
 		return llmsvc.ChatMessageContentPart{}, err
 	}
 	encoded := base64.StdEncoding.EncodeToString(raw)
-	category := strings.TrimSpace(file.Category)
-	if category == "" {
-		category = classifyAttachmentCategory(file.MimeType, file.Ext)
-	}
 
 	switch category {
 	case attachmentCategoryImage:
@@ -109,15 +143,12 @@ func buildAttachmentContentPart(file UploadedAttachment) (llmsvc.ChatMessageCont
 			ImageURL: fmt.Sprintf("data:%s;base64,%s", mimeType, encoded),
 		}, nil
 	case attachmentCategoryAudio:
-		if format, ok := resolveInputAudioFormat(file.MimeType, file.Ext); ok {
-			return llmsvc.ChatMessageContentPart{
-				Type:             llmsvc.ChatMessageContentPartTypeAudio,
-				InputAudioData:   encoded,
-				InputAudioFormat: format,
-			}, nil
-		}
-		// SDK input_audio supports wav/mp3 only; other audio becomes a generic file part.
-		fallthrough
+		format, _ := resolveInputAudioFormat(file.MimeType, file.Ext)
+		return llmsvc.ChatMessageContentPart{
+			Type:             llmsvc.ChatMessageContentPartTypeAudio,
+			InputAudioData:   encoded,
+			InputAudioFormat: format,
+		}, nil
 	default:
 		filename := strings.TrimSpace(file.Name)
 		if filename == "" {
@@ -129,6 +160,15 @@ func buildAttachmentContentPart(file UploadedAttachment) (llmsvc.ChatMessageCont
 			Filename:       filepath.Base(filename),
 		}, nil
 	}
+}
+
+func isPDFAttachment(file UploadedAttachment) bool {
+	mimeType := strings.ToLower(strings.TrimSpace(strings.Split(file.MimeType, ";")[0]))
+	ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(file.Ext), "."))
+	if ext == "" {
+		ext = strings.ToLower(strings.TrimPrefix(filepath.Ext(file.Name), "."))
+	}
+	return mimeType == "application/pdf" || ext == "pdf"
 }
 
 // normalizeMimeTypeForDataURL picks a mime for image data URLs; falls back to extension.

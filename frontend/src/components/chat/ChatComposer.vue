@@ -9,6 +9,7 @@ import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import { formatSize } from '@/utils/format'
 import { extractPastedFiles, isImageFile, MAX_CHAT_UPLOAD_FILES, mergePendingFiles } from '@/utils/chatAttachments'
+import { insertFileReferences } from '@/utils/droppedFiles'
 import { useToast } from '@/composables/useToast'
 import type { BackgroundTaskData, ContextUsageData } from '@/api/chatSocket'
 import type { ApprovalMode } from '@/types/settings'
@@ -360,6 +361,25 @@ function focus() {
   textareaRef.value?.focus()
 }
 
+async function insertReferences(paths: string[]) {
+  if (paths.length === 0 || props.planConfirmationVisible) return
+  if (props.isStreaming) {
+    toast.warning(t('uploadBlockedStreaming'))
+    return
+  }
+  const field = textareaRef.value
+  if (!field) return
+  const result = insertFileReferences(field.value, field.selectionStart, field.selectionEnd, paths)
+  if (result.value === field.value) return
+  emit('update:modelValue', result.value)
+  await nextTick()
+  if (textareaRef.value !== field) return
+  field.focus()
+  field.setSelectionRange(result.caret, result.caret)
+  resizeTextarea(field)
+  syncCaret()
+}
+
 function focusAtEnd() {
   const textarea = textareaRef.value
   if (!textarea) return
@@ -369,7 +389,7 @@ function focusAtEnd() {
   syncCaret()
 }
 
-defineExpose({ focus, focusAtEnd, addFiles })
+defineExpose({ focus, focusAtEnd, addFiles, insertReferences })
 
 function getFileExt(name: string) {
   const parts = name.split('.')

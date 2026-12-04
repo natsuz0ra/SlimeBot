@@ -18,8 +18,12 @@ export function findFileMention(value: string, caret: number): FileMention | und
   }
 }
 
+export function formatFileMention(path: string): string {
+  return `@${/[\s@"\\()[\]{},，。；]/.test(path) ? JSON.stringify(path) : path}`
+}
+
 export function insertFileMention(value: string, mention: FileMention, path: string): { value: string; caret: number } {
-  const reference = `@${/[\s@"\\()[\]{},，。；]/.test(path) ? JSON.stringify(path) : path}`
+  const reference = formatFileMention(path)
   const before = value.slice(0, mention.start) + reference
   const after = value.slice(mention.end)
   return { value: `${before}${after.startsWith(' ') ? '' : ' '}${after}`, caret: before.length + 1 }

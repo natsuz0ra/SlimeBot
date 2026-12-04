@@ -1,9 +1,16 @@
-const { contextBridge, ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
   platform: process.platform,
   setTitleBarTheme: theme => ipcRenderer.invoke('desktop:set-titlebar-theme', theme),
   openPath: directory => ipcRenderer.invoke('desktop:open-path', directory),
+  getPathForFile: file => {
+    try {
+      return webUtils.getPathForFile(file) || ''
+    } catch {
+      return ''
+    }
+  },
   isEditorAvailable: () => ipcRenderer.invoke('desktop:editor-available'),
   openInEditor: directory => ipcRenderer.invoke('desktop:open-in-editor', directory),
   updateCheck: (force = false) => ipcRenderer.invoke('desktop:update-check', force),

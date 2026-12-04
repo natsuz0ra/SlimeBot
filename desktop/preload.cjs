@@ -5,7 +5,7 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
   setTitleBarTheme: theme => ipcRenderer.invoke('desktop:set-titlebar-theme', theme),
   openPath: directory => ipcRenderer.invoke('desktop:open-path', directory),
   openInEditor: directory => ipcRenderer.invoke('desktop:open-in-editor', directory),
-  updateCheck: () => ipcRenderer.invoke('desktop:update-check'),
+  updateCheck: (force = false) => ipcRenderer.invoke('desktop:update-check', force),
   updateJob: () => ipcRenderer.invoke('desktop:update-job'),
   updateApply: () => ipcRenderer.invoke('desktop:update-apply'),
   chooseWorkingDirectory: currentPath => ipcRenderer.invoke('desktop:choose-working-directory', currentPath),

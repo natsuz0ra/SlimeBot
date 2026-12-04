@@ -1,11 +1,58 @@
 !include "MUI2.nsh"
 
 !macro customHeader
+  LangString DETAIL_WAITING_FOR_APP ${LANG_ENGLISH} 'Waiting for ${PRODUCT_NAME} to close.'
+  LangString DETAIL_WAITING_FOR_APP ${LANG_SIMPCHINESE} '正在等待 ${PRODUCT_NAME} 关闭。'
+  LangString ERROR_ELEVATION ${LANG_ENGLISH} "Unable to obtain administrator privileges (error $0)."
+  LangString ERROR_ELEVATION ${LANG_SIMPCHINESE} "无法获取管理员权限（错误 $0）。"
+  LangString ERROR_LOGON_SERVICE ${LANG_ENGLISH} "The Secondary Logon service is stopped."
+  LangString ERROR_LOGON_SERVICE ${LANG_SIMPCHINESE} "辅助登录服务未运行。"
+
   !ifdef BUILD_UNINSTALLER
     ShowUninstDetails show
+    LangString DETAIL_REMOVE_CLI_PATH ${LANG_ENGLISH} "Removing slimebot from the user PATH"
+    LangString DETAIL_REMOVE_CLI_PATH ${LANG_SIMPCHINESE} "正在从用户 PATH 移除 slimebot"
+    LangString ERROR_FILE_IN_USE ${LANG_ENGLISH} "Cannot remove a file that is in use: $R0"
+    LangString ERROR_FILE_IN_USE ${LANG_SIMPCHINESE} "无法移除正在使用的文件：$R0"
   !else
     ShowInstDetails show
+    LangString OPTIONS_TITLE ${LANG_ENGLISH} "Installation options"
+    LangString OPTIONS_TITLE ${LANG_SIMPCHINESE} "安装选项"
+    LangString OPTIONS_SUBTITLE ${LANG_ENGLISH} "Choose shortcuts and command-line access"
+    LangString OPTIONS_SUBTITLE ${LANG_SIMPCHINESE} "选择快捷方式和命令行访问"
+    LangString OPTIONS_DESCRIPTION ${LANG_ENGLISH} "Select the options you want to enable."
+    LangString OPTIONS_DESCRIPTION ${LANG_SIMPCHINESE} "请选择要启用的选项。"
+    LangString OPTIONS_DESKTOP_SHORTCUT ${LANG_ENGLISH} "Create a desktop shortcut"
+    LangString OPTIONS_DESKTOP_SHORTCUT ${LANG_SIMPCHINESE} "创建桌面快捷方式"
+    LangString OPTIONS_CLI_PATH ${LANG_ENGLISH} "Add the slimebot CLI to the user PATH"
+    LangString OPTIONS_CLI_PATH ${LANG_SIMPCHINESE} "将 slimebot 命令行工具添加到用户 PATH"
+    LangString DETAIL_ADD_CLI_PATH ${LANG_ENGLISH} "Adding slimebot to the user PATH"
+    LangString DETAIL_ADD_CLI_PATH ${LANG_SIMPCHINESE} "正在将 slimebot 添加到用户 PATH"
+    LangString DETAIL_EXTRACTING ${LANG_ENGLISH} "Extracting files: %s"
+    LangString DETAIL_EXTRACTING ${LANG_SIMPCHINESE} "正在解压文件：%s"
+    LangString DETAIL_INSTALLED_FILE ${LANG_ENGLISH} "Copied: $OUTDIR$0\$2"
+    LangString DETAIL_INSTALLED_FILE ${LANG_SIMPCHINESE} "已复制：$OUTDIR$0\$2"
+    LangString ERROR_UNINSTALL_LAUNCH ${LANG_ENGLISH} "Could not start the previous version's uninstaller."
+    LangString ERROR_UNINSTALL_LAUNCH ${LANG_SIMPCHINESE} "无法启动旧版本的卸载程序。"
   !endif
+!macroend
+
+!macro preInit
+  StrCpy $LANGUAGE ${LANG_ENGLISH}
+  !ifndef BUILD_UNINSTALLER
+    ${If} ${UAC_IsInnerInstance}
+      ; The outer installer has already shown the language selector.
+      !insertmacro UAC_AsUser_GetGlobalVar $LANGUAGE
+    ${EndIf}
+  !endif
+!macroend
+
+!macro restoreInstallLanguage
+  ReadRegDWORD $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallerLanguage
+  ${If} $0 == ${LANG_ENGLISH}
+  ${OrIf} $0 == ${LANG_SIMPCHINESE}
+    StrCpy $LANGUAGE $0
+  ${EndIf}
 !macroend
 
 !ifndef BUILD_UNINSTALLER
@@ -15,82 +62,150 @@ Var cliPathChoice
 Var cliPathCheckbox
 
 !macro customInit
-  ; Silent installs and upgrades retain desktop shortcut and CLI PATH registration by default.
+  ; Fresh installs and older versions without saved choices default to both options enabled.
   StrCpy $desktopShortcutChoice 1
   StrCpy $cliPathChoice 1
+  ClearErrors
+  ReadRegDWORD $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" CreateDesktopShortcut
+  ${IfNot} ${Errors}
+    ${If} $0 == 0
+    ${OrIf} $0 == 1
+      StrCpy $desktopShortcutChoice $0
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  ReadRegDWORD $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" AddCliToPath
+  ${IfNot} ${Errors}
+    ${If} $0 == 0
+    ${OrIf} $0 == 1
+      StrCpy $cliPathChoice $0
+    ${EndIf}
+  ${EndIf}
+  ${If} ${Silent}
+    !insertmacro restoreInstallLanguage
+  ${EndIf}
+  ClearErrors
 !macroend
 
 !macro customPageAfterChangeDir
   Page custom desktopShortcutPageCreate desktopShortcutPageLeave
-  !define MUI_PAGE_CUSTOMFUNCTION_SHOW installFilesPageShow
+
+  ; Define the callback after electron-builder has registered its NSIS plug-ins.
+  Function desktopShortcutPageCreate
+    ${If} ${isUpdated}
+      Abort
+    ${EndIf}
+    nsDialogs::Create 1018
+    Pop $0
+    ${if} $0 == error
+      Abort
+    ${endIf}
+
+    !insertmacro MUI_HEADER_TEXT "$(OPTIONS_TITLE)" "$(OPTIONS_SUBTITLE)"
+    ${NSD_CreateLabel} 0 0 100% 24u "$(OPTIONS_DESCRIPTION)"
+    Pop $0
+    ${NSD_CreateCheckbox} 0 32u 100% 18u "$(OPTIONS_DESKTOP_SHORTCUT)"
+    Pop $desktopShortcutCheckbox
+    ${if} $desktopShortcutChoice == 1
+      ${NSD_Check} $desktopShortcutCheckbox
+    ${endIf}
+    ${NSD_CreateCheckbox} 0 54u 100% 18u "$(OPTIONS_CLI_PATH)"
+    Pop $cliPathCheckbox
+    ${if} $cliPathChoice == 1
+      ${NSD_Check} $cliPathCheckbox
+    ${endIf}
+    nsDialogs::Show
+  FunctionEnd
+
+  Function desktopShortcutPageLeave
+    ${NSD_GetState} $desktopShortcutCheckbox $desktopShortcutChoice
+    ${NSD_GetState} $cliPathCheckbox $cliPathChoice
+  FunctionEnd
 !macroend
 
-Function desktopShortcutPageCreate
-  nsDialogs::Create 1018
+Function showCopiedFiles
+  Exch $0
+  Push $1
+  Push $2
+  FindFirst $1 $2 "$PLUGINSDIR\7z-out$0\*"
+  ${DoWhile} $2 != ""
+    ${If} $2 != "."
+    ${AndIf} $2 != ".."
+      ${If} ${FileExists} "$PLUGINSDIR\7z-out$0\$2\*.*"
+        Push "$0\$2"
+        Call showCopiedFiles
+      ${Else}
+        DetailPrint "$(DETAIL_INSTALLED_FILE)"
+      ${EndIf}
+    ${EndIf}
+    FindNext $1 $2
+  ${Loop}
+  FindClose $1
+  Pop $2
+  Pop $1
   Pop $0
-  ${if} $0 == error
-    Abort
-  ${endIf}
-
-  !insertmacro MUI_HEADER_TEXT "安装选项 / Install options" "选择快捷方式与命令行工具 / Choose shortcuts and CLI"
-  ${NSD_CreateLabel} 0 0 100% 24u "开始安装前，可选择创建桌面快捷方式以及注册 slimebot 命令行工具。$\r$\nChoose whether to create a desktop shortcut and register the slimebot CLI."
-  Pop $0
-  ${NSD_CreateCheckbox} 0 32u 100% 18u "创建桌面快捷方式 / Create desktop shortcut"
-  Pop $desktopShortcutCheckbox
-  ${if} $desktopShortcutChoice == 1
-    ${NSD_Check} $desktopShortcutCheckbox
-  ${endIf}
-  ${NSD_CreateCheckbox} 0 54u 100% 18u "注册 slimebot 命令行工具到用户 PATH / Add slimebot CLI to user PATH"
-  Pop $cliPathCheckbox
-  ${if} $cliPathChoice == 1
-    ${NSD_Check} $cliPathCheckbox
-  ${endIf}
-  nsDialogs::Show
 FunctionEnd
 
-Function desktopShortcutPageLeave
-  ${NSD_GetState} $desktopShortcutCheckbox $desktopShortcutChoice
-  ${NSD_GetState} $cliPathCheckbox $cliPathChoice
-FunctionEnd
+!macro slimebotExtract archive
+  ${If} ${Silent}
+    SetDetailsPrint none
+    Nsis7z::Extract "${archive}"
+  ${Else}
+    SetDetailsPrint both
+    Nsis7z::ExtractWithDetails "${archive}" "$(DETAIL_EXTRACTING)"
+    SetDetailsPrint none
+  ${EndIf}
+!macroend
 
-Function installFilesPageShow
+!macro slimebotCopyFiles
   SetDetailsPrint both
-  DetailPrint "正在准备 SlimeBot 程序文件 / Preparing SlimeBot application files"
-FunctionEnd
+  ClearErrors
+  CopyFiles /SILENT "$PLUGINSDIR\7z-out\*" "$OUTDIR"
+  ${If} ${Errors}
+    ; Preserve the result for electron-builder's retry logic.
+    SetErrors
+  ${ElseIfNot} ${Silent}
+    SetDetailsPrint listonly
+    Push ""
+    Call showCopiedFiles
+    ClearErrors
+  ${EndIf}
+  SetDetailsPrint none
+!macroend
 
 !macro customInstall
-  SetDetailsPrint both
-  DetailPrint "程序文件已复制到 $INSTDIR / Application files copied"
+  WriteRegDWORD SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallerLanguage $LANGUAGE
+  WriteRegDWORD SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" CreateDesktopShortcut $desktopShortcutChoice
+  WriteRegDWORD SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" AddCliToPath $cliPathChoice
   ${if} $desktopShortcutChoice == 0
-    DetailPrint "未选择桌面快捷方式，正在移除 / Removing unselected desktop shortcut"
     WinShell::UninstShortcut "$newDesktopLink"
     Delete "$newDesktopLink"
     ${if} $oldDesktopLink != $newDesktopLink
       WinShell::UninstShortcut "$oldDesktopLink"
       Delete "$oldDesktopLink"
     ${endIf}
-  ${else}
-    DetailPrint "桌面快捷方式已处理 / Desktop shortcut ready"
   ${endIf}
+  SetDetailsPrint both
   ${if} $cliPathChoice == 1
-    DetailPrint "正在注册 slimebot CLI 到用户 PATH / Registering slimebot CLI in user PATH"
+    DetailPrint "$(DETAIL_ADD_CLI_PATH)"
     System::Call 'Kernel32::SetEnvironmentVariable(t "SLIMEBOT_CLI_BIN", t "$INSTDIR\resources\bin")'
-    nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$target = $$env:SLIMEBOT_CLI_BIN.TrimEnd([char]92); $$cur = [Environment]::GetEnvironmentVariable([string]''Path'', [EnvironmentVariableTarget]::User); $$parts = @(); if ($$cur) { $$parts = $$cur -split '';'' | Where-Object { $$_.Trim() -ne '''' } }; if (-not ($$parts | Where-Object { $$_.Trim().TrimEnd([char]92).ToLowerInvariant() -eq $$target.ToLowerInvariant() })) { $$parts += $$target; [Environment]::SetEnvironmentVariable([string]''Path'', ($$parts -join '';''), [EnvironmentVariableTarget]::User) }"'
+    nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$target = $$env:SLIMEBOT_CLI_BIN.TrimEnd([char]92); $$cur = [Environment]::GetEnvironmentVariable('Path', [EnvironmentVariableTarget]::User); $$parts = @(); if ($$cur) { $$parts = $$cur -split ';' | Where-Object { $$_.Trim() -ne '' } }; if (-not ($$parts | Where-Object { $$_.Trim().TrimEnd([char]92).ToLowerInvariant() -eq $$target.ToLowerInvariant() })) { $$parts += $$target; [Environment]::SetEnvironmentVariable('Path', ($$parts -join ';'), [EnvironmentVariableTarget]::User) }"`
     Pop $0
-  ${else}
-    DetailPrint "已跳过 slimebot CLI PATH 注册 / Skipped slimebot CLI PATH registration"
   ${endIf}
-  DetailPrint "安装完成 / Installation complete"
 !macroend
 
-!endif
+!else
+
+!macro customUnInit
+  !insertmacro restoreInstallLanguage
+!macroend
 
 !macro customUnInstall
   SetDetailsPrint both
-  DetailPrint "正在卸载 SlimeBot / Uninstalling SlimeBot"
-  DetailPrint "正在移除用户 PATH 中的 slimebot CLI / Removing slimebot CLI from user PATH"
+  DetailPrint "$(DETAIL_REMOVE_CLI_PATH)"
   System::Call 'Kernel32::SetEnvironmentVariable(t "SLIMEBOT_CLI_BIN", t "$INSTDIR\resources\bin")'
-  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$target = $$env:SLIMEBOT_CLI_BIN.TrimEnd([char]92).ToLowerInvariant(); $$cur = [Environment]::GetEnvironmentVariable([string]''Path'', [EnvironmentVariableTarget]::User); if ($$cur) { $$next = ($$cur -split '';'' | Where-Object { $$_.Trim() -ne '''' -and $$_.Trim().TrimEnd([char]92).ToLowerInvariant() -ne $$target }) -join '';''; if ($$next -ne $$cur) { [Environment]::SetEnvironmentVariable([string]''Path'', $$next, [EnvironmentVariableTarget]::User) } }"'
+  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$target = $$env:SLIMEBOT_CLI_BIN.TrimEnd([char]92).ToLowerInvariant(); $$cur = [Environment]::GetEnvironmentVariable('Path', [EnvironmentVariableTarget]::User); if ($$cur) { $$next = ($$cur -split ';' | Where-Object { $$_.Trim() -ne '' -and $$_.Trim().TrimEnd([char]92).ToLowerInvariant() -ne $$target }) -join ';'; if ($$next -ne $$cur) { [Environment]::SetEnvironmentVariable('Path', $$next, [EnvironmentVariableTarget]::User) } }"`
   Pop $0
-  DetailPrint "正在移除 $INSTDIR 中的程序文件 / Removing application files"
 !macroend
+
+!endif

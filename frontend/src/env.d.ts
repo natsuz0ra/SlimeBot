@@ -10,7 +10,7 @@ interface Window {
     setTitleBarTheme: (theme: 'dark' | 'light') => Promise<void>
     openPath: (directory: string) => Promise<void>
     openInEditor: (directory: string) => Promise<void>
-    updateCheck: () => Promise<import('@/types/update').UpdateCheckResult>
+    updateCheck: (force?: boolean) => Promise<import('@/types/update').UpdateCheckResult>
     updateJob: () => Promise<import('@/types/update').UpdateJobStatus>
     updateApply: () => Promise<import('@/types/update').UpdateJobStatus>
     chooseWorkingDirectory: (currentPath?: string) => Promise<string>

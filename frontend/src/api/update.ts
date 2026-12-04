@@ -4,7 +4,7 @@ import { normalizeUpdateCheck, normalizeUpdateJob } from '@/utils/updateStatus'
 
 export const updateAPI = {
   check: async (force = false): Promise<UpdateCheckResult> => {
-    if (window.slimebotDesktop) return normalizeUpdateCheck(await window.slimebotDesktop.updateCheck())
+    if (window.slimebotDesktop) return normalizeUpdateCheck(await window.slimebotDesktop.updateCheck(force))
     const data = (await apiClient.get<Partial<UpdateCheckResult>>('/api/update/check', {
       params: force ? { force: '1' } : undefined,
     })).data

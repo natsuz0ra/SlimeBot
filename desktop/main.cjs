@@ -11,6 +11,12 @@ if (!app.isPackaged && process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR) {
   app.setPath('userData', process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR)
 }
 const signedBuild = Boolean(require('./package.json').slimebotSigned)
+const PREVIEW_RELEASE_API = 'https://api.github.com/repos/natsuz0ra/SlimeBot/releases/latest'
+const PREVIEW_RELEASE_WEB = 'https://github.com/natsuz0ra/SlimeBot/releases/latest'
+const PREVIEW_RELEASE_TAG_PATH = '/natsuz0ra/SlimeBot/releases/tag/'
+const PREVIEW_RELEASE_TTL = 15 * 60 * 1000
+const PREVIEW_USER_AGENT = 'SlimeBot-Desktop'
+const previewReleaseCache = { release: null, api: null, checkedAt: 0, rateLimitedUntil: 0, pending: null }
 
 let window
 let tray
@@ -497,9 +503,9 @@ function registerUpdates() {
     setJob({ phase: 'failed', error: error.message })
   })
 
-  ipcMain.handle('desktop:update-check', async event => {
+  ipcMain.handle('desktop:update-check', async (event, force = false) => {
     verifySender(event)
-    if (!signedBuild) return checkPreviewUpdate()
+    if (!signedBuild) return checkPreviewUpdate(force === true)
     updateError = ''
     const result = await autoUpdater.checkForUpdates()
     const info = result?.updateInfo || updateInfo
@@ -529,7 +535,7 @@ function registerUpdates() {
         setJob({ phase: 'installing' })
         quitting = true
         await stopBackend()
-        setTimeout(() => autoUpdater.quitAndInstall(false, true), 100)
+        setTimeout(() => autoUpdater.quitAndInstall(true, true), 100)
       }
       return job
     }
@@ -540,12 +546,91 @@ function registerUpdates() {
   })
 }
 
-async function checkPreviewUpdate() {
-  const response = await fetch('https://api.github.com/repos/natsuz0ra/SlimeBot/releases/latest', {
-    headers: { 'User-Agent': 'SlimeBot-Desktop' },
-  })
-  if (!response.ok) throw new Error(`GitHub Releases: ${response.status}`)
-  const release = await response.json()
+function previewRateLimitDeadline(headers) {
+  const now = Date.now()
+  const reset = Number(headers.get('X-RateLimit-Reset')) * 1000
+  const retryAfter = headers.get('Retry-After') || ''
+  const retry = /^\d+$/.test(retryAfter) ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter)
+  const retryIsFuture = Number.isFinite(retry) && retry > now
+  if (Number.isFinite(reset) && reset > now && (!retryIsFuture || (
+    headers.get('X-RateLimit-Remaining') === '0' && reset > retry
+  ))) return reset
+  return retryIsFuture ? retry : now + PREVIEW_RELEASE_TTL
+}
+
+async function fetchPreviewRelease() {
+  const cache = previewReleaseCache
+  const signal = AbortSignal.timeout(45_000)
+  if (Date.now() >= cache.rateLimitedUntil) {
+    const headers = { Accept: 'application/vnd.github+json', 'User-Agent': PREVIEW_USER_AGENT }
+    const token = ['SLIMEBOT_GITHUB_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN']
+      .map(name => process.env[name]?.trim()).find(Boolean)
+    if (token) headers.Authorization = `Bearer ${token}`
+    if (cache.api?.etag) headers['If-None-Match'] = cache.api.etag
+
+    const response = await fetch(PREVIEW_RELEASE_API, { headers, signal })
+    if (response.status === 304 && cache.api?.etag) {
+      cache.api.etag = response.headers.get('ETag') || cache.api.etag
+      return cache.api.release
+    }
+    if (response.ok) {
+      const release = await response.json()
+      if (typeof release?.tag_name !== 'string' || !release.tag_name.trim()) {
+        throw new Error(label('GitHub 返回的发布信息缺少版本号。', 'GitHub returned release information without a version tag.'))
+      }
+      cache.api = { release, etag: response.headers.get('ETag') }
+      return release
+    }
+    const rateLimited = (response.status === 403 || response.status === 429) && (
+      response.headers.get('X-RateLimit-Remaining') === '0' || (await response.text()).toLowerCase().includes('rate limit')
+    )
+    if (!response.bodyUsed) await response.body?.cancel()
+    if (!rateLimited) {
+      throw new Error(label(`无法从 GitHub 检查更新（HTTP ${response.status}）。`, `Could not check for updates on GitHub (HTTP ${response.status}).`))
+    }
+    cache.rateLimitedUntil = previewRateLimitDeadline(response.headers)
+  }
+
+  try {
+    const response = await fetch(PREVIEW_RELEASE_WEB, {
+      redirect: 'manual', headers: { 'User-Agent': PREVIEW_USER_AGENT }, signal,
+    })
+    const location = response.headers.get('Location')
+    await response.body?.cancel()
+    if (response.status < 300 || response.status >= 400 || !location) {
+      throw new Error('GitHub release page did not return a redirect')
+    }
+    const url = new URL(location, PREVIEW_RELEASE_WEB)
+    if (url.origin !== 'https://github.com' || url.username || url.password ||
+      !url.pathname.toLowerCase().startsWith(PREVIEW_RELEASE_TAG_PATH.toLowerCase())) {
+      throw new Error('GitHub release page did not redirect to a SlimeBot release tag')
+    }
+    const tag = decodeURIComponent(url.pathname.slice(PREVIEW_RELEASE_TAG_PATH.length))
+    if (!tag.trim()) throw new Error('GitHub release page returned an empty tag')
+    return { tag_name: tag, html_url: url.href }
+  } catch (error) {
+    throw new Error(label(
+      'GitHub 发布接口请求受限，发布页面也暂时无法访问。请稍后再检查更新。',
+      'GitHub is rate limiting update checks and the release page is unavailable. Try again later.',
+    ), { cause: error })
+  }
+}
+
+async function checkPreviewUpdate(force = false) {
+  const cache = previewReleaseCache
+  if (force || !cache.release || Date.now() - cache.checkedAt >= PREVIEW_RELEASE_TTL) {
+    cache.pending ??= fetchPreviewRelease()
+      .then(release => {
+        cache.release = release
+        cache.checkedAt = Date.now()
+      })
+      .catch(error => {
+        if (!cache.release) throw error
+      })
+      .finally(() => { cache.pending = null })
+    await cache.pending
+  }
+  const release = cache.release
   const latest = String(release.tag_name || '')
   const current = `v${app.getVersion()}`
   const versionParts = value => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(value)?.slice(1).map(Number)
@@ -556,7 +641,7 @@ async function checkPreviewUpdate() {
   return {
     current, latest, updateAvailable: hasUpdate, canApply: false,
     reason: hasUpdate ? reason : '', releaseName: release.name || latest,
-    releaseNotes: hasUpdate ? release.body || '' : '', releaseUrl: hasUpdate ? release.html_url || '' : '',
+    releaseNotes: hasUpdate ? release.body || '' : '', releaseUrl: release.html_url || '',
     publishedAt: release.published_at || '', assetName: '', manualHint: hasUpdate ? reason : '',
   }
 }

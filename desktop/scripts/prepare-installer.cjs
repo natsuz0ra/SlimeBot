@@ -2,21 +2,124 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const templates = path.join(path.dirname(require.resolve('app-builder-lib/package.json')), 'templates', 'nsis')
+const patchedTemplates = new Map()
 
-function replaceTemplate(relativePath, before, after) {
+function patchTemplate(relativePath, replacements, normalize = source => source) {
   const file = path.join(templates, relativePath)
-  const source = fs.readFileSync(file, 'utf8')
-  if (!source.includes(before)) {
-    if (source.includes(after)) return
-    throw new Error(`Unsupported electron-builder NSIS template: ${relativePath}`)
+  const original = fs.readFileSync(file, 'utf8')
+  let source = normalize(original.replaceAll('\r\n', '\n'))
+  for (const [before, after] of replacements) {
+    if (source.includes(after)) continue
+    if (!source.includes(before)) {
+      throw new Error(`Unsupported electron-builder NSIS template: ${relativePath}\nExpected: ${before}`)
+    }
+    source = source.replaceAll(before, after)
   }
-  fs.writeFileSync(file, source.replaceAll(before, after))
+  if (original.includes('\r\n')) source = source.replaceAll('\n', '\r\n')
+  if (source !== original) patchedTemplates.set(file, source)
 }
 
-replaceTemplate('installSection.nsh', '  SetDetailsPrint none', '  SetDetailsPrint both')
-replaceTemplate('include/extractAppPackage.nsh',
-  'Nsis7z::Extract "${FILE}"',
-  'Nsis7z::ExtractWithDetails "${FILE}" "正在解压 / Extracting %s"')
-replaceTemplate('include/extractAppPackage.nsh',
-  '    CopyFiles /SILENT "$PLUGINSDIR\\7z-out\\*" $OUTDIR',
-  '    DetailPrint "正在复制文件到 $OUTDIR / Copying files to $OUTDIR"\n    CopyFiles /SILENT "$PLUGINSDIR\\7z-out\\*" $OUTDIR')
+function withSilentDefault(messageBox) {
+  return [messageBox, `${messageBox} /SD IDOK`]
+}
+
+const languageSelector = [
+  '  !ifdef DISPLAY_LANG_SELECTOR',
+  '    !ifndef BUILD_UNINSTALLER',
+  '      ${IfNot} ${UAC_IsInnerInstance}',
+  '        !insertmacro MUI_LANGDLL_DISPLAY',
+  '      ${EndIf}',
+  '    !endif',
+  '  !endif',
+].join('\n')
+const silentGuardedLanguageSelector = languageSelector.replace(
+  '        !insertmacro MUI_LANGDLL_DISPLAY',
+  '      ${AndIfNot} ${Silent}\n        !insertmacro MUI_LANGDLL_DISPLAY',
+)
+
+patchTemplate('installer.nsi', [
+  ['  !ifdef DISPLAY_LANG_SELECTOR\n    !insertmacro MUI_LANGDLL_DISPLAY\n  !endif', silentGuardedLanguageSelector],
+  ['"Unable to elevate, error $0"', '"$(ERROR_ELEVATION)"'],
+  withSilentDefault('MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "$(ERROR_ELEVATION)"'),
+], source => source.replace(languageSelector, silentGuardedLanguageSelector))
+
+patchTemplate('common.nsh', [
+  withSilentDefault('MessageBox MB_OK "$(win7Required)"'),
+  withSilentDefault('MessageBox MB_OK|MB_ICONEXCLAMATION "$(x64WinRequired)"'),
+])
+
+patchTemplate('multiUserUi.nsh', [
+  ['"Unable to elevate, error $0"', '"$(ERROR_ELEVATION)"'],
+  ['"Logon service not running, aborting!"', '"$(ERROR_LOGON_SERVICE)"'],
+])
+
+patchTemplate('installSection.nsh', [
+  ['Var /GLOBAL keepShortcuts', 'SetDetailsPrint none\n\nVar /GLOBAL keepShortcuts'],
+], source => source.replace('  SetDetailsPrint none\n', '  SetDetailsPrint both\n'))
+
+// The shared extraction template is also used by portable builds without the custom include.
+function withCustomMacro(indent, original, name, call) {
+  return [
+    `${indent}!ifmacrodef ${name}`,
+    ...call.map(line => `${indent}  ${line}`),
+    `${indent}!else`,
+    `${indent}  ${original}`,
+    `${indent}!endif`,
+  ].join('\n')
+}
+
+const extract = 'Nsis7z::Extract "${FILE}"'
+const copy = 'CopyFiles /SILENT "$PLUGINSDIR\\7z-out\\*" $OUTDIR'
+const copyFailed = 'DetailPrint `Can\'t modify "${PRODUCT_NAME}"\'s files.`'
+const unpackCall = ['!insertmacro slimebotExtract "${FILE}"']
+const stagedExtract = '  SetOutPath "$PLUGINSDIR\\7z-out"\n'
+const directExtract = '    RMDir /r "$PLUGINSDIR\\7z-out"\n\n'
+const stagedExtractMacro = withCustomMacro('  ', extract, 'slimebotExtract', unpackCall)
+const directExtractMacro = withCustomMacro('    ', extract, 'slimebotExtract', unpackCall)
+
+patchTemplate('include/extractAppPackage.nsh', [
+  [`${stagedExtract}  ${extract}\n`, `${stagedExtract}${stagedExtractMacro}\n`],
+  [`${directExtract}    ${extract}\n`, `${directExtract}${directExtractMacro}\n`],
+  [`\n    ${copy}\n`, `\n${withCustomMacro('    ', copy, 'slimebotCopyFiles', ['!insertmacro slimebotCopyFiles'])}\n`],
+  [`    ${copyFailed}`, `    !ifmacrondef slimebotCopyFiles\n      ${copyFailed}\n    !endif`],
+  withSilentDefault('MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)$\\n$R0"'),
+], source => source
+  .replaceAll('Nsis7z::ExtractWithDetails "${FILE}" "正在解压 / Extracting %s"', extract)
+  .replaceAll('    DetailPrint "正在复制文件到 $OUTDIR / Copying files to $OUTDIR"\n', ''))
+
+patchTemplate('include/allowOnlyOneInstallerInstance.nsh', [
+  ['`Waiting for "${PRODUCT_NAME}" to close.`', '"$(DETAIL_WAITING_FOR_APP)"'],
+])
+
+patchTemplate('include/installUtil.nsh', [
+  [
+    '  IfErrors 0 +3\n  DetailPrint `Uninstall was not successful. Not able to launch uninstaller!`\n  Return',
+    [
+      '  ${If} ${Errors}',
+      '    SetDetailsPrint both',
+      '    DetailPrint "$(ERROR_UNINSTALL_LAUNCH)"',
+      '    SetDetailsPrint none',
+      '    Return',
+      '  ${EndIf}',
+    ].join('\n'),
+  ],
+  withSilentDefault('MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"'),
+], source => source.replace(
+  '\n    DetailPrint `Uninstall was not successful. Uninstaller error code: $R0.`\n    SetErrorLevel 2',
+  '\n    SetErrorLevel 2',
+))
+
+patchTemplate('uninstaller.nsh', [
+  ['      CreateDirectory "$PLUGINSDIR\\old-install"', '      SetDetailsPrint none\n      CreateDirectory "$PLUGINSDIR\\old-install"'],
+  ['        DetailPrint "File is busy, aborting: $R0"', '        SetDetailsPrint both\n        DetailPrint "$(ERROR_FILE_IN_USE)"\n        SetDetailsPrint none'],
+  ['        Abort `Can\'t rename "$INSTDIR" to "$PLUGINSDIR\\old-install".`', '        SetDetailsPrint both\n        Abort "$(ERROR_FILE_IN_USE)"'],
+  ['    SetOutPath $TEMP', '    SetDetailsPrint none\n    SetOutPath $TEMP\n    SetDetailsPrint both'],
+])
+
+patchTemplate('messages.yml', [
+  ['decompressionFailed:\n', 'decompressionFailed:\n  zh_CN: 解压文件失败，请重新运行安装程序。\n'],
+  ['uninstallFailed:\n', 'uninstallFailed:\n  zh_CN: 无法卸载旧版本，请重新运行安装程序。\n'],
+  ['appClosing:\n', 'appClosing:\n  zh_CN: 正在关闭 ${PRODUCT_NAME}…\n'],
+])
+
+for (const [file, source] of patchedTemplates) fs.writeFileSync(file, source)

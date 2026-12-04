@@ -41,6 +41,8 @@ module.exports = {
     oneClick: false,
     perMachine: false,
     allowToChangeInstallationDirectory: true,
+    installerLanguages: ['en_US', 'zh_CN'],
+    displayLanguageSelector: true,
     include: 'scripts/installer.nsh',
   },
   publish: { provider: 'github', owner: 'natsuz0ra', repo: 'SlimeBot' },

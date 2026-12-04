@@ -84,8 +84,12 @@ const canToggle = computed(() => props.done && hasVisibleContent.value)
     </button>
 
     <Transition name="thinking-expand">
-      <div v-if="hasVisibleContent && done && expanded" class="thinking-content">
-        <pre class="thinking-content-text sb-scrollbar">{{ content }}</pre>
+      <div v-if="hasVisibleContent && done && expanded" class="thinking-content-shell">
+        <div class="thinking-content-inner">
+          <div class="thinking-content">
+            <pre class="thinking-content-text sb-scrollbar">{{ content }}</pre>
+          </div>
+        </div>
       </div>
     </Transition>
   </div>
@@ -224,24 +228,31 @@ const canToggle = computed(() => props.done && hasVisibleContent.value)
   scrollbar-gutter: stable;
 }
 
-.thinking-expand-enter-active {
-  transition: opacity 180ms ease, max-height 250ms ease;
+.thinking-content-shell {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  overflow: hidden;
 }
 
+.thinking-content-inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.thinking-expand-enter-active,
 .thinking-expand-leave-active {
-  transition: opacity 120ms ease, max-height 180ms ease;
+  transition: grid-template-rows 200ms var(--ease-out-expo);
 }
 
 .thinking-expand-enter-from,
 .thinking-expand-leave-to {
-  opacity: 0;
-  max-height: 0;
+  grid-template-rows: 0fr;
 }
 
-.thinking-expand-enter-to,
-.thinking-expand-leave-from {
-  opacity: 1;
-  max-height: 500px;
+.thinking-expand-leave-active {
+  pointer-events: none;
 }
 
 .thinking-preview-slide-enter-active,

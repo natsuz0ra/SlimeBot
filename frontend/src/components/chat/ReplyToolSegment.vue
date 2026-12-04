@@ -53,15 +53,21 @@ const summary = computed(() => {
       <TriangleAlert v-else-if="hasFailure" class="reply-tool-failed" :size="13" :aria-label="t('replyToolIssues')" />
       <ChevronRight class="reply-tool-segment-chevron" :size="13" aria-hidden="true" />
     </button>
-    <div v-if="expanded" :id="id" class="reply-tool-segment-scroll sb-scrollbar" data-reply-tool-scroll role="region" :aria-labelledby="`${id}-label`" tabindex="0">
-      <template v-for="step in steps" :key="step.id">
-        <ThinkingBlock v-if="step.kind === 'thinking'" class="reply-tool-segment-thinking" :content="step.entry.content"
-          :done="step.entry.done" :duration-ms="step.entry.durationMs" />
-        <ToolCallInline v-else :message-id="messageId" :item="step.item"
-          :nested-tools="ctx.getSubagentChildTools(messageId, step.item.toolCallId)"
-          @approve="ctx.approveToolCall($event, true)" @reject="ctx.approveToolCall($event, false)" />
-      </template>
-    </div>
+    <Transition name="reply-tool-expand">
+      <div v-if="expanded" class="reply-tool-segment-body">
+        <div class="reply-tool-segment-body-inner">
+          <div :id="id" class="reply-tool-segment-scroll sb-scrollbar" data-reply-tool-scroll role="region" :aria-labelledby="`${id}-label`" tabindex="0">
+            <template v-for="step in steps" :key="step.id">
+              <ThinkingBlock v-if="step.kind === 'thinking'" class="reply-tool-segment-thinking" :content="step.entry.content"
+                :done="step.entry.done" :duration-ms="step.entry.durationMs" />
+              <ToolCallInline v-else :message-id="messageId" :item="step.item"
+                :nested-tools="ctx.getSubagentChildTools(messageId, step.item.toolCallId)"
+                @approve="ctx.approveToolCall($event, true)" @reject="ctx.approveToolCall($event, false)" />
+            </template>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </section>
 </template>
 
@@ -80,7 +86,14 @@ const summary = computed(() => {
 .reply-tool-running { color: var(--sb-brand); animation: spin 1s linear infinite; will-change: transform; contain: layout style paint; }
 .reply-tool-segment-chevron { transition: transform 150ms ease; }
 .reply-tool-segment--expanded .reply-tool-segment-chevron { transform: rotate(90deg); }
+.reply-tool-segment-body { display: grid; grid-template-rows: 1fr; min-width: 0; overflow: hidden; }
+.reply-tool-segment-body-inner { min-width: 0; min-height: 0; overflow: hidden; }
 .reply-tool-segment-scroll { display: flex; flex-direction: column; gap: 5px; max-height: min(360px, 44dvh); overflow: auto; padding: 2px 6px 6px; scrollbar-gutter: stable; }
+.reply-tool-expand-enter-active,
+.reply-tool-expand-leave-active { transition: grid-template-rows 200ms var(--ease-out-expo); }
+.reply-tool-expand-enter-from,
+.reply-tool-expand-leave-to { grid-template-rows: 0fr; }
+.reply-tool-expand-leave-active { pointer-events: none; }
 .reply-tool-segment-thinking { flex-shrink: 0; }
 .reply-tool-segment-scroll :deep(.reply-tool-segment-thinking.thinking-block) {
   border-radius: 8px;
@@ -130,6 +143,8 @@ const summary = computed(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   .reply-tool-running { animation: none; }
-  .reply-tool-segment-chevron { transition: none; }
+  .reply-tool-segment-chevron,
+  .reply-tool-expand-enter-active,
+  .reply-tool-expand-leave-active { transition: none; }
 }
 </style>

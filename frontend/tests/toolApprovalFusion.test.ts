@@ -235,8 +235,8 @@ test('ThinkingBlock supports live subagent reasoning content before completion',
   assert.match(thinkingBlockSource, /<path d="M4 6l4 4 4-4" \/>/)
   assert.match(thinkingBlockSource, /\.thinking-chevron\s*\{[\s\S]*width:\s*14px[\s\S]*height:\s*14px[\s\S]*rotate\(-90deg\)/)
   assert.match(thinkingBlockSource, /\.thinking-chevron--open\s*\{[\s\S]*rotate\(0deg\)/)
-  assert.match(thinkingBlockSource, /\.thinking-expand-enter-active\s*\{[\s\S]*opacity 180ms ease, max-height 250ms ease/)
-  assert.match(thinkingBlockSource, /\.thinking-expand-leave-active\s*\{[\s\S]*opacity 120ms ease, max-height 180ms ease/)
+  assert.match(thinkingBlockSource, /\.thinking-expand-enter-active,[\s\S]*\.thinking-expand-leave-active\s*\{[\s\S]*grid-template-rows 200ms var\(--ease-out-expo\)/)
+  assert.match(thinkingBlockSource, /\.thinking-content-shell\s*\{[\s\S]*grid-template-rows:\s*1fr/)
   assert.doesNotMatch(thinkingBlockSource, /Sub-agent thought/)
 })
 

@@ -203,7 +203,9 @@ function toggleSubagentTimeline() {
       class="inline-agent-link" @click="openAgentDetails(spawnedAgentId, isRunSubagent && messageId ? { messageId, toolCallId: item.toolCallId } : undefined)">{{ t('desktopAgentDetails') }}</button>
 
     <Transition name="inline-expand">
-      <div v-if="expanded" class="inline-tool-detail">
+      <div v-if="expanded" class="inline-expand-shell">
+        <div class="inline-expand-inner">
+          <div class="inline-tool-detail">
         <section v-if="showSubagentContext" class="inline-section">
           <p class="inline-section-title">{{ t('subagentContextLabel') }}</p>
           <pre class="inline-output-text">{{ subagentContextSummary }}</pre>
@@ -255,7 +257,9 @@ function toggleSubagentTimeline() {
             </svg>
           </button>
           <Transition name="inline-expand">
-            <div v-if="subagentTimelineExpanded" class="inline-subagent-timeline-list">
+            <div v-if="subagentTimelineExpanded" class="inline-expand-shell">
+              <div class="inline-expand-inner">
+                <div class="inline-subagent-timeline-list">
               <template v-for="timelineRow in subagentTimelineRows" :key="timelineRow.kind === 'lightweight_tool_group' ? timelineRow.id : timelineRow.item.id">
                 <LightweightToolGroup
                   v-if="timelineRow.kind === 'lightweight_tool_group'"
@@ -276,6 +280,8 @@ function toggleSubagentTimeline() {
                   @reject="emit('reject', $event)"
                 />
               </template>
+                </div>
+              </div>
             </div>
           </Transition>
         </section>
@@ -356,6 +362,8 @@ function toggleSubagentTimeline() {
           >
             {{ t('toolCallReject') }}
           </button>
+        </div>
+          </div>
         </div>
       </div>
     </Transition>
@@ -828,24 +836,31 @@ function toggleSubagentTimeline() {
 
 /* --- Transitions --- */
 
-.inline-expand-enter-active {
-  transition: opacity 180ms ease, max-height 250ms ease;
+.inline-expand-shell {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  overflow: hidden;
 }
 
+.inline-expand-inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.inline-expand-enter-active,
 .inline-expand-leave-active {
-  transition: opacity 120ms ease, max-height 180ms ease;
+  transition: grid-template-rows 200ms var(--ease-out-expo);
 }
 
 .inline-expand-enter-from,
 .inline-expand-leave-to {
-  opacity: 0;
-  max-height: 0;
+  grid-template-rows: 0fr;
 }
 
-.inline-expand-enter-to,
-.inline-expand-leave-from {
-  opacity: 1;
-  max-height: 500px;
+.inline-expand-leave-active {
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

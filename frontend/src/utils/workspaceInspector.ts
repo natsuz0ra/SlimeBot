@@ -94,6 +94,35 @@ export function resolveWorkspacePath(directory: string, path: string, caseInsens
   return target.parts.slice(root.parts.length).join('/')
 }
 
+export function resolveWorkspaceFilePreviewPath(directory: string, path: string, caseInsensitive = false) {
+  const inside = resolveWorkspacePath(directory, path, caseInsensitive)
+  if (inside) return inside
+  if (!directory || !path) return
+
+  const windowsPath = isWindowsWorkspacePath(directory) || isWindowsWorkspacePath(path)
+  const normalizeSlashes = (value: string) => windowsPath || caseInsensitive ? value.replace(/\\/g, '/') : value
+  const target = normalizeSlashes(path)
+  const absolute = /^(?:[a-z]:\/|\/)/i.test(target)
+  const combined = absolute ? target : `${normalizeSlashes(directory).replace(/\/+$/, '')}/${target}`
+  const source = normalizeSlashes(combined)
+  const volume = source.startsWith('//') && windowsPath
+    ? /^\/\/[^/]+\/[^/]+/.exec(source)?.[0]
+    : /^(?:[a-z]:)?\//i.exec(source)?.[0]
+  if (!volume || (source.startsWith('//') && (!windowsPath || volume === '/'))) return
+
+  const parts: string[] = []
+  for (const part of source.slice(volume.length).split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (parts.pop() === undefined) return
+    } else {
+      if (/[:\x00-\x1f\x7f]/.test(part)) return
+      parts.push(part)
+    }
+  }
+  return parts.length > 0 ? volume + parts.join('/') : volume
+}
+
 export function isWindowsWorkspacePath(path: string) {
   return /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(path)
 }

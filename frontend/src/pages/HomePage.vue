@@ -41,7 +41,7 @@ import { skillsAPI } from '@/api/skills'
 import { updateAPI } from '@/api/update'
 import { sessionAPI, type HistoryNavItem, type SessionItem } from '@/api/chat'
 import { checkpointAPI } from '@/api/checkpoints'
-import { inspectionState, resolveWorkspacePath, shouldToggleCloseAgentInspector, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
+import { inspectionState, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, shouldToggleCloseAgentInspector, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
 import { canManageSession, isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
@@ -248,12 +248,12 @@ function openWorkspaceFile(path: string, lineStart?: number, lineEnd?: number) {
     toast.warning(t('slashNeedsWorkspace'))
     return
   }
-  const relativePath = resolveWorkspacePath(workspaceDirectory.value, path, platform === 'win32')
-  if (!relativePath) {
-    toast.warning(t('workspaceFileOutsideWorkspace'))
+  const previewPath = resolveWorkspaceFilePreviewPath(workspaceDirectory.value, path, platform === 'win32')
+  if (!previewPath) {
+    toast.warning(t('workspaceInvalid'))
     return
   }
-  requestedFile.value = { path: relativePath, lineStart, lineEnd, nonce: ++fileRequestNonce }
+  requestedFile.value = { path: previewPath, lineStart, lineEnd, nonce: ++fileRequestNonce }
   openInspector('files')
 }
 

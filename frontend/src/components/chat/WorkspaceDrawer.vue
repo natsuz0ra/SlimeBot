@@ -145,6 +145,7 @@ async function selectFile(path: string, lines?: Pick<LocalFileTarget, 'lineStart
 
 async function revealRequestedFile(requested: WorkspaceFileRequest) {
   void selectFile(requested.path, requested)
+  if (isWindowsWorkspacePath(requested.path) || requested.path.startsWith('/')) return
   const request = previewRequest
   const ancestors = requested.path.split('/').slice(0, -1)
   let parent = ''

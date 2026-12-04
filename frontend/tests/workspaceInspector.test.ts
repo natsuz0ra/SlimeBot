@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { inspectionState, launcherShortcuts, resolveWorkspacePath, selectWorkspaceChange, shouldToggleCloseAgentInspector, workspaceLineTotals } from '../src/utils/workspaceInspector'
+import { inspectionState, launcherShortcuts, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, selectWorkspaceChange, shouldToggleCloseAgentInspector, workspaceLineTotals } from '../src/utils/workspaceInspector'
 
 test('the inspector replaces the rail and widening temporarily collapses the left sidebar', () => {
   assert.deepEqual(inspectionState(true, null, false, true), { rail: true, sidebar: true })
@@ -87,4 +87,28 @@ test('file targets resolve to paths inside the current workspace', () => {
   for (const path of ['..\\outside.ts', 'D:/Project/src/App.vue', 'C:/Other/src/App.vue', 'C:App.vue']) {
     assert.equal(resolveWorkspacePath('C:\\Project', path), undefined, path)
   }
+})
+
+test('file previews retain relative workspace paths and allow normalized absolute paths outside', () => {
+  assert.equal(resolveWorkspaceFilePreviewPath('/src/project', './src/App.vue'), 'src/App.vue')
+  assert.equal(resolveWorkspaceFilePreviewPath('/src/project', '../outside.ts'), '/src/outside.ts')
+  assert.equal(resolveWorkspaceFilePreviewPath('/src/project', '/var/tmp/note.txt'), '/var/tmp/note.txt')
+  assert.equal(resolveWorkspaceFilePreviewPath('C:\\Project', 'D:/Download/viewer/README.txt', true), 'D:/Download/viewer/README.txt')
+  assert.equal(resolveWorkspaceFilePreviewPath('C:\\Project', '..\\outside\\README.txt', true), 'C:/outside/README.txt')
+  assert.equal(resolveWorkspaceFilePreviewPath('/src/project', '../../outside.ts'), '/outside.ts')
+  assert.equal(resolveWorkspaceFilePreviewPath('/src/project', '../../../outside.ts'), undefined)
+})
+
+test('the rail disables VS Code until the desktop reports an installed editor', () => {
+  const rail = readFileSync(new URL('../src/components/home/WorkspaceUtilityRail.vue', import.meta.url), 'utf8')
+  const home = readFileSync(new URL('../src/pages/HomePage.vue', import.meta.url), 'utf8')
+  const drawer = readFileSync(new URL('../src/components/chat/WorkspaceDrawer.vue', import.meta.url), 'utf8')
+
+  assert.match(rail, /editorAvailable:\s*boolean/)
+  assert.match(rail, /:disabled="!directory \|\| !editorAvailable"/)
+  assert.match(rail, /desktopEditorUnavailable/)
+  assert.match(home, /desktop\.isEditorAvailable\(\)/)
+  assert.match(home, /:editor-available="editorAvailable"/)
+  assert.doesNotMatch(home, /workspaceFileOutsideWorkspace/)
+  assert.match(drawer, /isWindowsWorkspacePath\(requested\.path\) \|\| requested\.path\.startsWith\('\/'\)/)
 })

@@ -52,13 +52,28 @@ func TestWorkspaceFileAndTree(t *testing.T) {
 			t.Fatalf("file %s: language=%q binary=%t truncated=%t len=%d: %v", tt.path, preview.Language, preview.Binary, preview.Truncated, len(preview.Content), err)
 		}
 	}
-	for _, path := range []string{"../outside", "src/../../outside", "..\\outside", "/outside", "C:/outside", filepath.ToSlash(root)} {
+	for _, path := range []string{"../outside", "src/../../outside", "..\\outside"} {
 		if _, err := ReadFile(root, path); !errors.Is(err, ErrInvalidPath) {
 			t.Errorf("accepted %q: %v", path, err)
 		}
+	}
+	for _, path := range []string{"../outside", "src/../../outside", "..\\outside", "/outside", "C:/outside", filepath.ToSlash(root)} {
 		if _, err := Diff(context.Background(), root, path, false); !errors.Is(err, ErrInvalidPath) {
 			t.Errorf("diff accepted %q: %v", path, err)
 		}
+	}
+}
+
+func TestWorkspaceFileAllowsAbsolutePathOutside(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	writeWorkspaceFile(t, outside, "viewer/README.txt", []byte("external preview\n"))
+	absolute := filepath.Join(outside, "viewer", "README.txt")
+	preview, err := ReadFile(root, absolute)
+	if err != nil || preview.Content != "external preview\n" || !filepath.IsAbs(preview.Path) {
+		t.Fatalf("absolute preview = %+v, %v", preview, err)
+	}
+	if _, err := ReadFile(root, filepath.ToSlash(root)); !errors.Is(err, ErrNotFile) {
+		t.Fatalf("absolute directory preview: %v", err)
 	}
 }
 

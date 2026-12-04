@@ -214,12 +214,26 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	if state.contextCompacted && events.OnContextCompacted != nil {
 		_ = events.OnContextCompacted(state.contextUsage)
 	}
-	if localContext && req.EditMessageID == "" && !state.session.IsTitleLocked &&
-		isInitialSessionName(state.session.Name) && !state.contextUsage.IsCompacted && isFirstTitleTurn(state.contextMessages) {
-		session := *state.session
-		model := state.modelConfig
-		model.Headers = maps.Clone(model.Headers)
-		go s.maybeGenerateTitleAsync(&session, model, state.userContent, events.TitlePrefix, events.OnTitleGenerated)
+	if s.titleGen != nil && req.EditMessageID == "" && !session.IsTitleLocked && isInitialSessionName(session.Name) &&
+		(!localContext || (!state.contextUsage.IsCompacted && isFirstTitleTurn(state.contextMessages))) {
+		// Use the same visible opener as the persisted message, before attachment expansion.
+		opener := req.DisplayContent
+		if strings.TrimSpace(opener) == "" {
+			opener = req.Content
+		}
+		titleCtx, cancel := context.WithTimeout(llmsvc.WithPrivacyScope(ctx, sessionID, "", "title"), provisionalTitleTimeout)
+		protectedOpener := s.titleGen.protectTitleOpener(titleCtx, sessionID, state.modelConfig, opener)
+		instantTitle := applyTitlePrefix(events.TitlePrefix, deriveInstantTitle(protectedOpener))
+		if localContext {
+			provisionalTitle := s.titleGen.applyProvisionalTitle(titleCtx, sessionID, instantTitle, events.OnTitleGenerated)
+			titleSession := *session
+			model := state.modelConfig
+			model.Headers = maps.Clone(model.Headers)
+			go s.maybeGenerateTitleAsync(&titleSession, model, protectedOpener, events.TitlePrefix, provisionalTitle, events.OnTitleGenerated)
+		} else if instantTitle != "" && s.titleGen.persistLockedTitle(titleCtx, sessionID, instantTitle) && events.OnTitleGenerated != nil {
+			events.OnTitleGenerated(sessionID, instantTitle)
+		}
+		cancel()
 	}
 	// Keep the root live until its assistant message is persisted.
 	var interrupted bool

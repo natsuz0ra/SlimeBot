@@ -79,6 +79,48 @@ func TestUpdateSessionTitle_LocksAnUnchangedInitialTitle(t *testing.T) {
 	}
 }
 
+func TestUpdateProvisionalSessionTitle(t *testing.T) {
+	repo := New(NewSQLiteDBTest(t, "repo_sessions_provisional_title"))
+	ctx := t.Context()
+	session, err := repo.CreateSession(ctx, "New Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousUpdate := time.Unix(1, 0)
+	if err := repo.db.Model(session).UpdateColumn("updated_at", previousUpdate).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := repo.UpdateProvisionalSessionTitle(ctx, session.ID, "临时标题"); err != nil || !updated {
+		t.Fatalf("setting provisional title: updated=%v, err=%v", updated, err)
+	}
+	got, err := repo.GetSessionByID(ctx, session.ID)
+	if err != nil || got.Name != "临时标题" || got.IsTitleLocked || !got.UpdatedAt.After(previousUpdate) {
+		t.Fatalf("unexpected provisional title: %+v, %v", got, err)
+	}
+	if updated, err := repo.UpdateSessionTitle(ctx, session.ID, "AI 标题"); err != nil || !updated {
+		t.Fatalf("upgrading provisional title: updated=%v, err=%v", updated, err)
+	}
+	got, err = repo.GetSessionByID(ctx, session.ID)
+	if err != nil || got.Name != "AI 标题" || !got.IsTitleLocked {
+		t.Fatalf("unexpected upgraded title: %+v, %v", got, err)
+	}
+
+	renamed, err := repo.CreateSession(ctx, "New Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RenameSessionByUser(ctx, renamed.ID, "用户标题"); err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := repo.UpdateProvisionalSessionTitle(ctx, renamed.ID, "另一临时标题"); err != nil || updated {
+		t.Fatalf("setting provisional title on a renamed session: updated=%v, err=%v", updated, err)
+	}
+	got, err = repo.GetSessionByID(ctx, renamed.ID)
+	if err != nil || got.Name != "用户标题" || !got.IsTitleLocked {
+		t.Fatalf("unexpected renamed title: %+v, %v", got, err)
+	}
+}
+
 func TestDeleteSession_DeletesSessionAndRelatedRecords(t *testing.T) {
 	repo := New(NewSQLiteDBTest(t, "repo_sessions_delete_ok"))
 	sessionID := uuid.NewString()

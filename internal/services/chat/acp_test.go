@@ -70,7 +70,7 @@ func TestRunTurnExternalACPEngine(t *testing.T) {
 			ctx := context.Background()
 			repo := newTestRepo(t)
 			t.Cleanup(func() { _ = repo.Close() })
-			session, err := repo.CreateSession(ctx, "External turn")
+			session, err := repo.CreateSession(ctx, "New Chat")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,7 +80,12 @@ func TestRunTurnExternalACPEngine(t *testing.T) {
 			}
 			service := NewChatService(repo, nil, nil, nil, nil)
 			var lateUpdate func(sdk.SessionUpdate) error
+			var titleEvents []string
 			service.acp = scriptedACPClient{prompt: func(_ context.Context, session *domain.Session, agentID string, turn acpclient.Turn) (sdk.StopReason, error) {
+				stored, err := repo.GetSessionByID(ctx, session.ID)
+				if err != nil || !stored.IsTitleLocked || stored.Name != req.DisplayContent || len(titleEvents) != 1 || titleEvents[0] != stored.Name {
+					t.Fatalf("external title before prompt = %+v, events = %v, err = %v", stored, titleEvents, err)
+				}
 				lateUpdate = turn.Update
 				blocks := turn.Content(sdk.PromptCapabilities{})
 				if session.ID != req.SessionID || agentID != "agent" || !turn.PlanMode || len(blocks) != 1 ||
@@ -104,6 +109,7 @@ func TestRunTurnExternalACPEngine(t *testing.T) {
 				t.Fatalf("local engine = %+v, %v", local, err)
 			}
 			result, err := service.RunTurn(ctx, req, AgentCallbacks{
+				OnTitleGenerated: func(_ string, title string) { titleEvents = append(titleEvents, title) },
 				OnContextUsage: func(ContextUsage) error {
 					t.Error("external ACP turn reported local context usage")
 					return nil

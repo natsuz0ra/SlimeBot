@@ -120,6 +120,13 @@ func (r *Repository) RenameSessionByUser(ctx context.Context, id, name string) e
 		Error
 }
 
+func (r *Repository) UpdateProvisionalSessionTitle(ctx context.Context, id, name string) (bool, error) {
+	result := r.dbWithContext(ctx).Model(&domain.Session{}).
+		Where("id = ? AND is_title_locked = ?", id, false).
+		Updates(map[string]any{"name": name, "updated_at": time.Now()})
+	return result.Error == nil && result.RowsAffected > 0, result.Error
+}
+
 func (r *Repository) UpdateSessionTitle(ctx context.Context, id, name string) (bool, error) {
 	result := r.dbWithContext(ctx).Model(&domain.Session{}).
 		Where("id = ? AND is_title_locked = ?", id, false).

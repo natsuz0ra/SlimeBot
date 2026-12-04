@@ -412,7 +412,7 @@ func TestHandleChatStream_PlanModeDoesNotSavePlanBodyWithoutSubmitTool(t *testin
 	}
 }
 
-func TestHandleChatStream_DoesNotWaitForTitleGeneration(t *testing.T) {
+func TestHandleChatStream_PublishesProvisionalTitleBeforeAsyncUpgrade(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
 	session, err := repo.CreateSession(ctx, "New Chat")
@@ -430,21 +430,52 @@ func TestHandleChatStream_DoesNotWaitForTitleGeneration(t *testing.T) {
 		t.Fatalf("create model failed: %v", err)
 	}
 
-	provider := &earlyTitleProvider{titleStarted: make(chan struct{}), releaseTitle: make(chan struct{})}
+	provider := &earlyTitleProvider{titleStarted: make(chan string, 1), releaseTitle: make(chan struct{})}
 	releaseTitle := sync.OnceFunc(func() { close(provider.releaseTitle) })
 	defer releaseTitle()
-	svc := NewChatService(repo, nil, llmsvc.NewFactory(provider), nil, nil)
+	factory := llmsvc.NewFactory(provider)
+	factory.SetTextProtector(func(_ context.Context, _ llmsvc.ModelRuntimeConfig, text string) (string, error) {
+		return strings.ReplaceAll(text, "私密", "已保护"), nil
+	})
+	svc := NewChatService(repo, nil, factory, nil, nil)
 
-	titleGenerated := make(chan string, 1)
+	titleGenerated := make(chan string, 2)
 	turnDone := make(chan error, 1)
 	go func() {
-		_, err := svc.HandleChatStream(ctx, session.ID, "request-1", "用户消息", "", model.ID, nil, "off", false, "", "", AgentCallbacks{
-			OnTitleGenerated: func(_, title string) { titleGenerated <- title },
+		var provisionalPublished bool
+		_, err := svc.HandleChatStream(ctx, session.ID, "request-1", "内部请求", "私密用户消息", model.ID, nil, "off", false, "", "", AgentCallbacks{
+			TitlePrefix: "定时：",
+			OnTitleGenerated: func(id, title string) {
+				if id != session.ID {
+					t.Errorf("title event session = %q, want %q", id, session.ID)
+				}
+				if title == "定时：已保护用户消息" {
+					provisionalPublished = true
+				}
+				titleGenerated <- title
+			},
+			OnChunk: func(string) error {
+				if !provisionalPublished {
+					t.Error("main reply started before the provisional title was published")
+				}
+				return nil
+			},
 		})
 		turnDone <- err
 	}()
 	select {
-	case <-provider.titleStarted:
+	case title := <-titleGenerated:
+		if title != "定时：已保护用户消息" {
+			t.Fatalf("provisional title = %q", title)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the provisional title")
+	}
+	select {
+	case prompt := <-provider.titleStarted:
+		if prompt != "User: 已保护用户消息" {
+			t.Fatalf("title model prompt = %q", prompt)
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("title request did not start")
 	}
@@ -456,18 +487,22 @@ func TestHandleChatStream_DoesNotWaitForTitleGeneration(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("chat stream waited for the blocked title request")
 	}
+	reloaded, err := repo.GetSessionByID(ctx, session.ID)
+	if err != nil || reloaded.IsTitleLocked || reloaded.Name != "定时：已保护用户消息" {
+		t.Fatalf("unexpected provisional session title: %+v, %v", reloaded, err)
+	}
 
 	releaseTitle()
 	select {
 	case title := <-titleGenerated:
-		if title != "自动标题" {
+		if title != "定时：已保护标题" {
 			t.Fatalf("unexpected title %q", title)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for the background title")
 	}
-	reloaded, err := repo.GetSessionByID(ctx, session.ID)
-	if err != nil || !reloaded.IsTitleLocked || reloaded.Name != "自动标题" {
+	reloaded, err = repo.GetSessionByID(ctx, session.ID)
+	if err != nil || !reloaded.IsTitleLocked || reloaded.Name != "定时：已保护标题" {
 		t.Fatalf("title was not persisted and locked: %+v, %v", reloaded, err)
 	}
 }
@@ -1082,7 +1117,7 @@ func (p *fakePlanTextProvider) StreamChatWithTools(
 }
 
 type earlyTitleProvider struct {
-	titleStarted chan struct{}
+	titleStarted chan string
 	releaseTitle chan struct{}
 }
 
@@ -1093,15 +1128,15 @@ func (p *earlyTitleProvider) StreamChatWithTools(
 	_ []llmsvc.ToolDef,
 	callbacks llmsvc.StreamCallbacks,
 ) (*llmsvc.StreamResult, error) {
-	if len(messages) > 0 && messages[0].Content == titleSystemPrompt {
-		close(p.titleStarted)
+	if len(messages) == 2 && messages[0].Content == titleSystemPrompt {
+		p.titleStarted <- messages[1].Content
 		select {
 		case <-p.releaseTitle:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 		if callbacks.OnChunk != nil {
-			if err := callbacks.OnChunk(`{"title":"自动标题"}`); err != nil {
+			if err := callbacks.OnChunk(`{"title":"私密标题"}`); err != nil {
 				return nil, err
 			}
 		}
@@ -1125,6 +1160,10 @@ type stubTitleUpdateStore struct {
 	lastID   string
 	lastName string
 	done     chan struct{}
+}
+
+func (s *stubTitleUpdateStore) UpdateProvisionalSessionTitle(context.Context, string, string) (bool, error) {
+	return s.updated, s.err
 }
 
 func (s *stubTitleUpdateStore) UpdateSessionTitle(_ context.Context, id, name string) (bool, error) {
@@ -1220,7 +1259,7 @@ func TestMaybeGenerateTitleAsync_TriggersForInitialSessionName(t *testing.T) {
 	svc := &ChatService{titleGen: gen}
 
 	resultCh := make(chan string, 1)
-	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-1", Name: " New Chat "}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "", func(sessionID, title string) {
+	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-1", Name: " New Chat "}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "", "", func(sessionID, title string) {
 		resultCh <- sessionID + ":" + title
 	})
 
@@ -1257,7 +1296,7 @@ func TestMaybeGenerateTitleAsync_AppliesOptionalTitlePrefix(t *testing.T) {
 	svc := &ChatService{titleGen: gen}
 
 	resultCh := make(chan string, 1)
-	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-prefix", Name: "New Chat"}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "定时：", func(sessionID, title string) {
+	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-prefix", Name: "New Chat"}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "定时：", "", func(sessionID, title string) {
 		resultCh <- sessionID + ":" + title
 	})
 
@@ -1332,7 +1371,7 @@ func TestMaybeGenerateTitleAsync_SkipsWhenPreconditionsFail(t *testing.T) {
 			}
 
 			called := make(chan struct{}, 1)
-			svc.maybeGenerateTitleAsync(tt.session, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, tt.userContent, "", func(string, string) {
+			svc.maybeGenerateTitleAsync(tt.session, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, tt.userContent, "", "", func(string, string) {
 				called <- struct{}{}
 			})
 
@@ -1355,7 +1394,7 @@ func TestMaybeGenerateTitleAsync_DoesNotCallbackWhenPersistReturnsFalse(t *testi
 	svc := &ChatService{titleGen: newTitleGenerator(llmsvc.NewFactory(&fakeTitleProvider{title: `{"title":"自动标题"}`}), store)}
 	called := make(chan struct{}, 1)
 
-	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-6", Name: "New Chat"}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "", func(string, string) {
+	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-6", Name: "New Chat"}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "", "", func(string, string) {
 		called <- struct{}{}
 	})
 
@@ -1405,7 +1444,7 @@ func TestMaybeGenerateTitleAsync_IgnoresPersistError(t *testing.T) {
 	svc := &ChatService{titleGen: newTitleGenerator(llmsvc.NewFactory(&fakeTitleProvider{title: `{"title":"自动标题"}`}), store)}
 	called := make(chan struct{}, 1)
 
-	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-8", Name: "New Chat"}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "", func(string, string) {
+	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-8", Name: "New Chat"}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户消息", "", "", func(string, string) {
 		called <- struct{}{}
 	})
 
@@ -1426,7 +1465,7 @@ func TestMaybeGenerateTitleAsync_UsesOnlyUserMessageForInitialTitle(t *testing.T
 	provider := &fakeTitleProvider{title: `{"title":"自动标题"}`}
 	svc := &ChatService{titleGen: newTitleGenerator(llmsvc.NewFactory(provider), store)}
 
-	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-9", Name: "New Chat"}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户开场", "", func(string, string) {})
+	svc.maybeGenerateTitleAsync(&domain.Session{ID: "sid-9", Name: "New Chat"}, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户开场", "", "", func(string, string) {})
 
 	select {
 	case <-store.done:
@@ -1438,7 +1477,58 @@ func TestMaybeGenerateTitleAsync_UsesOnlyUserMessageForInitialTitle(t *testing.T
 	}
 }
 
-func TestMaybeGenerateTitleAsync_LocksOriginalNameAndNeverRetries(t *testing.T) {
+func TestDeriveInstantTitle(t *testing.T) {
+	for _, tt := range []struct{ name, input, want string }{
+		{"Chinese", "  修复桌面会话标题  ", "修复桌面会话标题"},
+		{"Chinese truncation", strings.Repeat("中", 23) + "，后续说明", strings.Repeat("中", 23) + "…"},
+		{"word boundary", "Investigate the desktop title generator", "Investigate the desktop…"},
+		{"exact boundary", "Refactor title generator today", "Refactor title generator…"},
+		{"short", "123456789012345678901234", "123456789012345678901234"},
+		{"first meaningful line", "\r\n  \t\n  Fix\t desktop  titles  \r\nThe next line", "Fix desktop titles"},
+		{"nested markdown prefixes", "###\n > - * # Repair the titles", "Repair the titles"},
+		{"quoted attachment only", `@file:"folder/a b.txt" @folder:docs`, ""},
+		{"workspace mentions only", `@"folder/a b.txt" @src/main.go`, ""},
+		{"attachment before prose", "@file:a.go\n## Fix the title", "Fix the title"},
+		{"attachment and prose", "Fix @file:a.go", "Fix @file:a.go"},
+		{"attachment expansion", "Uploaded files for this turn:\n1. example.txt\nContent excerpt:", ""},
+		{"machine-authored", "\n> [Runtime note: tool finished]\nInternal context", ""},
+		{"empty", " \n\t", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := deriveInstantTitle(tt.input); got != tt.want {
+				t.Fatalf("deriveInstantTitle(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseTitleFromJSON(t *testing.T) {
+	for _, tt := range []struct{ name, input, want string }{
+		{"JSON", `{"title":"Fix login"}`, "Fix login"},
+		{"reasoning and fence", "<think>Think about {the task}</think>\n```json\n{\"title\":\"Fix login\"}\n```", "Fix login"},
+		{"plain-text fallback", "<think>Draft</think>\n```\nFix login\n```", "Fix login"},
+		{"truncated think", `<think>I could call this Fix login`, ""},
+		{"truncated JSON value", `{"title":"foo`, ""},
+		{"truncated JSON object", `{"title":"foo"`, ""},
+		{"truncated fence", "```json\n{\"title\":\"foo\"}", ""},
+		{"partial fence marker", "``", ""},
+		{"truncated array", `[ {"title":"foo"}`, ""},
+		{"malformed JSON", `{"title":foo}`, ""},
+		{"long Latin answer", `{"title":"You can fix the issue by opening the settings and turning off the feature"}`, ""},
+		{"long CJK answer", strings.Repeat("中", 41), ""},
+		{"punctuated CJK answer", strings.Repeat("中", 21) + "。", ""},
+		{"long CJK title", strings.Repeat("中", 24), strings.Repeat("中", 24)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := parseTitleFromJSON(tt.input); got != tt.want {
+				t.Fatalf("parseTitleFromJSON(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMaybeGenerateTitleAsync_LocksDisplayedTitleAndNeverRetries(t *testing.T) {
+	repo := newTestRepo(t)
 	for _, tt := range []struct {
 		name, input, title string
 		generationError    error
@@ -1446,24 +1536,96 @@ func TestMaybeGenerateTitleAsync_LocksOriginalNameAndNeverRetries(t *testing.T) 
 	}{
 		{"provider error", "user message", "", fmt.Errorf("provider failed"), 1},
 		{"empty title", "user message", `{"title":" "}`, nil, 1},
+		{"truncated title", "user message", `{"title":"abc`, nil, 1},
+		{"identical title", "user message", `{"title":"user message"}`, nil, 1},
 		{"empty user text", " ", "", nil, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			store := &stubTitleUpdateStore{updated: true}
+			ctx := t.Context()
+			session, err := repo.CreateSession(ctx, "New Chat")
+			if err != nil {
+				t.Fatal(err)
+			}
 			provider := &fakeTitleProvider{title: tt.title, err: tt.generationError}
-			svc := &ChatService{titleGen: newTitleGenerator(llmsvc.NewFactory(provider), store)}
-			session := &domain.Session{ID: "sid-10", Name: "New Chat"}
+			gen := newTitleGenerator(llmsvc.NewFactory(provider), repo)
+			svc := &ChatService{titleGen: gen}
 			cfg := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}
+			var published []string
+			provisionalTitle := gen.applyProvisionalTitle(ctx, session.ID, applyTitlePrefix("定时：", deriveInstantTitle(tt.input)), func(_ string, title string) {
+				published = append(published, title)
+			})
+			want := "New Chat"
+			if tt.wantCalls > 0 {
+				want = "定时：user message"
+				if provisionalTitle != want || len(published) != 1 || published[0] != want {
+					t.Fatalf("provisional title = %q, events = %v, want %q", provisionalTitle, published, want)
+				}
+			}
 			callback := func(string, string) { t.Error("unchanged title was published") }
-			svc.maybeGenerateTitleAsync(session, cfg, tt.input, "prefix", callback)
+			svc.maybeGenerateTitleAsync(session, cfg, tt.input, "定时：", provisionalTitle, callback)
 			provider.err = nil
 			provider.title = `{"title":"retry"}`
-			svc.maybeGenerateTitleAsync(session, cfg, "later turn", "", callback)
-			calls, _, title := store.snapshot()
-			if calls != 1 || title != session.Name || provider.calls != tt.wantCalls {
-				t.Fatalf("updates = %d, title = %q, generation attempts = %d", calls, title, provider.calls)
+			svc.maybeGenerateTitleAsync(session, cfg, "later turn", "", provisionalTitle, callback)
+			got, err := repo.GetSessionByID(ctx, session.ID)
+			if err != nil || got.Name != want || !got.IsTitleLocked || provider.calls != tt.wantCalls {
+				t.Fatalf("displayed title = %+v, generation attempts = %d, err = %v", got, provider.calls, err)
 			}
 		})
+	}
+}
+
+func TestTitleGenerationSkipsBothStagesOnPrivacyError(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := t.Context()
+	session, err := repo.CreateSession(ctx, "New Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const opener = "private user message"
+	provider := &fakeTitleProvider{title: `{"title":"private user message"}`}
+	factory := llmsvc.NewFactory(provider)
+	factory.SetTextProtector(func(ctx context.Context, _ llmsvc.ModelRuntimeConfig, text string) (string, error) {
+		if scope := llmsvc.PrivacyScopeFromContext(ctx); scope.SessionID != session.ID || scope.Source != "title" || text != opener {
+			t.Errorf("privacy scope = %+v, input = %q", scope, text)
+		}
+		return text, fmt.Errorf("privacy processing failed")
+	})
+	gen := newTitleGenerator(factory, repo)
+	svc := &ChatService{titleGen: gen}
+	cfg := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}
+	callback := func(string, string) { t.Error("a title was published after privacy processing failed") }
+	protectedOpener := gen.protectTitleOpener(llmsvc.WithPrivacyScope(ctx, session.ID, "", "title"), session.ID, cfg, opener)
+	provisional := gen.applyProvisionalTitle(ctx, session.ID, deriveInstantTitle(protectedOpener), callback)
+	svc.maybeGenerateTitleAsync(session, cfg, protectedOpener, "", provisional, callback)
+	got, err := repo.GetSessionByID(ctx, session.ID)
+	if err != nil || got.Name != "New Chat" || !got.IsTitleLocked || provider.calls != 0 {
+		t.Fatalf("unexpected title after privacy error: %+v, model calls = %d, err = %v", got, provider.calls, err)
+	}
+}
+
+func TestMaybeGenerateTitleAsync_PreservesUserRenameAfterProvisionalTitle(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := t.Context()
+	session, err := repo.CreateSession(ctx, "New Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &fakeTitleProvider{title: `{"title":"AI 标题"}`}
+	gen := newTitleGenerator(llmsvc.NewFactory(provider), repo)
+	svc := &ChatService{titleGen: gen}
+	provisional := gen.applyProvisionalTitle(ctx, session.ID, "临时标题", nil)
+	if provisional != "临时标题" {
+		t.Fatalf("provisional title = %q", provisional)
+	}
+	if err := repo.RenameSessionByUser(ctx, session.ID, "用户标题"); err != nil {
+		t.Fatal(err)
+	}
+	svc.maybeGenerateTitleAsync(session, llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, "用户开场", "", provisional, func(string, string) {
+		t.Error("AI title was published after the user renamed the session")
+	})
+	got, err := repo.GetSessionByID(ctx, session.ID)
+	if err != nil || got.Name != "用户标题" || !got.IsTitleLocked || provider.calls != 1 {
+		t.Fatalf("unexpected renamed session: %+v, model calls = %d, err = %v", got, provider.calls, err)
 	}
 }
 

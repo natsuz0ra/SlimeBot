@@ -59,7 +59,6 @@
   overflow: hidden;
   border: 1px solid var(--menu-border);
   border-radius: 10px;
-  background: var(--glass-composer-menu);
   backdrop-filter: var(--glass-blur-l3);
   box-shadow: var(--glass-rim-strong), var(--glass-shadow);
 }
@@ -68,4 +67,7 @@
   backdrop-filter: var(--glass-blur-l3);
   border: 1px solid var(--border-default);
   box-shadow: var(--glass-rim-strong), var(--glass-shadow);
+}
+.composer-suggestion-menu, .floating-session-menu, .header-bar .top-menu-glass {
+  background: var(--glass-composer-menu);
 }

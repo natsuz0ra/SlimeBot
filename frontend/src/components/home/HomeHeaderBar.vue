@@ -210,6 +210,22 @@ function onClearPrivacyClick() {
 </template>
 
 <style scoped>
+.header-bar {
+  background: transparent;
+  backdrop-filter: none;
+}
+
+/* Keep the header blur off the dropdown's ancestor. */
+.header-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--glass-titlebar);
+  backdrop-filter: var(--glass-blur-l1);
+}
+
 .header-project-crumb {
   display: inline-flex;
   align-items: center;

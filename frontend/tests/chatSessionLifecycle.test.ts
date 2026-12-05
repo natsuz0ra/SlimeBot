@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { after, before, beforeEach, test } from 'node:test'
+import { after, before, beforeEach, test, type TestContext } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRenderer, nextTick, watch } from 'vue'
 import { createServer, type ViteDevServer } from 'vite'
@@ -74,8 +74,7 @@ async function select(store: ReturnType<typeof useChatStore>, id: string) {
   return socket
 }
 
-test('jumping to older history and back to latest keeps the session connected without a network notice', async t => {
-  const store = useChatStore()
+async function mountNetworkNotice(t: TestContext, store: ReturnType<typeof useChatStore>) {
   const { useHomeNetworkNotice } = await server.ssrLoadModule('/src/composables/home/useHomeNetworkNotice.ts') as typeof import('../src/composables/home/useHomeNetworkNotice')
   const { i18n } = await server.ssrLoadModule('/src/i18n.ts') as typeof import('../src/i18n')
   const warning = t.mock.fn<(message: string) => void>()
@@ -98,6 +97,13 @@ test('jumping to older history and back to latest keeps the session connected wi
     },
   })
   app.mount({})
+  t.after(() => app.unmount())
+  return { warning, badge: () => badge }
+}
+
+test('jumping to older history and back to latest keeps the session connected without a network notice', async t => {
+  const store = useChatStore()
+  const { warning, badge } = await mountNetworkNotice(t, store)
   const older = { id: 'older', sessionId: 'a', role: 'user', content: 'Older message', seq: 1, createdAt: '2026-01-01T00:00:00Z' } as const
   const following = { ...older, id: 'following', content: 'Following message', seq: 2, createdAt: '2026-01-01T00:00:01Z' }
   const latest = { ...older, id: 'latest', content: 'Latest message', seq: 3, createdAt: '2026-01-01T00:00:02Z' }
@@ -114,7 +120,6 @@ test('jumping to older history and back to latest keeps the session connected wi
   const stopWatching = watch(() => store.connectionStatus, status => statusChanges.push(status), { flush: 'sync' })
   t.after(() => {
     stopWatching()
-    app.unmount()
     store.disconnectSocket()
   })
   assert.deepEqual(store.messages.map(message => message.id), [latest.id])
@@ -127,7 +132,7 @@ test('jumping to older history and back to latest keeps the session connected wi
   assert.equal(store.focusedMessageId, older.id)
   assert.equal(store.hasNewerHistory, true)
   assert.equal(store.connectionStatus, 'connected')
-  assert.equal(badge, '')
+  assert.equal(badge(), '')
   assert.equal(warning.mock.callCount(), 0)
 
   await store.selectSession('a')
@@ -137,13 +142,89 @@ test('jumping to older history and back to latest keeps the session connected wi
   assert.deepEqual(MockWebSocket.instances, [socket])
   assert.deepEqual(socket.sent, [{ type: 'watch_session', sessionId: 'a' }])
   assert.deepEqual(statusChanges, [])
-  assert.equal(badge, '')
+  assert.equal(badge(), '')
   assert.equal(warning.mock.callCount(), 0)
 
   socket.close()
   await nextTick()
-  assert.equal(badge, '网络重连中')
+  assert.equal(badge(), '网络重连中')
   assert.deepEqual(warning.mock.calls.map(call => call.arguments), [['网络重连中']])
+})
+
+for (const last of [false, true]) {
+  test(`deleting the ${last ? 'last' : 'current'} session discards old socket callbacks and connects the draft quietly`, async t => {
+    const store = useChatStore()
+    const timers = new Map<number, { callback: () => void; delay: number }>()
+    let timerId = 0
+    Object.assign(window, {
+      setTimeout(callback: () => void, delay: number) {
+        timers.set(++timerId, { callback, delay })
+        return timerId
+      },
+      clearTimeout(id: number) { timers.delete(id) },
+    })
+    const { warning, badge } = await mountNetworkNotice(t, store)
+    t.after(() => store.disconnectSocket())
+    t.mock.method(sessionAPI, 'remove', async () => ({}))
+    const a = await select(store, 'a')
+    store.sessions = (last ? ['a'] : ['a', 'b']).map(id => ({ id, name: id, updatedAt: '' }))
+    await nextTick()
+    const stale = a.onclose!
+
+    await store.deleteSession('a')
+    await nextTick()
+    assert.equal(store.currentSessionId, undefined)
+    assert.equal(a.closed, true)
+    assert.deepEqual(store.sessions.map(session => session.id), last ? [] : ['b'])
+    assert.equal(badge(), '')
+    const oldNotice = [...timers.values()].find(timer => timer.delay === 1500)?.callback
+    assert.ok(oldNotice)
+    const draft = MockWebSocket.instances.at(-1)!
+    draft.open()
+    await nextTick()
+    stale()
+    oldNotice()
+    assert.equal(timers.size, 0)
+    assert.equal(warning.mock.callCount(), 0)
+    assert.equal(store.connectionStatus, 'connected')
+
+    draft.close()
+    await nextTick()
+    assert.equal(badge(), '网络重连中')
+    assert.equal(warning.mock.callCount(), 1)
+    const retry = [...timers.values()].find(timer => timer.delay === 1000)?.callback
+    assert.ok(retry)
+    retry()
+    MockWebSocket.instances.at(-1)!.open()
+    await nextTick()
+    assert.equal(badge(), '')
+    assert.equal(store.connectionStatus, 'connected')
+  })
+}
+
+test('deleting a non-current session keeps the current socket and cancels the deleted session retry', async t => {
+  const store = useChatStore()
+  const { warning, badge } = await mountNetworkNotice(t, store)
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'remove', async () => ({}))
+  const a = await select(store, 'a')
+  await store.sendMessage('keep A running', 'model')
+  const b = await select(store, 'b')
+  await nextTick()
+
+  let retry: (() => void) | undefined
+  Object.assign(window, { setTimeout(callback: () => void) { retry = callback; return 1 } })
+  a.close()
+  assert.ok(retry)
+  await store.deleteSession('a')
+  retry()
+  await nextTick()
+  assert.deepEqual(MockWebSocket.instances, [a, b])
+  assert.equal(store.currentSessionId, 'b')
+  assert.equal(store.connectionStatus, 'connected')
+  assert.equal(b.closed, false)
+  assert.equal(badge(), '')
+  assert.equal(warning.mock.callCount(), 0)
 })
 
 test('switching to a different session releases the previous idle socket', async t => {
@@ -649,7 +730,7 @@ test('logout closes all channels and opening a clean draft does not reconnect', 
   const b = await select(store, 'b')
   await store.sendMessage('B', 'model')
   b.emit('start', 'b')
-  store.disconnectSocket({ silentConnectionNotice: true })
+  store.disconnectSocket()
   const count = MockWebSocket.instances.length
   store.resetToNewSession()
   assert.equal(a.closed, true)

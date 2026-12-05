@@ -13,11 +13,10 @@ export function useHomeNetworkNotice(options: {
 
   const hasConnectedOnce = ref(false)
   const showInitialConnectionNotice = ref(false)
-  const suppressConnectionNoticeDisplay = ref(false)
-  const initialConnectionNoticeTimer = ref<number | null>(null)
+  let initialConnectionNoticeTimer: number | undefined
 
   const shouldShowConnectionNotice = computed(() => {
-    if (suppressConnectionNoticeDisplay.value) return false
+    if (!store.connectionRequested) return false
     if (store.connectionStatus === 'connected') return false
     return hasConnectedOnce.value || showInitialConnectionNotice.value
   })
@@ -34,52 +33,46 @@ export function useHomeNetworkNotice(options: {
   }
 
   function clearInitialConnectionNoticeTimer() {
-    if (initialConnectionNoticeTimer.value !== null) {
-      window.clearTimeout(initialConnectionNoticeTimer.value)
-      initialConnectionNoticeTimer.value = null
+    if (initialConnectionNoticeTimer !== undefined) {
+      window.clearTimeout(initialConnectionNoticeTimer)
+      initialConnectionNoticeTimer = undefined
     }
   }
 
-  function scheduleInitialConnectionNotice() {
-    if (showInitialConnectionNotice.value || initialConnectionNoticeTimer.value !== null) return
-    initialConnectionNoticeTimer.value = window.setTimeout(() => {
-      initialConnectionNoticeTimer.value = null
-      if (hasConnectedOnce.value || suppressConnectionNoticeDisplay.value || store.connectionStatus === 'connected') return
+  function scheduleInitialConnectionNotice(sessionId: string | undefined) {
+    if (showInitialConnectionNotice.value || initialConnectionNoticeTimer !== undefined) return
+    const timer = window.setTimeout(() => {
+      if (initialConnectionNoticeTimer !== timer) return
+      initialConnectionNoticeTimer = undefined
+      if (sessionId !== store.currentSessionId || !store.connectionRequested || store.connectionStatus === 'connected') return
       showInitialConnectionNotice.value = true
       showWarning(t(store.connectionStatus === 'reconnecting' ? 'networkReconnecting' : 'networkDisconnected'))
     }, INITIAL_CONNECTION_NOTICE_DELAY_MS)
+    initialConnectionNoticeTimer = timer
   }
 
   watch(
-    [() => store.connectionStatus, () => store.currentSessionId],
-    ([status, sessionId], [prev, previousSessionId]) => {
-      if (sessionId !== previousSessionId) {
+    [() => store.connectionStatus, () => store.currentSessionId, () => store.connectionRequested],
+    ([status, sessionId, requested], [previousStatus, previousSessionId]) => {
+      if (!requested || sessionId !== previousSessionId) {
         hasConnectedOnce.value = false
         showInitialConnectionNotice.value = false
-        suppressConnectionNoticeDisplay.value = false
         clearInitialConnectionNoticeTimer()
       }
+      if (!requested) return
       if (status === 'connected') {
         hasConnectedOnce.value = true
-        suppressConnectionNoticeDisplay.value = false
-        showInitialConnectionNotice.value = false
-        clearInitialConnectionNoticeTimer()
-        return
-      }
-      if (status === prev && sessionId === previousSessionId) return
-      if (store.consumeSuppressNextConnectionNotice()) {
-        suppressConnectionNoticeDisplay.value = true
         showInitialConnectionNotice.value = false
         clearInitialConnectionNoticeTimer()
         return
       }
       if (!hasConnectedOnce.value) {
-        scheduleInitialConnectionNotice()
+        scheduleInitialConnectionNotice(sessionId)
         return
       }
-      if (suppressConnectionNoticeDisplay.value) return
-      showWarning(t(status === 'reconnecting' ? 'networkReconnecting' : 'networkDisconnected'))
+      if (status !== previousStatus) showWarning(t(status === 'reconnecting' ? 'networkReconnecting' : 'networkDisconnected'))
     },
+    { immediate: true },
   )
 
   onUnmounted(() => {

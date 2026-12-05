@@ -149,16 +149,12 @@ export function useHomeSessionActions(options: {
   }
 
   async function confirmDeleteSession() {
-    if (!uiState.deleteTargetId.value) return
+    const id = uiState.deleteTargetId.value
+    if (!id) return
     try {
-      const isDeletingCurrent = uiState.deleteTargetId.value === store.currentSessionId
-      await sessionAPI.remove(uiState.deleteTargetId.value)
-      drafts.clear(uiState.deleteTargetId.value)
-      store.forgetSession(uiState.deleteTargetId.value)
+      await store.deleteSession(id)
+      drafts.clear(id)
       await store.loadSessions(true)
-      if (isDeletingCurrent) {
-        store.resetToNewSession()
-      }
     } catch {
       showError(t('sessionDeleteFailed'))
     } finally {

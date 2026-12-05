@@ -44,10 +44,12 @@ test('agent reveal opens only the selected browser session and removes its liste
   assert.equal(subscribeBrowserReveal(undefined, () => session, () => assert.fail()), undefined)
 })
 
-test('background task popover matches the composer surface and retains keyboard focus', () => {
+test('background task bar uses its original tint while the popover matches the composer', () => {
   const tasks = readFileSync(new URL('../src/components/chat/BackgroundTasksBar.vue', import.meta.url), 'utf8')
   const composer = readFileSync(new URL('../src/components/chat/ChatComposer.vue', import.meta.url), 'utf8')
   const popover = tasks.match(/\.bg-tasks-popover\s*\{([^}]+)\}/)?.[1] ?? ''
+  assert.match(tasks, /\.bg-tasks-bar\s*\{[^}]*background: var\(--primary-alpha-05\)/)
+  assert.doesNotMatch(tasks, /<Terminal\b/)
   for (const rule of ['background: var(--glass-composer)', 'backdrop-filter: blur(20px) saturate(125%)']) {
     assert.ok(popover.includes(rule))
     assert.ok(composer.includes(rule))

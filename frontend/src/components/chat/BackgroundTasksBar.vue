@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronUp, Terminal, X } from 'lucide-vue-next'
+import { ChevronUp, X } from 'lucide-vue-next'
 import type { BackgroundTaskData } from '@/api/chatSocket'
 
 const props = defineProps<{
@@ -90,7 +90,6 @@ onUnmounted(() => {
       @click="open = !open"
     >
       <span class="bg-tasks-dot" aria-hidden="true" />
-      <Terminal :size="13" :stroke-width="1.85" class="shrink-0" aria-hidden="true" />
       <span class="truncate font-medium">{{ t('backgroundTasksTitle', { count: tasks.length }) }}</span>
       <ChevronUp
         :size="14"
@@ -151,9 +150,7 @@ onUnmounted(() => {
 <style scoped>
 .bg-tasks-bar {
   color: var(--text-secondary);
-  /* Same surface as the composer input (.input-container.glass-card): fill, alpha and blur. */
-  background: var(--glass-composer);
-  backdrop-filter: blur(20px) saturate(125%);
+  background: var(--primary-alpha-05);
   border: 1px solid var(--input-border);
   border-bottom: 0;
 }

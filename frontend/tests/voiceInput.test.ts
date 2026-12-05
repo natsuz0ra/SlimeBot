@@ -63,7 +63,10 @@ test('enables dictation and settings, with a cancellation control during transcr
 
   assert.match(composer, /useVoiceInput\(\(\) => props.sessionId, insertVoiceTranscript,/)
   assert.match(composer, /v-if="voiceInput\.state !== 'idle'"\s+type="button"\s+class="composer-voice-cancel/)
-  assert.match(composer, /<div v-if="voiceInput\.state === 'transcribing'"[^>]*role="status">[\s\S]*?voiceTranscribing/)
+  assert.match(composer, /<span class="composer-voice-transcribing" role="status">[\s\S]*?voiceTranscribing/)
+  assert.match(composer, /aria-disabled="voiceInput\.blockedReason \? true : undefined"/)
+  assert.match(composer, /voiceUnavailable \? mdiMicrophoneOff/)
+  assert.doesNotMatch(composer, /voiceSetupAction|composer-voice-preview/)
   assert.match(settings, /<section [^>]*aria-labelledby="settings-voice-title"/)
   assert.match(settings, /onMounted\(\(\) => \{[^}]*void loadVoice\(\)/)
 })

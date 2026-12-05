@@ -4,7 +4,6 @@ import { useRoute } from 'vue-router'
 import AppToast from '@/components/ui/AppToast.vue'
 import DesktopCloseDialog from '@/components/home/DesktopCloseDialog.vue'
 import ImageLightbox from '@/components/chat/ImageLightbox.vue'
-import VoiceRecordingIndicator from '@/components/chat/VoiceRecordingIndicator.vue'
 import { useTheme } from '@/composables/useTheme'
 import { useLanguagePreference } from '@/composables/useLanguagePreference'
 
@@ -71,7 +70,6 @@ onUnmounted(() => {
   </router-view>
   <DesktopCloseDialog v-model:visible="closeDialogVisible" @confirm="handleCloseConfirm" />
   <ImageLightbox />
-  <VoiceRecordingIndicator />
   <AppToast />
 </template>
 

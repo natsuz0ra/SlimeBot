@@ -33,15 +33,6 @@ function registerSpeech({ app, dialog, ipcMain, verifySender, currentWindow }) {
   } })
   const engine = new SpeechEngine(store)
   const deleting = new Set()
-  let state = 'idle'
-  function publishState(next) {
-    if (state === next) return
-    state = next
-    const window = currentWindow()
-    if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
-      window.webContents.send('desktop:speech-state', next)
-    }
-  }
   const invoke = (channel, handler) => ipcMain.handle('desktop:speech-' + channel, async (event, ...args) => {
     verifySender(event)
     try {
@@ -93,7 +84,6 @@ function registerSpeech({ app, dialog, ipcMain, verifySender, currentWindow }) {
     deleting.add(id)
     try {
       await engine.releaseModel(id)
-      if (!engine.run) publishState('idle')
       await store.delete(id)
     } finally {
       deleting.delete(id)
@@ -104,36 +94,17 @@ function registerSpeech({ app, dialog, ipcMain, verifySender, currentWindow }) {
     const options = speechOptions(input)
     if (!options) throw new Error('voiceNativeOperationFailed')
     if (deleting.has(options.model)) throw new Error('voiceNativeBusy')
-    const result = await engine.begin(runId(id), options)
-    publishState('recording')
-    return result
+    return engine.begin(runId(id), options)
   })
-  invoke('feed', async (id, pcm) => {
-    try {
-      return await engine.send(runId(id), 'feed', pcm)
-    } catch (error) {
-      if (!engine.run) publishState('idle')
-      throw error
-    }
-  })
-  invoke('finish', async id => {
-    const run = runId(id)
-    if (engine.run?.id !== run) throw new Error('voiceNativeInterrupted')
-    publishState('transcribing')
-    try {
-      return await engine.send(run, 'finish')
-    } finally {
-      if (!engine.run) publishState('idle')
-    }
-  })
+  invoke('feed', (id, pcm) => engine.send(runId(id), 'feed', pcm))
+  invoke('finish', id => engine.send(runId(id), 'finish'))
   invoke('cancel', id => {
     engine.cancel(runId(id))
-    if (!engine.run) publishState('idle')
     return {}
   })
   return {
-    cancel: () => { engine.close(); publishState('idle') },
-    close() { engine.close(); store.close(); publishState('idle') },
+    cancel: () => engine.close(),
+    close() { engine.close(); store.close() },
   }
 }
 

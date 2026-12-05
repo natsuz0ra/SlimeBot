@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
-import { mdiCheck, mdiClose, mdiMicrophoneOutline, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
+import { mdiCheck, mdiClose, mdiMicrophoneOff, mdiMicrophoneOutline, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
@@ -96,7 +96,6 @@ const emit = defineEmits<{
   slashAction: [command: WorkspaceCommand]
   dismissPromptSuggestion: []
   openFile: [path: string]
-  openVoiceSettings: []
 }>()
 
 const editorRef = ref<HTMLDivElement | null>(null)
@@ -115,16 +114,20 @@ const voiceInput = proxyRefs(useVoiceInput(() => props.sessionId, insertVoiceTra
   const selection = editor.ownerDocument.defaultView?.getSelection() ?? null
   const offset = getSerializedSelectionOffsets(editor, selection)?.start
   return value.slice(0, offset ?? value.length)
-}, { project: () => props.workingDirectory }))
+}, { project: () => props.workingDirectory, feedback: 'tooltip' }))
 watch(() => voiceInput.state, (state) => {
   if (state !== 'recording') return
   draftAtVoiceStart = editorRef.value ? serializeComposerNodes(editorRef.value) : props.modelValue
 }, { flush: 'sync' })
+const voiceUnavailable = computed(() => voiceInput.state === 'idle' &&
+  Boolean(voiceInput.blockedReason || voiceInput.feedback?.level === 'error'))
 const voiceButtonLabel = computed(() => t(voiceInput.state === 'recording'
   ? 'voiceFinishRecording'
-  : voiceInput.state === 'transcribing' ? 'voiceTranscribing' : 'voiceStartRecording'))
+  : voiceUnavailable.value ? 'voiceUnavailable' : 'voiceStartRecording'))
 const voiceButtonHint = computed(() => {
   if (voiceInput.state !== 'idle') return voiceButtonLabel.value
+  const reason = voiceInput.blockedReason || voiceInput.feedback?.key
+  if (reason) return t(reason)
   const gesture = voiceInput.voiceStatus?.options?.gesture
   return t(gesture === 'hold' ? 'voiceGestureHold' : gesture === 'toggle' ? 'voiceGestureToggle' : 'voiceRecordingHint')
 })
@@ -217,7 +220,8 @@ watch(() => voiceInput.cancellationRevision, () => {
 })
 let shortcutPress: { key: string; startedAt: number; startedRecording: boolean } | undefined
 function onDictationShortcut(event: KeyboardEvent) {
-  if (props.planConfirmationVisible || event.isComposing || !matchesVoiceShortcut(voiceInput.voiceStatus?.options?.shortcut ?? 'mod+shift+d', event)) return
+  if (props.planConfirmationVisible || voiceInput.blockedReason || event.isComposing ||
+    !matchesVoiceShortcut(voiceInput.voiceStatus?.options?.shortcut ?? 'mod+shift+d', event)) return
   event.preventDefault()
   event.stopPropagation()
   if (event.repeat) return
@@ -778,20 +782,6 @@ onUnmounted(() => {
         </div>
       </Transition>
     </div>
-    <div v-if="voiceInput.state === 'transcribing'" class="composer-voice-preview flex items-center gap-2 px-4 pt-1 text-xs" role="status">
-      <span>{{ t('voiceTranscribing') }}</span>
-      <button v-if="voiceInput.canSkipPostProcessing" type="button" class="underline" @click="voiceInput.skipPostProcessing">{{ t('voiceSkipCleanup') }}</button>
-    </div>
-    <p v-else-if="voiceInput.interimTranscript" class="composer-voice-preview truncate px-4 pt-1 text-xs" v-tooltip="voiceInput.interimTranscript">
-      <template v-if="voiceInput.tentativeTranscript">
-        {{ voiceInput.committedTranscript }} <span class="opacity-70">{{ voiceInput.tentativeTranscript }}</span>
-      </template>
-      <template v-else>{{ voiceInput.interimTranscript }}</template>
-    </p>
-    <button v-else-if="voiceInput.setupNeeded && voiceInput.state === 'idle'" type="button"
-      class="composer-voice-preview self-start px-4 pt-1 text-xs underline" @click="emit('openVoiceSettings')">
-      {{ t('voiceSetupAction') }}
-    </button>
     <div class="relative flex items-center justify-between gap-2 px-3 pt-0.5 pb-2 z-10">
       <div class="flex min-w-0 items-center gap-1.5">
         <button
@@ -838,46 +828,58 @@ onUnmounted(() => {
           <span class="min-w-0 max-w-[150px] truncate">{{ triggerLabels.model }}</span>
           <span v-if="triggerLabels.thinking" class="composer-model-thinking min-w-0 truncate">{{ triggerLabels.thinking }}</span>
         </button>
-        <div
-          v-if="voiceInput.voiceStatus?.enabled !== false"
-          class="composer-voice-controls flex h-8 shrink-0 items-center"
-          :class="{ 'composer-voice-controls--recording': voiceInput.state === 'recording' }"
-        >
-          <template v-if="voiceInput.state === 'recording'">
-            <span class="composer-voice-levels" aria-hidden="true">
-              <span v-for="(level, index) in voiceInput.audioLevels" :key="index" :style="{ transform: `scaleY(${0.22 + level * 0.78})` }" />
-            </span>
-            <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(voiceInput.elapsedSeconds) }}</span>
-          </template>
+        <div class="composer-voice-controls flex h-8 shrink-0 items-center"
+          :class="{ 'composer-voice-pill': voiceInput.state !== 'idle' }">
           <button
             v-if="voiceInput.state !== 'idle'"
             type="button"
-            class="composer-voice-cancel flex size-6 items-center justify-center rounded-lg cursor-pointer"
+            class="composer-voice-cancel flex size-6 items-center justify-center rounded-full cursor-pointer"
             v-tooltip="t('voiceCancelRecording')"
             :aria-label="t('voiceCancelRecording')"
+            @pointerdown.prevent
             @click="onVoiceCancelClick"
           >
             <MdiIcon :path="mdiClose" :size="13" />
           </button>
+          <template v-if="voiceInput.state === 'recording'">
+            <span class="composer-voice-dot" aria-hidden="true" />
+            <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(voiceInput.elapsedSeconds) }}</span>
+            <span class="composer-voice-wave" aria-hidden="true" v-tooltip="voiceInput.interimTranscript || undefined">
+              <span v-for="(level, index) in voiceInput.audioLevels" :key="index" :style="{ transform: `scaleY(${0.18 + level * 0.82})` }" />
+            </span>
+          </template>
           <button
+            v-if="voiceInput.state !== 'transcribing'"
             ref="voiceButtonRef"
             type="button"
-            class="composer-voice-trigger flex w-8 h-8 items-center justify-center rounded-xl cursor-pointer"
-            :class="{ 'attach-btn': voiceInput.state === 'idle' }"
+            class="composer-voice-trigger flex items-center justify-center"
+            :class="{
+              'attach-btn': voiceInput.state === 'idle',
+              'composer-voice-trigger--unavailable': voiceUnavailable,
+              'composer-voice-trigger--confirm btn-primary': voiceInput.state === 'recording',
+            }"
             v-tooltip="voiceButtonHint"
             :aria-label="voiceButtonLabel"
-            :aria-busy="voiceInput.state === 'transcribing' ? true : undefined"
-            :disabled="voiceInput.state === 'transcribing'"
-            @pointerdown="voiceInput.onPointerDown"
+            :aria-disabled="voiceInput.blockedReason ? true : undefined"
+            @pointerdown="!voiceInput.blockedReason && voiceInput.onPointerDown($event)"
             @pointerup="voiceInput.onPointerUp"
             @pointercancel="voiceInput.onPointerCancel"
             @lostpointercapture="voiceInput.onPointerCancel"
             @contextmenu.prevent
-            @click="voiceInput.onClick"
+            @click="!voiceInput.blockedReason && voiceInput.onClick($event)"
           >
-            <LoadingSpinner v-if="voiceInput.state === 'transcribing'" size-class="w-3.5 h-3.5" aria-hidden="true" />
-            <MdiIcon v-else :path="voiceInput.state === 'recording' ? mdiCheck : mdiMicrophoneOutline" :size="15" />
+            <MdiIcon :path="voiceInput.state === 'recording' ? mdiCheck : voiceUnavailable ? mdiMicrophoneOff : mdiMicrophoneOutline" :size="17" />
           </button>
+          <template v-else>
+            <span class="composer-voice-transcribing" role="status">
+              <LoadingSpinner size-class="w-3 h-3" aria-hidden="true" />
+              <span class="truncate">{{ t('voiceTranscribing') }}</span>
+            </span>
+            <button v-if="voiceInput.canSkipPostProcessing" type="button" class="composer-voice-skip"
+              v-tooltip="t('voiceSkipCleanup')" @pointerdown.prevent @click="voiceInput.skipPostProcessing">
+              {{ t('voiceSkipCleanup') }}
+            </button>
+          </template>
         </div>
         <button
           type="button"
@@ -1030,29 +1032,41 @@ onUnmounted(() => {
 .composer-voice-trigger {
   touch-action: none;
   user-select: none;
-  color: var(--text-secondary);
-}
-
-.composer-voice-trigger:disabled {
-  cursor: wait;
-}
-
-.composer-voice-controls--recording {
-  gap: 2px;
-  padding-left: 6px;
+  width: 32px;
+  height: 32px;
   border-radius: 12px;
-  background: var(--danger-alpha-04);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.composer-voice-trigger--unavailable {
   color: var(--color-danger);
 }
 
-.composer-voice-controls--recording .composer-voice-trigger {
-  width: 25px;
-  height: 26px;
-  color: inherit;
+.composer-voice-trigger[aria-disabled="true"] {
+  cursor: not-allowed;
 }
 
-.composer-voice-controls--recording button:hover {
-  background: var(--danger-alpha-20);
+.composer-voice-pill {
+  gap: 6px;
+  padding: 2px 3px;
+  border: 1px solid var(--input-border);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.composer-voice-trigger--confirm {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: white;
+}
+
+.composer-voice-cancel:hover,
+.composer-voice-skip:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .composer-voice-controls button:focus-visible {
@@ -1060,18 +1074,27 @@ onUnmounted(() => {
   outline-offset: -2px;
 }
 
-.composer-voice-levels {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 12px;
+.composer-voice-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-danger);
 }
 
-.composer-voice-levels span {
-  width: 2px;
+.composer-voice-wave {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: clamp(50px, 12vw, 98px);
+  height: 16px;
+}
+
+.composer-voice-wave span {
+  width: 1.5px;
   height: 100%;
   border-radius: 2px;
   background: currentColor;
+  opacity: .7;
 }
 
 .composer-voice-timer {
@@ -1080,8 +1103,24 @@ onUnmounted(() => {
   text-align: center;
 }
 
-.composer-voice-preview {
-  color: var(--text-secondary);
+.composer-voice-transcribing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 112px;
+  padding-inline-end: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.composer-voice-skip {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 999px;
+  padding: 3px 7px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .input-container.glass-card {

@@ -598,11 +598,6 @@ function openSettings(initialTab: SettingsTabKey = 'basic') {
   settingsInitialTab.value = initialTab
   ui.settingsVisible = true
 }
-function openVoiceSettings() {
-  sessionStorage.setItem('slimebot:focus-voice-settings', '1')
-  openSettings('voice')
-  window.dispatchEvent(new Event('slimebot:focus-voice-settings'))
-}
 async function openSessionFromSettings(sessionId: string) {
   ui.settingsVisible = false
   await pickChat(sessionId)
@@ -1037,7 +1032,6 @@ onUnmounted(() => {
                   :external-engine="models.externalEngine"
                   @slash-action="runSlashAction"
                   @open-file="openWorkspaceFile"
-                  @open-voice-settings="openVoiceSettings"
                   @send="composer.sendMessage"
                   @stop="composer.stopMessage"
                   @stop-background="store.stopBackgroundTasks"
@@ -1116,7 +1110,6 @@ onUnmounted(() => {
                 :prompt-suggestion="composer.promptSuggestion"
                 @slash-action="runSlashAction"
                 @open-file="openWorkspaceFile"
-                @open-voice-settings="openVoiceSettings"
                 @dismiss-prompt-suggestion="composer.clearPromptSuggestion"
                 @send="composer.sendMessage"
                 @stop="composer.stopMessage"

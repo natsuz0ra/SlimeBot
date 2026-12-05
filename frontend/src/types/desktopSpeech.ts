@@ -53,5 +53,4 @@ export interface DesktopSpeech {
   finish: (id: string) => Promise<SpeechReply<{ text: string }>>
   cancel: (id: string) => Promise<SpeechReply>
   onModelChanged: (callback: (id: string) => void) => () => void
-  onState: (callback: (state: 'idle' | 'recording' | 'transcribing') => void) => () => void
 }

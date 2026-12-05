@@ -56,11 +56,6 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
       ipcRenderer.on('desktop:speech-model-changed', listener)
       return () => ipcRenderer.removeListener('desktop:speech-model-changed', listener)
     },
-    onState: callback => {
-      const listener = (_event, state) => callback(state)
-      ipcRenderer.on('desktop:speech-state', listener)
-      return () => ipcRenderer.removeListener('desktop:speech-state', listener)
-    },
   }),
   getCloseBehavior: () => ipcRenderer.invoke('desktop:get-close-behavior'),
   setCloseBehavior: behavior => ipcRenderer.invoke('desktop:set-close-behavior', behavior),

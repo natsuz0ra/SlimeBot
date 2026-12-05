@@ -1,5 +1,5 @@
 import { isAxiosError } from 'axios'
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { voiceAPI, voiceOptions, voiceSettingsChanged, voiceTranscriptionTimeoutMs, type VoiceStatus } from '@/api/voice'
 import { useToast } from '@/composables/useToast'
@@ -24,7 +24,7 @@ interface Recording {
 }
 
 const maxRecordingSeconds = 300
-const silentLevels = [0, 0, 0, 0]
+const silentLevels = Array<number>(28).fill(0)
 const captureStartTimeout = 30_000
 const captureFinishTimeout = 10_000
 
@@ -33,7 +33,11 @@ const nativeErrors = new Set([
   'voiceNativeInferenceFailed', 'voiceNativeAudioInvalid', 'voiceNativeOperationFailed', 'voiceNativeVADUnavailable',
 ])
 
-export function useVoiceInput(sessionId: () => string, onTranscript: (text: string) => void, getDraft?: () => string, behavior: { postProcess?: boolean; project?: () => string } = {}) {
+export function useVoiceInput(sessionId: () => string, onTranscript: (text: string) => void, getDraft?: () => string, behavior: {
+  postProcess?: boolean
+  project?: () => string
+  feedback?: 'tooltip'
+} = {}) {
   const { t } = useI18n()
   const toast = useToast()
   const voiceStatus = ref<VoiceStatus | null>(null)
@@ -41,9 +45,18 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
   const elapsedSeconds = ref(0)
   const audioLevels = ref(silentLevels)
   const interimTranscript = ref('')
-  const committedTranscript = ref('')
-  const tentativeTranscript = ref('')
-  const setupNeeded = ref(false)
+  const feedback = ref<{ key: string; level: 'error' | 'warning' }>()
+  const missingModel = ref('')
+  const speech = window.slimebotDesktop?.speech
+  const blockedReason = computed(() => {
+    if (voiceStatus.value?.enabled === false) return 'voiceDisabled'
+    if (!speech) return 'voiceLocalDesktopOnly'
+    if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') return 'voiceRecordingUnsupported'
+    if (voiceStatus.value && (!voiceStatus.value.effectiveModel || missingModel.value === voiceStatus.value.effectiveModel)) {
+      return 'voiceNotConfigured'
+    }
+    return ''
+  })
   const completionRevision = ref(0)
   const failureRevision = ref(0)
   const cancellationRevision = ref(0)
@@ -53,6 +66,8 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
   let statusPromise: Promise<VoiceStatus | null> | undefined
   let statusProject: string | undefined
   let statusPromiseProject: string | undefined
+  let catalogGeneration = 0
+  let unsubscribeCatalog: (() => void) | undefined
   let pointer: { id: number; startedAt: number; startedRecording: boolean; run?: Recording } | undefined
 
   function refreshStatus(): Promise<VoiceStatus | null> {
@@ -68,11 +83,14 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
       const previousProject = statusProject
       statusProject = project
       voiceStatus.value = status
-      if (status.effectiveModel) setupNeeded.value = false
+      if (previous?.revision !== status.revision) feedback.value = undefined
       if (!status.enabled || (active && active.project !== project) ||
         (runAtRequest && active === runAtRequest && previous?.revision && previousProject === project && previous.revision !== status.revision)) cancelDictation()
       return status
     }).catch(() => {
+      if (!request.signal.aborted && !active && behavior.feedback === 'tooltip') {
+        feedback.value = { key: 'voiceStatusFailed', level: 'error' }
+      }
       if (!request.signal.aborted && statusProject === project) {
         voiceStatus.value = null
         statusProject = undefined
@@ -86,6 +104,25 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
       }
     })
     return statusPromise
+  }
+
+  async function refreshModel(model = voiceStatus.value?.effectiveModel) {
+    const generation = ++catalogGeneration
+    if (model !== missingModel.value) missingModel.value = ''
+    if (!model || !speech?.catalog) return
+    try {
+      const catalog = await speech.catalog()
+      if (generation !== catalogGeneration || catalog.error !== undefined) return
+      missingModel.value = catalog.models.some(entry => entry.id === model && entry.state === 'installed') ? '' : model
+      if (!missingModel.value && feedback.value?.key === 'voiceNativeModelMissing') feedback.value = undefined
+    } catch {
+      // The engine still validates the model when recording starts.
+    }
+  }
+
+  function report(key: string, level: 'error' | 'warning') {
+    if (behavior.feedback === 'tooltip') feedback.value = { key, level }
+    else toast[level](t(key))
   }
 
   function releaseAudio(run: Recording) {
@@ -111,7 +148,6 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
     elapsedSeconds.value = 0
     audioLevels.value = silentLevels
     interimTranscript.value = ''
-    committedTranscript.value = tentativeTranscript.value = ''
     canSkipPostProcessing.value = false
     window.clearInterval(run.timer)
     window.clearTimeout(run.deadline)
@@ -128,10 +164,9 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
 
   function fail(run: Recording, message: string) {
     if (active !== run) return
-    if (message === 'voiceNativeModelMissing' || message === 'voiceNotConfigured') setupNeeded.value = true
     failureRevision.value++
     cancel()
-    toast.error(t(message))
+    report(message, 'error')
   }
 
   function complete(run: Recording, transcript: string) {
@@ -141,7 +176,7 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
     if (run.sessionId !== sessionId()) return
     completionRevision.value++
     if (text) onTranscript(text)
-    else toast.warning(t('voiceNoSpeech'))
+    else report('voiceNoSpeech', 'warning')
   }
 
   function startTimer(run: Recording) {
@@ -196,18 +231,20 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
       context.createMediaStreamSource(stream).connect(analyser)
       void context.resume().catch(() => {})
       const samples = new Uint8Array(analyser.fftSize)
-      const segment = samples.length / silentLevels.length
-      const measure = () => {
+      let lastMeasurement = -Infinity
+      const measure = (now: number) => {
         if (active !== run || state.value !== 'recording') return
-        analyser.getByteTimeDomainData(samples)
-        audioLevels.value = silentLevels.map((_, bar) => {
+        if (now - lastMeasurement >= 65) {
+          lastMeasurement = now
+          analyser.getByteTimeDomainData(samples)
           let energy = 0
-          for (let i = bar * segment; i < (bar + 1) * segment; i++) {
-            const sample = ((samples[i] ?? 128) - 128) / 128
+          for (const value of samples) {
+            const sample = (value - 128) / 128
             energy += sample * sample
           }
-          return Math.min(1, Math.sqrt(energy / segment) * 5)
-        })
+          const level = Math.min(1, Math.sqrt(energy / samples.length) * 5)
+          audioLevels.value = [...audioLevels.value.slice(1), level]
+        }
         run.frame = window.requestAnimationFrame(measure)
       }
       run.frame = window.requestAnimationFrame(measure)
@@ -235,7 +272,7 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
       if (isAxiosError(error) && error.response?.status === 409) fail(run, 'voiceModeChanged')
       else {
         complete(run, text)
-        toast.warning(t('voiceCleanupFailed'))
+        report('voiceCleanupFailed', 'warning')
       }
     }
   }
@@ -274,7 +311,7 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
       prompt: options.prompt, vocabulary: recognitionVocabulary,
     }).then(result => {
       if ('error' in result) throw new Error(result.error)
-      if (active === run && options.filterSilence && result.filtering === false) toast.warning(t('voiceNativeVADUnavailable'))
+      if (active === run && options.filterSilence && result.filtering === false) report('voiceNativeVADUnavailable', 'warning')
       if (active === run && state.value === 'recording') window.clearTimeout(run.deadline)
     }).catch(nativeFailure)
     const worklet = new AudioWorkletNode(context, 'slimebot-speech-pcm', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] })
@@ -302,8 +339,6 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
         const result = await speech.feed(id, frame)
         if (result.error !== undefined) throw new Error(result.error)
         if (active === run && options.preview && state.value === 'recording') {
-          committedTranscript.value = result.committed
-          tentativeTranscript.value = result.tentative
           interimTranscript.value = [result.committed, result.tentative].filter(Boolean).join(' ')
         }
       }).catch(nativeFailure)
@@ -321,6 +356,7 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
 
   async function start() {
     if (active || voiceStatus.value?.enabled === false) return
+    feedback.value = undefined
     const run: Recording = { abort: new AbortController(), sessionId: sessionId(), project: behavior.project?.() ?? '' }
     active = run
     state.value = 'recording'
@@ -363,7 +399,6 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
   function markTranscribing(run: Recording) {
     state.value = 'transcribing'
     interimTranscript.value = ''
-    committedTranscript.value = tentativeTranscript.value = ''
     window.clearInterval(run.timer)
     window.cancelAnimationFrame(run.frame ?? 0)
   }
@@ -409,7 +444,7 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
     if (pointer?.id !== event.pointerId) return
     const press = pointer
     pointer = undefined
-    if (press.startedRecording && press.run === active) cancelDictation()
+    if (state.value === 'recording' && press.startedRecording && press.run === active) cancelDictation()
   }
 
   function onClick(event: MouseEvent) {
@@ -438,24 +473,36 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
 
   function onFocus() {
     if (!statusPromise) void refreshStatus()
+    if (behavior.feedback === 'tooltip') void refreshModel()
   }
 
   watch(sessionId, cancel, { flush: 'sync' })
+  if (behavior.feedback === 'tooltip') {
+    watch(() => voiceStatus.value?.effectiveModel, model => { void refreshModel(model) })
+  }
 
   onMounted(() => {
     void refreshStatus()
     window.addEventListener('focus', onFocus)
     window.addEventListener(voiceSettingsChanged, onVoiceSettingsChanged)
     window.addEventListener('keydown', onEscape, true)
+    if (behavior.feedback === 'tooltip') {
+      unsubscribeCatalog = speech?.onModelChanged?.(id => {
+        if (id === voiceStatus.value?.effectiveModel) void refreshModel(id)
+      })
+    }
   })
   onUnmounted(() => {
     window.removeEventListener('focus', onFocus)
     window.removeEventListener(voiceSettingsChanged, onVoiceSettingsChanged)
     window.removeEventListener('keydown', onEscape, true)
     statusRequest?.abort()
+    catalogGeneration++
+    unsubscribeCatalog?.()
     cancel()
   })
 
-  return { voiceStatus, state, elapsedSeconds, audioLevels, interimTranscript, committedTranscript, tentativeTranscript,
-    setupNeeded, completionRevision, failureRevision, cancellationRevision, canSkipPostProcessing, cancel: cancelDictation, finish, skipPostProcessing, onPointerDown, onPointerUp, onPointerCancel, onClick, toggle }
+  return { voiceStatus, state, elapsedSeconds, audioLevels, interimTranscript,
+    blockedReason, feedback, completionRevision, failureRevision, cancellationRevision, canSkipPostProcessing,
+    cancel: cancelDictation, finish, skipPostProcessing, onPointerDown, onPointerUp, onPointerCancel, onClick, toggle }
 }

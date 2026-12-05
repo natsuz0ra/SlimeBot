@@ -32,7 +32,7 @@ const initialStatus: VoiceStatus = {
 }
 const flush = () => new Promise<void>(resolve => setImmediate(resolve))
 
-function mountVoice(t: TestContext, voiceStatus: () => VoiceStatus | Promise<VoiceStatus>, windowProperties = {}, behavior: { postProcess?: boolean; project?: () => string } = {}) {
+function mountVoice(t: TestContext, voiceStatus: () => VoiceStatus | Promise<VoiceStatus>, windowProperties = {}, behavior: Parameters<typeof useVoiceInput>[3] = {}) {
   const browser = Object.assign(new EventTarget(), {
     setInterval: () => 1, clearInterval: () => {}, setTimeout: () => 2, clearTimeout: () => {},
     requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
@@ -347,24 +347,59 @@ test('session changes and settings changes cancel native work and discard late r
   assert.equal(speech.cancel.mock.callCount(), 2)
 })
 
-test('missing local models and denied microphone access never start recognition', async t => {
+test('composer reports uninstalled models and microphone denial in its tooltip without a toast', async t => {
   const getUserMedia = t.mock.fn(async () => { throw new DOMException('Access denied', 'NotAllowedError') })
   t.mock.getter(globalThis, 'navigator', () => ({ mediaDevices: { getUserMedia } }) as unknown as Navigator)
   installNativeAudio(t)
-  const speech = { begin: t.mock.fn(), feed: t.mock.fn(), finish: t.mock.fn(), cancel: t.mock.fn(async () => ({})) }
-  let status = { ...initialStatus, model: '', effectiveModel: '', configured: false }
-  const { capture, browser } = mountVoice(t, () => status, { slimebotDesktop: { speech } })
-  await flush()
-  capture.toggle()
-  assert.equal(toastState.items.at(-1)?.message, 'voiceNativeModelMissing')
-  assert.equal(capture.setupNeeded.value, true)
+  let installed = false
+  let modelChanged: ((id: string) => void) | undefined
+  const speech = {
+    begin: t.mock.fn(),
+    catalog: async () => ({ models: [{ id: initialStatus.effectiveModel, state: installed ? 'installed' : 'missing' }] }),
+    onModelChanged(callback: (id: string) => void) {
+      modelChanged = callback
+      return () => { modelChanged = undefined }
+    },
+  }
+  const toastCount = toastState.items.length
+  const { capture } = mountVoice(t, () => initialStatus, { slimebotDesktop: { speech } }, { feedback: 'tooltip' })
+  await flush(); await flush()
+  assert.equal(capture.blockedReason.value, 'voiceNotConfigured')
   assert.equal(getUserMedia.mock.callCount(), 0)
 
-  status = initialStatus
-  browser.dispatchEvent(new Event('slimebot:voice-settings-changed')); await flush()
+  installed = true
+  modelChanged?.(initialStatus.effectiveModel)
+  await flush()
+  assert.equal(capture.blockedReason.value, '')
   capture.toggle(); await flush()
-  assert.equal(toastState.items.at(-1)?.message, 'voicePermissionDenied')
+  assert.deepEqual(capture.feedback.value, { key: 'voicePermissionDenied', level: 'error' })
+  assert.equal(toastState.items.length, toastCount)
   assert.equal(speech.begin.mock.callCount(), 0)
+})
+
+test('releasing the original microphone press completes hold-to-record', async t => {
+  t.mock.getter(globalThis, 'navigator', () => ({
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) },
+  }) as unknown as Navigator)
+  const audio = installNativeAudio(t)
+  const speech = {
+    begin: async () => ({}), feed: async () => ({ committed: '', tentative: '' }),
+    finish: async () => ({ text: 'voice result' }), cancel: async () => ({}),
+  }
+  const status: VoiceStatus = { ...initialStatus, options: { ...initialStatus.options, gesture: 'hold' } }
+  const { capture, transcripts } = mountVoice(t, () => status, { slimebotDesktop: { speech } })
+  await flush()
+  const setPointerCapture = t.mock.fn()
+  const event = { button: 0, isPrimary: true, pointerId: 7, preventDefault() {}, currentTarget: { setPointerCapture } } as unknown as PointerEvent
+  capture.onPointerDown(event)
+  await flush(); await flush()
+  assert.equal(capture.state.value, 'recording')
+  assert.equal(setPointerCapture.mock.callCount(), 1)
+  audio.worklet().port.onmessage?.({ data: new Float32Array(160) })
+  capture.onPointerUp(event)
+  await flush(); await flush()
+  assert.equal(capture.state.value, 'idle')
+  assert.deepEqual(transcripts, ['voice result'])
 })
 
 test('voice implementation has no browser speech or audio upload fallback', () => {

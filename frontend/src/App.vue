@@ -64,7 +64,8 @@ onUnmounted(() => {
 <template>
   <router-view v-slot="{ Component, route: currentRoute }">
     <Transition :name="routeTransitionName" :mode="routeTransitionMode">
-      <component :is="Component" :key="resolveRouteComponentKey(currentRoute.fullPath)" />
+      <component :is="Component" :key="resolveRouteComponentKey(currentRoute.fullPath)"
+        v-bind="isHomeWorkspacePath(currentRoute.path) ? { desktopCloseDialogVisible: closeDialogVisible } : {}" />
     </Transition>
   </router-view>
   <DesktopCloseDialog v-model:visible="closeDialogVisible" @confirm="handleCloseConfirm" />

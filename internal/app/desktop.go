@@ -25,7 +25,8 @@ func RunDesktopHost(input io.Reader, output io.Writer) error {
 		return fmt.Errorf("read desktop startup: %w", err)
 	}
 	var startup struct {
-		Token string `json:"token"`
+		Token   string          `json:"token"`
+		Browser *browserStartup `json:"browser,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(line), &startup); err != nil {
 		return fmt.Errorf("parse desktop startup: %w", err)
@@ -42,7 +43,17 @@ func RunDesktopHost(input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	instance, err := NewDesktop(cfg, startup.Token)
+	var browser *browserBridge
+	if startup.Browser != nil {
+		if startup.Browser.Token == startup.Token {
+			return fmt.Errorf("desktop browser token must be independent")
+		}
+		browser, err = newBrowserBridge(*startup.Browser)
+		if err != nil {
+			return err
+		}
+	}
+	instance, err := newDesktop(cfg, startup.Token, browser)
 	if err != nil {
 		return err
 	}

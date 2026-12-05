@@ -180,6 +180,11 @@ func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 	return s
 }
 
+// SetBrowserService wires the desktop-owned browser before the app starts.
+func (s *ChatService) SetBrowserService(service tools.BrowserService) {
+	s.agent.browser = service
+}
+
 // NewChatService is the legacy test-compatible constructor. New production
 // composition should use NewChatServiceWithDeps and explicit capability stores.
 func NewChatService(store domain.ChatStore, settingsStore domain.SettingsStore, providerFactory *llmsvc.Factory, mcpManager *mcp.Manager, skillRuntime *skillsvc.SkillRuntimeService) *ChatService {

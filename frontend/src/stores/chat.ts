@@ -304,6 +304,11 @@ export const useChatStore = defineStore('chat', () => {
       sessions.value = [item, ...sessions.value]
       sessionMetadata.set(item.id, item)
       if (generation !== historyGeneration) return undefined
+      const browser = window.slimebotDesktop?.browser
+      if (browser?.adoptDraft) {
+        await browser.adoptDraft(item.id).catch(() => {})
+        if (generation !== historyGeneration) return undefined
+      }
       runtime.sessionId.value = item.id
       sessionRuntimes.set(item.id, runtime)
       draftRuntime.value = createSessionRuntime()

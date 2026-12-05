@@ -68,6 +68,10 @@ type App struct {
 
 // NewDesktop starts the desktop application with a local bearer token.
 func NewDesktop(cfg config.Config, desktopToken string) (*App, error) {
+	return newDesktop(cfg, desktopToken, nil)
+}
+
+func newDesktop(cfg config.Config, desktopToken string, browser *browserBridge) (*App, error) {
 	if desktopToken == "" {
 		return nil, errors.New("desktop token is required")
 	}
@@ -91,6 +95,10 @@ func NewDesktop(cfg config.Config, desktopToken string) (*App, error) {
 	}
 
 	httpController := wireHTTPController(core)
+	if browser != nil {
+		core.ChatService.SetBrowserService(browser)
+		httpController.SetBrowserSessionDiscard(browser.discard)
+	}
 	httpController.SetPlatformManager(platformManager)
 	core.ChatService.SetPlatformDeliveryTargetLister(platformManager)
 	wsController := ws.NewController(core.ChatService, core.PlanService)

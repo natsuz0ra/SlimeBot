@@ -696,6 +696,36 @@ test('rolling back the first message of a loaded page restores earlier history',
   assert.equal(store.hasMoreHistory, false)
 })
 
+test('creating the first session adopts its draft browser before selecting the new runtime', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const events: string[] = []
+  window.slimebotDesktop = { browser: {
+    async adoptDraft(id: string) {
+      events.push(`adopt:${id}:${store.currentSessionId ?? 'draft'}`)
+    },
+  } }
+  assert.equal(await store.createSession(), 'new')
+  assert.deepEqual(events, ['adopt:new:draft'])
+  assert.equal(store.currentSessionId, 'new')
+})
+
+test('switching history while draft adoption is pending does not install a stale session', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  let finishAdoption!: () => void
+  window.slimebotDesktop = { browser: {
+    adoptDraft: () => new Promise<void>(resolve => { finishAdoption = resolve }),
+  } }
+  const creating = store.createSession()
+  await new Promise(resolve => setImmediate(resolve))
+  store.resetToNewSession()
+  finishAdoption()
+  assert.equal(await creating, undefined)
+  assert.equal(store.currentSessionId, undefined)
+  assert.equal(store.creatingSession, false)
+})
+
 test('completion while the browser is hidden remains unread until it becomes visible', async () => {
   const store = useChatStore()
   store.setChatViewActive(true)

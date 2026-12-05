@@ -143,6 +143,11 @@ func (h *HTTPController) RenameSession(c WebContext) {
 	c.Status(http.StatusNoContent)
 }
 
+// SetBrowserSessionDiscard wires disposal of a deleted session's desktop page.
+func (h *HTTPController) SetBrowserSessionDiscard(discard func(string) error) {
+	h.browserSessionDiscard = discard
+}
+
 // DeleteSession deletes a session and related rows.
 func (h *HTTPController) DeleteSession(c WebContext) {
 	id := c.Param("id")
@@ -203,6 +208,11 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 	if err := h.sessions.Delete(ctx, id); err != nil {
 		jsonInternalError(c, err)
 		return
+	}
+	if h.browserSessionDiscard != nil {
+		if err := h.browserSessionDiscard(id); err != nil {
+			logging.Warn("session_browser_cleanup_failed", "session", id, "err", err)
+		}
 	}
 	if h.privacy != nil {
 		// Invalidate auxiliary requests that may have started before the DB commit.

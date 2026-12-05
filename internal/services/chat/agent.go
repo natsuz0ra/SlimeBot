@@ -31,6 +31,7 @@ type AgentService struct {
 	mcp                     *mcp.Manager
 	memory                  *memorysvc.Service
 	computer                tools.ComputerService
+	browser                 tools.BrowserService
 	schedule                *schedulesvc.Service
 	platformDeliveryTargets domain.PlatformDeliveryTargetLister
 	skillRuntime            *skillsvc.SkillRuntimeService
@@ -230,6 +231,9 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	} else {
 		cacheKey += "|memory:nil"
 	}
+	if a.browser != nil {
+		cacheKey += "|browser"
+	}
 	if defs, metaByFunc, ok := a.getCachedToolDefs(cacheKey); ok {
 		return defs, metaByFunc, nil
 	}
@@ -239,6 +243,9 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	}
 	if !memoryToolsEnabled {
 		defs = filterToolDefsByToolName(defs, constants.MemoryToolName)
+	}
+	if a.browser == nil {
+		defs = filterToolDefsByToolName(defs, "browser")
 	}
 	metaByFunc := make(map[string]mcp.ToolMeta)
 	defs = append(defs, tools.BuildSpecialToolDefs(specialOpts)...)

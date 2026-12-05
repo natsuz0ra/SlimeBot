@@ -19,6 +19,7 @@ import HomeDialogs from '@/components/home/HomeDialogs.vue'
 import HomeHeaderBar from '@/components/home/HomeHeaderBar.vue'
 import SettingsModal from '@/components/home/SettingsModal.vue'
 import WorkspaceInspector from '@/components/home/WorkspaceInspector.vue'
+import WorkspaceBrowser from '@/components/home/WorkspaceBrowser.vue'
 import WorkspaceUtilityRail from '@/components/home/WorkspaceUtilityRail.vue'
 import ChatSearchDialog from '@/components/home/ChatSearchDialog.vue'
 import ScheduledTasksWorkspace from '@/components/home/ScheduledTasksWorkspace.vue'
@@ -31,6 +32,7 @@ import { useHomeShortcuts } from '@/composables/home/useHomeShortcuts'
 import { useHomeTransitions } from '@/composables/home/useHomeTransitions'
 import { useResizablePanel } from '@/composables/home/useResizablePanel'
 import { useUpdateNotice } from '@/composables/useUpdateNotice'
+import { imageLightboxState } from '@/composables/useImageLightbox'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
 import { useTerminalStore } from '@/stores/terminal'
@@ -42,13 +44,14 @@ import { skillsAPI } from '@/api/skills'
 import { updateAPI } from '@/api/update'
 import { sessionAPI, type HistoryNavItem, type SessionItem } from '@/api/chat'
 import { checkpointAPI } from '@/api/checkpoints'
-import { inspectionState, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, shouldToggleCloseAgentInspector, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
+import { inspectionState, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, shouldToggleCloseAgentInspector, subscribeBrowserReveal, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
 import { canManageSession, isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
 import { workspaceAPI, type WorkspaceGitStatus } from '@/api/workspace'
 import type { RailAgentSummary } from '@/utils/cooperative'
 
+const props = defineProps<{ desktopCloseDialogVisible?: boolean }>()
 const {
   t,
   store,
@@ -172,6 +175,13 @@ const {
 })
 const inspectorTab = ref<InspectorTab | null>(readLayoutInspectorTab())
 const inspectorWide = ref(inspectorTab.value !== null && readLayoutBoolean(INSPECTOR_WIDE_STORAGE_KEY, false))
+const browser = window.slimebotDesktop?.browser
+const browserSessionId = computed(() => store.currentSessionId || 'new_chat')
+let unsubscribeBrowserReveal: (() => void) | undefined
+onMounted(() => {
+  unsubscribeBrowserReveal = subscribeBrowserReveal(browser, () => store.currentSessionId ?? '', () => openInspector('browser'))
+})
+onUnmounted(() => unsubscribeBrowserReveal?.())
 watch(railVisible, (value) => writeLayoutItem(RAIL_VISIBLE_STORAGE_KEY, String(value)))
 watch(inspectorTab, (value) => writeLayoutItem(INSPECTOR_TAB_STORAGE_KEY, value === 'diff' || value === 'agents' || value === 'files' ? value : null))
 watch(inspectorWide, (value) => writeLayoutItem(INSPECTOR_WIDE_STORAGE_KEY, String(value)))
@@ -260,6 +270,7 @@ function openWorkspaceFile(path: string, lineStart?: number, lineEnd?: number) {
 }
 
 async function closeInspector() {
+  if (inspectorTab.value === 'browser') void browser?.close(browserSessionId.value).catch(() => {})
   inspectorTab.value = null
   requestedFile.value = undefined
   focusedAgent.value = undefined
@@ -722,19 +733,23 @@ provideChatContext({
   toolExecutionDetailTitle: computed(() => t('toolExecutionDetailTitle')),
 })
 
+const hasModalOpen = computed(() => Boolean(
+  searchVisible.value
+  || ui.settingsVisible
+  || shortcutsHelpVisible.value
+  || ui.renameVisible
+  || ui.deleteConfirmVisible
+  || tools.toolDetailVisible
+  || checkpointSessionId.value
+  || exportSession.value
+  || privacyMappingTarget.value
+  || store.pendingQuestions
+  || props.desktopCloseDialogVisible
+  || imageLightboxState.visible,
+))
+const browserObscured = computed(() => hasModalOpen.value || ui.topMenuVisible || Boolean(sessions.activeSessionMenu))
 const { isMac, isDesktop } = useHomeShortcuts({
-  hasModalOpen: () => Boolean(
-    searchVisible.value
-    || ui.settingsVisible
-    || shortcutsHelpVisible.value
-    || ui.renameVisible
-    || ui.deleteConfirmVisible
-    || tools.toolDetailVisible
-    || checkpointSessionId.value
-    || exportSession.value
-    || privacyMappingTarget.value
-    || store.pendingQuestions,
-  ),
+  hasModalOpen: () => hasModalOpen.value,
   searchVisible: () => searchVisible.value,
   settingsVisible: () => ui.settingsVisible,
   shortcutsHelpVisible: () => shortcutsHelpVisible.value,
@@ -1146,7 +1161,12 @@ onUnmounted(() => {
           </Transition>
           <WorkspaceInspector :tab="inspectorTab" :wide="inspectorWide" :changes="gitStatus?.changes.length"
             :truncated="gitStatus?.truncated" :active-agents="agentSummary.active" :pending-approvals="agentSummary.approvals"
-            :can-checkpoint="Boolean(checkpointSession)" @select="openInspector" @widen="inspectorWide = !inspectorWide" @custom-resize="inspectorWide = false" @close="closeInspector()">
+            :can-checkpoint="Boolean(checkpointSession)" :browser-available="Boolean(browser)"
+            @select="openInspector" @widen="inspectorWide = !inspectorWide" @custom-resize="inspectorWide = false" @close="closeInspector()">
+            <template #browser>
+              <WorkspaceBrowser :key="browserSessionId" :session-id="browserSessionId" :obscured="browserObscured"
+                @close="closeInspector()" />
+            </template>
             <template #workspace>
               <WorkspaceDrawer v-if="(store.currentSessionId && workspaceDirectory) || (inspectorTab === 'files' && previewDirectory)"
                 :session-id="workspaceDirectory ? store.currentSessionId || '' : ''" :directory="previewDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"

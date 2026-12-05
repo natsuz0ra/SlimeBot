@@ -1,14 +1,47 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { inspectionState, launcherShortcuts, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, selectWorkspaceChange, shouldToggleCloseAgentInspector, workspaceLineTotals } from '../src/utils/workspaceInspector'
+import { inspectionState, launcherShortcuts, resolveLauncherShortcut, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, selectWorkspaceChange, shouldToggleCloseAgentInspector, subscribeBrowserReveal, workspaceLineTotals } from '../src/utils/workspaceInspector'
 
 test('the inspector replaces the rail and widening temporarily collapses the left sidebar', () => {
   assert.deepEqual(inspectionState(true, null, false, true), { rail: true, sidebar: true })
   assert.deepEqual(inspectionState(true, 'agents', false, true), { rail: false, sidebar: true })
   assert.deepEqual(inspectionState(true, 'diff', true, true), { rail: false, sidebar: false })
   assert.deepEqual(inspectionState(false, null, false, false), { rail: false, sidebar: false })
-  assert.deepEqual(launcherShortcuts, { d: 'diff', a: 'agents', f: 'files', t: 'terminal', c: 'checkpoints' })
+  assert.deepEqual(launcherShortcuts, { d: 'diff', a: 'agents', f: 'files', b: 'browser', t: 'terminal', c: 'checkpoints' })
+})
+
+test('browser has a desktop-only launcher entry and shortcut, with a text tab', () => {
+  assert.equal(resolveLauncherShortcut('B', true, true), 'browser')
+  assert.equal(resolveLauncherShortcut('b', false, true), undefined)
+  assert.equal(resolveLauncherShortcut('c', true, false), undefined)
+  assert.equal(resolveLauncherShortcut('f', false, false), 'files')
+  const inspector = readFileSync(new URL('../src/components/home/WorkspaceInspector.vue', import.meta.url), 'utf8')
+  const home = readFileSync(new URL('../src/pages/HomePage.vue', import.meta.url), 'utf8')
+  assert.match(inspector, /props\.browserAvailable \? \[\{ id: 'browser', key: 'B', icon: Globe2, text: t\('desktopBrowser'\)/)
+  assert.match(inspector, /<Plus v-if="item.id === 'launcher'"[^>]*\/>\s*<template v-else>\{\{ item.text \}\}/)
+  assert.doesNotMatch(home, /<Globe2|aria-label="t\('desktopBrowser'\)"/)
+})
+
+test('agent reveal opens only the selected browser session and removes its listener', () => {
+  let listener: ((id: string) => void) | undefined
+  let session = 'first'
+  const revealed: string[] = []
+  const stop = subscribeBrowserReveal({
+    onReveal(callback) {
+      listener = callback
+      return () => { listener = undefined }
+    },
+  }, () => session, () => revealed.push(session))
+  listener?.('second')
+  listener?.('first')
+  session = 'second'
+  listener?.('first')
+  listener?.('second')
+  stop?.()
+  listener?.('second')
+  assert.deepEqual(revealed, ['first', 'second'])
+  assert.equal(subscribeBrowserReveal(undefined, () => session, () => assert.fail()), undefined)
 })
 
 test('clicking the same agent inspector target toggles it closed', () => {

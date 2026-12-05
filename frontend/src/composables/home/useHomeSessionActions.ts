@@ -154,6 +154,7 @@ export function useHomeSessionActions(options: {
     try {
       await store.deleteSession(id)
       drafts.clear(id)
+      void window.slimebotDesktop?.browser?.close(id).catch(() => {})
       await store.loadSessions(true)
     } catch {
       showError(t('sessionDeleteFailed'))

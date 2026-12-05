@@ -159,7 +159,9 @@ Desktop structure (`desktop/`):
 ```text
 desktop/
 ├─ main.cjs                   # Electron process, tray, Go host, and updater
-├─ preload.cjs                # Narrow IPC bridge for desktop updates
+├─ browser.cjs                # Isolated web session and per-chat WebContentsView lifecycle
+├─ browser-{automation,bridge}.cjs # Session browser commands, snapshots, and authenticated loopback requests
+├─ preload.cjs                # Narrow IPC bridge for trusted desktop renderer
 ├─ electron-builder.config.cjs # macOS/Windows installer configuration
 ├─ resources/                 # App and tray icons derived from the project logo
 └─ scripts/                   # Backend, ripgrep, and icon packaging
@@ -233,6 +235,7 @@ Quick index (feature -> first place to inspect):
 - Background daemon, CLI auto-attach, and OS service management: `internal/app/bootstrap.go`, `internal/runtime/daemon_state.go`, `internal/cliapp/cliapp.go`, `internal/servicecontrol/`
 - Desktop host and loopback token middleware: `internal/app/desktop.go`, `cmd/server/main.go`, `internal/server/middleware/auth_local.go`
 - Desktop title bar, settings modal, and inspector: `desktop/main.cjs`, `frontend/src/components/home/HomeHeaderBar.vue`, `frontend/src/components/home/SettingsModal.vue`, `frontend/src/components/home/WorkspaceInspector.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
+- Desktop in-app browser: `desktop/browser.cjs`, `desktop/browser-automation.cjs`, `internal/tools/browser.go`, `internal/app/browser_bridge.go`, `frontend/src/components/home/WorkspaceBrowser.vue`, `frontend/src/pages/HomePage.vue`
 - Desktop packaging and release: `desktop/`, `.github/workflows/release.yml`
 - Bundled ripgrep binaries for release packages: `third_party/ripgrep/`
 

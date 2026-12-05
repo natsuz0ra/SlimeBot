@@ -1,7 +1,8 @@
 import type { WorkspaceGitChange, WorkspaceGitStatus } from '../api/workspace'
 import type { LocalFileTarget } from './localFileLink'
+import type { DesktopBrowser } from '../types/desktopBrowser'
 
-export type InspectorTab = 'diff' | 'agents' | 'files' | 'launcher'
+export type InspectorTab = 'diff' | 'agents' | 'files' | 'browser' | 'launcher'
 export type InspectorAction = InspectorTab | 'terminal' | 'checkpoints'
 export type WorkspaceFileRequest = LocalFileTarget & { nonce: number; directory?: string }
 
@@ -23,7 +24,23 @@ export function shouldToggleCloseAgentInspector(
 }
 
 export const launcherShortcuts: Readonly<Record<string, InspectorAction>> = {
-  d: 'diff', a: 'agents', f: 'files', t: 'terminal', c: 'checkpoints',
+  d: 'diff', a: 'agents', f: 'files', b: 'browser', t: 'terminal', c: 'checkpoints',
+}
+
+export function resolveLauncherShortcut(key: string, browserAvailable: boolean, canCheckpoint: boolean) {
+  const action = launcherShortcuts[key.toLowerCase()]
+  if ((action === 'browser' && !browserAvailable) || (action === 'checkpoints' && !canCheckpoint)) return
+  return action
+}
+
+export function subscribeBrowserReveal(
+  browser: Pick<DesktopBrowser, 'onReveal'> | undefined,
+  currentId: () => string,
+  reveal: () => void,
+) {
+  return browser?.onReveal(id => {
+    if (id === currentId()) reveal()
+  })
 }
 
 export function workspaceLineTotals(status?: WorkspaceGitStatus) {

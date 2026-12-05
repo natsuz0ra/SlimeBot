@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FileDiff, Files, History, Maximize2, Minimize2, Plus, TerminalSquare, Users, X } from 'lucide-vue-next'
-import { launcherShortcuts, type InspectorAction, type InspectorTab } from '@/utils/workspaceInspector'
+import { FileDiff, Files, Globe2, History, Maximize2, Minimize2, Plus, TerminalSquare, Users, X } from 'lucide-vue-next'
+import { resolveLauncherShortcut, type InspectorAction, type InspectorTab } from '@/utils/workspaceInspector'
 import { useResizablePanel } from '@/composables/home/useResizablePanel'
 
 const props = defineProps<{
@@ -13,6 +13,7 @@ const props = defineProps<{
   activeAgents: number
   pendingApprovals: number
   canCheckpoint: boolean
+  browserAvailable: boolean
 }>()
 const emit = defineEmits<{ select: [tab: InspectorAction]; widen: []; close: []; customResize: [] }>()
 const { t } = useI18n()
@@ -45,12 +46,14 @@ const tabs = computed(() => [
   { id: 'diff', text: t('desktopDiff') },
   { id: 'agents', text: t('desktopAgents') },
   { id: 'files', text: t('desktopFiles') },
+  ...(props.browserAvailable ? [{ id: 'browser', text: t('desktopBrowser') }] as const : []),
   { id: 'launcher', text: t('desktopOpenPanel') },
 ] as const)
 const launcher = computed(() => [
   { id: 'diff', key: 'D', icon: FileDiff, text: t('desktopReviewChanges') },
   { id: 'agents', key: 'A', icon: Users, text: t('desktopAgentDetails') },
   { id: 'files', key: 'F', icon: Files, text: t('workspaceFiles') },
+  ...(props.browserAvailable ? [{ id: 'browser', key: 'B', icon: Globe2, text: t('desktopBrowser'), disabled: false }] as const : []),
   { id: 'terminal', key: 'T', icon: TerminalSquare, text: t('terminalTitle') },
   { id: 'checkpoints', key: 'C', icon: History, text: t('checkpoints.title'), disabled: !props.canCheckpoint },
 ] as const)
@@ -68,8 +71,8 @@ function onKey(event: KeyboardEvent) {
     event.preventDefault()
     emit('close')
   } else if (props.tab === 'launcher') {
-    const action = launcherShortcuts[event.key.toLowerCase()]
-    if (action && (action !== 'checkpoints' || props.canCheckpoint)) {
+    const action = resolveLauncherShortcut(event.key, props.browserAvailable, props.canCheckpoint)
+    if (action) {
       event.preventDefault()
       emit('select', action)
     }
@@ -125,6 +128,9 @@ function onKey(event: KeyboardEvent) {
         :style="{ '--reveal-index': index + 1 }" :disabled="'disabled' in item && item.disabled" @click="emit('select', item.id)">
         <component :is="item.icon" :size="15" /><span>{{ item.text }}</span><kbd>{{ item.key }}</kbd>
       </button>
+    </div>
+    <div v-else-if="tab === 'browser'" class="inspector-pane">
+      <slot name="browser" />
     </div>
     <div v-else-if="tab && tab !== 'agents'" :key="tab" class="inspector-pane motion-cascade">
       <slot name="workspace" />

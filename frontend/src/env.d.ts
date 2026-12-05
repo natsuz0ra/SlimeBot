@@ -20,6 +20,7 @@ interface Window {
     chooseWorkingDirectory: (currentPath?: string) => Promise<string>
     notify?: (body: string) => Promise<boolean>
     writeClipboard?: (text: string) => Promise<void>
+    browser?: import('@/types/desktopBrowser').DesktopBrowser
     getCloseBehavior?: () => Promise<DesktopCloseBehavior>
     setCloseBehavior?: (behavior: DesktopCloseBehavior) => Promise<DesktopCloseBehavior>
     respondClose?: (payload: { action: 'tray' | 'quit'; remember: boolean }) => Promise<void>

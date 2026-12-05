@@ -1,5 +1,7 @@
-const { app, BrowserWindow, Tray, Menu, dialog, ipcMain, nativeImage, nativeTheme, shell, session, screen, clipboard, Notification } = require('electron')
+const { app, BrowserWindow, WebContentsView, Tray, Menu, dialog, ipcMain, nativeImage, nativeTheme, shell, session, screen, clipboard, Notification } = require('electron')
 const { autoUpdater } = require('electron-updater')
+const { createBrowserHost, createBrowserSession } = require('./browser.cjs')
+const { startBrowserBridge, isSessionId } = require('./browser-bridge.cjs')
 const { spawn } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
 const path = require('node:path')
@@ -19,6 +21,8 @@ const PREVIEW_USER_AGENT = 'SlimeBot-Desktop'
 const previewReleaseCache = { release: null, api: null, checkedAt: 0, rateLimitedUntil: 0, pending: null }
 
 let window
+let browserHost
+let browserBridge
 let tray
 let backend
 let backendToken = ''
@@ -203,7 +207,7 @@ function startBackend() {
         fail(error)
       }
     })
-    child.stdin.write(`${JSON.stringify({ token })}\n`)
+    child.stdin.write(`${JSON.stringify({ token, browser: browserBridge.config })}\n`)
   })
 }
 
@@ -252,6 +256,11 @@ function showWindow() {
   window.focus()
 }
 
+function hideWindowToTray() {
+  browserHost?.dispose()
+  window?.hide()
+}
+
 function openExternalWebUrl(url) {
   try {
     const target = new URL(url)
@@ -261,6 +270,10 @@ function openExternalWebUrl(url) {
   } catch {
     return false
   }
+}
+
+function protectedBrowserOrigins() {
+  return [backendOrigin, rendererOrigin, browserBridge?.origin]
 }
 
 function makeWindow(origin) {
@@ -285,6 +298,28 @@ function makeWindow(origin) {
       sandbox: true,
     },
   })
+  const hostWindow = window
+  const host = createBrowserHost(hostWindow, {
+    session: createBrowserSession(session, protectedBrowserOrigins),
+    WebContentsView,
+    getProtectedOrigins: protectedBrowserOrigins,
+  })
+  browserHost = host
+  hostWindow.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) {
+      host.dispose()
+    }
+  })
+  hostWindow.webContents.on('render-process-gone', () => {
+    host.dispose()
+  })
+  hostWindow.once('closed', () => {
+    host.dispose()
+    if (window === hostWindow) {
+      window = undefined
+      browserHost = undefined
+    }
+  })
   window.once('ready-to-show', () => {
     if (savedBounds.maximized) window.maximize()
     showWindow()
@@ -299,7 +334,7 @@ function makeWindow(origin) {
     event.preventDefault()
     const behavior = readCloseBehavior()
     if (behavior === 'tray') {
-      window.hide()
+      hideWindowToTray()
       return
     }
     if (behavior === 'quit') {
@@ -334,6 +369,7 @@ function titleBarOverlay(dark) {
 }
 
 async function startRenderer() {
+  browserBridge ??= await startBrowserBridge(() => browserHost)
   const origin = await startBackend()
   if (!app.isPackaged && process.argv.includes('--vite')) {
     try {
@@ -521,12 +557,25 @@ async function requestQuit(force = false) {
     }
   }
   quitting = true
+  browserBridge?.close()
   await stopBackend()
   await devServer?.close()
   app.quit()
 }
 
 function registerSecurity() {
+  function withBrowser(handler) {
+    return (event, id, ...args) => {
+      verifySender(event)
+      if (!isSessionId(id) || !browserHost) throw new Error('Desktop browser unavailable or invalid session')
+      return handler(browserHost, id, ...args)
+    }
+  }
+  ipcMain.handle('desktop:browser-state', withBrowser((host, id) => host.state(id)))
+  ipcMain.handle('desktop:browser-bounds', withBrowser((host, id, bounds) => host.setBounds(id, bounds)))
+  ipcMain.handle('desktop:browser-action', withBrowser((host, id, action, value) => host.action(id, action, value)))
+  ipcMain.handle('desktop:browser-close', withBrowser((host, id) => host.close(id)))
+  ipcMain.handle('desktop:browser-adopt-draft', withBrowser((host, id) => host.adoptDraft(id)))
   ipcMain.handle('desktop:set-titlebar-theme', (event, theme) => {
     verifySender(event)
     if (theme !== 'dark' && theme !== 'light') throw new Error('Invalid desktop theme')
@@ -584,7 +633,7 @@ function registerSecurity() {
     const action = payload?.action
     if (action !== 'tray' && action !== 'quit') throw new Error('Invalid close action')
     if (payload?.remember) writeCloseBehavior(action)
-    if (action === 'tray') window?.hide()
+    if (action === 'tray') hideWindowToTray()
     else void requestQuit(true)
   })
   ipcMain.handle('desktop:write-clipboard', (event, text) => {

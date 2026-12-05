@@ -93,6 +93,10 @@ func project(entries []domain.ContextEntry, checkpoints []domain.ContextCheckpoi
 		if stub := toolStubs[e.ID]; m.Role == "tool" && stub != "" {
 			m.Content = stub
 		}
+		// The payload never carries the link to its history row; the entry keeps it for replay lookups.
+		if m.Role == "user" && m.SourceMessageID == "" {
+			m.SourceMessageID = e.SourceMessageID
+		}
 		items = append(items, item{message: m, ids: []int64{e.ID}, kind: e.SourceKind})
 	}
 	return orderToolResults(repairInterrupted(items)), nil

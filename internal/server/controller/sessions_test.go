@@ -111,6 +111,14 @@ func (s sessionServiceStub) GetHistoryNav(context.Context, string) ([]sessionsvc
 	return []sessionsvc.HistoryNavItem{}, nil
 }
 
+func (s sessionServiceStub) ListSessionAttachments(context.Context, string) ([]domain.MessageAttachment, error) {
+	return nil, nil
+}
+
+func (s sessionServiceStub) FindSessionAttachment(context.Context, string, string) (*domain.MessageAttachment, error) {
+	return nil, nil
+}
+
 func (s sessionServiceStub) GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (sessionsvc.MessageHistoryPage, error) {
 	messageIDSet := make(map[string]struct{}, len(s.messages))
 	interruptedAssistantIDs := make(map[string]struct{}, len(s.messages))

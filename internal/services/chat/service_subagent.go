@@ -28,6 +28,7 @@ func runtimeConfigFromLLMConfig(cfg *domain.LLMConfig) llmsvc.ModelRuntimeConfig
 		ConfigID: cfg.ID, ProviderID: cfg.ProviderID, Provider: cfg.Provider,
 		BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, Model: cfg.Model, ContextSize: cfg.ContextSize,
 		PresetID: cfg.ProviderPresetID, RegionID: cfg.ProviderRegionID, AuthHeader: cfg.ProviderAuthHeader, Headers: cfg.ProviderHeaders,
+		VisionDisabled: cfg.SupportsVision != nil && !*cfg.SupportsVision,
 	}
 }
 

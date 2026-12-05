@@ -35,6 +35,8 @@ type sessionService interface {
 	RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*domain.Message, error)
 	GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (sessionsvc.MessageHistoryPage, error)
 	GetHistoryNav(ctx context.Context, sessionID string) ([]sessionsvc.HistoryNavItem, error)
+	ListSessionAttachments(ctx context.Context, sessionID string) ([]domain.MessageAttachment, error)
+	FindSessionAttachment(ctx context.Context, sessionID, attachmentID string) (*domain.MessageAttachment, error)
 }
 
 type settingsService interface {
@@ -97,6 +99,9 @@ type skillRuntimeService interface {
 
 type chatUploadService interface {
 	SaveFiles(sessionID string, files []*multipart.FileHeader) ([]chatsvc.UploadedAttachment, error)
+	ReadPersisted(sessionID, contentHash, name string) ([]byte, error)
+	PurgeSession(sessionID string) error
+	SweepSession(sessionID string, referenced []domain.MessageAttachment) error
 }
 
 type chatContextUsageService interface {

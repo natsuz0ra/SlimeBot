@@ -23,6 +23,8 @@ type LLMConfigInput struct {
 	Model             string
 	ContextSize       int
 	ContextSizeSource string
+	// SupportsVision is nil to keep the default (images inline) and false to send images as text.
+	SupportsVision *bool
 }
 
 type LLMConfigCreateInput = LLMConfigInput
@@ -114,6 +116,7 @@ func (s *LLMConfigService) buildConfig(ctx context.Context, input LLMConfigInput
 		config.APIKey = strings.TrimSpace(input.APIKey)
 	}
 	config.ContextSize, config.ContextSizeSource = s.contextSizeForInput(ctx, input)
+	config.SupportsVision = input.SupportsVision
 	return config, nil
 }
 

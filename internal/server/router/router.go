@@ -99,6 +99,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Post("/sessions/{id}/messages/{messageId}/rollback", adapt(httpController.RollbackSessionMessage))
 			api.Get("/sessions/{id}/history-nav", adapt(httpController.ListHistoryNav))
 			api.Post("/sessions/{id}/attachments", adapt(httpController.UploadSessionAttachments))
+			api.Get("/sessions/{id}/attachments/{attachmentId}", adapt(httpController.GetSessionAttachment))
 
 			api.Get("/settings", adapt(httpController.GetSettings))
 			api.Get("/privacy", adapt(httpController.GetPrivacy))

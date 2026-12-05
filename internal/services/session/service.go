@@ -337,15 +337,12 @@ func summarizeHistoryNavContent(raw string) string {
 }
 
 func (s *SessionService) GetHistoryNav(ctx context.Context, sessionID string) ([]HistoryNavItem, error) {
-	lister, ok := s.store.(interface {
-		ListSessionUserMessages(ctx context.Context, sessionID string) ([]domain.Message, error)
-	})
-	if !ok {
-		return []HistoryNavItem{}, nil
-	}
-	messages, err := lister.ListSessionUserMessages(ctx, sessionID)
+	messages, err := s.listUserMessages(ctx, sessionID)
 	if err != nil {
 		return nil, err
+	}
+	if messages == nil {
+		return []HistoryNavItem{}, nil
 	}
 	items := make([]HistoryNavItem, 0, len(messages))
 	for _, msg := range messages {
@@ -541,6 +538,45 @@ func searchSnippet(content, query string) string {
 		snippet += "…"
 	}
 	return snippet
+}
+
+// listUserMessages returns the session's user messages, or nil when the store cannot list them.
+func (s *SessionService) listUserMessages(ctx context.Context, sessionID string) ([]domain.Message, error) {
+	lister, ok := s.store.(interface {
+		ListSessionUserMessages(ctx context.Context, sessionID string) ([]domain.Message, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	return lister.ListSessionUserMessages(ctx, sessionID)
+}
+
+// ListSessionAttachments returns attachment metadata still referenced by the session's user messages.
+func (s *SessionService) ListSessionAttachments(ctx context.Context, sessionID string) ([]domain.MessageAttachment, error) {
+	messages, err := s.listUserMessages(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	attachments := make([]domain.MessageAttachment, 0)
+	for _, message := range messages {
+		attachments = append(attachments, message.Attachments...)
+	}
+	return attachments, nil
+}
+
+// FindSessionAttachment returns one attachment of the session by its id, or nil when it is not referenced any more.
+func (s *SessionService) FindSessionAttachment(ctx context.Context, sessionID, attachmentID string) (*domain.MessageAttachment, error) {
+	attachments, err := s.ListSessionAttachments(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	for _, attachment := range attachments {
+		if attachment.ID == attachmentID {
+			found := attachment
+			return &found, nil
+		}
+	}
+	return nil, nil
 }
 
 func (s *SessionService) Get(ctx context.Context, id string) (*domain.Session, error) {

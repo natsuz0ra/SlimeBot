@@ -600,11 +600,37 @@ func (a *AgentService) RunAgentLoop(
 				return callbacks.OnThinkingChunk(thinkingChunk, thinkingMeta)
 			},
 		}
+		// imageDegrade counts how far inline images were degraded after a provider rejected them:
+		// 0 sends them as prepared, 1..len(imageShrinkLevels) send smaller copies, the last level sends text only.
+		imageDegrade := 0
 		requestModel := func() (*llmsvc.StreamResult, error) {
 			requestCtx := llmsvc.WithPromptCacheScope(ctx, contextRun.PromptCacheScope(modelConfig, cacheScope))
-			return provider.StreamChatWithTools(requestCtx, modelConfig, messages, toolDefs, streamCallbacks)
+			wire := messages
+			if opts.PrepareWireMessages != nil {
+				wire = opts.PrepareWireMessages(messages)
+			}
+			if imageDegrade > 0 {
+				if degraded, ok := degradeImageParts(wire, imageDegrade); ok {
+					wire = degraded
+				}
+			}
+			return provider.StreamChatWithTools(requestCtx, modelConfig, wire, toolDefs, streamCallbacks)
 		}
 		result, err := requestModel()
+		// A provider that refuses image content gets smaller copies first and text only as the last resort.
+		for err != nil && llmsvc.IsImagePayloadRejected(err) && ctx.Err() == nil && chunkBuf.Len() == 0 && !thinkingStarted && imageDegrade < len(imageShrinkLevels)+1 {
+			imageDegrade++
+			probe := messages
+			if opts.PrepareWireMessages != nil {
+				probe = opts.PrepareWireMessages(messages)
+			}
+			if _, changed := degradeImageParts(probe, imageDegrade); !changed && imageDegrade <= len(imageShrinkLevels) {
+				// Nothing can shrink at this level (already small or undecodable); move on without a request.
+				continue
+			}
+			logging.Info("agent_image_degraded", "iteration", i+1, "agent_depth", opts.Depth, "level", imageDegrade)
+			result, err = requestModel()
+		}
 		if err != nil && llmsvc.IsContextWindowExceeded(err) && ctx.Err() == nil && chunkBuf.Len() == 0 && !thinkingStarted && overflowRecoveries < 2 {
 			recovered, recoverErr := contextRun.Prepare(ctx, modelConfig, toolDefs, true)
 			if recoverErr != nil {

@@ -217,6 +217,11 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 			logging.Warn("session_file_checkpoint_cleanup_failed", "session", id, "err", err)
 		}
 	}
+	if h.chatUploads != nil {
+		if err := h.chatUploads.PurgeSession(id); err != nil {
+			logging.Warn("session_attachment_cleanup_failed", "session", id, "err", err)
+		}
+	}
 	c.Status(http.StatusNoContent)
 }
 
@@ -257,6 +262,7 @@ func (h *HTTPController) RollbackSessionMessage(c WebContext) {
 	if h.acpClient != nil {
 		h.acpClient.ForgetSession(sessionID)
 	}
+	h.sweepSessionAttachments(c.Request().Context(), sessionID)
 	c.JSON(http.StatusOK, struct {
 		MessageID string `json:"messageId"`
 		Content   string `json:"content"`
@@ -427,4 +433,19 @@ func (h *HTTPController) GetSession(c WebContext) {
 		return
 	}
 	c.JSON(http.StatusOK, session)
+}
+
+// sweepSessionAttachments drops retained files that no message of the session references any more.
+func (h *HTTPController) sweepSessionAttachments(ctx context.Context, sessionID string) {
+	if h.chatUploads == nil {
+		return
+	}
+	referenced, err := h.sessions.ListSessionAttachments(ctx, sessionID)
+	if err != nil {
+		logging.Warn("session_attachment_list_failed", "session", sessionID, "err", err)
+		return
+	}
+	if err := h.chatUploads.SweepSession(sessionID, referenced); err != nil {
+		logging.Warn("session_attachment_sweep_failed", "session", sessionID, "err", err)
+	}
 }

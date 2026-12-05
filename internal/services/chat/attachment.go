@@ -16,8 +16,29 @@ const (
 	attachmentCategoryImage    = "image"
 	attachmentCategoryAudio    = "audio"
 	attachmentCategoryDocument = "document"
-	maxInlineAttachmentBytes   = 256 * 1024
+	// Audio and PDF keep the small inline budget; providers reject large base64 payloads there.
+	maxInlineAttachmentBytes = 256 * 1024
+	// Images are the one attachment kind vision models routinely accept at several megabytes.
+	maxInlineImageBytes = 5 * 1024 * 1024
 )
+
+// inlineImageMimes are the image formats every vision provider accepts as a data URL.
+// Other image formats (bmp, svg, tiff, ...) degrade to text metadata instead of failing the turn.
+var inlineImageMimes = map[string]struct{}{
+	"image/png":  {},
+	"image/jpeg": {},
+	"image/gif":  {},
+	"image/webp": {},
+}
+
+func isInlineImageMime(mimeType string) bool {
+	_, ok := inlineImageMimes[normalizeImageMime(mimeType)]
+	return ok
+}
+
+func normalizeImageMime(mimeType string) string {
+	return strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+}
 
 // classifyAttachmentCategory maps uploads to image / audio / document.
 // Unknown types become document so uploads are not rejected.
@@ -62,7 +83,8 @@ func detectStoredFileMime(path, headerMime, ext string) string {
 
 // buildUserMessageContentParts builds multimodal parts for the current user turn.
 // fallbackMeta lists attachments that failed to inline so callers can fall back to text metadata.
-func buildUserMessageContentParts(userText string, attachments []UploadedAttachment) ([]llmsvc.ChatMessageContentPart, []string) {
+// inlineImages is false for models configured without vision support; their images become text.
+func buildUserMessageContentParts(userText string, attachments []UploadedAttachment, inlineImages bool) ([]llmsvc.ChatMessageContentPart, []string) {
 	parts := make([]llmsvc.ChatMessageContentPart, 0, len(attachments)+1)
 	if strings.TrimSpace(userText) != "" {
 		parts = append(parts, llmsvc.ChatMessageContentPart{
@@ -72,7 +94,7 @@ func buildUserMessageContentParts(userText string, attachments []UploadedAttachm
 	}
 	fallbackMeta := make([]string, 0)
 	for _, file := range attachments {
-		part, err := buildAttachmentContentPart(file)
+		part, err := buildAttachmentContentPartFor(file, inlineImages)
 		if err != nil {
 			fallbackMeta = append(fallbackMeta, fmt.Sprintf("%s (%s, %d bytes)", file.Name, file.MimeType, file.SizeBytes))
 			continue
@@ -104,15 +126,17 @@ func replaceUserTextContentPart(parts []llmsvc.ChatMessageContentPart, text stri
 	return result
 }
 
-// buildAttachmentContentPart converts one upload to a model part.
+// buildAttachmentContentPart converts one upload to a model part with images inlined.
+func buildAttachmentContentPart(file UploadedAttachment) (llmsvc.ChatMessageContentPart, error) {
+	return buildAttachmentContentPartFor(file, true)
+}
+
+// buildAttachmentContentPartFor converts one upload to a model part.
 // Rules: image -> data URL; wav/mp3 -> input_audio; PDF -> file part.
 // Other documents return an error so the caller can use text metadata/excerpts.
-func buildAttachmentContentPart(file UploadedAttachment) (llmsvc.ChatMessageContentPart, error) {
+func buildAttachmentContentPartFor(file UploadedAttachment, inlineImages bool) (llmsvc.ChatMessageContentPart, error) {
 	if strings.TrimSpace(file.Path) == "" {
 		return llmsvc.ChatMessageContentPart{}, fmt.Errorf("empty file path")
-	}
-	if file.SizeBytes > maxInlineAttachmentBytes && !file.inlineImage {
-		return llmsvc.ChatMessageContentPart{}, fmt.Errorf("attachment too large for inline content")
 	}
 	category := strings.TrimSpace(file.Category)
 	if category == "" {
@@ -120,11 +144,26 @@ func buildAttachmentContentPart(file UploadedAttachment) (llmsvc.ChatMessageCont
 	}
 	switch category {
 	case attachmentCategoryImage:
+		if !inlineImages {
+			return llmsvc.ChatMessageContentPart{}, fmt.Errorf("model is configured without image input")
+		}
+		if !isInlineImageMime(file.MimeType) {
+			return llmsvc.ChatMessageContentPart{}, fmt.Errorf("unsupported inline image format %q", file.MimeType)
+		}
+		if file.SizeBytes > maxInlineImageBytes {
+			return llmsvc.ChatMessageContentPart{}, fmt.Errorf("image too large for inline content")
+		}
 	case attachmentCategoryAudio:
+		if file.SizeBytes > maxInlineAttachmentBytes {
+			return llmsvc.ChatMessageContentPart{}, fmt.Errorf("attachment too large for inline content")
+		}
 		if _, ok := resolveInputAudioFormat(file.MimeType, file.Ext); !ok {
 			return llmsvc.ChatMessageContentPart{}, fmt.Errorf("unsupported inline audio format")
 		}
 	default:
+		if file.SizeBytes > maxInlineAttachmentBytes {
+			return llmsvc.ChatMessageContentPart{}, fmt.Errorf("attachment too large for inline content")
+		}
 		if !isPDFAttachment(file) {
 			return llmsvc.ChatMessageContentPart{}, fmt.Errorf("only PDF documents support inline file content")
 		}
@@ -137,7 +176,7 @@ func buildAttachmentContentPart(file UploadedAttachment) (llmsvc.ChatMessageCont
 
 	switch category {
 	case attachmentCategoryImage:
-		mimeType := normalizeMimeTypeForDataURL(file.MimeType, file.Ext)
+		mimeType := normalizeImageMime(file.MimeType)
 		return llmsvc.ChatMessageContentPart{
 			Type:     llmsvc.ChatMessageContentPartTypeImage,
 			ImageURL: fmt.Sprintf("data:%s;base64,%s", mimeType, encoded),

@@ -154,6 +154,12 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 	})
 
 	chatUpload := chatsvc.NewChatUploadService(cfg.ChatUploadRoot)
+	if err := chatUpload.SweepOrphanSessions(func(sessionID string) bool {
+		_, err := repo.GetSessionByID(context.Background(), sessionID)
+		return err == nil
+	}); err != nil {
+		logging.Warn("attachment_orphan_sweep_failed", "err", err)
+	}
 	memoryService := memorysvc.NewServiceFromSettings(repo)
 	scheduleService := schedulesvc.NewService(repo, nil, schedulesvc.Options{
 		KnownPlatform: platforms.IsKnownPlatform, PlatformSessionLookup: repo.GetPlatformSessionBySessionID,

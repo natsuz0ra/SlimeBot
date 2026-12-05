@@ -95,7 +95,7 @@ onUnmounted(() => {
       <ChevronUp
         :size="14"
         :stroke-width="1.85"
-        class="ml-auto shrink-0 transition-transform duration-150"
+        class="bg-tasks-chevron ml-auto shrink-0"
         :class="open ? 'rotate-180' : ''"
         aria-hidden="true"
       />
@@ -151,17 +151,25 @@ onUnmounted(() => {
 <style scoped>
 .bg-tasks-bar {
   color: var(--text-secondary);
-  background: var(--primary-alpha-05);
+  /* Same surface as the composer input (.input-container.glass-card): fill, alpha and blur. */
+  background: var(--glass-composer);
+  backdrop-filter: blur(20px) saturate(125%);
   border: 1px solid var(--input-border);
   border-bottom: 0;
 }
 .bg-tasks-trigger {
   color: var(--text-primary);
-  transition: background 150ms ease, color 150ms ease;
 }
-.bg-tasks-trigger:hover,
+/* The trigger spans the whole row, so it gets no hover background; only the chevron tints. */
+.bg-tasks-chevron {
+  color: var(--text-secondary);
+  transition: color 150ms ease, transform 150ms ease;
+}
+.bg-tasks-trigger:hover .bg-tasks-chevron,
+.bg-tasks-trigger:focus-visible .bg-tasks-chevron {
+  color: var(--text-primary);
+}
 .bg-tasks-trigger:focus-visible {
-  background: var(--primary-alpha-10);
   outline: none;
 }
 .bg-tasks-trigger:focus-visible,
@@ -182,10 +190,9 @@ onUnmounted(() => {
   50% { opacity: 0.35; }
 }
 .bg-tasks-popover {
-  background: var(--glass-popover, var(--card-bg));
-  backdrop-filter: var(--glass-blur-l2);
+  background: var(--glass-composer);
+  backdrop-filter: blur(20px) saturate(125%);
   border: 1px solid var(--input-border);
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
 }
 .bg-tasks-popover-header {
   color: var(--text-primary);

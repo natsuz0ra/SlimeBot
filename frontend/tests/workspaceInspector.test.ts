@@ -44,6 +44,18 @@ test('agent reveal opens only the selected browser session and removes its liste
   assert.equal(subscribeBrowserReveal(undefined, () => session, () => assert.fail()), undefined)
 })
 
+test('background task popover matches the composer surface and retains keyboard focus', () => {
+  const tasks = readFileSync(new URL('../src/components/chat/BackgroundTasksBar.vue', import.meta.url), 'utf8')
+  const composer = readFileSync(new URL('../src/components/chat/ChatComposer.vue', import.meta.url), 'utf8')
+  const popover = tasks.match(/\.bg-tasks-popover\s*\{([^}]+)\}/)?.[1] ?? ''
+  for (const rule of ['background: var(--glass-composer)', 'backdrop-filter: blur(20px) saturate(125%)']) {
+    assert.ok(popover.includes(rule))
+    assert.ok(composer.includes(rule))
+  }
+  assert.doesNotMatch(popover, /box-shadow/)
+  assert.match(tasks, /:focus-visible\s*\{/)
+  assert.match(tasks, /v-if="open"\s+class="bg-tasks-popover/)
+})
 test('clicking the same agent inspector target toggles it closed', () => {
   assert.equal(shouldToggleCloseAgentInspector(
     { tab: null },

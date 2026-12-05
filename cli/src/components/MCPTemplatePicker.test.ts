@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	MCP_TEMPLATE_COLORS,
-	MCP_TEMPLATE_HINT,
 	MCP_TEMPLATE_TITLE_GAP_LINES,
+	MCPTemplatePicker,
 } from "./MCPTemplatePicker";
 import { MCP_TEMPLATES } from "../types";
 
@@ -18,12 +18,11 @@ test("MCP template picker leaves a single title gap", () => {
 	assert.equal(MCP_TEMPLATE_TITLE_GAP_LINES, 1);
 });
 
-test("MCP template picker hint preserves existing keyboard operations", () => {
-	assert.equal(MCP_TEMPLATE_HINT, "↑↓ navigate · Enter select · Esc cancel");
+test("MCP template picker leaves keyboard guidance to the app footer", () => {
+	assert.doesNotMatch(JSON.stringify(MCPTemplatePicker({ cursor: 0 })), /↑↓ navigate|Enter select|Esc cancel/);
 });
 
-test("MCP template picker palette separates selected, idle, and hint text", () => {
+test("MCP template picker palette separates selected and idle items", () => {
 	assert.notEqual(MCP_TEMPLATE_COLORS.selectedTitle, MCP_TEMPLATE_COLORS.idleTitle);
 	assert.notEqual(MCP_TEMPLATE_COLORS.cursor, MCP_TEMPLATE_COLORS.idleCursor);
-	assert.notEqual(MCP_TEMPLATE_COLORS.title, MCP_TEMPLATE_COLORS.hint);
 });

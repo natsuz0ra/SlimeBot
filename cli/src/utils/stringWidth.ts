@@ -1,4 +1,4 @@
-﻿import emojiRegex from "emoji-regex";
+import emojiRegex from "emoji-regex";
 import { eastAsianWidth } from "get-east-asian-width";
 import stripAnsi from "strip-ansi";
 import { getGraphemeSegmenter } from "./intl.js";
@@ -167,3 +167,17 @@ function stringWidthJavaScript(str: string): number {
 }
 
 export const stringWidth = stringWidthJavaScript;
+
+export function fitTerminalLine(value: string, columns: number): string {
+  if (columns < 1) return "";
+  const text = stripAnsi(value).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+  if (stringWidth(text) <= columns) return text;
+  let result = "";
+  let remaining = columns - stringWidth("…");
+  for (const { segment } of getGraphemeSegmenter().segment(text)) {
+    remaining -= stringWidth(segment);
+    if (remaining < 0) break;
+    result += segment;
+  }
+  return `${result}…`;
+}

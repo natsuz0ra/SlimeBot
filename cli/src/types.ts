@@ -389,6 +389,7 @@ export type ViewMode = "chat" | "menu" | "mcp-editor" | "mcp-template" | "mcp-to
 
 export type MenuKind =
   | "session"
+  | "edit-message"
   | "model"
   | "provider"
   | "provider-preset"
@@ -553,6 +554,7 @@ export const SUPPORTED_COMMANDS: CommandMeta[] = [
   { command: "/subagent_model", description: "Choose sub-agent model", category: "model" },
   { command: "/effort", description: "Set the selected model’s thinking level", category: "model", acceptsArgs: true },
   { command: "/plan", description: "Toggle plan mode (on/off)", category: "workspace" },
+  { command: "/edit", description: "Roll back to a user message and edit it", category: "session" },
   { command: "/checkpoint", description: "Browse file checkpoints, diffs, and rollback", category: "workspace", acceptsArgs: true },
   { command: "/background", description: "Inspect, continue, retry, or stop background tasks", category: "workspace", acceptsArgs: true },
   { command: "/agents", description: "Persistent agents, tasks, and artifacts", category: "workspace", acceptsArgs: true },

@@ -47,11 +47,11 @@ test("buildApprovalQueueRows renders cursor, mark, risk, and summary", () => {
 	], 1, ["call-b"]);
 
 	assert.equal(rows[0].cursor, " ");
-	assert.equal(rows[0].mark, "☐");
+	assert.equal(rows[0].mark, " ");
 	assert.equal(rows[0].riskLabel, "EXEC");
 	assert.match(rows[0].summary, /npm test/);
 	assert.equal(rows[1].cursor, "❯");
-	assert.equal(rows[1].mark, "☑");
+	assert.equal(rows[1].mark, "✓");
 	assert.equal(rows[1].riskLabel, "WRITE");
 	assert.match(rows[1].summary, /ApprovalView\.tsx/);
 });
@@ -65,10 +65,10 @@ test("buildApprovalProgressDots highlights only the current pending item", () =>
 			{ approvalStatus: "pending" },
 		], 2),
 		[
-			{ symbol: "●", color: "green" },
-			{ symbol: "●", color: "red" },
-			{ symbol: "●", color: "yellow" },
-			{ symbol: "○", color: "gray" },
+			{ symbol: "✓", color: "green" },
+			{ symbol: "✕", color: "red" },
+			{ symbol: "?", color: "yellow" },
+			{ symbol: "?", color: "#7c8ba1" },
 		],
 	);
 });
@@ -103,7 +103,7 @@ test("approval rows use spaced pipe separator for MCP-style custom tools", () =>
 	assert.equal(rows[0]?.toolLabel, "github | search_repositories");
 });
 
-test("approval view renders one focused tool with stable shortcut hints", () => {
+test("approval view renders one focused tool and leaves shortcut hints to the footer", () => {
 	const view = ApprovalView({
 		toolName: "",
 		command: "",
@@ -128,10 +128,7 @@ test("approval view renders one focused tool with stable shortcut hints", () => 
 	assert.match(text, /Progress/);
 	assert.match(text, /file_read\.read/);
 	assert.match(text, /README\.md/);
-	assert.match(text, /Y approve/);
-	assert.match(text, /N reject/);
-	assert.match(text, /A approve all/);
-	assert.match(text, /R reject all/);
+	assert.doesNotMatch(text, /Y approve|N reject|A approve all|R reject all/);
 	assert.doesNotMatch(text, /Selected details/);
 	assert.doesNotMatch(text, /Space mark/);
 });

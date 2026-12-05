@@ -114,7 +114,7 @@ test("resolveCommandHintEnter executes zero-arg commands on single Enter and fil
   assert.deepEqual(resolveCommandHintEnter("/usage", 0), { action: "run", command: "/usage" });
 });
 
-test("new 1.36 commands route to checkpoint, compact, context, usage, and background handlers", async () => {
+test("session and workspace commands separate message editing from file checkpoints", async () => {
   const calls: string[] = [];
   const handlers: CliCommandHandlers = {
     newSession: () => calls.push("new"),
@@ -135,6 +135,7 @@ test("new 1.36 commands route to checkpoint, compact, context, usage, and backgr
     showHelp: () => calls.push("help"),
     togglePlanMode: () => calls.push("plan"),
     checkpoint: async () => { calls.push("checkpoints"); },
+    editMessage: async () => { calls.push("edit"); },
     compactContext: async () => { calls.push("compact"); },
     showContext: async () => { calls.push("context"); },
     usage: async () => { calls.push("usage"); },
@@ -144,13 +145,14 @@ test("new 1.36 commands route to checkpoint, compact, context, usage, and backgr
 
   await runCliCommand("/checkpoint", handlers);
   await runCliCommand("/rewind", handlers);
+  await runCliCommand("/edit", handlers);
   await runCliCommand("/compact", handlers);
   await runCliCommand("/context", handlers);
   await runCliCommand("/usage", handlers);
   await runCliCommand("/usage budget 50000", handlers);
   await runCliCommand("/background list", handlers);
 
-  assert.deepEqual(calls, ["checkpoints", "checkpoints", "compact", "context", "usage", "unknown:/usage budget 50000", "bg:list"]);
+  assert.deepEqual(calls, ["checkpoints", "checkpoints", "edit", "compact", "context", "usage", "unknown:/usage budget 50000", "bg:list"]);
 });
 
 test("matchCommandHints ignores completed commands with trailing content", () => {

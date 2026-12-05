@@ -40,6 +40,7 @@ export interface CliCommandHandlers {
   loadMemory: () => Promise<void>;
   background?: (input: string) => void | Promise<void>;
   checkpoint?: (input: string) => Promise<void>;
+  editMessage?: () => Promise<void>;
   compactContext?: () => Promise<void>;
   showContext?: () => Promise<void>;
   usage?: () => Promise<void>;
@@ -69,6 +70,11 @@ export async function runCliCommand(raw: string, handlers: CliCommandHandlers): 
   }
   if (cmd === "/rewind" || cmd.startsWith("/rewind ")) {
     if (handlers.checkpoint) await handlers.checkpoint(cmd.slice(7).trim());
+    else handlers.unknownCommand(cmd);
+    return;
+  }
+  if (cmd === "/edit") {
+    if (handlers.editMessage) await handlers.editMessage();
     else handlers.unknownCommand(cmd);
     return;
   }

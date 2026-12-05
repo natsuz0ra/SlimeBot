@@ -25,6 +25,7 @@ interface UseCliKeyboardProps {
   state: AppState;
   cooperativeView?: boolean;
   menuPageSize?: number;
+  isMenuBusy?: () => boolean;
   dispatch: React.Dispatch<AppAction>;
   socketRef: React.MutableRefObject<CLISocket | null>;
   exit: () => void;
@@ -230,6 +231,7 @@ export function useCliKeyboard({
   state,
   cooperativeView,
   menuPageSize = 5,
+  isMenuBusy,
   dispatch,
   socketRef,
   exit,
@@ -499,6 +501,7 @@ export function useCliKeyboard({
     }
 
     if (state.view === "menu") {
+      if (isMenuBusy?.()) return;
       const current = state.menuItems[state.menuCursor];
       const navigation = getMenuNavigationAction(key, state.menuItems.length, menuPageSize);
       if (navigation) {

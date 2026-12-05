@@ -3,8 +3,7 @@
  */
 
 import { homedir } from "node:os";
-import { wrapText } from "./format.js";
-import { CLI_THEME } from "./theme.js";
+import { CLI_SYMBOLS, CLI_THEME } from "./theme.js";
 
 export function shortenHomePath(dir: string): string {
   const trimmed = (dir || "").trim();
@@ -19,14 +18,9 @@ export function shortenHomePath(dir: string): string {
   return trimmed;
 }
 
-// The workspace shares the terminal with the banner, spacer, separator and
-// context usage. Switch to a single-line banner when these would crowd it out.
-export function terminalWorkspaceLayout(columns: number, rows: number, banner: string[], hasContextUsage: boolean) {
-  const bannerWidth = Math.max(8, columns - 12);
-  const fullBannerHeight = Math.max(3, banner.reduce((height, text) => height + wrapText(text, bannerWidth).split("\n").length, 0));
-  const extraRows = 2 + (hasContextUsage ? 1 : 0);
-  const compactBanner = rows - fullBannerHeight - extraRows < 8;
-  return { compactBanner, height: Math.max(8, rows - (compactBanner ? 1 : fullBannerHeight) - extraRows) };
+export function terminalWorkspaceHeight(rows: number): number {
+  // The banner, spacer and two separators each use one row.
+  return Math.max(6, rows - 4);
 }
 /** Clear screen and move cursor to top-left */
 export function clearScreen(): void {
@@ -60,6 +54,11 @@ export function stripAnsi(str: string): string {
   return str.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "");
 }
 
+export function trimLeadingBlankLines(lines: string[]): string[] {
+  const firstVisible = lines.findIndex(line => stripAnsi(line).trim() !== "");
+  return firstVisible < 0 ? [""] : lines.slice(firstVisible);
+}
+
 /** Visible width of text (length after stripping ANSI) */
 export function visualWidth(str: string): number {
   return stripAnsi(str).length;
@@ -78,6 +77,6 @@ export function setTerminalTitle(title: string): void {
   process.stdout.write(`\x1b]2;${title}\x07`);
 }
 
-export const DOT = "\u25CF"; // ●
+export const DOT = CLI_SYMBOLS.running;
 export const CLI_ACCENT_COLOR = CLI_THEME.accent;
 export const CLI_ACCENT_SOFT_COLOR = CLI_THEME.accentSoft;

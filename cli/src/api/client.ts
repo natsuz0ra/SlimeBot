@@ -116,8 +116,20 @@ export class APIClient {
     }).then(() => {});
   }
 
-  getSessionMessages(id: string, limit = 500): Promise<SessionHistoryPayload> {
-    return this.request(`/api/sessions/${id}/messages?limit=${limit}`);
+  getSessionMessages(id: string, limit = 500, before?: { createdAt: string; seq: number }): Promise<SessionHistoryPayload> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (before) {
+      query.set("before", before.createdAt);
+      query.set("beforeSeq", String(before.seq));
+    }
+    return this.request(`/api/sessions/${encodeURIComponent(id)}/messages?${query}`);
+  }
+
+  rollbackMessage(sessionId: string, messageId: string): Promise<{ messageId: string; content: string; seq: number }> {
+    return this.request(
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/rollback`,
+      { method: "POST" },
+    );
   }
 
   getContextUsage(id: string, modelId: string): Promise<ContextUsage> {

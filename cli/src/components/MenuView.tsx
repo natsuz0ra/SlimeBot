@@ -6,10 +6,8 @@ import { Box, Text, useStdout } from "ink";
 import type React from "react";
 import type { MenuItem } from "../types.js";
 import { wrapText } from "../utils/format.js";
-import { CLI_ACCENT_COLOR } from "../utils/terminal.js";
-import { CLI_THEME } from "../utils/theme.js";
-import { stringWidth } from "../utils/stringWidth.js";
-import { getGraphemeSegmenter } from "../utils/intl.js";
+import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
+import { fitTerminalLine as fitMenuLine, stringWidth } from "../utils/stringWidth.js";
 
 interface MenuViewProps {
 	title: string;
@@ -28,10 +26,10 @@ export const MENU_TITLE_GAP_LINES = 1;
 export const MENU_VISIBLE_LIMIT = 5;
 export const CLI_HINT_COLOR = CLI_THEME.hint;
 export const MENU_ITEM_COLORS = {
-	title: CLI_ACCENT_COLOR,
-	activeCursor: CLI_ACCENT_COLOR,
+	title: CLI_THEME.accent,
+	activeCursor: CLI_THEME.user,
 	inactiveCursor: CLI_THEME.hint,
-	activeTitle: CLI_ACCENT_COLOR,
+	activeTitle: CLI_THEME.accent,
 	inactiveTitle: undefined as string | undefined,
 	description: CLI_THEME.secondary,
 	empty: CLI_THEME.secondary,
@@ -112,15 +110,38 @@ export function getVisibleMenuItems(
 	};
 }
 
-function fitMenuLine(value: string, columns: number): string {
-	const text = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
-	if (stringWidth(text) <= columns) return text;
-	let result = "";
-	for (const { segment } of getGraphemeSegmenter().segment(text)) {
-		if (stringWidth(result + segment) > columns - 1) break;
-		result += segment;
+function formatMenuFooter(position: string, hint: string, width: number): string {
+	if (!position) return fitMenuLine(hint, width);
+	const footer = [position, hint].filter(Boolean).join(" · ");
+	const missingKeys = [
+		["↑", "↓"], ["PgUp", "PgDn"], ["Home", "End"],
+	].map(group => group.filter(key => key === "↑" || key === "↓"
+		? !hint.includes(key)
+		: !new RegExp("\\b" + key + "\\b", "i").test(hint)).join(group[0] === "↑" ? "" : "/")).filter(Boolean);
+	if (stringWidth(footer) <= width) {
+		let line = footer;
+		for (const keys of missingKeys) {
+			const candidate = `${line} · ${keys}`;
+			if (stringWidth(candidate) > width) break;
+			line = candidate;
+		}
+		return line;
 	}
-	return result + "…";
+
+	const exit = /\bEsc(?: [^·|]+)?\s*$/.exec(hint);
+	const actions = hint.slice(0, exit?.index).replace(/\s*[·|]\s*$/, "").trim();
+	// Keep key labels such as "Space toggle" together when there is room for them on the next line.
+	const grouped = actions.split(/(\s+[·|]\s+)/).map((part, index) => index % 2 ? part : part.replace(/ /g, "\u00a0")).join("");
+	const [first = position, ...remaining] = wrapText([position, grouped].filter(Boolean).join(" · "), width).replace(/\u00a0/g, " ").split("\n");
+	const rest = remaining.join("").trim().replace(/^[·|]\s+/, "");
+	const exitLabel = exit && (stringWidth(exit[0].trim()) <= width ? exit[0].trim() : "Esc");
+	let second = rest;
+	if (exitLabel) {
+		const suffix = ` · ${exitLabel}`;
+		const restWidth = width - stringWidth(suffix);
+		second = rest && restWidth > 0 ? fitMenuLine(rest, restWidth).trimEnd() + suffix : exitLabel;
+	}
+	return [fitMenuLine(first.trimEnd().replace(/\s+[·|]$/, ""), width), fitMenuLine(second, width)].filter(Boolean).join("\n");
 }
 
 // Budget display rows, including descriptions and footer, rather than merely
@@ -129,13 +150,9 @@ export function getMenuViewport(items: MenuItem[], cursor: number, columns: numb
 	const width = Math.max(8, columns);
 	const height = Math.max(6, Math.floor(maxHeight));
 	const selected = clampMenuCursor(cursor, items.length);
-	const allHints = hint ? wrapText(hint, width).split("\n") : [];
-	const hintLimit = Math.max(0, height - 5);
-	const hintLines = allHints.slice(0, hintLimit);
-	if (allHints.length > hintLines.length && hintLines.length) {
-		hintLines[hintLines.length - 1] = fitMenuLine(hintLines.at(-1)! + "…", width);
-	}
-	const bodyHeight = Math.max(1, height - 2 - 1 - (hintLines.length ? hintLines.length + 1 : 0));
+	const position = items.length ? `${selected + 1}/${items.length}` : "";
+	const footer = formatMenuFooter(position, hint, width);
+	const bodyHeight = Math.max(1, height - 2 - (footer ? 1 + footer.split("\n").length : 0));
 	const formatted = items.map((item, index) => {
 		const allLines = formatMenuDescriptionLines(item.desc, width);
 		const descriptionLines = allLines.slice(0, Math.min(2, bodyHeight - 1));
@@ -162,8 +179,7 @@ export function getMenuViewport(items: MenuItem[], cursor: number, columns: numb
 	}
 	return {
 		items: formatted.slice(startIndex, endIndex), startIndex, endIndex,
-		hintLines,
-		position: items.length ? fitMenuLine(`${selected + 1}/${items.length} · ↑↓ · PgUp/PgDn · Enter · Esc`, width) : "",
+		footer,
 	};
 }
 
@@ -184,6 +200,7 @@ export function MenuView({
 		maxVisibleItems ?? items.length,
 	);
 	const viewport = maxHeight === undefined ? undefined : getMenuViewport(items, cursor, terminalWidth, maxHeight, hint, maxVisibleItems);
+	const footer = viewport?.footer ?? hint;
 	const rows = viewport?.items ?? visible.items.map((item, index) => ({
 		item, index: visible.startIndex + index,
 		title: truncateMenuTitle(item.title),
@@ -211,7 +228,7 @@ export function MenuView({
 											: MENU_ITEM_COLORS.inactiveCursor
 									}
 								>
-									{selected ? "\u276F" : " "}
+									{selected ? CLI_SYMBOLS.user : " "}
 								</Text>
 								<Text> </Text>
 								<Text
@@ -240,11 +257,12 @@ export function MenuView({
 					);
 				})
 			)}
-			{viewport?.position && <Text color={MENU_ITEM_COLORS.description} wrap="truncate">{viewport.position}</Text>}
-			{(viewport ? viewport.hintLines.length > 0 : hint) && (
+			{footer && (
 				<Box flexDirection="column">
 					<Text> </Text>
-					{(viewport?.hintLines ?? [hint]).map((line, index) => <Text key={index} color={MENU_ITEM_COLORS.hint} wrap={viewport ? "truncate" : "wrap"}>{line}</Text>)}
+					{(viewport ? footer.split("\n") : [footer]).map((line, index) => (
+						<Text key={index} color={MENU_ITEM_COLORS.hint} wrap={viewport ? "truncate" : "wrap"}>{line}</Text>
+					))}
 				</Box>
 			)}
 		</Box>

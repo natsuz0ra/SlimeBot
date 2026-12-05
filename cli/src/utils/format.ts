@@ -202,17 +202,13 @@ export interface WebExtractOutput {
   content: string;
 }
 
-export type LightweightToolKind = "search" | "web" | "file_read";
+export type LightweightToolKind = "search" | "web" | "file_read" | "terminal";
 
 export interface LightweightToolDisplay {
-  toolCallId: string;
-  toolName: string;
-  command: string;
+  entry: TimelineEntry;
   kind: LightweightToolKind;
-  label: string;
   target: string;
   status: ToolCallStatus;
-  error: string;
   count: number;
 }
 
@@ -251,7 +247,7 @@ function baseName(path: string): string {
   return normalized.split("/").pop() || path;
 }
 
-function sanitizeLightweightError(toolName: string, error: string): string {
+export function sanitizeLightweightError(toolName: string, error: string): string {
   const trimmed = error.trim();
   if (!trimmed) return "";
 
@@ -275,10 +271,10 @@ function sanitizeLightweightError(toolName: string, error: string): string {
 
 export function isLightweightToolName(toolName?: string): boolean {
   const name = (toolName || "").trim().toLowerCase();
-  return name === "http_request" ||
+  return name === "exec" || name === "terminal" || name === "http_request" ||
     name === "web_extract" ||
     name === "web_search" ||
-    name === "file_read" ||
+    name === "file_read" || name === "read" || name === "search" || name === "fetch" ||
     name === "grep" ||
     name === "glob" ||
     name === "search_files" ||
@@ -287,8 +283,9 @@ export function isLightweightToolName(toolName?: string): boolean {
 
 function lightweightToolKind(toolName: string): LightweightToolKind {
   const name = toolName.trim().toLowerCase();
-  if (name === "file_read") return "file_read";
-  if (name === "web_extract" || name === "http_request") return "web";
+  if (name === "exec" || name === "terminal") return "terminal";
+  if (name === "file_read" || name === "read") return "file_read";
+  if (name === "web_extract" || name === "http_request" || name === "fetch") return "web";
   return "search";
 }
 
@@ -307,79 +304,75 @@ function fileReadTargetAndCount(params: Record<string, unknown> | undefined): { 
   return { target: filePath || "file", count: 1 };
 }
 
+export function getToolCommandParam(params: Record<string, unknown> | undefined): string {
+  const input = params?.input;
+  const args = isJSONObject(input) ? input : typeof input === "string" ? tryParseJSON(input) : undefined;
+  for (const value of [params?.command, params?.cmd, isJSONObject(args) ? args.command : undefined, isJSONObject(args) ? args.cmd : undefined]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
 export function buildLightweightToolDisplay(entry: TimelineEntry): LightweightToolDisplay | null {
   const toolName = (entry.toolName || "").trim().toLowerCase();
   if (!isLightweightToolName(toolName)) return null;
-  const params = entry.params || {};
+  const outer = entry.params || {};
+  const params = isJSONObject(outer.input) ? { ...outer.input, ...outer } : outer;
   const kind = lightweightToolKind(toolName);
+  const title = normalizedParam(params, "title");
   let target = "";
-  let label = "";
   let count = 1;
 
-  if (toolName === "web_search") {
-    label = "Search";
-    target = normalizedParam(params, "query") || "web";
+  if (kind === "terminal") {
+    target = getToolCommandParam(outer) || normalizedParam(params, "description") || title;
+  } else if (toolName === "web_search" || toolName === "search") {
+    target = normalizedParam(params, "query") || normalizedParam(params, "pattern") || title || "web";
   } else if (toolName === "grep") {
-    label = "Grep";
     target = normalizedParam(params, "pattern") || "content";
     const path = normalizedParam(params, "path");
     const glob = normalizedParam(params, "glob");
     if (path) target += ` in ${path}`;
     if (glob) target += ` (${glob})`;
   } else if (toolName === "glob") {
-    label = "Glob";
     target = normalizedParam(params, "pattern") || "files";
     const path = normalizedParam(params, "path");
     if (path) target += ` in ${path}`;
   } else if (toolName === "search_files" || toolName === "search_file") {
-    label = "Search files";
     target = normalizedParam(params, "query") || normalizedParam(params, "pattern") || "files";
     const path = normalizedParam(params, "path");
     const pattern = normalizedParam(params, "pattern");
     if (path) target += ` in ${path}`;
     if (pattern && !target.includes(pattern)) target += ` (${pattern})`;
-  } else if (toolName === "web_extract") {
-    label = "Browse";
-    target = compactURL(normalizedParam(params, "url")) || "web page";
+  } else if (toolName === "web_extract" || toolName === "fetch") {
+    target = compactURL(normalizedParam(params, "url")) || title || "web page";
   } else if (toolName === "http_request") {
-    label = "Request";
     const method = normalizedParam(params, "method").toUpperCase();
     const url = compactURL(normalizedParam(params, "url"));
     target = [method, url].filter(Boolean).join(" ") || "URL";
   } else {
-    label = "Read";
-    const read = fileReadTargetAndCount(params);
+    const read = fileReadTargetAndCount({ ...params, file_path: params.file_path || params.path || title });
     target = read.count === 1 ? baseName(read.target) : read.target;
     count = read.count;
   }
 
   return {
-    toolCallId: entry.toolCallId || "",
-    toolName: entry.toolName || "",
-    command: entry.command || "",
+    entry,
     kind,
-    label,
     target,
-    status: (entry.status || "completed") as ToolCallStatus,
-    error: sanitizeLightweightError(toolName, entry.error || ""),
+    status: entry.status || "completed",
     count,
   };
 }
 
 export function buildLightweightToolGroupSummary(items: LightweightToolDisplay[]): string {
-  let searches = 0;
-  let webPages = 0;
-  let files = 0;
-  for (const item of items) {
-    if (item.kind === "search") searches += 1;
-    if (item.kind === "web") webPages += 1;
-    if (item.kind === "file_read") files += Math.max(1, item.count);
+  const count = items.reduce((total, item) => total + item.count, 0);
+  switch (items[0]?.kind) {
+    case "terminal": return `Ran ${count} ${count === 1 ? "command" : "commands"}`;
+    case "search": return `Searched ${count} ${count === 1 ? "time" : "times"}`;
+    case "web": return `Fetched ${count} ${count === 1 ? "page" : "pages"}`;
+    case "file_read": return `Read ${count} ${count === 1 ? "file" : "files"}`;
+    default: return "";
   }
-  const parts: string[] = [];
-  if (searches > 0) parts.push(`${searches} ${searches === 1 ? "search" : "searches"}`);
-  if (webPages > 0) parts.push(`${webPages} web ${webPages === 1 ? "page" : "pages"}`);
-  if (files > 0) parts.push(`${files} ${files === 1 ? "file" : "files"} read`);
-  return parts.join(", ");
 }
 
 function decodeCommonEscapes(raw: string): string {
@@ -391,6 +384,39 @@ function decodeCommonEscapes(raw: string): string {
     .replace(/\\t/g, "\t")
     .replace(/\\\\"/g, '"')
     .replace(/\\\\/g, "\\");
+}
+
+export function parseToolResult(raw: string, legacyExec = false) {
+  const parsed = tryParseJSON(raw);
+  const newline = raw.indexOf("\n");
+  // ACP appends the display content after the JSON tool result.
+  const first = parsed === null && newline > 0 && raw.trimStart().startsWith("{") ? tryParseJSON(raw.slice(0, newline)) : null;
+  const data = isJSONObject(parsed) ? parsed : isJSONObject(first) ? first : {};
+  const text = (value: unknown) => typeof value === "string" ? value : "";
+  const stream = (value: unknown) => legacyExec ? decodeCommonEscapes(text(value)) : text(value);
+  const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  const stdout = stream(data.stdout);
+  const stderr = stream(data.stderr);
+  const output = stream(data.output);
+  const exitCode = number(data.exit_code);
+  const durationMs = number(data.duration_ms);
+  const timedOut = data.timed_out === true || data.timeout === true;
+  const completed = typeof data.completed === "boolean" ? data.completed : undefined;
+  const terminal = [data.output, data.stdout, data.stderr].some(value => typeof value === "string") ||
+    exitCode !== undefined || completed !== undefined ||
+    typeof data.timed_out === "boolean" || typeof data.timeout === "boolean";
+  const extra = terminal && isJSONObject(first) ? raw.slice(newline + 1).trimEnd() : "";
+  return {
+    terminal, stdout, stderr, output, extra, exitCode, durationMs, timedOut, completed,
+    truncated: data.truncated === true,
+    shell: text(data.shell), directory: text(data.working_directory),
+    sandbox: text(data.sandbox_mode), permissions: text(data.sandbox_permissions),
+    error: text(data.error), message: text(data.message),
+    matches: number(data.match_count ?? data.matches_count ?? data.total_matches) ?? (Array.isArray(data.matches) ? data.matches.length : undefined),
+    files: number(data.file_count ?? data.files_changed) ?? (Array.isArray(data.files) ? data.files.length : undefined),
+    raw: typeof parsed === "string" ? parsed : raw,
+    structured: isJSONObject(parsed) || Array.isArray(parsed),
+  };
 }
 
 /** Formats one tool text value, attempting JSON pretty-print and common escape decoding. */

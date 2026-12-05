@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { isAxiosError } from 'axios'
 import { CalendarClock, ChevronRight, CircleAlert, CircleCheck, CirclePause, Clock, Play, Plus, RefreshCw } from 'lucide-vue-next'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import AppSelect, { type SelectOption } from '@/components/ui/AppSelect.vue'
@@ -8,7 +9,8 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { useToast } from '@/composables/useToast'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import TaskRunTimeline from '@/components/home/TaskRunTimeline.vue'
-import { scheduleAPI, type CreateScheduledTaskInput, type ScheduledTask, type ScheduledTaskRun, type TaskRunStatus } from '@/api/schedule'
+import { scheduleAPI, type CreateScheduledTaskInput, type DeliverablePlatformTarget, type ScheduledTask, type ScheduledTaskRun, type TaskRunStatus } from '@/api/schedule'
+import { deliveryChoice, deliveryFields, recentDeliveryRoutes } from '@/utils/scheduleDelivery'
 import { taskRunDurationSeconds, taskRunPreview } from '@/utils/scheduleHistory'
 import { renderMarkdown } from '@/utils/markdown'
 import type { LLMConfig, ThinkingLevel } from '@/types/settings'
@@ -18,12 +20,19 @@ const props = defineProps<{ modelOptions: SelectOption[]; models: LLMConfig[]; i
 const toast = useToast()
 const view = ref<'tasks' | 'history'>('tasks')
 const createVisible = ref(false)
-const editingTaskId = ref('')
+const editingTask = ref<ScheduledTask | null>(null)
 const creating = ref(false)
 const taskActionId = ref('')
 const taskForm = ref<HTMLFormElement | null>(null)
-const draft = reactive({ name: '', prompt: '', kind: 'interval' as 'once' | 'interval' | 'cron', runAt: '', intervalMinutes: 60, cronExpr: '0 9 * * *', modelConfigId: '', thinkingLevel: 'off' as ThinkingLevel, workingDirectory: '' })
+const draft = reactive({
+  name: '', prompt: '', kind: 'interval' as ScheduledTask['scheduleKind'], runAt: '', intervalMinutes: 60, cronExpr: '0 9 * * *',
+  modelConfigId: '', thinkingLevel: 'off' as ThinkingLevel, workingDirectory: '', timezone: '',
+  deliveryTarget: 'local', deliveryThreadId: '',
+})
 const { t, locale } = useI18n()
+const platforms = ref<DeliverablePlatformTarget[]>([])
+const deliveryLoadError = ref(false)
+const deliveryOverride = ref<string | null>(null)
 const tasks = ref<ScheduledTask[]>([])
 const runs = ref<ScheduledTaskRun[]>([])
 const taskId = ref('')
@@ -43,6 +52,7 @@ const statuses: Array<'' | TaskRunStatus> = ['', 'running', 'ok', 'error', 'inte
 const statusIcons = { running: Clock, ok: CircleCheck, error: CircleAlert, interrupted: CirclePause }
 let listRequest: AbortController | undefined
 let detailRequest: AbortController | undefined
+let deliveryRequest: AbortController | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 let generation = 0
 let polling = false
@@ -59,6 +69,26 @@ const createModelOptions = computed<SelectOption[]>(() => [
   { value: '', label: t('scheduleDefaultModel') },
   ...props.modelOptions,
 ])
+const recentRoutes = computed(() => recentDeliveryRoutes(platforms.value))
+const selectedDelivery = computed(() => deliveryOverride.value ?? deliveryChoice(recentRoutes.value, draft.deliveryTarget, draft.deliveryThreadId))
+const selectedPlatform = computed(() => platforms.value.find(platform => platform.platform === draft.deliveryTarget.split(':', 1)[0]))
+const deliveryOptions = computed<SelectOption[]>(() => {
+  const options: SelectOption[] = [{ value: 'local', label: t('scheduleDeliveryLocal') }]
+  if (editingTask.value?.sessionId?.startsWith('im-platform-session:') || editingTask.value?.deliveryTarget === 'origin') {
+    options.push({ value: 'origin', label: t('scheduleDeliveryOrigin') })
+  }
+  for (const platform of platforms.value) {
+    if (platform.hasHomeChannel) {
+      options.push({ value: platform.platform, label: t('scheduleDeliveryDefault', { platform: platform.name }) })
+    }
+  }
+  options.push(...recentRoutes.value.map(route => ({ ...route, group: t('scheduleDeliveryRecent') })))
+  options.push({ value: 'custom', label: t('scheduleDeliveryCustom') })
+  if (!options.some(option => option.value === selectedDelivery.value)) {
+    options.push({ value: selectedDelivery.value, label: deliveryLabel(draft.deliveryTarget) })
+  }
+  return options
+})
 
 const thinkingCapability = computed(() => props.models.find(model => model.id === draft.modelConfigId)?.thinking)
 const thinkingOptions = computed(() => buildThinkingOptions(thinkingCapability.value, t))
@@ -149,41 +179,84 @@ function scheduleLabel(task: ScheduledTask) {
   if (task.scheduleKind === 'cron') return t('scheduleCronLabel', { expression: task.cronExpr })
   return t('scheduleOnceLabel', { time: date(task.runAt) })
 }
-function openCreate() {
-  editingTaskId.value = ''
-  const next = new Date(Date.now() + 3600000)
-  const localTime = new Date(next.getTime() - next.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-  Object.assign(draft, { name: '', prompt: '', kind: 'interval', runAt: localTime, intervalMinutes: 60, cronExpr: '0 9 * * *', modelConfigId: '', thinkingLevel: 'off', workingDirectory: props.initialWorkingDirectory ?? '' })
-  createVisible.value = true
+function deliveryLabel(target?: string) {
+  if (!target || target === 'local') return t('scheduleDeliveryLocal')
+  if (target === 'origin') return t('scheduleDeliveryOrigin')
+  if (target.includes(':')) return target
+  return t('scheduleDeliveryDefault', { platform: target })
 }
-function openEditModel(task: ScheduledTask) {
-  editingTaskId.value = task.id
-  draft.modelConfigId = task.modelConfigId ?? ''
-  draft.thinkingLevel = normalizeThinkingLevel(task.thinkingLevel ?? '') ?? 'off'
+function setDeliveryChoice(choice: string) {
+  deliveryOverride.value = choice
+  Object.assign(draft, deliveryFields(choice, recentRoutes.value, draft.deliveryTarget))
+}
+async function loadDeliveryTargets() {
+  deliveryRequest?.abort()
+  const controller = new AbortController()
+  deliveryRequest = controller
+  deliveryLoadError.value = false
+  try {
+    const targets = await scheduleAPI.deliveryTargets(controller.signal)
+    if (!controller.signal.aborted) platforms.value = targets
+  } catch {
+    if (!controller.signal.aborted) deliveryLoadError.value = true
+  }
+}
+function localDateInput(value: Date) {
+  return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+function openCreate() {
+  openTaskDialog()
+}
+function openTaskDialog(task?: ScheduledTask) {
+  editingTask.value = task ?? null
+  deliveryOverride.value = null
+  Object.assign(draft, {
+    name: task?.name ?? '', prompt: task?.prompt ?? '', kind: task?.scheduleKind ?? 'interval',
+    runAt: localDateInput(task?.runAt ? new Date(task.runAt) : new Date(Date.now() + 3600000)),
+    intervalMinutes: task?.intervalMinutes ?? 60, cronExpr: task?.cronExpr ?? '0 9 * * *',
+    modelConfigId: task?.modelConfigId ?? '', thinkingLevel: normalizeThinkingLevel(task?.thinkingLevel ?? '') ?? 'off',
+    workingDirectory: task ? task.workingDirectory ?? '' : props.initialWorkingDirectory ?? '',
+    timezone: task?.timezone ?? '',
+    deliveryTarget: task?.deliveryTarget || 'local', deliveryThreadId: task?.deliveryThreadId ?? '',
+  })
   createVisible.value = true
+  void loadDeliveryTargets()
 }
 async function saveTask() {
   if (creating.value || !taskForm.value?.reportValidity()) return
   creating.value = true
   try {
-    const execution = { modelConfigId: draft.modelConfigId, thinkingLevel: thinkingLevel.value }
-    if (editingTaskId.value) {
-      await scheduleAPI.updateModel(editingTaskId.value, execution)
-      createVisible.value = false
-      await load(true)
-      toast.success(t('scheduleTaskUpdated'))
-      return
+    const task = editingTask.value
+    const fields = {
+      name: draft.name.trim(), prompt: draft.prompt.trim(), workingDirectory: draft.workingDirectory.trim(),
+      modelConfigId: draft.modelConfigId, thinkingLevel: thinkingLevel.value,
+      deliveryTarget: draft.deliveryTarget.trim(), deliveryThreadId: draft.deliveryThreadId.trim(),
     }
     const schedule: CreateScheduledTaskInput['schedule'] = { kind: draft.kind }
-    if (draft.kind === 'once') schedule.runAt = new Date(draft.runAt).toISOString()
+    if (draft.kind === 'once') {
+      schedule.runAt = task?.runAt && localDateInput(new Date(task.runAt)) === draft.runAt
+        ? task.runAt : new Date(draft.runAt).toISOString()
+    }
     if (draft.kind === 'interval') schedule.intervalMinutes = Number(draft.intervalMinutes)
     if (draft.kind === 'cron') schedule.cronExpr = draft.cronExpr.trim()
-    await scheduleAPI.create({ name: draft.name.trim(), prompt: draft.prompt.trim(), workingDirectory: draft.workingDirectory.trim(), ...execution, schedule })
+    if (task) {
+      const input: Partial<CreateScheduledTaskInput> = { ...fields }
+      if (schedule.kind !== task.scheduleKind || schedule.runAt !== task.runAt || schedule.intervalMinutes !== task.intervalMinutes || schedule.cronExpr !== task.cronExpr) {
+        input.schedule = schedule
+      }
+      if (draft.timezone.trim() !== (task.timezone ?? '')) input.timezone = draft.timezone.trim()
+      await scheduleAPI.update(task.id, input)
+    } else {
+      await scheduleAPI.create({ ...fields, schedule, timezone: draft.timezone.trim() })
+      view.value = 'tasks'
+    }
     createVisible.value = false
-    view.value = 'tasks'
-    await load()
-    toast.success(t('scheduleCreated'))
-  } catch { toast.error(t(editingTaskId.value ? 'scheduleEditModelFailed' : 'scheduleCreateFailed')) }
+    await load(Boolean(task))
+    toast.success(t(task ? 'scheduleTaskSaved' : 'scheduleCreated'))
+  } catch (error) {
+    const message = isAxiosError<{ error?: string }>(error) ? error.response?.data?.error : undefined
+    toast.error(message || t(editingTask.value ? 'scheduleEditFailed' : 'scheduleCreateFailed'))
+  }
   finally { creating.value = false }
 }
 async function taskAction(task: ScheduledTask, action: 'pause' | 'resume' | 'run') {
@@ -198,6 +271,7 @@ async function taskAction(task: ScheduledTask, action: 'pause' | 'resume' | 'run
 }
 watch([taskId, status], () => { runs.value = []; hasMore.value = false; void load() })
 watch(detailVisible, visible => { if (!visible) detailRequest?.abort() })
+watch(createVisible, visible => { if (!visible) deliveryRequest?.abort() })
 onMounted(() => {
   void load()
   timer = setInterval(async () => {
@@ -211,7 +285,7 @@ onMounted(() => {
     } finally { polling = false }
   }, 5000)
 })
-onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); clearInterval(timer) })
+onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); deliveryRequest?.abort(); clearInterval(timer) })
 </script>
 
 <template>
@@ -248,12 +322,15 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
       <article v-for="task in loading ? [] : tasks" :key="task.id" class="schedule-task-card">
         <div class="schedule-task-card-heading"><h3>{{ task.name }}</h3><span class="schedule-badge" :class="task.status === 'running' ? 'status-running' : ''">{{ t(`scheduleTaskStatus_${task.status}`) }}</span></div>
         <p class="schedule-task-prompt">{{ task.prompt }}</p>
-        <div class="schedule-rule"><Clock :size="14" :stroke-width="1.75" aria-hidden="true" /><span>{{ scheduleLabel(task) }}</span></div>
+        <div class="schedule-rule">
+          <Clock :size="14" :stroke-width="1.75" aria-hidden="true" /><span>{{ scheduleLabel(task) }}</span>
+          <span class="schedule-badge schedule-destination" v-tooltip="deliveryLabel(task.deliveryTarget)">{{ deliveryLabel(task.deliveryTarget) }}</span>
+        </div>
         <dl class="schedule-task-timing"><div><dt>{{ t('scheduleNextRun') }}</dt><dd>{{ date(task.nextRunAt) }}</dd></div><div><dt>{{ t('scheduleCompletedRuns') }}</dt><dd>{{ task.completedRuns }}</dd></div></dl>
         <div class="schedule-task-actions">
           <button type="button" class="schedule-button schedule-primary" @click="showTaskHistory(task.id)">{{ t('scheduleViewHistory') }}</button>
           <div>
-            <button type="button" class="schedule-button schedule-text-action" @click="openEditModel(task)">{{ t('editConfig') }}</button>
+            <button type="button" class="schedule-button schedule-text-action" @click="openTaskDialog(task)">{{ t('editConfig') }}</button>
             <button v-if="task.status === 'scheduled' || task.status === 'paused'" type="button" class="schedule-button schedule-text-action" :disabled="!!taskActionId" @click="taskAction(task, task.status === 'paused' ? 'resume' : 'pause')">{{ t(task.status === 'paused' ? 'scheduleResume' : 'schedulePause') }}</button>
             <button type="button" class="schedule-button schedule-text-action" :disabled="task.status === 'running' || !!taskActionId" @click="taskAction(task, 'run')"><Play :size="14" :stroke-width="1.75" aria-hidden="true" />{{ t('scheduleRunNow') }}</button>
           </div>
@@ -288,8 +365,13 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
         <button v-for="run in runs" :key="run.id" type="button" class="schedule-run-row" @click="openDetail(run)">
           <span class="schedule-status-icon" :class="`status-${run.status}`"><component :is="statusIcons[run.status]" :size="18" :stroke-width="1.75" aria-hidden="true" /></span>
           <span class="schedule-run-content">
-            <span class="schedule-run-title"><strong>{{ run.taskName }}</strong><span class="schedule-badge" :class="`status-${run.status}`">{{ t(`scheduleRunStatus_${run.status}`) }}</span></span>
+            <span class="schedule-run-title">
+              <strong>{{ run.taskName }}</strong>
+              <span class="schedule-badge" :class="`status-${run.status}`">{{ t(`scheduleRunStatus_${run.status}`) }}</span>
+              <span v-if="run.deliveryStatus" class="schedule-badge" :class="{ 'status-ok': run.deliveryStatus === 'delivered', 'status-error': run.deliveryStatus === 'failed' }">{{ t(`scheduleDeliveryStatus_${run.deliveryStatus}`) }}</span>
+            </span>
             <span class="schedule-preview">{{ preview(run) }}</span>
+            <span v-if="run.deliveryError" class="schedule-preview schedule-delivery-error">{{ run.deliveryError }}</span>
             <span class="schedule-run-meta"><span>{{ date(run.startedAt) }}</span><span>·</span><span>{{ duration(run) }}</span></span>
           </span>
           <ChevronRight :size="16" :stroke-width="1.75" class="schedule-chevron" aria-hidden="true" />
@@ -312,28 +394,42 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
         <div v-else-if="detailError" class="schedule-error" role="alert"><span>{{ t('scheduleDetailFailed') }}</span><button type="button" @click="openDetail(detail)">{{ t('scheduleRetry') }}</button></div>
         <template v-else>
           <div v-if="detail.error || detail.status === 'interrupted'" class="schedule-failure"><h4>{{ t('scheduleErrorDetail') }}</h4><p>{{ detail.status === 'interrupted' ? t('scheduleInterruptedHint') : detail.error }}</p></div>
+          <section v-if="detail.deliveryStatus" class="schedule-delivery-detail">
+            <h4>{{ t('scheduleDeliveryResult') }}</h4>
+            <span class="schedule-badge" :class="{ 'status-ok': detail.deliveryStatus === 'delivered', 'status-error': detail.deliveryStatus === 'failed' }">{{ t(`scheduleDeliveryStatus_${detail.deliveryStatus}`) }}</span>
+            <span v-if="detail.deliveryResolvedTarget">{{ detail.deliveryResolvedTarget }}</span>
+            <p v-if="detail.deliveryError" class="schedule-delivery-error">{{ detail.deliveryError }}</p>
+          </section>
           <section class="schedule-output"><h4>{{ t('scheduleOutput') }}</h4><div v-if="detail.answer" class="bubble-markdown" v-html="renderMarkdown(detail.answer)" /><p v-else>{{ t(detail.status === 'running' ? 'scheduleRunningHint' : 'scheduleNoOutput') }}</p></section>
           <TaskRunTimeline v-if="detail.sessionId" :run-id="detail.id" :run-status="detail.status" />
         </template>
       </div>
     </AppDialog>
-    <AppDialog v-model:visible="createVisible" :title="t(editingTaskId ? 'scheduleEditModel' : 'scheduleCreate')" :confirm-text="t(editingTaskId ? 'save' : 'scheduleCreate')" :confirm-loading="creating" width="540px" @confirm="saveTask">
+    <AppDialog v-model:visible="createVisible" :title="t(editingTask ? 'scheduleEditTask' : 'scheduleCreate')" :confirm-text="t(editingTask ? 'save' : 'scheduleCreate')" :confirm-loading="creating" width="540px" @confirm="saveTask">
       <form ref="taskForm" class="schedule-create-form" @submit.prevent="saveTask">
-        <template v-if="!editingTaskId">
-          <label>{{ t('scheduleTaskName') }}<AppTextInput v-model="draft.name" required maxlength="128" :placeholder="t('scheduleTaskNamePlaceholder')" autofocus /></label>
-          <label>{{ t('scheduleInstructions') }}<textarea v-model="draft.prompt" required maxlength="20000" rows="4" :placeholder="t('scheduleInstructionsPlaceholder')" /></label>
-          <label>{{ t('scheduleRule') }}<AppSelect :model-value="draft.kind" :options="scheduleKindOptions" :aria-label="t('scheduleRule')" class="schedule-form-select" @update:model-value="draft.kind = $event as 'once' | 'interval' | 'cron'" /></label>
-          <label v-if="draft.kind === 'once'">{{ t('scheduleRunAt') }}<input v-model="draft.runAt" required type="datetime-local" /></label>
-          <label v-else-if="draft.kind === 'interval'">{{ t('scheduleIntervalMinutes') }}<input v-model.number="draft.intervalMinutes" required type="number" min="1" max="525600" /></label>
-          <label v-else>{{ t('scheduleCronExpression') }}<AppTextInput v-model="draft.cronExpr" required :placeholder="'0 9 * * *'" /><span>{{ t('scheduleCronHint') }}</span></label>
+        <label>{{ t('scheduleTaskName') }}<AppTextInput v-model="draft.name" required maxlength="128" :placeholder="t('scheduleTaskNamePlaceholder')" autofocus /></label>
+        <label>{{ t('scheduleInstructions') }}<textarea v-model="draft.prompt" required maxlength="20000" rows="4" :placeholder="t('scheduleInstructionsPlaceholder')" /></label>
+        <label>{{ t('scheduleRule') }}<AppSelect :model-value="draft.kind" :options="scheduleKindOptions" :aria-label="t('scheduleRule')" class="schedule-form-select" @update:model-value="draft.kind = $event as ScheduledTask['scheduleKind']" /></label>
+        <label v-if="draft.kind === 'once'">{{ t('scheduleRunAt') }}<input v-model="draft.runAt" required type="datetime-local" /></label>
+        <label v-else-if="draft.kind === 'interval'">{{ t('scheduleIntervalMinutes') }}<input v-model.number="draft.intervalMinutes" required type="number" min="1" max="525600" /></label>
+        <template v-else>
+          <label>{{ t('scheduleCronExpression') }}<AppTextInput v-model="draft.cronExpr" required placeholder="0 9 * * *" /><span>{{ t('scheduleCronHint') }}</span></label>
+          <label>{{ t('scheduleTimezone') }}<AppTextInput v-model="draft.timezone" placeholder="Local" /></label>
         </template>
         <label>{{ t('scheduleTaskModel') }}<AppSelect v-model="draft.modelConfigId" :options="createModelOptions" :aria-label="t('scheduleTaskModel')" class="schedule-form-select" /></label>
         <label>{{ t('thinkingStrength') }}
           <AppSelect v-if="thinkingOptions.length" :model-value="thinkingLevel" :options="thinkingOptions" :aria-label="t('thinkingStrength')" class="schedule-form-select" @update:model-value="draft.thinkingLevel = $event as ThinkingLevel" />
           <span v-else>{{ thinkingStatus }}</span>
         </label>
-        <label v-if="!editingTaskId">{{ t('scheduleWorkingDirectory') }}<AppTextInput v-model="draft.workingDirectory" :placeholder="t('scheduleWorkingDirectoryPlaceholder')" /></label>
-        <p v-if="!editingTaskId">{{ t('scheduleCreateHint') }}</p>
+        <label>{{ t('scheduleWorkingDirectory') }}<AppTextInput v-model="draft.workingDirectory" :placeholder="t('scheduleWorkingDirectoryPlaceholder')" /></label>
+        <label>{{ t('scheduleDeliveryTarget') }}
+          <AppSelect :model-value="selectedDelivery" :options="deliveryOptions" :aria-label="t('scheduleDeliveryTarget')" class="schedule-form-select" @update:model-value="setDeliveryChoice" />
+        </label>
+        <p v-if="deliveryLoadError" class="schedule-delivery-load"><span role="status">{{ t('scheduleDeliveryLoadFailed') }}</span> <button type="button" @click="loadDeliveryTargets">{{ t('scheduleRetry') }}</button></p>
+        <label v-if="selectedDelivery === 'custom'">{{ t('scheduleDeliveryCustomTarget') }}<AppTextInput v-model="draft.deliveryTarget" required maxlength="256" placeholder="telegram:-1001234567" /></label>
+        <label v-if="selectedDelivery !== 'local'">{{ t('scheduleDeliveryThread') }}<AppTextInput v-model="draft.deliveryThreadId" maxlength="128" /></label>
+        <p v-if="selectedPlatform && selectedPlatform.status.state !== 'connected'">{{ t('scheduleDeliveryDisconnected') }}</p>
+        <p v-if="selectedPlatform && selectedPlatform.proactivePushMode !== 'native'">{{ t(`scheduleDeliveryMode_${selectedPlatform.proactivePushMode}`) }}</p>
         <button type="submit" hidden />
       </form>
     </AppDialog>
@@ -549,6 +645,7 @@ button:focus-visible, select:focus-visible {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 .schedule-run-title strong {
   font-size: 13px;
@@ -706,6 +803,17 @@ h4 {
   font-size: 12px;
   line-height: 1.7;
 }
+.schedule-delivery-detail {
+  margin-bottom: 18px;
+  padding: 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.schedule-delivery-detail > span + span { margin-inline-start: 8px; }
+.schedule-delivery-error { color: var(--schedule-danger); overflow-wrap: anywhere; }
+.schedule-delivery-detail p { margin: 8px 0 0; }
 .schedule-output {
   font-size: 13px;
   line-height: 1.8;
@@ -772,7 +880,9 @@ h4 {
 .schedule-task-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .schedule-task-card h3 { line-height: 1.6; overflow-wrap: anywhere; }
 .schedule-task-prompt { font-size: 12px; color: var(--text-secondary); line-height: 1.8; margin: 10px 0 18px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.schedule-rule { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--schedule-muted); margin-top: auto; overflow-wrap: anywhere; }
+.schedule-rule { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 12px; color: var(--schedule-muted); margin-top: auto; overflow-wrap: anywhere; }
+.schedule-destination { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.schedule-delivery-load button { color: var(--sb-brand); cursor: pointer; text-decoration: underline; }
 .schedule-rule > svg { flex-shrink: 0; }
 .schedule-task-timing { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 15px 0; margin: 0; font-size: 11px; }
 .schedule-task-timing dd { color: var(--text-secondary); font-size: 12px; }

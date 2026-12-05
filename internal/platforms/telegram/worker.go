@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf16"
 
 	"slimebot/internal/constants"
@@ -18,14 +19,17 @@ import (
 
 type Worker struct {
 	adapter         *Adapter
+	configID        string
 	policy          platforms.AccessPolicy
 	dedup           *platforms.Deduplicator
 	bot             user
 	dispatcher      *platforms.Dispatcher
 	uploads         platforms.AttachmentRegistrar
 	report          func(error)
-	dispatchInbound func(context.Context, platforms.InboundMessage, platforms.OutboundSender) error
+	dispatchInbound func(context.Context, platforms.InboundMessage, platforms.OutboundSender, func(context.Context, *platforms.InboundMessage) error) error
 	dispatchSlots   chan struct{}
+	commandSlots    chan struct{}
+	forumMenus      map[int64]bool
 	dispatches      sync.WaitGroup
 	cancel          context.CancelFunc
 	done            chan struct{}
@@ -34,6 +38,7 @@ type Worker struct {
 var (
 	_ platforms.RuntimeAdapter   = (*Worker)(nil)
 	_ platforms.ConnectionTester = (*Worker)(nil)
+	_ platforms.ContextualSender = (*Worker)(nil)
 )
 
 const (
@@ -54,19 +59,37 @@ func NewRuntimeAdapter(raw string, deps platforms.AdapterDeps) (platforms.Runtim
 	}
 	w := &Worker{
 		adapter:       NewAdapter(token),
+		configID:      deps.ConfigID,
 		policy:        policy,
 		dedup:         platforms.NewDeduplicator(0, 0),
 		dispatcher:    deps.Dispatcher,
 		uploads:       deps.Uploads,
 		report:        deps.ReportConnection,
 		dispatchSlots: make(chan struct{}, workerMaxConcurrentDispatch),
+		commandSlots:  make(chan struct{}, workerMaxConcurrentDispatch),
+		forumMenus:    make(map[int64]bool),
 	}
-	w.dispatchInbound = deps.Dispatcher.HandleInbound
+	w.dispatchInbound = deps.Dispatcher.HandleInboundPrepared
 	return w, nil
 }
 
 func (w *Worker) Platform() string { return constants.TelegramPlatformName }
 
+func (w *Worker) SendText(chatID, text string) error {
+	return w.adapter.SendText(chatID, text)
+}
+
+func (w *Worker) SendTextWithContext(ctx context.Context, chatID, text string, meta map[string]string) error {
+	return w.adapter.SendTextWithContext(ctx, chatID, text, meta)
+}
+
+func (w *Worker) SendApprovalKeyboard(chatID, text, approveData, rejectData string) error {
+	return w.adapter.SendApprovalKeyboard(chatID, text, approveData, rejectData)
+}
+
+func (w *Worker) SendApprovalWithContext(ctx context.Context, chatID, text, approveData, rejectData string, meta map[string]string) error {
+	return w.adapter.SendApprovalWithContext(ctx, chatID, text, approveData, rejectData, meta)
+}
 func (w *Worker) TestConnection(ctx context.Context) error {
 	_, err := w.adapter.getMe(ctx)
 	return err
@@ -82,6 +105,9 @@ func (w *Worker) Start(ctx context.Context) error {
 	w.done = make(chan struct{})
 	go func() {
 		defer close(w.done)
+		if w.configID != "" {
+			w.launchControl(ctx, w.registerCommandMenus)
+		}
 		w.run(ctx)
 		w.dispatches.Wait()
 	}()
@@ -142,42 +168,51 @@ func (w *Worker) processUpdates(ctx context.Context, adapter *Adapter, updates [
 		if w.dedup.Seen(strconv.FormatInt(item.UpdateID, 10)) {
 			continue
 		}
-		if item.CallbackQuery != nil {
-			w.handleApprovalCallback(ctx, item.CallbackQuery, adapter)
+		if query := item.CallbackQuery; query != nil {
+			if platforms.IsCommandChoice(query.Data) {
+				w.handleCommandCallback(ctx, query, adapter)
+			} else {
+				w.handleApprovalCallback(ctx, query, adapter)
+			}
 			continue
 		}
 		msg := item.Message
 		if msg == nil || msg.From.IsBot {
 			continue
 		}
-		inbound := w.normalizeMessage(msg)
+		inbound, addressed := w.normalizeMessage(msg)
+		if !addressed {
+			continue
+		}
 		if !w.policy.Allows(inbound) {
 			if !w.policy.AllowsSender(inbound.SenderID) {
 				logging.Info("telegram_worker_access_denied", "chat_id", inbound.ChatID, "sender_id", inbound.SenderID)
 			}
 			continue
 		}
-		candidates := collectMediaCandidates(msg)
-		if len(candidates) > 0 {
-			attachmentIDs, attachments, warnErr := w.buildInboundAttachments(ctx, adapter, candidates)
-			inbound.AttachmentIDs = attachmentIDs
-			inbound.Attachments = attachments
-			if warnErr != nil {
-				logging.Warn("telegram_worker_media_partial_failed", "chat_id", inbound.ChatID)
-				if err := adapter.SendTextWithContext(ctx, inbound.ChatID, "Some attachments failed to process and were skipped.", inbound.Metadata); err != nil {
-					logging.Warn("telegram_send_text_failed", "chat_id", inbound.ChatID, "err", err)
-				}
-			}
+		inbound.ShowToolProgress = w.policy.ShowToolProgress
+		w.policy.SetCommandAccess(&inbound)
+		if msg.Chat.IsForum && w.configID != "" {
+			w.registerForumMenu(ctx, msg.Chat.ID)
 		}
-		if inbound.Text == "" && len(inbound.AttachmentIDs) == 0 {
+		candidates := collectMediaCandidates(msg)
+		if inbound.Text == "" && len(candidates) == 0 {
 			continue
 		}
-		w.dispatchInboundAsync(ctx, inbound, adapter)
+		var prepare func(context.Context, *platforms.InboundMessage) error
+		if len(candidates) > 0 {
+			prepare = func(ctx context.Context, inbound *platforms.InboundMessage) error {
+				ids, attachments, err := w.buildInboundAttachments(ctx, adapter, inbound.SessionID, candidates)
+				inbound.AttachmentIDs, inbound.Attachments = ids, attachments
+				return err
+			}
+		}
+		w.dispatchInboundAsync(ctx, inbound, adapter, prepare)
 	}
 	return nextOffset
 }
 
-func (w *Worker) normalizeMessage(msg *message) platforms.InboundMessage {
+func (w *Worker) normalizeMessage(msg *message) (platforms.InboundMessage, bool) {
 	text, entities := msg.Text, msg.Entities
 	if strings.TrimSpace(text) == "" {
 		text, entities = msg.Caption, msg.CaptionEntities
@@ -202,13 +237,21 @@ func (w *Worker) normalizeMessage(msg *message) platforms.InboundMessage {
 		}
 	}
 	text = strings.TrimSpace(text)
-	if command, username, ok := strings.Cut(text, "@"); ok && strings.HasPrefix(command, "/") &&
-		w.bot.Username != "" && strings.EqualFold(username, w.bot.Username) {
-		mentioned = true
-		text = command
+	if strings.HasPrefix(text, "/") && w.bot.Username != "" {
+		end := strings.IndexFunc(text, unicode.IsSpace)
+		if end < 0 {
+			end = len(text)
+		}
+		if command, username, ok := strings.Cut(text[:end], "@"); ok && !strings.Contains(command[1:], "/") {
+			if !strings.EqualFold(username, w.bot.Username) {
+				return platforms.InboundMessage{}, false
+			}
+			mentioned = true
+			text = command + text[end:]
+		}
 	}
 	inbound := platforms.InboundMessage{
-		Platform: w.Platform(), ChatID: strconv.FormatInt(msg.Chat.ID, 10),
+		Platform: w.Platform(), ConfigID: w.configID, ChatID: strconv.FormatInt(msg.Chat.ID, 10),
 		SenderID: strconv.FormatInt(msg.From.ID, 10), MessageID: strconv.FormatInt(msg.MessageID, 10),
 		SenderName:  strings.TrimSpace(msg.From.FirstName + " " + msg.From.LastName),
 		IsGroup:     msg.Chat.Type == "group" || msg.Chat.Type == "supergroup" || msg.Chat.Type == "channel",
@@ -221,11 +264,11 @@ func (w *Worker) normalizeMessage(msg *message) platforms.InboundMessage {
 		inbound.ThreadID = strconv.FormatInt(msg.MessageThreadID, 10)
 		inbound.Metadata = map[string]string{"message_thread_id": inbound.ThreadID}
 	}
-	return inbound
+	return inbound, true
 }
 
 // dispatchInboundAsync dispatches inbound text without blocking the poll loop on approvals.
-func (w *Worker) dispatchInboundAsync(ctx context.Context, inbound platforms.InboundMessage, sender platforms.OutboundSender) {
+func (w *Worker) dispatchInboundAsync(ctx context.Context, inbound platforms.InboundMessage, sender platforms.OutboundSender, prepare func(context.Context, *platforms.InboundMessage) error) {
 	if w == nil || sender == nil {
 		return
 	}
@@ -237,13 +280,17 @@ func (w *Worker) dispatchInboundAsync(ctx context.Context, inbound platforms.Inb
 		return sender.SendText(chatID, text)
 	}
 	if _, isApproval := platforms.ApprovalCommand(inbound.Text); isApproval {
-		if err := w.dispatchInbound(ctx, inbound, sender); err != nil && ctx.Err() == nil {
-			logging.Warn("telegram_worker_approval_reply_failed", "chat_id", chatID)
+		if err := w.dispatchInbound(ctx, inbound, sender, nil); err != nil {
+			inbound.LogDispatchError(err)
 		}
 		return
 	}
+	slots := w.dispatchSlots
+	if platforms.IsControlCommand(inbound.Text) && w.commandSlots != nil {
+		slots = w.commandSlots
+	}
 	select {
-	case w.dispatchSlots <- struct{}{}:
+	case slots <- struct{}{}:
 	default:
 		logging.Warn("telegram_worker_dispatch_throttled", "chat_id", chatID)
 		if err := sendText(ctx, "System is busy. Please try again later."); err != nil {
@@ -255,19 +302,21 @@ func (w *Worker) dispatchInboundAsync(ctx context.Context, inbound platforms.Inb
 	w.dispatches.Add(1)
 	go func() {
 		defer w.dispatches.Done()
-		defer func() { <-w.dispatchSlots }()
+		defer func() { <-slots }()
 		taskCtx, cancel := context.WithTimeout(ctx, workerDispatchTimeout)
 		defer cancel()
-		if err := w.dispatchInbound(taskCtx, inbound, sender); err != nil && ctx.Err() == nil {
-			logging.Warn("telegram_worker_dispatch_failed", "chat_id", chatID)
-			if sendErr := sendText(ctx, "Failed to process the message. Please try again later."); sendErr != nil {
-				logging.Warn("telegram_send_text_failed", "chat_id", chatID, "err", sendErr)
+		if err := w.dispatchInbound(taskCtx, inbound, sender, prepare); err != nil {
+			inbound.LogDispatchError(err)
+			if taskCtx.Err() == nil {
+				if sendErr := sendText(ctx, "Failed to process the message. Please try again later."); sendErr != nil {
+					logging.Warn("telegram_send_text_failed", "chat_id", chatID, "err", sendErr)
+				}
 			}
 		}
 	}()
 }
 
-func (w *Worker) buildInboundAttachments(ctx context.Context, adapter *Adapter, candidates []mediaCandidate) ([]string, []platforms.InboundAttachment, error) {
+func (w *Worker) buildInboundAttachments(ctx context.Context, adapter *Adapter, sessionID string, candidates []mediaCandidate) ([]string, []platforms.InboundAttachment, error) {
 	if len(candidates) > workerMaxAttachmentsPerMsg {
 		candidates = candidates[:workerMaxAttachmentsPerMsg]
 	}
@@ -335,7 +384,7 @@ func (w *Worker) buildInboundAttachments(ctx context.Context, adapter *Adapter, 
 		return nil, nil, nil
 	}
 
-	registered, err := w.uploads.RegisterLocalFiles(constants.MessagePlatformSessionIDFor(constants.TelegramPlatformName), inputs)
+	registered, err := w.uploads.RegisterLocalFiles(sessionID, inputs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -413,7 +462,8 @@ func (w *Worker) handleApprovalCallback(ctx context.Context, query *callbackQuer
 		answer("Approval command is empty.")
 		return
 	}
-	approved, err := w.dispatcher.HandleTelegramApprovalCallback(chatID, data)
+	message := w.callbackMessage(query)
+	approved, err := w.dispatcher.HandleMessageApproval(message, data)
 	if err != nil {
 		answer("Approval failed: request is invalid or has expired.")
 		return

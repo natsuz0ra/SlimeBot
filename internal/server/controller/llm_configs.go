@@ -31,6 +31,7 @@ func (h *HTTPController) CreateLLMConfig(c WebContext) {
 		Model:             req.Model,
 		ContextSize:       req.ContextSize,
 		ContextSizeSource: req.ContextSizeSource,
+		SupportsVision:    req.SupportsVision,
 	})
 	if err != nil {
 		jsonInternalError(c, err)
@@ -55,6 +56,7 @@ func (h *HTTPController) UpdateLLMConfig(c WebContext) {
 		Model:             req.Model,
 		ContextSize:       req.ContextSize,
 		ContextSizeSource: req.ContextSizeSource,
+		SupportsVision:    req.SupportsVision,
 	}); err != nil {
 		jsonInternalError(c, err)
 		return
@@ -81,6 +83,7 @@ type llmConfigPayload struct {
 	Model             string `json:"model"`
 	ContextSize       int    `json:"contextSize"`
 	ContextSizeSource string `json:"contextSizeSource"`
+	SupportsVision    *bool  `json:"supportsVision"`
 }
 
 func bindLLMConfigPayload(c WebContext) (llmConfigPayload, bool) {

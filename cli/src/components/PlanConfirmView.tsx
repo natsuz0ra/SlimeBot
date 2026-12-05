@@ -14,7 +14,6 @@ const PLACEHOLDER = "Type feedback to modify plan...";
 export const PLAN_CONFIRM_SECTION_GAP_LINES = 1;
 export const PLAN_CONFIRM_TITLE_GAP_LINES = PLAN_CONFIRM_SECTION_GAP_LINES;
 export const PLAN_CONFIRM_OPTION_GAP_LINES = 0;
-export const PLAN_CONFIRM_HINT_GAP_LINES = PLAN_CONFIRM_SECTION_GAP_LINES;
 export const PLAN_CONFIRM_COLORS = {
 	title: CLI_THEME.accent,
 	selectedCursor: CLI_ACCENT_COLOR,
@@ -22,7 +21,6 @@ export const PLAN_CONFIRM_COLORS = {
 	idle: CLI_THEME.muted,
 	feedback: undefined as string | undefined,
 	placeholder: CLI_THEME.hint,
-	hint: CLI_THEME.hint,
 } as const;
 
 interface PlanConfirmViewProps {
@@ -108,10 +106,6 @@ export function PlanConfirmView({
 					</Text>
 				)}
 			</Box>
-			{PLAN_CONFIRM_HINT_GAP_LINES > 0 && <Text> </Text>}
-			<Text color={PLAN_CONFIRM_COLORS.hint}>
-				Arrow keys to navigate | Enter to select | Esc to cancel
-			</Text>
 		</Box>
 	);
 }

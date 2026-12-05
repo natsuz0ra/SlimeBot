@@ -35,16 +35,19 @@ import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
 import { useTerminalStore } from '@/stores/terminal'
 import { extractTerminalCommand, canStageTerminalCommand } from '@/utils/terminalLink'
+import { classifyDroppedFiles, extractDroppedFiles } from '@/utils/droppedFiles'
 import { acpAPI } from '@/api/acp'
 import { messagePlatformAPI } from '@/api/messagePlatform'
 import { skillsAPI } from '@/api/skills'
 import { updateAPI } from '@/api/update'
 import { sessionAPI, type HistoryNavItem, type SessionItem } from '@/api/chat'
 import { checkpointAPI } from '@/api/checkpoints'
-import { inspectionState, resolveWorkspacePath, type InspectorAction, type InspectorTab } from '@/utils/workspaceInspector'
+import { inspectionState, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, shouldToggleCloseAgentInspector, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
+import { canManageSession, isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
 import { workspaceAPI, type WorkspaceGitStatus } from '@/api/workspace'
+import type { RailAgentSummary } from '@/utils/cooperative'
 
 const {
   t,
@@ -62,6 +65,8 @@ const searchVisible = ref(false)
 const shortcutsHelpVisible = ref(false)
 const settingsInitialTab = ref<SettingsTabKey>('basic')
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
+const rollingBackMessage = ref(false)
+const rollbackComposerSessionId = ref('')
 const composerFooterRef = ref<HTMLElement | null>(null)
 const composerFooterHeight = ref(0)
 watch(composerFooterRef, (footer, _, onCleanup) => {
@@ -86,7 +91,7 @@ const isDragOver = computed(() => dragDepth.value > 0 && canAcceptChatDrop.value
 const checkpointSessionId = ref<string>()
 const checkpointSession = computed(() => {
   const session = sessions.currentSession
-  if (sessions.canManageCurrentSession && session?.workingDirectory?.trim() && !isTasksWorkspace.value) return session
+  if (sessions.canManageCurrentSession && !sessions.isMessagePlatformSession && session?.workingDirectory?.trim() && !isTasksWorkspace.value) return session
 })
 const privacyMappingTarget = ref<{ id: string; name: string; busy: boolean; error: string }>()
 const announcePrivacyMappingCleared = ref(false)
@@ -175,16 +180,20 @@ const focusedAgent = ref<{ id: string }>()
 const selectedTool = ref<ToolCallLocation>()
 const directAgentTool = computed(() => selectedTool.value && tools.getReplyToolItem(selectedTool.value.messageId, selectedTool.value.toolCallId))
 const requestedPath = ref('')
-const agentSummary = ref<{ agents: { id: string; title: string; status: string; activity: string }[]; active: number; approvals: number }>({
-  agents: [], active: 0, approvals: 0,
+const requestedFile = ref<WorkspaceFileRequest>()
+let fileRequestNonce = 0
+const agentSummary = ref<RailAgentSummary>({
+  current: [], historical: [], active: 0, approvals: 0,
 })
 const checkpointCount = ref<number>()
 const gitStatus = ref<WorkspaceGitStatus>()
 const gitLoading = ref(false)
 const gitFailed = ref(false)
 const workspaceDirectory = computed(() => store.currentWorkingDirectory.trim())
+const previewDirectory = computed(() => workspaceDirectory.value || requestedFile.value?.directory || '')
 const layout = computed(() => inspectionState(railVisible.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen))
 const platform = window.slimebotDesktop?.platform
+const editorAvailable = ref(false)
 let statusRequest: AbortController | undefined
 let checkpointRequest: AbortController | undefined
 
@@ -195,6 +204,7 @@ async function refreshWorkspace() {
 function onBranchSwitched(id: string, branch: string) {
   if (id === store.currentSessionId && gitStatus.value) {
     requestedPath.value = ''
+    requestedFile.value = undefined
     gitStatus.value = { ...gitStatus.value, branch, changes: [], truncated: false }
   }
   void refreshWorkspace()
@@ -228,7 +238,8 @@ function openInspector(action: InspectorAction, focus?: string) {
     openCheckpoints()
     return
   }
-  if (action === 'diff') requestedPath.value = focus ? resolveWorkspacePath(workspaceDirectory.value, focus, platform === 'win32') : ''
+  if (action !== 'files') requestedFile.value = undefined
+  if (action === 'diff') requestedPath.value = focus ? resolveWorkspacePath(workspaceDirectory.value, focus, platform === 'win32') ?? '' : ''
   if (action === 'agents') {
     focusedAgent.value = focus ? { id: focus } : undefined
     selectedTool.value = undefined
@@ -237,8 +248,22 @@ function openInspector(action: InspectorAction, focus?: string) {
   if (action === 'diff') void refreshGitStatus()
 }
 
+function openWorkspaceFile(path: string, lineStart?: number, lineEnd?: number) {
+  const previewPath = resolveWorkspaceFilePreviewPath(workspaceDirectory.value, path, platform === 'win32')
+  if (!previewPath) {
+    toast.warning(t(workspaceDirectory.value ? 'workspaceInvalid' : 'slashNeedsWorkspace'))
+    return
+  }
+  const directory = workspaceDirectory.value || previewPath.slice(0, previewPath.lastIndexOf('/') + 1)
+  requestedFile.value = { path: previewPath, lineStart, lineEnd, nonce: ++fileRequestNonce, directory }
+  openInspector('files')
+}
+
 async function closeInspector() {
   inspectorTab.value = null
+  requestedFile.value = undefined
+  focusedAgent.value = undefined
+  selectedTool.value = undefined
   inspectorWide.value = false
   railVisible.value = true
   await nextTick()
@@ -259,11 +284,28 @@ function toggleUtilityRail() {
   else railVisible.value = !railVisible.value
 }
 
+async function refreshEditorAvailability() {
+  const desktop = window.slimebotDesktop
+  if (!desktop?.isEditorAvailable) {
+    editorAvailable.value = false
+    return
+  }
+  try {
+    editorAvailable.value = await desktop.isEditorAvailable()
+  } catch {
+    editorAvailable.value = false
+  }
+}
+
 async function openDesktopDirectory(inEditor = false) {
   const desktop = window.slimebotDesktop
   if (!workspaceDirectory.value) return
   if (!desktop) {
     toast.warning(t('desktopRequiresApp'))
+    return
+  }
+  if (inEditor && !editorAvailable.value) {
+    toast.warning(t('desktopEditorUnavailable'))
     return
   }
   try {
@@ -286,7 +328,7 @@ async function changeWorkspaceDirectory() {
     if (!path) return
     const selected = await sessionAPI.validateWorkingDirectory(path)
     if (sessionId !== store.currentSessionId || isTasksWorkspace.value) return
-    if (sessionId) await sessions.createSession(selected.path)
+    if (sessionId) await createSession(selected.path)
     else store.setDraftWorkingDirectory(selected.path)
   } catch {
     toast.error(t('workspaceInvalid'))
@@ -313,9 +355,10 @@ async function refreshGitStatus() {
 
 watch([() => store.currentSessionId, workspaceDirectory, isTasksWorkspace], () => {
   requestedPath.value = ''
+  requestedFile.value = undefined
   focusedAgent.value = undefined
   selectedTool.value = undefined
-  agentSummary.value = { agents: [], active: 0, approvals: 0 }
+  agentSummary.value = { current: [], historical: [], active: 0, approvals: 0 }
   checkpointCount.value = undefined
   gitStatus.value = undefined
   gitLoading.value = false
@@ -357,6 +400,12 @@ async function refreshPlatformConfigs() {
   }
 }
 
+function refreshPlatformSessions() {
+  if (configuredPlatforms.value.some(config => config.isEnabled)) {
+    void store.loadSessions(true).catch(() => {})
+  }
+}
+
 let settingsTrigger: HTMLElement | null = null
 watch(() => ui.settingsVisible, async visible => {
   if (visible) {
@@ -372,7 +421,7 @@ watch(() => ui.settingsVisible, async visible => {
 
 async function toggleSessionPin(session: SessionItem) {
   sessions.activeSessionMenu = null
-  if (pinning.has(session.id)) return
+  if (isMessagePlatformSessionId(session.id) || pinning.has(session.id)) return
   pinning.add(session.id)
   try { await store.setSessionPinned(session.id, !session.isPinned) }
   catch { toast.error(t('sessionPinFailed')) }
@@ -381,8 +430,8 @@ async function toggleSessionPin(session: SessionItem) {
 
 function showSessionExport(session?: SessionItem) {
   sessions.activeSessionMenu = null
-  if (session) exportSession.value = session
-  else toast.warning(t('slashNeedsSession'))
+  if (!session) toast.warning(t('slashNeedsSession'))
+  else if (canManageSession(session.id)) exportSession.value = session
 }
 
 function runSlashAction(command: WorkspaceCommand) {
@@ -440,6 +489,29 @@ async function appendToComposer(text: string) {
   composerRef.value?.focusAtEnd()
 }
 
+async function rollbackMessageForEdit(messageId: string) {
+  const sessionId = store.currentSessionId
+  if (!sessionId || rollingBackMessage.value) return
+  rollingBackMessage.value = true
+  try {
+    const result = await store.rollbackMessageForEdit(messageId)
+    if (!result || store.currentSessionId !== sessionId || isTasksWorkspace.value) return
+    // Keep editing in the footer even after rolling back the entire history.
+    if (store.messages.length === 0) rollbackComposerSessionId.value = sessionId
+    const sameValue = composer.inputValue === result.content
+    composer.inputValue = result.content
+    await nextTick()
+    if (store.currentSessionId !== sessionId || isTasksWorkspace.value) return
+    if (sameValue) composerRef.value?.restoreEditorValue()
+    composerRef.value?.focusAtEnd()
+    if (!models.externalEngine) void store.refreshContextUsage(models.selectedModelId)
+  } catch {
+    toast.error(t('messageEditFailed'))
+  } finally {
+    rollingBackMessage.value = false
+  }
+}
+
 watch([() => store.currentSessionId, isTasksWorkspace], () => {
   checkpointSessionId.value = undefined
   privacyMappingTarget.value = undefined
@@ -480,6 +552,11 @@ async function openTasks() {
   ui.topMenuVisible = false
   sessions.activeSessionMenu = null
   await router.push('/tasks')
+}
+async function createSession(workingDirectory?: string) {
+  await sessions.createSession(workingDirectory)
+  await nextTick()
+  composerRef.value?.focus()
 }
 async function pickChat(id: string) {
   await sessions.pickSession(id)
@@ -549,29 +626,16 @@ function onChatDrop(event: DragEvent) {
   }
   const dt = event.dataTransfer
   if (!dt) return
-  const droppedFiles: File[] = []
-  let hasDirectory = false
-  if (dt.items && dt.items.length > 0) {
-    for (let i = 0; i < dt.items.length; i += 1) {
-      const item = dt.items[i]
-      if (!item || item.kind !== 'file') continue
-      const entry = (item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }).webkitGetAsEntry?.()
-      if (entry?.isDirectory) {
-        hasDirectory = true
-        continue
-      }
-      const file = item.getAsFile()
-      if (file) droppedFiles.push(file)
-    }
-  } else if (dt.files && dt.files.length > 0) {
-    droppedFiles.push(...Array.from(dt.files))
-  }
-  if (hasDirectory) {
+  const candidates = extractDroppedFiles(dt, file => window.slimebotDesktop?.getPathForFile?.(file) || '')
+  if (candidates.some(candidate => candidate.isDirectory && !candidate.path)) {
     toast.warning(t('uploadFolderNotSupported'))
   }
-  if (droppedFiles.length > 0) {
-    composerRef.value?.addFiles(droppedFiles)
-  }
+  const { attachments, references } = classifyDroppedFiles(candidates, {
+    workspaceDirectory: workspaceDirectory.value,
+    isWindows: window.slimebotDesktop?.platform === 'win32',
+  })
+  if (attachments.length > 0) composerRef.value?.addFiles(attachments)
+  if (references.length > 0) void composerRef.value?.insertReferences(references)
 }
 function onWindowDragOver(event: DragEvent) {
   if (hasFileTransfer(event)) event.preventDefault()
@@ -616,14 +680,23 @@ const {
 
 provideChatContext({
   sendToTerminal,
+  openWorkspaceFile,
   openWorkspaceDiff: path => openInspector('diff', path),
   openAgentDetails: (id, tool) => {
+    if (shouldToggleCloseAgentInspector(
+      { tab: inspectorTab.value, focusedAgentId: focusedAgent.value?.id, selectedTool: selectedTool.value },
+      { agentId: id, tool },
+    )) {
+      void closeInspector()
+      return
+    }
     openInspector('agents', id)
     selectedTool.value = tool
   },
   waiting: computed(() => store.waiting),
   planGenerating: computed(() => store.planGenerating),
-  latestEditableUserMessageId: computed(() => store.latestEditableUserMessageId),
+  canEditUserMessage: store.isEditableUserMessage,
+  rollingBackMessage: computed(() => rollingBackMessage.value || store.rollingBackMessage),
   isStreamingMessage: store.isStreamingMessage,
   getReplyToolCount: tools.getReplyToolCount,
   getReplyToolSummary: tools.getReplyToolSummary,
@@ -641,7 +714,7 @@ provideChatContext({
   approveToolCall: store.approveToolCall,
   approveAllPendingToolCalls: store.approveAllPendingToolCalls,
   rejectAllPendingToolCalls: store.rejectAllPendingToolCalls,
-  sendEditedMessage: (messageId, content) => store.sendEditedMessage(messageId, content, models.selectedModelId, models.thinkingLevel, models.subagentModelId),
+  rollbackMessageForEdit,
   isFailedUserMessage: store.isFailedUserMessage,
   isAssistantErrorMessage: store.isAssistantErrorMessage,
   isChatAssistantAvatarAnimated,
@@ -681,7 +754,7 @@ const { isMac, isDesktop } = useHomeShortcuts({
         searchVisible.value = !searchVisible.value
         break
       case 'new-session':
-        void sessions.createSession().then(() => nextTick(() => composerRef.value?.focus()))
+        void createSession()
         break
       case 'toggle-sidebar':
         toggleLeftSidebar()
@@ -708,6 +781,9 @@ const { isMac, isDesktop } = useHomeShortcuts({
 
 onMounted(() => {
   window.addEventListener('focus', refreshWorkspace)
+  window.addEventListener('focus', refreshPlatformSessions)
+  window.addEventListener('focus', refreshEditorAvailability)
+  void refreshEditorAvailability()
   void refreshSlashSkills()
   void refreshPlatformConfigs()
   void terminal.refresh().catch(() => {})
@@ -720,6 +796,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('focus', refreshWorkspace)
+  window.removeEventListener('focus', refreshPlatformSessions)
+  window.removeEventListener('focus', refreshEditorAvailability)
   checkpointRequest?.abort()
   statusRequest?.abort()
   platformConfigsRequest?.abort()
@@ -783,7 +861,6 @@ onUnmounted(() => {
         <HomeSidebar
           v-if="layout.sidebar"
           :sessions="store.sessions"
-          :configured-platforms="configuredPlatforms"
           :current-session-id="isTasksWorkspace ? undefined : store.currentSessionId"
           :tasks-active="isTasksWorkspace"
           :is-dark="isDark"
@@ -791,7 +868,8 @@ onUnmounted(() => {
           :update-available="hasUpdateAvailable"
           :update-latest-version="updateLatestVersion"
           :set-sidebar-list-ref="sessions.setSidebarListRef"
-          @create-session="sessions.createSession"
+          :draft-session-ids="sessions.draftSessionIds"
+          @create-session="createSession"
           @pick-session="pickChat"
           @toggle-session-menu="ui.toggleSessionMenu"
           @toggle-sidebar="toggleLeftSidebar"
@@ -810,7 +888,7 @@ onUnmounted(() => {
             type="button"
             class="sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
             :aria-label="t('scheduleToggleSidebar')"
-            :title="t('scheduleToggleSidebar')"
+            v-tooltip="t('scheduleToggleSidebar')"
             @click="ui.toggleSidebar"
           >
             <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
@@ -843,14 +921,14 @@ onUnmounted(() => {
         >
           <template #right>
             <button type="button" class="desktop-icon" :aria-pressed="layout.rail" :aria-label="t('desktopUtilityRail')"
-              :title="t('desktopUtilityRail')" @click="toggleUtilityRail"><List :size="16" aria-hidden="true" /></button>
-            <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" :title="t('terminalTitle') + (isMac ? ' (⌘`)' : ' (Ctrl+`)')"
+              v-tooltip="t('desktopUtilityRail')" @click="toggleUtilityRail"><List :size="16" aria-hidden="true" /></button>
+            <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" v-tooltip="t('terminalTitle') + (isMac ? ' (⌘`)' : ' (Ctrl+`)')"
               :aria-label="t('terminalTitle')" @click="toggleTerminal">
               <PanelBottom :size="16" aria-hidden="true" />
               <span v-if="terminal.hasRunning && !terminal.isOpen" class="terminal-header-dot" />
             </button>
             <button ref="inspectorButton" type="button" class="desktop-icon" :aria-pressed="Boolean(inspectorTab)"
-              :aria-label="t('desktopOpenInspector')" :title="t('desktopOpenInspector')"
+              :aria-label="t('desktopOpenInspector')" v-tooltip="t('desktopOpenInspector')"
               @click="inspectorTab ? closeInspector() : openInspector('launcher')"><PanelRight :size="16" aria-hidden="true" /></button>
           </template>
         </HomeHeaderBar>
@@ -880,12 +958,12 @@ onUnmounted(() => {
               <div class="chat-drop-card">
                 <Paperclip :size="24" :stroke-width="1.75" aria-hidden="true" />
                 <div class="chat-drop-title">{{ store.waiting ? t('uploadDropBlockedStreaming') : t('uploadDropTitle') }}</div>
-                <div v-if="!store.waiting" class="chat-drop-hint">{{ t('uploadTipLine2') }}</div>
+                <div v-if="!store.waiting" class="chat-drop-hint">{{ t('uploadDropHint') }}</div>
               </div>
             </div>
           </Transition>
           <!-- ───── Empty session: welcome + composer ───── -->
-          <template v-if="ui.isEmptySession">
+          <template v-if="ui.isEmptySession && store.currentSessionId !== rollbackComposerSessionId">
           <div class="welcome-stage flex-1 flex flex-col items-center justify-center px-4 pb-8">
             <!-- Loading -->
             <div v-if="ui.loading" class="sb-text-muted flex items-center gap-2 text-sm mb-8">
@@ -923,6 +1001,7 @@ onUnmounted(() => {
                   :send-disabled="composer.sendDisabled"
                   :stop-disabled="composer.stopDisabled"
                   :is-streaming="store.waiting"
+                  :background-tasks="store.backgroundTasks"
                   :background-task-count="store.backgroundTaskCount"
                   :pending-files="composer.pendingFiles"
                   :context-usage="null"
@@ -937,9 +1016,11 @@ onUnmounted(() => {
                     :slash-commands="slashCommands"
                   :external-engine="models.externalEngine"
                   @slash-action="runSlashAction"
+                  @open-file="openWorkspaceFile"
                   @send="composer.sendMessage"
                   @stop="composer.stopMessage"
-                @stop-background="store.stopBackgroundTasks"
+                  @stop-background="store.stopBackgroundTasks"
+                  @stop-background-task="store.stopBackgroundTask"
                   @compact-context="store.compactContext(models.selectedModelId)"
                   @files-change="composer.onSelectFiles"
                   @remove-file="composer.removePendingFile"
@@ -997,6 +1078,7 @@ onUnmounted(() => {
                 :send-disabled="composer.sendDisabled"
                 :stop-disabled="composer.stopDisabled"
                 :is-streaming="store.waiting"
+                :background-tasks="store.backgroundTasks"
                 :background-task-count="store.backgroundTaskCount"
                 :pending-files="composer.pendingFiles"
                 :context-usage="models.externalEngine || store.messages.length === 0 ? null : store.contextUsage"
@@ -1012,10 +1094,12 @@ onUnmounted(() => {
                 :external-engine="models.externalEngine"
                 :prompt-suggestion="composer.promptSuggestion"
                 @slash-action="runSlashAction"
+                @open-file="openWorkspaceFile"
                 @dismiss-prompt-suggestion="composer.clearPromptSuggestion"
                 @send="composer.sendMessage"
                 @stop="composer.stopMessage"
                 @stop-background="store.stopBackgroundTasks"
+                @stop-background-task="store.stopBackgroundTask"
                 @compact-context="store.compactContext(models.selectedModelId)"
                 @files-change="composer.onSelectFiles"
                 @remove-file="composer.removePendingFile"
@@ -1048,7 +1132,8 @@ onUnmounted(() => {
               :directory="workspaceDirectory" :session-id="store.currentSessionId || undefined" :git="gitStatus" :git-failed="gitFailed"
               :branch-busy="store.waiting || store.backgroundTaskCount > 0" @branch-switched="onBranchSwitched"
               :checkpoint-count="checkpointCount" :can-checkpoint="Boolean(checkpointSession)"
-              :agents="agentSummary.agents" :active-agents="agentSummary.active" :resizing="utilityRailResizing"
+              :current-agents="agentSummary.current" :historical-agents="agentSummary.historical"
+              :active-agents="agentSummary.active" :resizing="utilityRailResizing" :editor-available="editorAvailable"
               @folder="openDesktopDirectory()" @change-directory="changeWorkspaceDirectory"
               @editor="openDesktopDirectory(true)" @launcher="openInspector('launcher')"
               @diff="openInspector('diff')" @checkpoints="openCheckpoints" @agents="openInspector('agents', $event)"
@@ -1063,10 +1148,11 @@ onUnmounted(() => {
             :truncated="gitStatus?.truncated" :active-agents="agentSummary.active" :pending-approvals="agentSummary.approvals"
             :can-checkpoint="Boolean(checkpointSession)" @select="openInspector" @widen="inspectorWide = !inspectorWide" @custom-resize="inspectorWide = false" @close="closeInspector()">
             <template #workspace>
-              <WorkspaceDrawer v-if="store.currentSessionId && workspaceDirectory"
-                :session-id="store.currentSessionId" :directory="workspaceDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"
-                :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed" :requested-path="requestedPath"
-                :can-quote="!sessions.isMessagePlatformSession" :can-checkpoint="Boolean(checkpointSession)"
+              <WorkspaceDrawer v-if="(store.currentSessionId && workspaceDirectory) || (inspectorTab === 'files' && previewDirectory)"
+                :session-id="workspaceDirectory ? store.currentSessionId || '' : ''" :directory="previewDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"
+                :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed"
+                :requested-path="requestedPath" :requested-file="requestedFile"
+                :can-quote="!sessions.isMessagePlatformSession" :can-checkpoint="Boolean(checkpointSession)" :editor-available="editorAvailable"
                 @refresh="refreshWorkspace" @quote="quoteWorkspacePath" @checkpoints="openCheckpoints"
               />
               <p v-else class="desktop-panel-empty">{{ t('slashNeedsWorkspace') }}</p>
@@ -1079,7 +1165,7 @@ onUnmounted(() => {
                 />
               </div>
               <CooperativePanel inline :active-pane="inspectorTab === 'agents' && !directAgentTool" :focused-agent="focusedAgent"
-                :session-id="store.currentSessionId" @summary="agentSummary = $event"
+                :session-id="store.currentSessionId" :session-waiting="store.waiting" @summary="agentSummary = $event"
                 @settled="id => { if (!store.waiting) { void store.loadNewMessagesForSession(id); void refreshWorkspace() } }"
               />
               <p v-if="inspectorTab === 'agents' && !store.currentSessionId" class="desktop-panel-empty">{{ t('slashNeedsSession') }}</p>
@@ -1093,12 +1179,13 @@ onUnmounted(() => {
     <!-- ───── Floating session menu ───── -->
     <Transition name="session-menu-pop">
       <div
-        v-if="sessions.activeSessionMenu && floatingSession"
+        v-if="sessions.activeSessionMenu && floatingSession && canManageSession(floatingSession.id)"
         class="floating-session-menu fixed z-[80] w-40 rounded-xl py-1 overflow-hidden"
         :style="{ left: `${sessions.activeSessionMenu.x}px`, top: `${sessions.activeSessionMenu.y}px` }"
         @click.stop
       >
         <button
+          v-if="!isMessagePlatformSessionId(floatingSession.id)"
           type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
           @click="toggleSessionPin(floatingSession)"
         >

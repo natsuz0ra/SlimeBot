@@ -60,11 +60,12 @@ export function useCliSocket({
       },
       onBackgroundError: (error) => {dispatch({ type: "APPEND_ENTRY", entry: { kind: "system", content: error } });},
       onBackgroundTasks: (tasks) => {
-        socket.backgroundTasks = new Map(tasks.map(task => [task.taskId, task]));
+        const terminal = new Set(["finished", "failed", "stopped", "completed", "interrupted"]);
+        socket.backgroundTasks = new Map(tasks.filter(task => !terminal.has(task.status)).map(task => [task.taskId, task]));
         onBackgroundCountChange?.(socket.backgroundTasks.size);
       },
       onBackgroundTask: (task) => {
-        if (["finished", "failed", "stopped", "completed"].includes(task.status)) socket.backgroundTasks.delete(task.taskId);
+        if (["finished", "failed", "stopped", "completed", "interrupted"].includes(task.status)) socket.backgroundTasks.delete(task.taskId);
         else socket.backgroundTasks.set(task.taskId, task);
         onBackgroundCountChange?.(socket.backgroundTasks.size);
         if (task.status === "running") dispatch({ type: "APPEND_ENTRY", entry: { kind: "system", content: `Background task ${task.processId} is running. Completion will resume this conversation. Use /background to inspect or stop.` } });

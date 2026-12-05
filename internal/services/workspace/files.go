@@ -168,33 +168,58 @@ func hiddenEntry(name string) bool {
 	}
 }
 
-func ReadFile(directory, relative string) (FilePreview, error) {
-	root, err := canonicalRoot(directory)
-	if err != nil {
-		return FilePreview{}, err
+// ReadFile previews a workspace-relative file or an absolute local file. Relative
+// paths remain confined to the workspace; absolute paths are resolved before opening.
+func ReadFile(directory, targetPath string) (FilePreview, error) {
+	trimmed := strings.TrimSpace(targetPath)
+	if trimmed == "" || strings.ContainsRune(trimmed, '\x00') {
+		return FilePreview{}, ErrInvalidPath
 	}
-	target, err := resolveSafePath(root, relative, false)
-	if err != nil {
-		return FilePreview{}, err
-	}
-	fs, err := os.OpenRoot(root)
-	if err != nil {
-		return FilePreview{}, err
-	}
-	defer fs.Close()
-	info, err := fs.Stat(target)
-	if err != nil {
-		return FilePreview{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return FilePreview{}, ErrNotFile
-	}
-	f, err := openReadOnly(fs, target)
-	if err != nil {
-		return FilePreview{}, err
+
+	var f *os.File
+	var resultPath string
+	if filepath.IsAbs(trimmed) {
+		resolved, err := filepath.EvalSymlinks(trimmed)
+		if err != nil {
+			return FilePreview{}, err
+		}
+		opened, err := os.Open(resolved)
+		if err != nil {
+			return FilePreview{}, err
+		}
+		f = opened
+		resultPath = filepath.ToSlash(resolved)
+	} else {
+		root, err := canonicalRoot(directory)
+		if err != nil {
+			return FilePreview{}, err
+		}
+		target, err := resolveSafePath(root, trimmed, false)
+		if err != nil {
+			return FilePreview{}, err
+		}
+		fs, err := os.OpenRoot(root)
+		if err != nil {
+			return FilePreview{}, err
+		}
+		defer fs.Close()
+		info, err := fs.Stat(target)
+		if err != nil {
+			return FilePreview{}, err
+		}
+		if !info.Mode().IsRegular() {
+			return FilePreview{}, ErrNotFile
+		}
+		opened, err := openReadOnly(fs, target)
+		if err != nil {
+			return FilePreview{}, err
+		}
+		f = opened
+		resultPath = filepath.ToSlash(filepath.Clean(trimmed))
 	}
 	defer f.Close()
-	info, err = f.Stat()
+
+	info, err := f.Stat()
 	if err != nil {
 		return FilePreview{}, err
 	}
@@ -205,12 +230,12 @@ func ReadFile(directory, relative string) (FilePreview, error) {
 	if err != nil {
 		return FilePreview{}, fmt.Errorf("read workspace file: %w", err)
 	}
-	result := FilePreview{Path: filepath.ToSlash(filepath.Clean(relative)), Size: info.Size()}
+	result := FilePreview{Path: resultPath, Size: info.Size()}
 	result.Truncated = len(data) > MaxPreviewBytes
 	result.Binary = bytes.Contains(data[:min(8192, len(data))], []byte{0})
 	if !result.Binary {
 		result.Content = string(data[:min(MaxPreviewBytes, len(data))])
-		result.Language = fileLanguage(relative)
+		result.Language = fileLanguage(resultPath)
 	}
 	return result, nil
 }

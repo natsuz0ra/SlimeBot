@@ -22,6 +22,7 @@ const props = withDefaults(defineProps<{
   size?: 'sm' | 'xs'
   block?: boolean
   ariaLabel?: string
+  hideOptionIcons?: boolean
 }>(), {
   disabled: false,
   placeholder: '',
@@ -195,7 +196,7 @@ onUnmounted(() => {
           @keydown="onOptionKeydown"
         >
           <template v-for="(opt, index) in options" :key="opt.value">
-            <div v-if="opt.group && (index === 0 || options[index - 1]?.group !== opt.group)" class="select-group-label"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="14" />{{ opt.group }}</div>
+            <div v-if="opt.group && (index === 0 || options[index - 1]?.group !== opt.group)" class="select-group-label"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="16" /><span>{{ opt.group }}</span></div>
             <button
               type="button"
               role="option"
@@ -209,7 +210,7 @@ onUnmounted(() => {
               @click="select(opt.value)"
             >
               <span class="min-w-0 flex-1">{{ opt.label }}</span>
-              <ProviderIcon v-if="opt.icon || opt.providerProtocol" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
+              <ProviderIcon v-if="!hideOptionIcons && (opt.icon || opt.providerProtocol)" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
               <span v-if="opt.value === modelValue" class="select-option-dot w-1.5 h-1.5 rounded-full flex-shrink-0" aria-hidden="true" />
             </button>
           </template>
@@ -258,7 +259,7 @@ onUnmounted(() => {
   max-height: min(320px, 60vh);
   overflow-y: auto;
 }
-.select-group-label { display: flex; align-items: center; gap: 6px; padding: 9px 12px 4px; border-top: 1px solid var(--menu-border); color: var(--text-muted); font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.select-group-label { display: flex; align-items: center; gap: 7px; padding: 9px 12px 5px; border-top: 1px solid var(--menu-border); color: var(--text-secondary); font-size: 12px; font-weight: 600; letter-spacing: .01em; }
 .select-group-label:first-child { border-top: 0; }
 
 .select-option-active {

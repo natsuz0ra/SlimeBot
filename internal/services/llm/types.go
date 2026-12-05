@@ -54,6 +54,8 @@ type StreamResult struct {
 	FinishReason string
 	// TokenUsage is provider-reported usage for this API response when available.
 	TokenUsage *TokenUsage
+	// PromptCacheTTL is the explicit tier accepted by the provider on this attempt.
+	PromptCacheTTL string
 	// Tool calls from the model (only when Type is StreamResultToolCalls).
 	ToolCalls []ToolCallInfo
 	// AssistantMessage carries assistant role content including tool_calls for context replay.

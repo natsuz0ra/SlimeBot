@@ -26,6 +26,9 @@ type ModelRuntimeConfig struct {
 	ThinkingLevel string
 	// MaxOutputTokens is resolved once and shared with context budgeting.
 	MaxOutputTokens int
+	// VisionDisabled turns image attachments into text metadata for models that cannot read images.
+	// The zero value keeps images inline, so configs without an explicit choice still send them.
+	VisionDisabled bool
 	Purpose         string
 }
 

@@ -301,6 +301,7 @@ export function renderMarkdownLines(
   maxWidth: number,
   compact = false,
   preserveTrailingBlanks = false,
+  preserveParagraphSpacing = false,
 ): string[] {
   configureMarked();
 
@@ -312,19 +313,27 @@ export function renderMarkdownLines(
   function flushBuffer(): void {
     if (!buffer) return;
     const text = compact ? buffer.trimEnd() : buffer;
-    lines.push(...wrapDisplayText(text, terminalWidth));
+    if (text) lines.push(...wrapDisplayText(text, terminalWidth));
     buffer = "";
   }
 
   const BLOCK_TYPES = new Set(["heading", "table", "list", "blockquote", "code"]);
 
-  for (const token of tokens) {
+  for (const [index, token] of tokens.entries()) {
+    if (compact && preserveParagraphSpacing && token.type === "space" &&
+      tokens[index - 1]?.type === "paragraph" && tokens[index + 1]?.type === "paragraph") {
+      buffer += "\n\n";
+      continue;
+    }
     if (BLOCK_TYPES.has(token.type)) {
       flushBuffer();
       // Add blank line before headings to separate from preceding content
-      if (token.type === "heading" && lines.length > 0 && !compact) {
+      if (token.type === "heading" && lines.length > 0 && (!compact || preserveParagraphSpacing)) {
+        if (preserveParagraphSpacing) {
+          while (lines.at(-1) === "") lines.pop();
+        }
         const lastLine = lines[lines.length - 1];
-        if (lastLine !== "") lines.push("");
+        if (lastLine !== undefined && lastLine !== "") lines.push("");
       }
     }
     if (token.type === "table") {

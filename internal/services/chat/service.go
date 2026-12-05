@@ -11,6 +11,7 @@ import (
 	"slimebot/internal/mcp"
 	agentruntime "slimebot/internal/runtime/agent"
 	"slimebot/internal/runtime/workspace"
+	sandboxpolicy "slimebot/internal/sandbox"
 	agentssvc "slimebot/internal/services/agents"
 	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
@@ -21,6 +22,7 @@ import (
 	subagentsvc "slimebot/internal/services/subagent"
 	teamsvc "slimebot/internal/services/team"
 	usagesvc "slimebot/internal/services/usage"
+	"slimebot/internal/tools"
 )
 
 type agentsInstructionsReader interface {
@@ -75,6 +77,14 @@ type ChatService struct {
 	skillLearningTurns  map[string]time.Time
 }
 
+// withSessionCLIWorkspace scopes attached CLI turns to the saved session workspace.
+func (s *ChatService) withSessionCLIWorkspace(ctx context.Context, session *domain.Session) context.Context {
+	if !s.runContext.IsCLI && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceCLI {
+		return sandboxpolicy.WithWorkingDirectory(ctx, session.WorkingDirectory)
+	}
+	return ctx
+}
+
 // chatStreamAccumulator collects the answer and its plan sections.
 type chatStreamAccumulator struct {
 	answerBuilder    strings.Builder
@@ -111,6 +121,7 @@ type ChatServiceDeps struct {
 	SkillRuntime         *skillsvc.SkillRuntimeService
 	SkillLearning        *skillsvc.LearningService
 	Memory               *memorysvc.Service
+	Computer             tools.ComputerService
 	Schedule             *schedulesvc.Service
 	Usage                *usagesvc.Service
 	TeamService          *teamsvc.Service
@@ -154,6 +165,7 @@ func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 	s.agent = NewAgentService(deps.ProviderFactory, deps.MCPManager, deps.SkillRuntime)
 	s.agent.SetSubagentHost(s)
 	s.agent.SetMemoryService(deps.Memory)
+	s.agent.computer = deps.Computer
 	s.agent.SetScheduleService(deps.Schedule)
 	if deps.Usage != nil && deps.ProviderFactory != nil {
 		deps.ProviderFactory.SetRequestObserver(deps.Usage.ObserveRequest)
@@ -200,6 +212,10 @@ func (s *ChatService) SetScheduleService(service *schedulesvc.Service) {
 	if s.agent != nil {
 		s.agent.SetScheduleService(service)
 	}
+}
+
+func (s *ChatService) SetPlatformDeliveryTargetLister(lister domain.PlatformDeliveryTargetLister) {
+	s.agent.platformDeliveryTargets = lister
 }
 
 // SetContextHistoryRounds sets conversation history size in rounds (one round=user+assistant).

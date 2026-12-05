@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { mdiAccountGroupOutline, mdiChevronRight } from '@mdi/js'
+import { mdiAccountGroupOutline } from '@mdi/js'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import AgentTeamDetailDialog from '@/components/chat/AgentTeamDetailDialog.vue'
 import { CHAT_CONTEXT_KEY } from '@/composables/chat/useChatContext'
@@ -112,8 +112,8 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       :aria-label="t('agentTeamViewDetails')"
       @click="openDetails"
     >
-      <MdiIcon :path="mdiAccountGroupOutline" :size="15" class="agent-team-icon" />
-      <span class="agent-team-title" :title="displayTitle">{{ displayTitle }}</span>
+      <MdiIcon :path="mdiAccountGroupOutline" :size="13" class="agent-team-icon" />
+      <span class="agent-team-title" v-tooltip="displayTitle">{{ displayTitle }}</span>
       <span class="agent-team-metrics">
         <template v-for="(seg, idx) in summarySegments" :key="seg.key">
           <span v-if="idx > 0" class="agent-team-sep" aria-hidden="true">·</span>
@@ -124,7 +124,6 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
         </template>
       </span>
       <span v-if="duration" class="agent-team-duration">{{ duration }}</span>
-      <MdiIcon :path="mdiChevronRight" :size="15" class="agent-team-chevron" />
     </button>
 
     <AgentTeamDetailDialog
@@ -142,30 +141,26 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 .agent-team {
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--tool-card-border, rgba(100, 116, 139, 0.15));
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background:
-    linear-gradient(90deg, var(--tool-section-bg, rgba(99, 102, 241, 0.04)), transparent),
-    var(--glass-card, var(--card-bg));
-  backdrop-filter: var(--glass-blur-l2);
-  box-shadow: var(--glass-rim);
+  background: var(--bg-subtle);
   color: var(--text-primary);
   overflow: hidden;
   transition: border-color 150ms ease, background-color 150ms ease;
 }
 
 .agent-team:hover {
-  border-color: var(--tool-card-border-hover, rgba(100, 116, 139, 0.3));
+  border-color: var(--border-default);
 }
 
 .agent-team-summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
-  min-height: 34px;
-  padding: 7px 12px;
+  min-height: 26px;
+  padding: 3px 9px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -191,8 +186,9 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 
 .agent-team-title {
   min-width: 0;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1.25;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -203,9 +199,10 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 .agent-team-metrics {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.25;
   font-weight: 560;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -249,14 +246,10 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
   margin-left: auto;
   flex-shrink: 0;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.agent-team-chevron {
-  color: var(--tool-summary-text);
-  flex-shrink: 0;
 }
 
 @keyframes agent-team-pulse {
@@ -265,8 +258,8 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 
 @media (max-width: 480px) {
   .agent-team-summary {
-    padding: 7px 10px;
-    gap: 6px;
+    padding: 3px 8px;
+    gap: 5px;
   }
   .agent-team-duration {
     display: none;

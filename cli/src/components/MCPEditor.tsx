@@ -159,7 +159,6 @@ export function MCPEditor({
         <Text bold color={enabled ? MCP_EDITOR_COLORS.enabled : MCP_EDITOR_COLORS.disabled}>
           {enabled ? "on" : "off"}
         </Text>
-        <Text color={MCP_EDITOR_COLORS.hint}>  Ctrl+E toggle</Text>
       </Box>
 
       <Text> </Text>
@@ -194,10 +193,6 @@ export function MCPEditor({
         <Text color={MCP_EDITOR_COLORS.divider}>{divider}</Text>
       </Box>
 
-      <Text> </Text>
-      <Text color={MCP_EDITOR_COLORS.hint}>
-        Tab field | Ctrl+S save | Esc back
-      </Text>
     </Box>
   );
 }

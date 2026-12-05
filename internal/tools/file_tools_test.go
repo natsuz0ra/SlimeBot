@@ -20,6 +20,31 @@ func TestRelativeFilePathUsesSessionWorkingDirectory(t *testing.T) {
 	}
 }
 
+func TestSingleFileToolsAcceptPathAlias(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sample.txt")
+	ctx := WithReadFileState(t.Context(), NewReadFileState())
+	if _, err := (&fileWriteTool{}).Execute(ctx, "write", map[string]any{
+		"path": " " + path + " ", "content": "before\n",
+	}); err != nil {
+		t.Fatalf("write with path: %v", err)
+	}
+	if res, err := (&fileReadTool{}).Execute(ctx, "read", map[string]any{
+		"file_path": " ", "path": path,
+	}); err != nil || !strings.Contains(res.Output, "before") {
+		t.Fatalf("read with path: result=%+v, err=%v", res, err)
+	}
+	if _, err := (&fileEditTool{}).Execute(ctx, "edit", map[string]any{
+		"path": path, "old_string": "before", "new_string": "after",
+	}); err != nil {
+		t.Fatalf("edit with path: %v", err)
+	}
+	if res, err := (&fileReadTool{}).Execute(ctx, "read", map[string]any{
+		"file_path": path, "path": filepath.Join(filepath.Dir(path), "missing.txt"),
+	}); err != nil || !strings.Contains(res.Output, "after") {
+		t.Fatalf("read with both paths: result=%+v, err=%v", res, err)
+	}
+}
+
 func TestFileReadReadsTextWithLineNumbers(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sample.txt")

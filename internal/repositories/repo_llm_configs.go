@@ -13,6 +13,9 @@ import (
 )
 
 func (r *Repository) ListLLMConfigs(ctx context.Context) ([]domain.LLMConfig, error) {
+	if r.configStore != nil {
+		return r.configStore.ListLLMConfigs(ctx)
+	}
 	items := make([]domain.LLMConfig, 0)
 	err := r.dbWithContext(ctx).Order("name asc").Order("created_at asc").Find(&items).Error
 	if err != nil {
@@ -41,6 +44,9 @@ func (r *Repository) ListLLMConfigs(ctx context.Context) ([]domain.LLMConfig, er
 }
 
 func (r *Repository) GetLLMConfigByID(ctx context.Context, id string) (*domain.LLMConfig, error) {
+	if r.configStore != nil {
+		return r.configStore.GetLLMConfigByID(ctx, id)
+	}
 	var item domain.LLMConfig
 	err := r.dbWithContext(ctx).First(&item, "id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -62,6 +68,9 @@ func (r *Repository) GetLLMConfigByID(ctx context.Context, id string) (*domain.L
 }
 
 func (r *Repository) CreateLLMConfig(ctx context.Context, item domain.LLMConfig) (*domain.LLMConfig, error) {
+	if r.configStore != nil {
+		return r.configStore.CreateLLMConfig(ctx, item)
+	}
 	item.ID = uuid.NewString()
 	if err := r.dbWithContext(ctx).Create(&item).Error; err != nil {
 		return nil, err
@@ -70,6 +79,9 @@ func (r *Repository) CreateLLMConfig(ctx context.Context, item domain.LLMConfig)
 }
 
 func (r *Repository) UpdateLLMConfig(ctx context.Context, id string, item domain.LLMConfig) error {
+	if r.configStore != nil {
+		return r.configStore.UpdateLLMConfig(ctx, id, item)
+	}
 	return r.dbWithContext(ctx).Model(&domain.LLMConfig{}).Where("id = ?", id).Updates(domain.LLMConfig{
 		Name:              item.Name,
 		ProviderID:        item.ProviderID,
@@ -83,6 +95,9 @@ func (r *Repository) UpdateLLMConfig(ctx context.Context, id string, item domain
 }
 
 func (r *Repository) DeleteLLMConfig(ctx context.Context, id string) error {
+	if r.configStore != nil {
+		return r.configStore.DeleteLLMConfig(ctx, id)
+	}
 	return r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&domain.AppSetting{}).Where("key = ? AND value = ?", constants.SettingMessagePlatformDefaultModel, id).Update("value", "").Error; err != nil {
 			return err

@@ -58,6 +58,8 @@ export interface MessageAttachmentItem {
   category?: string
   iconType: string
   previewUrl?: string
+  /** sha256 of the retained bytes; identifies the file independently of its name. */
+  contentHash?: string
 }
 
 export interface UploadedAttachmentItem extends MessageAttachmentItem {
@@ -253,6 +255,8 @@ export const sessionAPI = {
   browseWorkingDirectory: async (path = '') => (await apiClient.get<{ path: string; parent: string; directories: { name: string; path: string }[]; places: { kind: string; path: string }[] }>('/api/working-directory/browse', { params: { path } })).data,
   rename: async (id: string, name: string) => apiClient.patch(`/api/sessions/${id}/name`, { name }),
   remove: async (id: string) => apiClient.delete(`/api/sessions/${id}`),
+  rollbackMessage: async (sessionId: string, messageId: string): Promise<{ messageId: string; content: string; seq: number }> =>
+    (await apiClient.post(`/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/rollback`)).data,
   history: async (id: string, query: SessionHistoryQuery = {}) =>
     (
       await apiClient.get<SessionHistoryPayload>(`/api/sessions/${id}/messages`, {
@@ -271,6 +275,8 @@ export const sessionAPI = {
     ).data,
   compactContext: async (id: string, modelId: string) =>
     (await apiClient.post<ContextCompactionResult>(`/api/sessions/${id}/context/compact`, { modelId })).data,
+  stopBackgroundTask: async (taskId: string) =>
+    (await apiClient.post(`/api/background-tasks/${encodeURIComponent(taskId)}/actions`, { action: 'stop' })).data,
   uploadAttachments: async (id: string, files: File[]) => {
     const formData = new FormData()
     files.forEach((file) => formData.append('files', file))

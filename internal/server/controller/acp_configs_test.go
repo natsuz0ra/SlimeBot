@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,6 +52,9 @@ func (s *acpControllerStore) GetACPConfig(_ context.Context, id string) (domain.
 func (s *acpControllerStore) CreateACPConfig(_ context.Context, value *domain.ACPConfig) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if value.ID == "" {
+		value.ID = fmt.Sprintf("agent-%d", len(s.items)+1)
+	}
 	now := time.Now().UTC()
 	value.CreatedAt, value.UpdatedAt = now, now
 	s.items[value.ID] = *value

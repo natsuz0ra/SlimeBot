@@ -10,6 +10,49 @@ PATH_BLOCK_START="# >>> SlimeBot PATH >>>"
 PATH_BLOCK_END="# <<< SlimeBot PATH <<<"
 PATH_CONFIG_FILE=""
 PATH_WAS_CONFIGURED=0
+SERVICE_MODE=prompt
+
+for arg in "$@"; do
+  case "$arg" in
+    --with-service) next_mode=install ;;
+    --no-service) next_mode=skip ;;
+    --help|-h) echo "Usage: install.sh [--with-service | --no-service]"; exit 0 ;;
+    *) echo "Unknown argument: $arg" >&2; exit 1 ;;
+  esac
+  if [ "$SERVICE_MODE" != prompt ] && [ "$SERVICE_MODE" != "$next_mode" ]; then
+    echo "Use either --with-service or --no-service." >&2
+    exit 1
+  fi
+  SERVICE_MODE="$next_mode"
+done
+
+confirm_service() {
+  printf '%s' 'Install and start SlimeBot background service now (for scheduled tasks & messaging platforms)? [Y/n] '
+  read -r answer || return 1
+  case "$answer" in
+    ''|[yY]|[yY][eE][sS]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+configure_service() {
+  case "$SERVICE_MODE" in
+    skip) return ;;
+    prompt)
+      if [ -t 0 ]; then
+        confirm_service >&2 || return 0
+      elif ( : </dev/tty ) 2>/dev/null; then
+        confirm_service </dev/tty >/dev/tty || return 0
+      else
+        echo "To enable the background service, run: slimebot service install && slimebot service start"
+        return
+      fi
+      ;;
+  esac
+  if ! { "$INSTALL_DIR/bin/slimebot" service install && "$INSTALL_DIR/bin/slimebot" service start; }; then
+    echo "Warning: Could not install and start the background service. Run 'slimebot daemon' to start it manually." >&2
+  fi
+}
 
 download_file() {
   url="$1"
@@ -160,6 +203,7 @@ if [ ! -f "$HOME/.slimebot/config.cfg" ]; then
   "$INSTALL_DIR/bin/slimebot" help >/dev/null
   cat > "$HOME/.slimebot/config.cfg" <<'EOF'
 DB_PATH=~/.slimebot/storage/data.db
+DAEMON_LISTEN_ADDR=127.0.0.1:0
 SKILLS_ROOT=~/.slimebot/skills
 CHAT_UPLOAD_ROOT=~/.slimebot/storage/chat_uploads
 WEB_SEARCH_API_KEY=YOUR_TAVILY_API_KEY
@@ -175,3 +219,5 @@ if [ "$PATH_WAS_CONFIGURED" -eq 1 ]; then
 elif ! command -v slimebot >/dev/null 2>&1; then
   echo "If your shell cannot find slimebot, run: export PATH=\"$SHIM_DIR:\$PATH\""
 fi
+
+configure_service

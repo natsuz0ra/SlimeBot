@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"slimebot/internal/domain"
 	"slimebot/internal/logging"
@@ -16,10 +18,29 @@ import (
 )
 
 const (
-	titleMaxUserRunes   = 500
-	titleMaxOutputRunes = 20
-	titleTimeout        = 30 * time.Second
+	derivedTitleMaxRunes       = 24
+	provisionalTitleTimeout    = 2 * time.Second
+	titleMaxUserRunes          = 500
+	titleMaxOutputRunes        = 20
+	titleMaxWords              = 12
+	titleMaxCJKRunes           = 40
+	titleMaxCJKWithPunctuation = 20
+	titleTimeout               = 30 * time.Second
 )
+
+var (
+	titleMarkdownPrefixes = regexp.MustCompile(`^(?:(?:#{1,6}|[-*])(?: +|$)|> *)+`)
+	titleMentionOnly      = regexp.MustCompile(`^(?:@(?:file:|folder:)?(?:"(?:[^"\\]|\\.)+"|[^ "]+)(?: +|$))+$`)
+	titleThinkBlock       = regexp.MustCompile(`(?is)<think>.*?</think>`)
+	titleJSONFenceLabel   = regexp.MustCompile(`(?i)^json(?:\s+|$)`)
+)
+
+var machineTitlePrefixes = []string{
+	"[CONTEXT COMPACTION", "[CONTEXT SUMMARY", "[Runtime note:", "[System note:", "[SYSTEM]",
+	"[System: The active model for this chat has changed to ", "<system-reminder>",
+	"[IMPORTANT: You are running as a scheduled SlimeBot task.",
+	"Uploaded files for this turn:", "Attached files metadata:", "--- Attached Context ---", "--- Context Warnings ---",
+}
 
 var initialSessionNames = map[string]struct{}{
 	"":            {},
@@ -48,6 +69,7 @@ Bad (too long): {"title": "调查并修复移动端登录按钮无法响应点�
 
 // sessionTitleUpdater abstracts session title persistence.
 type sessionTitleUpdater interface {
+	UpdateProvisionalSessionTitle(ctx context.Context, id, name string) (bool, error)
 	UpdateSessionTitle(ctx context.Context, id, name string) (bool, error)
 }
 
@@ -76,13 +98,9 @@ func newTitleGenerator(factory *llmsvc.Factory, store sessionTitleUpdater) *titl
 	}
 }
 
-// generate makes one LLM call to produce a session title.
-func (g *titleGenerator) generate(ctx context.Context, modelConfig llmsvc.ModelRuntimeConfig, userMsg string) (string, error) {
-	protected, err := g.factory.ProtectText(ctx, modelConfig, userMsg)
-	if err != nil {
-		return "", err
-	}
-	userMsg = truncateForTitleContext(protected, titleMaxUserRunes)
+// generate makes one LLM call with the protected opener.
+func (g *titleGenerator) generate(ctx context.Context, modelConfig llmsvc.ModelRuntimeConfig, protectedOpener string) (string, error) {
+	userMsg := truncateForTitleContext(protectedOpener, titleMaxUserRunes)
 	messages := []llmsvc.ChatMessage{
 		{Role: "system", Content: titleSystemPrompt},
 		{Role: "user", Content: buildTitleUserPrompt(userMsg)},
@@ -117,7 +135,16 @@ func (g *titleGenerator) generate(ctx context.Context, modelConfig llmsvc.ModelR
 		return "", err
 	}
 
-	return parseTitleFromJSON(buf.String()), nil
+	title := parseTitleFromJSON(buf.String())
+	if title == "" {
+		return "", nil
+	}
+	// Provider middleware can restore masked values in the response.
+	title, err = g.factory.ProtectText(ctx, modelConfig, title)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(truncateRunes(title, titleMaxOutputRunes)), nil
 }
 
 // markAttempted records that title generation completed for this session.
@@ -126,9 +153,12 @@ func (g *titleGenerator) markAttempted(sessionID string) {
 	defer g.mu.Unlock()
 	g.attempted[sessionID] = titleAttemptCompleted
 	if len(g.attempted) > 4096 {
-		// Evict half to prevent unbounded growth.
+		// Completed attempts are backed by the title lock and first-turn check.
 		i := 0
-		for id := range g.attempted {
+		for id, status := range g.attempted {
+			if status != titleAttemptCompleted || id == sessionID {
+				continue
+			}
 			delete(g.attempted, id)
 			i++
 			if i >= 2048 {
@@ -136,14 +166,6 @@ func (g *titleGenerator) markAttempted(sessionID string) {
 			}
 		}
 	}
-}
-
-// hasBeenAttempted returns true if title generation is already running or completed for this session.
-func (g *titleGenerator) hasBeenAttempted(sessionID string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	_, ok := g.attempted[sessionID]
-	return ok
 }
 
 // beginAttempt marks title generation as in-flight. It returns false if another
@@ -158,27 +180,62 @@ func (g *titleGenerator) beginAttempt(sessionID string) bool {
 	return true
 }
 
-// finishAttempt records the final attempt state. Failed attempts are released so
-// a later turn can retry; successful attempts remain completed.
-func (g *titleGenerator) finishAttempt(sessionID string, completed bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if completed {
-		g.attempted[sessionID] = titleAttemptCompleted
-		return
+func isFirstTitleTurn(messages []llmsvc.ChatMessage) bool {
+	seenUser := false
+	for _, message := range messages {
+		switch message.Role {
+		case "user":
+			if seenUser {
+				return false
+			}
+			seenUser = true
+		case "assistant", "tool":
+			return false
+		}
 	}
-	if g.attempted[sessionID] == titleAttemptInFlight {
-		delete(g.attempted, sessionID)
-	}
+	return true
 }
 
-// maybeGenerateTitleAsync launches a background goroutine to generate a title
-// when the session is still in its initial state and the title is not locked.
+func (g *titleGenerator) protectTitleOpener(ctx context.Context, sid string, modelConfig llmsvc.ModelRuntimeConfig, userContent string) string {
+	if firstTitleLine(userContent) == "" {
+		return ""
+	}
+	if g.factory == nil {
+		return userContent
+	}
+	protected, err := g.factory.ProtectText(ctx, modelConfig, userContent)
+	if err != nil || ctx.Err() != nil {
+		logging.Info("title_generation_skipped", "session", sid, "reason", "privacy_preparation_failed")
+		return ""
+	}
+	return protected
+}
+
+func (g *titleGenerator) applyProvisionalTitle(ctx context.Context, sid, title string, onTitleGenerated func(string, string)) string {
+	if title == "" {
+		return ""
+	}
+	updated, err := g.store.UpdateProvisionalSessionTitle(ctx, sid, title)
+	if err != nil {
+		logging.Info("provisional_title_persist_failed", "session", sid, "error", err.Error())
+		return ""
+	}
+	if !updated {
+		return ""
+	}
+	if onTitleGenerated != nil {
+		onTitleGenerated(sid, title)
+	}
+	return title
+}
+
+// maybeGenerateTitleAsync runs in the background from the first-turn caller.
 func (s *ChatService) maybeGenerateTitleAsync(
 	session *domain.Session,
 	modelConfig llmsvc.ModelRuntimeConfig,
-	userContent string,
+	protectedOpener string,
 	titlePrefix string,
+	provisionalTitle string,
 	onTitleGenerated func(sessionID, title string),
 ) {
 	if session.IsTitleLocked {
@@ -189,18 +246,8 @@ func (s *ChatService) maybeGenerateTitleAsync(
 		logging.Info("title_generation_skipped", "session", session.ID, "reason", "generator_unavailable")
 		return
 	}
-	if s.titleGen.hasBeenAttempted(session.ID) {
-		logging.Info("title_generation_skipped", "session", session.ID, "reason", "already_attempted")
-		return
-	}
 	if !isInitialSessionName(session.Name) {
 		logging.Info("title_generation_skipped", "session", session.ID, "reason", "non_initial_name", "name", session.Name)
-		return
-	}
-
-	userMsg := userContent
-	if strings.TrimSpace(userMsg) == "" {
-		logging.Info("title_generation_skipped", "session", session.ID, "reason", "empty_user_message")
 		return
 	}
 
@@ -211,33 +258,75 @@ func (s *ChatService) maybeGenerateTitleAsync(
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(llmsvc.WithPrivacyScope(context.Background(), sid, "", "title"), titleTimeout)
+	defer gen.markAttempted(sid)
+
+	currentTitle := session.Name
+	if provisionalTitle != "" {
+		currentTitle = provisionalTitle
+	}
+	title := currentTitle
+	if gen.factory != nil && strings.TrimSpace(protectedOpener) != "" {
+		ctx, cancel := context.WithTimeout(llmsvc.WithPrivacyScope(context.Background(), sid, "", "title"), titleTimeout)
+		generated, err := gen.generate(ctx, modelConfig, protectedOpener)
+		cancel()
+		if err != nil {
+			logging.Info("title_generation_failed", "session", sid, "error", err.Error())
+		} else if generated != "" {
+			title = applyTitlePrefix(titlePrefix, generated)
+		}
+	}
+
+	// A generation timeout must not prevent the title from being locked.
+	ctx, cancel := context.WithTimeout(context.Background(), titleTimeout)
 	defer cancel()
-
-	title, err := gen.generate(ctx, modelConfig, userMsg)
-	if err != nil {
-		gen.finishAttempt(sid, false)
-		logging.Info("title_generation_failed", "session", sid, "error", err.Error())
-		return
-	}
-	if title == "" {
-		gen.finishAttempt(sid, false)
-		logging.Info("title_generation_skipped", "session", sid, "reason", "empty_generated_title")
-		return
-	}
-	title = applyTitlePrefix(titlePrefix, title)
-
-	updated, err := gen.store.UpdateSessionTitle(ctx, sid, title)
-	if err != nil {
-		gen.finishAttempt(sid, false)
-		logging.Info("title_persist_failed", "session", sid, "error", err.Error())
-		return
-	}
-	gen.finishAttempt(sid, updated)
-	logging.Info("title_generation_persisted", "session", sid, "updated", updated, "title", title)
-	if updated && onTitleGenerated != nil {
+	if gen.persistLockedTitle(ctx, sid, title) && title != currentTitle && onTitleGenerated != nil {
 		onTitleGenerated(sid, title)
 	}
+}
+
+func (g *titleGenerator) persistLockedTitle(ctx context.Context, sid, title string) bool {
+	updated, err := g.store.UpdateSessionTitle(ctx, sid, title)
+	if err != nil {
+		logging.Info("title_persist_failed", "session", sid, "error", err.Error())
+		return false
+	}
+	logging.Info("title_generation_persisted", "session", sid, "updated", updated)
+	return updated
+}
+
+func firstTitleLine(raw string) string {
+	for line := range strings.SplitSeq(raw, "\n") {
+		line = strings.Join(strings.Fields(line), " ")
+		line = titleMarkdownPrefixes.ReplaceAllString(line, "")
+		if line == "" || titleMentionOnly.MatchString(line) {
+			continue
+		}
+		for _, prefix := range machineTitlePrefixes {
+			if strings.HasPrefix(line, prefix) {
+				return ""
+			}
+		}
+		return line
+	}
+	return ""
+}
+
+func deriveInstantTitle(raw string) string {
+	line := firstTitleLine(raw)
+	runes := []rune(line)
+	if len(runes) <= derivedTitleMaxRunes {
+		return line
+	}
+	end := derivedTitleMaxRunes
+	if runes[end] != ' ' {
+		for i := end - 1; i > derivedTitleMaxRunes/2; i-- {
+			if runes[i] == ' ' {
+				end = i
+				break
+			}
+		}
+	}
+	return strings.TrimRight(string(runes[:end]), " ,.;:!?—-，。；：！？") + "…"
 }
 
 func applyTitlePrefix(prefix, title string) string {
@@ -265,10 +354,28 @@ func buildTitleUserPrompt(userMsg string) string {
 	return b.String()
 }
 
-// parseTitleFromJSON extracts the "title" field from a JSON response.
-// Returns empty string if parsing fails.
+// parseTitleFromJSON accepts a title from JSON or a short plain-text response.
 func parseTitleFromJSON(raw string) string {
-	text := strings.TrimSpace(raw)
+	text := strings.TrimSpace(titleThinkBlock.ReplaceAllString(raw, ""))
+	lower := strings.ToLower(text)
+	if strings.Contains(lower, "<think>") || strings.Contains(lower, "</think>") {
+		return ""
+	}
+	if _, rest, fenced := strings.Cut(text, "```"); fenced {
+		body, after, closed := strings.Cut(rest, "```")
+		if !closed || strings.Contains(after, "```") {
+			return ""
+		}
+		text = strings.TrimSpace(titleJSONFenceLabel.ReplaceAllString(strings.TrimSpace(body), ""))
+	}
+	if strings.HasPrefix(text, "``") || strings.HasSuffix(text, "``") {
+		return ""
+	}
+	if rest, isArray := strings.CutPrefix(text, "["); isArray {
+		if rest = strings.TrimSpace(rest); strings.HasPrefix(rest, "{") || strings.HasPrefix(rest, `"`) {
+			return ""
+		}
+	}
 
 	// Try to find JSON object in the response.
 	start := strings.Index(text, "{")
@@ -276,8 +383,8 @@ func parseTitleFromJSON(raw string) string {
 		return cleanGeneratedTitle(text)
 	}
 	end := strings.LastIndex(text, "}")
-	if end <= start {
-		return cleanGeneratedTitle(text)
+	if end <= start || strings.Contains(text[end+1:], "{") {
+		return ""
 	}
 
 	jsonStr := text[start : end+1]
@@ -285,20 +392,29 @@ func parseTitleFromJSON(raw string) string {
 		Title string `json:"title"`
 	}
 	if err := json.Unmarshal([]byte(jsonStr), &result); err != nil {
-		return cleanGeneratedTitle(text)
+		return ""
 	}
 
 	return cleanGeneratedTitle(result.Title)
 }
 
-// cleanGeneratedTitle sanitizes a raw title: strip whitespace/quotes, truncate.
+// cleanGeneratedTitle rejects responses that resemble an answer to the opener.
 func cleanGeneratedTitle(raw string) string {
-	title := strings.TrimSpace(raw)
-	title = strings.Trim(title, "\"'“”")
-	title = strings.ReplaceAll(title, "\r", "")
-	title = strings.ReplaceAll(title, "\n", "")
-	title = truncateRunes(title, titleMaxOutputRunes)
-	return strings.TrimSpace(title)
+	words := strings.Fields(strings.Trim(strings.TrimSpace(raw), "\"'“”"))
+	if len(words) > titleMaxWords {
+		return ""
+	}
+	title := strings.Join(words, " ")
+	cjk := 0
+	for _, r := range title {
+		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
+			cjk++
+		}
+	}
+	if cjk > titleMaxCJKRunes || (cjk > titleMaxCJKWithPunctuation && strings.ContainsAny(title, "。！？")) {
+		return ""
+	}
+	return title
 }
 
 // truncateForTitleContext truncates input to maxRunes from the end (recent context wins).

@@ -9,8 +9,12 @@ interface Window {
     platform: string
     setTitleBarTheme: (theme: 'dark' | 'light') => Promise<void>
     openPath: (directory: string) => Promise<void>
+    getPathForFile: (file: File) => string
+    isEditorAvailable: () => Promise<boolean>
     openInEditor: (directory: string) => Promise<void>
-    updateCheck: () => Promise<import('@/types/update').UpdateCheckResult>
+    openFileInEditor: (filePath: string, line?: number) => Promise<void>
+    revealFile: (filePath: string) => Promise<void>
+    updateCheck: (force?: boolean) => Promise<import('@/types/update').UpdateCheckResult>
     updateJob: () => Promise<import('@/types/update').UpdateJobStatus>
     updateApply: () => Promise<import('@/types/update').UpdateJobStatus>
     chooseWorkingDirectory: (currentPath?: string) => Promise<string>

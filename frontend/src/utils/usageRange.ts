@@ -26,7 +26,7 @@ export function formatUsageRowLabel(
   if (group === 'session') {
     const id = (row.rootSessionId || row.groupKey || '').trim()
     if (id && isMessagePlatformSessionId(id)) {
-      return platformSessionName(id, labels.translate ?? labels.telegram)
+      return platformSessionName(id, labels.translate ?? labels.telegram, row.sessionName)
     }
     if (row.sessionName?.trim()) {
       return row.sessionName.trim()

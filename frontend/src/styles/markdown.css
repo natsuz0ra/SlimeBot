@@ -218,6 +218,22 @@
   color: var(--sb-brand-soft);
   opacity: 0.82;
 }
+.bubble-markdown a.markdown-file-link {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.bubble-markdown a.markdown-file-link:hover {
+  text-decoration-style: solid;
+  opacity: 1;
+}
+.bubble-markdown a.markdown-file-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
 .bubble-markdown .markdown-image-frame {
   display: inline-flex;
   flex-direction: column;

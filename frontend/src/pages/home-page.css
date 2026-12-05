@@ -28,6 +28,9 @@
 .desktop-body--has-rail .composer-footer,
 .desktop-body--has-rail .welcome-stage { padding-inline-end: calc(var(--utility-rail-width, 206px) + 28px); }
 .desktop-body--has-rail .scroll-bottom-anchor { right: calc(var(--utility-rail-width, 206px) + 28px); }
+@media (min-width: 768px) {
+  .desktop-body:not(.desktop-body--has-rail) .messages-section.has-history-nav { padding-inline-end: 46px; }
+}
 .desktop-chat-column { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--bg-main); }
 .desktop-direct-agent { padding: 10px; overflow: auto; flex: 1; min-height: 0; }
 .desktop-panel-empty { padding: 12px; color: var(--text-secondary); font-size: 12px; }
@@ -37,6 +40,7 @@
 .messages-section {
   background: var(--bg-main);
   overflow-anchor: none;
+  scrollbar-gutter: stable both-edges;
 }
 
 .composer-footer {
@@ -95,12 +99,6 @@
 
 .textarea-primary {
   color: var(--text-primary);
-}
-
-.platform-badge {
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-default);
 }
 
 .header-title-btn:hover {

@@ -4,12 +4,16 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"slimebot/internal/constants"
 	"slimebot/internal/mcp"
+	"slimebot/internal/sandbox"
+	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
+	"slimebot/internal/tools"
 )
 
 func TestResolveToolInvocation_ActivateSkill(t *testing.T) {
@@ -70,6 +74,31 @@ func TestResolveToolInvocation_TodoUpdateAlias(t *testing.T) {
 	}
 	if invocation.command != "update" {
 		t.Fatalf("unexpected command: %s", invocation.command)
+	}
+}
+
+func TestResolveToolInvocation_BareSingleCommandTool(t *testing.T) {
+	invocation, err := resolveToolInvocation(llmsvc.ToolCallInfo{Name: "file_read"}, nil, constants.ApprovalModeStandard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if invocation.toolName != "file_read" || invocation.command != "read" || invocation.modelFuncName != "file_read__read" {
+		t.Fatalf("unexpected file_read invocation: %+v", invocation)
+	}
+}
+
+func TestResolveToolInvocation_SuggestsSupportedFunctions(t *testing.T) {
+	for name, want := range map[string]string{
+		"file_read__file_path": `unknown tool "file_read__file_path": use file_read__read`,
+		"todo__items":          `unknown tool "todo__items": supported functions: todo__list, todo_update`,
+		"activate_skill__name": `unknown tool "activate_skill__name": use activate_skill`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := resolveToolInvocation(llmsvc.ToolCallInfo{Name: name}, nil, constants.ApprovalModeStandard)
+			if err == nil || err.Error() != want {
+				t.Fatalf("error = %v, want %q", err, want)
+			}
+		})
 	}
 }
 
@@ -294,12 +323,123 @@ func TestApplyParamApprovalPolicy_RequiredApprovalForcesManual(t *testing.T) {
 		requiresApproval: false,
 		approvalPolicy:   toolApprovalPolicyNone,
 	}
-	got := applyParamApprovalPolicy(invocation, map[string]any{"sandbox_permissions": "required_approval"})
-	if !got.requiresApproval {
-		t.Fatal("required_approval should force approval")
+	for _, permissions := range []string{"required_approval", "require_approval", " REQUIRE_ESCALATED "} {
+		got := applyParamApprovalPolicy(invocation, map[string]any{"sandbox_permissions": permissions})
+		if !got.requiresApproval || !got.escalationGrant || got.approvalPolicy != toolApprovalPolicyManual {
+			t.Errorf("sandbox_permissions %q should require manual approval with an escalation grant: %+v", permissions, got)
+		}
 	}
-	if got.approvalPolicy != toolApprovalPolicyManual {
-		t.Fatalf("approval policy = %s, want manual", got.approvalPolicy)
+}
+
+func TestApplyParamApprovalPolicyWithMode_RespectsAutoAndAutoReview(t *testing.T) {
+	params := map[string]any{"sandbox_permissions": "required_approval"}
+
+	auto := applyParamApprovalPolicyWithMode(resolvedToolInvocation{
+		toolName:         constants.ExecToolName,
+		command:          "run",
+		requiresApproval: false,
+		approvalPolicy:   toolApprovalPolicyNone,
+	}, constants.ApprovalModeAuto, params, false)
+	if auto.requiresApproval || auto.approvalPolicy != toolApprovalPolicyNone || !auto.escalationGrant {
+		t.Fatalf("auto mode should carry escalation grant without prompting: %+v", auto)
+	}
+
+	winSafe := applyParamApprovalPolicyWithMode(resolvedToolInvocation{
+		toolName:         constants.ExecToolName,
+		command:          "run",
+		requiresApproval: false,
+		approvalPolicy:   toolApprovalPolicyNone,
+		windowsHost:      true,
+		escalationGrant:  true,
+	}, constants.ApprovalModeAutoReview, params, false)
+	if winSafe.requiresApproval || winSafe.approvalPolicy != toolApprovalPolicyNone || !winSafe.escalationGrant {
+		t.Fatalf("safe command on Windows auto_review should stay on fast path: %+v", winSafe)
+	}
+
+	fullAccessSafe := applyParamApprovalPolicyWithMode(resolvedToolInvocation{
+		toolName:         constants.ExecToolName,
+		command:          "run",
+		requiresApproval: false,
+		approvalPolicy:   toolApprovalPolicyNone,
+	}, constants.ApprovalModeAutoReview, params, true)
+	if fullAccessSafe.requiresApproval || fullAccessSafe.approvalPolicy != toolApprovalPolicyNone || !fullAccessSafe.escalationGrant {
+		t.Fatalf("safe command under danger-full-access auto_review should stay on fast path: %+v", fullAccessSafe)
+	}
+
+	unixEscalation := applyParamApprovalPolicyWithMode(resolvedToolInvocation{
+		toolName:         constants.ExecToolName,
+		command:          "run",
+		requiresApproval: false,
+		approvalPolicy:   toolApprovalPolicyNone,
+		windowsHost:      false,
+	}, constants.ApprovalModeAutoReview, params, false)
+	if !unixEscalation.requiresApproval || unixEscalation.approvalPolicy != toolApprovalPolicyAutoReview || !unixEscalation.escalationGrant {
+		t.Fatalf("non-Windows escalation in auto_review should go through guardian review: %+v", unixEscalation)
+	}
+
+	hardline := applyParamApprovalPolicyWithMode(resolvedToolInvocation{
+		toolName:         constants.ExecToolName,
+		command:          "run",
+		requiresApproval: true,
+		approvalPolicy:   toolApprovalPolicyManual,
+		windowsHost:      true,
+		flaggedReason:    "recursive delete of root",
+	}, constants.ApprovalModeAutoReview, params, true)
+	if !hardline.requiresApproval || hardline.approvalPolicy != toolApprovalPolicyManual {
+		t.Fatalf("hardline command must remain manual: %+v", hardline)
+	}
+}
+
+func TestDispatchWindowsHostFallbackApproval(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows")
+	}
+	root := t.TempDir()
+	policy, err := sandbox.NewPolicy(sandbox.Config{Mode: sandbox.ModeWorkspaceWrite, CWD: root, Network: sandbox.NetworkPolicy{Enabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, mode, wantStatus string
+		approve, wantWait      bool
+	}{
+		{"approved", constants.ApprovalModeStandard, constants.ToolCallStatusCompleted, true, true},
+		{"denied", constants.ApprovalModeStandard, constants.ToolCallStatusRejected, false, true},
+		{"auto-review fast-paths safe command", constants.ApprovalModeAutoReview, constants.ToolCallStatusCompleted, false, false},
+		{"auto approval", constants.ApprovalModeAuto, constants.ToolCallStatusCompleted, false, false},
+		{"unattended schedule", constants.ApprovalModeScheduledAuto, constants.ToolCallStatusCompleted, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var started ApprovalRequest
+			var result ToolCallResult
+			waited := false
+			dispatcher := ToolDispatcher{
+				contextRun: contextsvc.Ephemeral(nil, nil),
+				runtime:    tools.TurnToolRuntime{SandboxPolicy: policy},
+				callbacks: AgentCallbacks{
+					OnToolCallStart: func(req ApprovalRequest) error { started = req; return nil },
+					WaitApproval: func(_ context.Context, id string) (*ApprovalResponse, error) {
+						waited = true
+						return &ApprovalResponse{ToolCallID: id, Approved: tt.approve}, nil
+					},
+					OnToolCallResult: func(out ToolCallResult) error { result = out; return nil },
+				},
+			}
+			ctx := sandbox.WithWorkingDirectory(t.Context(), root)
+			call := llmsvc.ToolCallInfo{ID: "exec-1", Name: "exec__run", Arguments: `{"command":"echo approved","shell":"cmd","description":"Verify Windows fallback"}`}
+			if _, err := dispatcher.dispatch(ctx, AgentLoopOptions{ApprovalMode: tt.mode}, nil, []llmsvc.ToolCallInfo{call}); err != nil {
+				t.Fatal(err)
+			}
+			if waited != tt.wantWait || started.RequiresApproval != tt.wantWait || result.Status != tt.wantStatus {
+				t.Fatalf("start=%+v, waited=%v, result=%+v", started, waited, result)
+			}
+			if tt.wantWait && !strings.Contains(started.Preamble, "without sandbox isolation") {
+				t.Fatalf("approval did not explain the host fallback: %+v", started)
+			}
+			if result.Status == constants.ToolCallStatusCompleted && !strings.Contains(result.Output, "windows-host-approved") {
+				t.Fatalf("expected an audited host execution: %+v", result)
+			}
+		})
 	}
 }
 

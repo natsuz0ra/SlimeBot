@@ -143,7 +143,7 @@ onUnmounted(() => {
       type="button"
       class="dir-filter-trigger"
       :aria-label="`${label}: ${selectedOption?.label ?? ''}`"
-      :title="selectedOption?.path || selectedOption?.label"
+      v-tooltip="selectedOption?.path || selectedOption?.label"
       aria-haspopup="listbox"
       :aria-expanded="open"
       :aria-controls="open ? listId : undefined"
@@ -162,7 +162,7 @@ onUnmounted(() => {
       type="button"
       class="dir-filter-clear"
       :aria-label="clearLabel"
-      :title="clearLabel"
+      v-tooltip="clearLabel"
       @click.stop="clearFilter"
     >
       <X :size="12" :stroke-width="2" aria-hidden="true" />
@@ -187,7 +187,7 @@ onUnmounted(() => {
               type="button"
               role="option"
               tabindex="-1"
-              :title="opt.path || opt.label"
+              v-tooltip="opt.path || opt.label"
               :aria-selected="opt.value === modelValue"
               class="dir-filter-option"
               :class="{ 'dir-filter-option--active': opt.value === modelValue }"

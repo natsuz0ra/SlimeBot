@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"slimebot/internal/constants"
@@ -104,11 +105,28 @@ func (g *globTool) find(ctx context.Context, params map[string]any) (*ExecuteRes
 			if err := checkSandboxRead(ctx, searchDir); err != nil {
 				return nil, err
 			}
+			if _, err := os.Stat(searchDir); os.IsNotExist(err) {
+				return &ExecuteResult{Output: "No files found."}, nil
+			}
 		}
 	}
 
 	args := []string{"--files", "--glob", searchPattern, "--sort=modified", "--hidden", "--no-ignore", "--no-messages"}
-	rg, err := runRipgrepWithOptions(ctx, args, searchDir, ripgrepRunOptions{allowPartialOutput: true})
+	noiseDirs := []string{".git", "node_modules", ".hg", ".svn", "__pycache__", ".venv"}
+	if runtime.GOOS == "windows" {
+		noiseDirs = append(noiseDirs, "AppData/Local/Temp")
+	}
+	patternSegments := "/" + strings.ToLower(strings.ReplaceAll(searchPattern, `\`, "/")) + "/"
+	rootSegments := "/" + strings.ToLower(filepath.ToSlash(searchDir)) + "/"
+	for _, dir := range noiseDirs {
+		segment := "/" + strings.ToLower(dir) + "/"
+		if !strings.Contains(patternSegments, segment) && !strings.Contains(rootSegments, segment) {
+			// A trailing slash excludes the directory itself so ripgrep can skip traversal.
+			args = append(args, "--glob", "!**/"+dir+"/")
+		}
+	}
+	// Ripgrep resolves slash-containing globs relative to its working directory.
+	rg, err := runRipgrepWithOptions(ctx, args, ".", ripgrepRunOptions{allowPartialOutput: true, workingDir: searchDir})
 	if err != nil {
 		return nil, err
 	}
@@ -153,10 +171,5 @@ func extractGlobBaseDirectory(pattern string) (baseDir, relativePattern string) 
 	if lastSep < 0 {
 		return "", pattern
 	}
-	baseDir = staticPrefix[:lastSep]
-	relativePattern = pattern[lastSep+1:]
-	if baseDir == "" && lastSep == 0 {
-		baseDir = string(filepath.Separator)
-	}
-	return baseDir, relativePattern
+	return filepath.Clean(staticPrefix[:lastSep+1]), pattern[lastSep+1:]
 }

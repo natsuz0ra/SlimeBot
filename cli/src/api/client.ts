@@ -1,4 +1,5 @@
 import type { PrivacyConfig, PrivacyPreview, PrivacySnapshot } from "../types/privacy.js";
+import type { ComputerDoctorReport, ComputerInstallState, ComputerStatus } from "../utils/computer.js";
 /**
  * HTTP API client for the Go backend REST API.
  * CLI mode uses X-CLI-Token header for bypass auth.
@@ -32,6 +33,14 @@ import type {
   UpdateJobStatus,
 } from "../types.js";
 
+export function daemonWorkspaceHeaders(): Record<string, string> {
+  const cwd = process.env.SLIMEBOT_CLI_CWD;
+  if (process.env.SLIMEBOT_DAEMON_ATTACHED === "1" && cwd) {
+    return { "X-CLI-Working-Directory": encodeURIComponent(cwd) };
+  }
+  return {};
+}
+
 export class APIClient {
   private baseURL: string;
   private cliToken: string;
@@ -46,6 +55,7 @@ export class APIClient {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "X-CLI-Token": this.cliToken,
+      ...daemonWorkspaceHeaders(),
       ...(options.headers as Record<string, string> ?? {}),
     };
 
@@ -106,8 +116,20 @@ export class APIClient {
     }).then(() => {});
   }
 
-  getSessionMessages(id: string, limit = 500): Promise<SessionHistoryPayload> {
-    return this.request(`/api/sessions/${id}/messages?limit=${limit}`);
+  getSessionMessages(id: string, limit = 500, before?: { createdAt: string; seq: number }): Promise<SessionHistoryPayload> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (before) {
+      query.set("before", before.createdAt);
+      query.set("beforeSeq", String(before.seq));
+    }
+    return this.request(`/api/sessions/${encodeURIComponent(id)}/messages?${query}`);
+  }
+
+  rollbackMessage(sessionId: string, messageId: string): Promise<{ messageId: string; content: string; seq: number }> {
+    return this.request(
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/rollback`,
+      { method: "POST" },
+    );
   }
 
   getContextUsage(id: string, modelId: string): Promise<ContextUsage> {
@@ -210,6 +232,18 @@ export class APIClient {
   installPrivacyModel(): Promise<unknown> { return this.request("/api/privacy/model/install", { method: "POST" }); }
   cancelPrivacyModel(): Promise<unknown> { return this.request("/api/privacy/model/cancel", { method: "POST" }); }
   removePrivacyModel(): Promise<void> { return this.request("/api/privacy/model", { method: "DELETE" }); }
+  getComputerStatus(refresh = false): Promise<ComputerStatus> {
+    return this.request(refresh ? "/api/computer-use/status?refresh=true" : "/api/computer-use/status");
+  }
+  installComputerDriver(): Promise<ComputerInstallState> {
+    return this.request("/api/computer-use/install", { method: "POST" });
+  }
+  updateComputerDriver(): Promise<ComputerInstallState> {
+    return this.request("/api/computer-use/update", { method: "POST" });
+  }
+  doctorComputerUse(): Promise<ComputerDoctorReport> {
+    return this.request("/api/computer-use/doctor", { method: "POST" });
+  }
   destroySessionPrivacyMappings(sessionId: string): Promise<void> {
     return this.request(`/api/sessions/${encodeURIComponent(sessionId)}/privacy-mappings`, { method: "DELETE" }).then(() => {});
   }
@@ -258,14 +292,14 @@ export class APIClient {
     contextSize?: number;
     contextSizeSource?: "auto" | "detected" | "fallback" | "manual";
   }): Promise<void> {
-    return this.request(`/api/llm-configs/${id}`, {
+    return this.request(`/api/llm-configs/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(data),
     }).then(() => {});
   }
 
   deleteLLMConfig(id: string): Promise<void> {
-    return this.request(`/api/llm-configs/${id}`, { method: "DELETE" }).then(() => {});
+    return this.request(`/api/llm-configs/${encodeURIComponent(id)}`, { method: "DELETE" }).then(() => {});
   }
 
   listLLMProviderPresets(): Promise<ProviderPresetCatalog> {
@@ -281,15 +315,15 @@ export class APIClient {
   }
 
   updateLLMProvider(id: string, data: LLMProviderInput): Promise<void> {
-    return this.request(`/api/llm-providers/${id}`, { method: "PUT", body: JSON.stringify(data) }).then(() => {});
+    return this.request(`/api/llm-providers/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) }).then(() => {});
   }
 
   deleteLLMProvider(id: string): Promise<void> {
-    return this.request(`/api/llm-providers/${id}`, { method: "DELETE" }).then(() => {});
+    return this.request(`/api/llm-providers/${encodeURIComponent(id)}`, { method: "DELETE" }).then(() => {});
   }
 
   discoverLLMModels(id: string): Promise<DiscoveredModel[]> {
-    return this.request(`/api/llm-providers/${id}/discover`, { method: "POST" });
+    return this.request(`/api/llm-providers/${encodeURIComponent(id)}/discover`, { method: "POST" });
   }
 
   // ===== MCP Configs =====
@@ -306,18 +340,18 @@ export class APIClient {
   }
 
   updateMCPConfig(id: string, data: { name: string; config: string; isEnabled: boolean }): Promise<void> {
-    return this.request(`/api/mcp-configs/${id}`, {
+    return this.request(`/api/mcp-configs/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(data),
     }).then(() => {});
   }
 
   deleteMCPConfig(id: string): Promise<void> {
-    return this.request(`/api/mcp-configs/${id}`, { method: "DELETE" }).then(() => {});
+    return this.request(`/api/mcp-configs/${encodeURIComponent(id)}`, { method: "DELETE" }).then(() => {});
   }
 
   getMCPConfigTools(id: string): Promise<MCPToolListResponse> {
-    return this.request(`/api/mcp-configs/${id}/tools`);
+    return this.request(`/api/mcp-configs/${encodeURIComponent(id)}/tools`);
   }
 
   // ===== Skills =====

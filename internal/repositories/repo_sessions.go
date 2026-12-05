@@ -120,10 +120,17 @@ func (r *Repository) RenameSessionByUser(ctx context.Context, id, name string) e
 		Error
 }
 
+func (r *Repository) UpdateProvisionalSessionTitle(ctx context.Context, id, name string) (bool, error) {
+	result := r.dbWithContext(ctx).Model(&domain.Session{}).
+		Where("id = ? AND is_title_locked = ?", id, false).
+		Updates(map[string]any{"name": name, "updated_at": time.Now()})
+	return result.Error == nil && result.RowsAffected > 0, result.Error
+}
+
 func (r *Repository) UpdateSessionTitle(ctx context.Context, id, name string) (bool, error) {
 	result := r.dbWithContext(ctx).Model(&domain.Session{}).
-		Where("id = ? AND is_title_locked = ? AND name <> ?", id, false, name).
-		Updates(map[string]any{"name": name, "updated_at": time.Now()})
+		Where("id = ? AND is_title_locked = ?", id, false).
+		Updates(map[string]any{"name": name, "is_title_locked": true, "updated_at": time.Now()})
 	if result.Error != nil {
 		return false, result.Error
 	}
@@ -149,6 +156,9 @@ func (r *Repository) DeleteSession(ctx context.Context, id string) error {
 			return err
 		}
 		if err := tx.Where("session_id = ?", id).Delete(&domain.AgentRootRequest{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("session_id = ?", id).Delete(&domain.PlatformSession{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("session_id IN ?", ids).Delete(&domain.ThinkingRecord{}).Error; err != nil {

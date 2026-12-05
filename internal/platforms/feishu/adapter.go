@@ -167,7 +167,9 @@ func (a *adapter) card(id string, payload []byte) {
 		Context    struct {
 			OpenChatID string `json:"open_chat_id"`
 		}
-		Action struct{ Value struct{ Approval string } }
+		Action struct {
+			Value struct{ Approval, Thread string }
+		}
 	}
 	if json.Unmarshal(payload, &e) != nil {
 		return
@@ -182,7 +184,7 @@ func (a *adapter) card(id string, payload []byte) {
 	if id != "" {
 		id = "button:" + id
 	}
-	a.Approve(chat, sender, id, e.Action.Value.Approval)
+	a.ApproveInThread(chat, e.Action.Value.Thread, sender, id, e.Action.Value.Approval)
 }
 
 func (a *adapter) inbound(eventID string, e messageEvent) {
@@ -261,7 +263,7 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject string, meta map[string]string) error {
 	button := func(label, style, data string) any {
 		return map[string]any{"tag": "button", "text": map[string]string{"tag": "plain_text", "content": label},
-			"type": style, "value": map[string]string{"approval": data}}
+			"type": style, "value": map[string]string{"approval": data, "thread": meta["threadID"]}}
 	}
 	content := map[string]any{"elements": []any{
 		map[string]any{"tag": "div", "text": map[string]string{"tag": "plain_text", "content": text}},
@@ -277,8 +279,18 @@ func (a *adapter) deliver(ctx context.Context, chat, kind string, content any, m
 	}
 	endpoint := a.api + "/open-apis/im/v1/messages?receive_id_type=chat_id"
 	payload := map[string]any{"receive_id": chat, "msg_type": kind, "content": string(data)}
-	if meta["threadID"] != "" && meta["messageID"] != "" {
-		endpoint = a.api + "/open-apis/im/v1/messages/" + url.PathEscape(meta["messageID"]) + "/reply"
+	if thread := meta["threadID"]; thread != "" {
+		messageID := meta["messageID"]
+		if messageID == "" {
+			messageID = thread
+			if strings.HasPrefix(thread, "omt_") {
+				messageID, err = a.threadMessageID(ctx, chat, thread)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		endpoint = a.api + "/open-apis/im/v1/messages/" + url.PathEscape(messageID) + "/reply"
 		delete(payload, "receive_id")
 		payload["reply_in_thread"] = true
 	}
@@ -297,4 +309,39 @@ func (a *adapter) deliver(ctx context.Context, chat, kind string, content any, m
 		}
 		return false, nil
 	})
+}
+
+func (a *adapter) threadMessageID(ctx context.Context, chat, thread string) (string, error) {
+	query := url.Values{"container_id_type": {"thread"}, "container_id": {thread}, "page_size": {"1"}}
+	var id string
+	err := a.token.RetryWithFreshToken(ctx, a.access, func(access string, _ bool) (bool, error) {
+		var response struct {
+			Code int
+			Data struct {
+				Items []struct {
+					ID     string `json:"message_id"`
+					ChatID string `json:"chat_id"`
+				}
+			}
+		}
+		endpoint := a.api + "/open-apis/im/v1/messages?" + query.Encode()
+		err := platforms.PlatformJSON(ctx, a.client, http.MethodGet, endpoint, platforms.Bearer(access), nil, &response)
+		var status platforms.PlatformHTTPError
+		if errors.As(err, &status) && int(status) == http.StatusUnauthorized || response.Code == 99991663 || response.Code == 99991668 {
+			return true, platforms.PublicConnectionError("Feishu rejected the access token.")
+		}
+		if err != nil {
+			return false, err
+		}
+		if response.Code != 0 || len(response.Data.Items) == 0 || response.Data.Items[0].ID == "" {
+			return false, platforms.PublicConnectionError("Feishu could not resolve a reply message for this thread.")
+		}
+		item := response.Data.Items[0]
+		if item.ChatID != "" && item.ChatID != chat {
+			return false, platforms.PublicConnectionError("The Feishu thread does not belong to the destination chat.")
+		}
+		id = item.ID
+		return false, nil
+	})
+	return id, err
 }

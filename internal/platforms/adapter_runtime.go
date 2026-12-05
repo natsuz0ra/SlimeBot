@@ -3,9 +3,12 @@ package platforms
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
+
+	"slimebot/internal/logging"
 )
 
 const (
@@ -26,6 +29,7 @@ type AdapterRuntime struct {
 	done     chan struct{}
 	turns    chan struct{}
 	commands chan struct{}
+	controls chan struct{}
 	notices  chan struct{}
 }
 
@@ -39,7 +43,7 @@ func NewAdapterRuntime(name, raw string, config any, deps AdapterDeps) (*Adapter
 	}
 	return &AdapterRuntime{
 		Deps: deps, Policy: policy, name: name, dedup: NewDeduplicator(0, 0),
-		turns: make(chan struct{}, 8), commands: make(chan struct{}, 8), notices: make(chan struct{}, 2),
+		turns: make(chan struct{}, 8), commands: make(chan struct{}, 8), controls: make(chan struct{}, 8), notices: make(chan struct{}, 2),
 	}, nil
 }
 
@@ -142,12 +146,17 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 		return true
 	}
 	message.Platform = a.name
+	message.ConfigID = a.Deps.ConfigID
+	message.ShowToolProgress = a.Policy.ShowToolProgress
+	a.Policy.SetCommandAccess(&message)
 	if !retry && a.Seen(message.ChatID, message.MessageID) {
 		return true
 	}
 	slots := a.turns
 	if _, approval := ApprovalCommand(message.Text); approval {
 		slots = a.commands
+	} else if IsControlCommand(message.Text) {
+		slots = a.controls
 	}
 	if a.launch(slots, func(ctx context.Context) {
 		if retry && a.Seen(message.ChatID, message.MessageID) {
@@ -155,13 +164,11 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 		}
 		task, cancel := context.WithTimeout(ctx, dispatchTimeout)
 		defer cancel()
-		if prepare != nil {
-			if err := prepare(task, &message); err != nil {
-				a.notice(ctx, message, sender, "Some attachments could not be processed.")
+		if err := a.Deps.Dispatcher.HandleInboundPrepared(task, message, sender, prepare); err != nil {
+			message.LogDispatchError(err)
+			if task.Err() == nil {
+				a.notice(ctx, message, sender, "Failed to process the message. Please try again later.")
 			}
-		}
-		if err := a.Deps.Dispatcher.HandleInbound(task, message, sender); err != nil {
-			a.notice(ctx, message, sender, "Failed to process the message. Please try again later.")
 		}
 	}) {
 		return true
@@ -172,6 +179,20 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 		})
 	}
 	return false
+}
+
+func (message InboundMessage) LogDispatchError(err error) {
+	sessionID := message.SessionID
+	var dispatchErr *platformDispatchError
+	if errors.As(err, &dispatchErr) {
+		sessionID = dispatchErr.sessionID
+	}
+	fields := []any{"platform", message.Platform, "chat_id", message.ChatID, "session_id", sessionID, "err", err}
+	var rejection *PlatformResponseError
+	if errors.As(err, &rejection) {
+		fields = append(fields, "http_status", int(rejection.Status), "provider_code", rejection.Code, "provider_message", rejection.BodySnippet)
+	}
+	logging.Warn("platform_dispatch_failed", fields...)
 }
 
 func (a *AdapterRuntime) notice(ctx context.Context, message InboundMessage, sender ContextualSender, text string) {
@@ -185,11 +206,15 @@ func (a *AdapterRuntime) notice(ctx context.Context, message InboundMessage, sen
 
 // Approve runs independently of turn slots so a waiting turn can always be resumed.
 func (a *AdapterRuntime) Approve(chat, sender, id, data string) {
+	a.ApproveInThread(chat, "", sender, id, data)
+}
+
+func (a *AdapterRuntime) ApproveInThread(chat, thread, sender, id, data string) {
 	if chat == "" || sender == "" || data == "" || a.Deps.Dispatcher == nil || !a.Policy.AllowsSender(sender) {
 		return
 	}
 	if !a.Seen(chat, id) {
-		_, _ = a.Deps.Dispatcher.HandleApprovalCallback(a.name, chat, data)
+		_, _ = a.Deps.Dispatcher.HandleMessageApproval(InboundMessage{Platform: a.name, ConfigID: a.Deps.ConfigID, ChatID: chat, ThreadID: thread}, data)
 	}
 }
 

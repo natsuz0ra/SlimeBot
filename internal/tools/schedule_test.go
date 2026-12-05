@@ -3,12 +3,80 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"slimebot/internal/domain"
 	schedulesvc "slimebot/internal/services/schedule"
 )
+
+type scheduleTargetLister struct{}
+
+func (scheduleTargetLister) ListDeliverableTargets(context.Context) ([]domain.DeliverablePlatformTarget, error) {
+	return []domain.DeliverablePlatformTarget{{
+		Platform: "qqbot", ProactivePushMode: "context_required", HasHomeChannel: true,
+		Status:      domain.MessagePlatformStatus{State: "connected"},
+		RecentChats: []domain.DeliverablePlatformChat{{ChatID: "c2c:peer"}},
+	}}, nil
+}
+
+func TestScheduleToolDeliveryFieldsRunsAndTargets(t *testing.T) {
+	service := schedulesvc.NewService(schedulesvc.NewMemoryStore(), nil, schedulesvc.Options{
+		KnownPlatform: func(platform string) bool { return platform == "qqbot" },
+	})
+	ctx := WithTurnToolRuntime(t.Context(), TurnToolRuntime{
+		Schedule: service, SessionID: "source", PlatformDeliveryTargets: scheduleTargetLister{},
+		PlatformOrigin: &domain.ScheduledTaskDeliveryOrigin{Platform: "qqbot", ConfigID: "bot", ChatID: "c2c:peer", ThreadID: "original-thread"},
+	})
+	tool := &scheduleTool{}
+	run := func(command string, params map[string]any) string {
+		t.Helper()
+		result, err := tool.Execute(ctx, command, params)
+		if err != nil || result.Error != "" {
+			t.Fatalf("%s = %+v, %v", command, result, err)
+		}
+		return result.Output
+	}
+	params := map[string]any{
+		"name": "Reminder", "prompt": "check", "schedule_kind": "interval", "interval_minutes": 30,
+		"delivery_target": "origin", "delivery_thread_id": "custom-thread", "working_directory": "/project", "timezone": "Asia/Shanghai",
+	}
+	raw := run("create", params)
+	var task domain.ScheduledTask
+	if err := json.Unmarshal([]byte(raw), &task); err != nil || task.DeliveryTarget != "origin" || task.DeliveryThreadID != "custom-thread" || task.WorkingDirectory != "/project" || task.Timezone != "Asia/Shanghai" {
+		t.Fatalf("created = %s, %v", raw, err)
+	}
+	stored, err := service.Get(ctx, task.ID)
+	if err != nil || !strings.Contains(stored.DeliveryOriginJSON, "c2c:peer") || strings.Contains(raw, "original-thread") {
+		t.Fatalf("origin storage/response mismatch: %+v, %v", stored, err)
+	}
+	raw = run("update", map[string]any{"task_id": task.ID, "delivery_target": "qqbot:c2c:peer", "delivery_thread_id": "", "working_directory": "/changed", "timezone": "UTC"})
+	if err := json.Unmarshal([]byte(raw), &task); err != nil || task.DeliveryTarget != "qqbot:c2c:peer" || task.WorkingDirectory != "/changed" || task.Timezone != "UTC" {
+		t.Fatalf("updated = %s, %v", raw, err)
+	}
+	if !strings.Contains(raw, `"deliveryTarget":"qqbot:c2c:peer"`) || strings.Contains(raw, "deliveryThreadId") {
+		t.Fatalf("update did not preserve colon or clear thread: %s", raw)
+	}
+	if err := service.MarkRunComplete(ctx, task.ID, schedulesvc.RunResult{
+		Success: true, Answer: " <!-- PLAN_START -->\nReport", DeliveryStatus: "failed",
+		DeliveryResolvedTarget: task.DeliveryTarget, DeliveryError: "Platform disconnected.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var page domain.ScheduledTaskRunPage
+	raw = run("runs", map[string]any{"task_id": task.ID, "status": "ok", "limit": 1})
+	if err := json.Unmarshal([]byte(raw), &page); err != nil || len(page.Runs) != 1 || page.Runs[0].Answer != "Report" || page.Runs[0].Status != "ok" || page.Runs[0].DeliveryStatus != "failed" || page.Runs[0].DeliveryError != "Platform disconnected." {
+		t.Fatalf("runs = %s, %v", raw, err)
+	}
+	if targets := run("targets", nil); !strings.Contains(targets, "context_required") || !strings.Contains(targets, "c2c:peer") {
+		t.Fatalf("targets = %s", targets)
+	}
+	delete(params, "delivery_target")
+	if raw := run("create", params); !strings.Contains(raw, `"deliveryTarget":"local"`) {
+		t.Fatalf("platform origin changed the default = %s", raw)
+	}
+}
 
 func TestScheduleToolCreateAndList(t *testing.T) {
 	store := schedulesvc.NewMemoryStore()

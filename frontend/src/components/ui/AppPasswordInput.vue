@@ -74,7 +74,7 @@ function togglePasswordVisibility() {
       type="button"
       class="password-toggle-btn"
       :aria-label="toggleLabel"
-      :title="toggleLabel"
+      v-tooltip="toggleLabel"
       @click="togglePasswordVisibility"
     >
       <component :is="toggleIcon" :size="18" :stroke-width="1.75" aria-hidden="true" />

@@ -2,9 +2,29 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Key } from "ink";
-import { getChatFooterHint, handleChatShortcut } from "./app";
+import { formatModelLine, getChatFooterHint, handleChatShortcut, timelineWindowRows } from "./app";
 import { mapHistoryMessages } from "./utils/history";
 import type { Message, ThinkingHistoryItem, ToolCallHistoryItem } from "./types";
+
+test("formatModelLine uses the configured provider name", () => {
+  assert.equal(formatModelLine({ providerName: " DeepSeek ", provider: "openai", model: "deepseek-v4.1-flash" }), "DeepSeek · deepseek-v4.1-flash");
+});
+
+test("formatModelLine falls back to the provider type", () => {
+  assert.equal(formatModelLine({ provider: "openai", model: "deepseek-v4.1-flash" }), "openai · deepseek-v4.1-flash");
+});
+
+test("formatModelLine shows the model alone when there is no provider", () => {
+  assert.equal(formatModelLine({ providerName: " ", provider: "", model: "deepseek-v4.1-flash" }), "deepseek-v4.1-flash");
+  assert.equal(formatModelLine({ provider: "openai", model: " " }), "(none)");
+});
+
+test("timelineWindowRows keeps about two screens and grows with revealed rows", () => {
+  assert.equal(timelineWindowRows(40, 0), 80);
+  assert.equal(timelineWindowRows(10, 0), 24, "short terminals still get a usable window");
+  assert.equal(timelineWindowRows(40, 36), 116);
+  assert.equal(timelineWindowRows(40, -5), 80, "negative deltas never shrink the default window");
+});
 
 test("mapHistoryMessages inserts tool calls after assistant messages in timeline order", () => {
   const messages: Message[] = [
@@ -133,6 +153,14 @@ test("app footer operation hints use the shared slate hint color", () => {
   const source = readFileSync(new URL("./app.tsx", import.meta.url), "utf8");
 
   assert.doesNotMatch(source, /color="gray" dimColor/);
+});
+
+test("MCP tools return and refresh shortcuts appear only in the app footer", () => {
+  const app = readFileSync(new URL("./app.tsx", import.meta.url), "utf8");
+  const view = readFileSync(new URL("./components/MCPToolsView.tsx", import.meta.url), "utf8");
+
+  assert.match(app, /state\.view === "mcp-tools" && \(\s*<Text color=\{CLI_HINT_COLOR\} wrap="truncate">\s*Esc return · R refresh/);
+  assert.doesNotMatch(view, /Esc return · R refresh/);
 });
 
 test("sandbox menu persists CLI-specific sandbox settings", () => {

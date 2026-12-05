@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -29,6 +31,7 @@ type UploadedAttachment struct {
 	Category    string
 	IconType    string
 	Path        string
+	ContentHash string
 	inlineImage bool
 }
 
@@ -48,8 +51,9 @@ func (a UploadedAttachment) ToMessageAttachment() domain.MessageAttachment {
 		Ext:       a.Ext,
 		SizeBytes: a.SizeBytes,
 		MimeType:  a.MimeType,
-		Category:  a.Category,
-		IconType:  a.IconType,
+		Category:    a.Category,
+		IconType:    a.IconType,
+		ContentHash: a.ContentHash,
 	}
 }
 
@@ -158,6 +162,7 @@ func (s *ChatUploadService) saveAndRegister(sessionID string, files []saveableFi
 
 		mimeType := detectStoredFileMime(dstPath, f.MimeType, ext)
 		category := classifyAttachmentCategory(mimeType, ext)
+		digest := sha256.Sum256(f.Data)
 		saved = append(saved, UploadedAttachment{
 			ID:          attachmentID,
 			SessionID:   sessionID,
@@ -168,6 +173,7 @@ func (s *ChatUploadService) saveAndRegister(sessionID string, files []saveableFi
 			Category:    category,
 			IconType:    attachmentIconType(ext, mimeType),
 			Path:        dstPath,
+			ContentHash: hex.EncodeToString(digest[:]),
 			inlineImage: f.InlineImage && category == attachmentCategoryImage,
 		})
 	}

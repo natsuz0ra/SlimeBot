@@ -166,6 +166,36 @@ test('runtime reducer settles thinking, tool, subagent, plan and completion stat
   assert.equal(batch.durationMs, 9000)
 })
 
+test('streaming preserves historical messages and untouched error sets', () => {
+  const initial = createEmptyChatRuntimeState()
+  initial.messages.push(
+    { id: 'history-user', sessionId: 'session-consistency', role: 'user', content: 'Question', createdAt: '' },
+    { id: 'history-assistant', sessionId: 'session-consistency', role: 'assistant', content: 'Answer', createdAt: '' },
+  )
+  initial.assistantErrorIds.add('history-assistant')
+  initial.failedUserMessageIds.add('history-user')
+  const deps = testDeps()
+  const started = startRuntime(initial)
+  const thinking = reduceChatRuntimeEvent(started, { type: 'thinking_start', data: {} }, deps)
+  const withThought = reduceChatRuntimeEvent(thinking, { type: 'thinking_chunk', data: { content: 'A thought' } }, deps)
+  const withText = reduceChatRuntimeEvent(withThought, { type: 'chunk', chunk: 'New answer' }, deps)
+  const done = reduceChatRuntimeEvent(withText, { type: 'done', sessionId: 'session-consistency', answer: 'Final answer' }, deps)
+
+  assert.equal(thinking.messages, started.messages)
+  assert.equal(withThought.messages, started.messages)
+  assert.notEqual(withText.messages, withThought.messages)
+  assert.notEqual(withText.messages[2], withThought.messages[2])
+  assert.equal(withThought.messages[2]!.content, '')
+  assert.equal(withText.messages[2]!.content, 'New answer')
+  assert.equal(done.messages[2]!.content, 'Final answer')
+  for (const state of [started, thinking, withThought, withText, done]) {
+    assert.equal(state.messages[0], initial.messages[0])
+    assert.equal(state.messages[1], initial.messages[1])
+    assert.equal(state.assistantErrorIds, initial.assistantErrorIds)
+    assert.equal(state.failedUserMessageIds, initial.failedUserMessageIds)
+  }
+})
+
 test('runtime reducer records errors without mutating the previous state', () => {
   const previous = startRuntime()
   const withText = reduceChatRuntimeEvent(previous, { type: 'chunk', chunk: 'partial' }, testDeps())

@@ -2,6 +2,7 @@ package agent_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slimebot/internal/domain"
 	"slimebot/internal/repositories"
@@ -33,6 +34,47 @@ func awaitIdle(t *testing.T, r *agent.Runtime, id string) {
 		}
 	}
 }
+func TestBeginRootEmitsStartAndSignalsChanges(t *testing.T) {
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "root_started"))
+	t.Cleanup(func() { _ = repo.Close() })
+	runtime := agent.New(repo, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	changed := runtime.Changes()
+	done := make(chan error, 1)
+	go func() {
+		_, err := runtime.BeginRoot(ctx, "root", "request")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("BeginRoot did not return before the deadline")
+	}
+	select {
+	case <-changed:
+	default:
+		t.Fatal("BeginRoot did not signal existing waiters")
+	}
+	events, err := repo.ListAgentEvents(ctx, "root", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Kind != "root_started" || events[0].AgentID != "root" || events[0].TurnID != "" {
+		t.Fatalf("unexpected root events: %+v", events)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal([]byte(events[0].Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) != 2 || payload["requestId"] != "request" || payload["status"] != "running" {
+		t.Fatalf("unexpected root_started payload: %+v", payload)
+	}
+}
+
 func TestPersistentTurnsIdempotencyAndRestart(t *testing.T) {
 	var calls atomic.Int32
 	repo, r := fixture(t, func(ctx context.Context, d domain.AgentDescriptor, t domain.AgentTurn, m domain.AgentInbox) (agent.Result, error) {
@@ -131,13 +173,10 @@ func TestRootBudgetAndCAS(t *testing.T) {
 	repo, r := fixture(t, nil)
 	ctx := context.Background()
 	_, _ = r.BeginRoot(ctx, "root", "request")
-	if e := repo.ReserveAgentBudget(ctx, "request", 1000001); !errors.Is(e, domain.ErrAgentBudget) {
-		t.Fatal(e)
+	if e := repo.ReserveAgentBudget(ctx, "request", 1000001); e != nil {
+		t.Fatalf("expected unlimited default budget, got %v", e)
 	}
-	if e := repo.ReserveAgentBudget(ctx, "request", 100); e != nil {
-		t.Fatal(e)
-	}
-	if e := repo.SettleAgentBudget(ctx, "request", 100, 75); e != nil {
+	if e := repo.SettleAgentBudget(ctx, "request", 1000001, 75); e != nil {
 		t.Fatal(e)
 	}
 	root, _ := repo.GetAgentRoot(ctx, "request")
@@ -146,6 +185,12 @@ func TestRootBudgetAndCAS(t *testing.T) {
 	}
 	if e := repo.SettleAgentBudget(ctx, "request", 100, 75); !errors.Is(e, domain.ErrAgentConflict) {
 		t.Fatal(e)
+	}
+	if e := repo.PutAgentRoot(ctx, &domain.AgentRootRequest{ID: "capped", SessionID: "root-capped", Status: "running", Budget: 100}); e != nil {
+		t.Fatal(e)
+	}
+	if e := repo.ReserveAgentBudget(ctx, "capped", 101); !errors.Is(e, domain.ErrAgentBudget) {
+		t.Fatalf("expected explicit budget cap error, got %v", e)
 	}
 }
 

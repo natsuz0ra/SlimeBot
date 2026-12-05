@@ -11,6 +11,12 @@ if (!app.isPackaged && process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR) {
   app.setPath('userData', process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR)
 }
 const signedBuild = Boolean(require('./package.json').slimebotSigned)
+const PREVIEW_RELEASE_API = 'https://api.github.com/repos/natsuz0ra/SlimeBot/releases/latest'
+const PREVIEW_RELEASE_WEB = 'https://github.com/natsuz0ra/SlimeBot/releases/latest'
+const PREVIEW_RELEASE_TAG_PATH = '/natsuz0ra/SlimeBot/releases/tag/'
+const PREVIEW_RELEASE_TTL = 15 * 60 * 1000
+const PREVIEW_USER_AGENT = 'SlimeBot-Desktop'
+const previewReleaseCache = { release: null, api: null, checkedAt: 0, rateLimitedUntil: 0, pending: null }
 
 let window
 let tray
@@ -246,6 +252,17 @@ function showWindow() {
   window.focus()
 }
 
+function openExternalWebUrl(url) {
+  try {
+    const target = new URL(url)
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return false
+    void shell.openExternal(target.href)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function makeWindow(origin) {
   const dark = nativeTheme.shouldUseDarkColors
   const savedBounds = readWindowBounds()
@@ -297,10 +314,12 @@ function makeWindow(origin) {
     window.webContents.send('desktop:close-requested')
   })
   window.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(`${rendererOrigin}/`)) event.preventDefault()
+    if (url.startsWith(`${rendererOrigin}/`)) return
+    event.preventDefault()
+    openExternalWebUrl(url)
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url)
+    openExternalWebUrl(url)
     return { action: 'deny' }
   })
   void window.loadURL(origin)
@@ -339,20 +358,124 @@ async function checkedDirectory(value) {
   return directory
 }
 
-async function openInEditor(directory) {
-  const windowsRoots = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'), process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
-  const executable = process.platform === 'win32'
-    ? windowsRoots.filter(Boolean).map(root => path.join(root, 'Microsoft VS Code', 'Code.exe')).find(existsSync) || 'Code.exe'
-    : 'code'
-  const launch = (command, args, detached = false) => new Promise(resolve => {
-    const child = spawn(command, args, { detached, stdio: 'ignore', windowsHide: true })
+function findExecutableOnPath(names) {
+  for (const directory of (process.env.PATH || '').split(path.delimiter)) {
+    if (!directory) continue
+    for (const name of names) {
+      const candidate = path.join(directory, name)
+      if (existsSync(candidate)) return candidate
+    }
+  }
+}
+
+function findVSCodeExecutable() {
+  if (process.platform === 'win32') {
+    const windowsRoots = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'), process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+    const installed = windowsRoots.filter(Boolean).map(root => path.join(root, 'Microsoft VS Code', 'Code.exe')).find(existsSync)
+    if (installed) return installed
+    const launcher = findExecutableOnPath(['Code.exe', 'code.exe', 'code.cmd', 'code'])
+    if (!launcher) return
+    if (path.basename(launcher).toLowerCase() === 'code.exe') return launcher
+    const executable = path.resolve(path.dirname(launcher), '..', 'Code.exe')
+    return existsSync(executable) ? executable : undefined
+  }
+  return findExecutableOnPath(['code'])
+}
+
+function sanitizedEditorEnvironment() {
+  const env = { ...process.env }
+  for (const name of Object.keys(env)) {
+    if (/^(?:ELECTRON_|VSCODE_)/i.test(name) || name.toUpperCase() === 'NODE_OPTIONS') delete env[name]
+  }
+  return env
+}
+
+function hasVSCodeProtocolHandler() {
+  try {
+    return Boolean(app.getApplicationNameForProtocol('vscode://'))
+  } catch {
+    return false
+  }
+}
+
+function hasVSCode() {
+  if (findVSCodeExecutable() || hasVSCodeProtocolHandler()) return true
+  if (process.platform !== 'darwin') return false
+  return [
+    '/Applications/Visual Studio Code.app',
+    ...(process.env.HOME ? [path.join(process.env.HOME, 'Applications', 'Visual Studio Code.app')] : []),
+  ].some(existsSync)
+}
+
+async function checkedFile(value) {
+  if (typeof value !== 'string' || !path.isAbsolute(value)) throw new Error('Expected an absolute file')
+  const filePath = await realpath(value)
+  if (!(await stat(filePath)).isFile()) throw new Error('Expected an existing file')
+  return filePath
+}
+
+function vsCodeExternalUrl(targetPath, isDirectory = true, line) {
+  const normalized = targetPath.replace(/\\/g, '/')
+  const encoded = normalized.split('/').map(segment => encodeURIComponent(segment).replace(/%3A/gi, ':')).join('/')
+  const suffix = isDirectory && !normalized.endsWith('/') ? '/' : ''
+  return `vscode://file/${encoded}${suffix}${line ? `:${line}` : ''}`
+}
+
+function launchEditor(command, args, cwd) {
+  return new Promise(resolve => {
+    let child
+    try {
+      child = spawn(command, args, {
+        cwd,
+        detached: true,
+        stdio: 'ignore',
+        env: sanitizedEditorEnvironment(),
+      })
+    } catch {
+      resolve(false)
+      return
+    }
     child.once('error', () => resolve(false))
-    if (detached) child.once('spawn', () => { child.unref(); resolve(true) })
-    else child.once('exit', code => resolve(code === 0))
+    child.once('spawn', () => {
+      try {
+        child.unref()
+      } catch {
+        resolve(false)
+        return
+      }
+      resolve(true)
+    })
   })
-  if (await launch(executable, [directory], process.platform === 'win32')) return
-  if (process.platform === 'darwin' && await launch('/usr/bin/open', ['-b', 'com.microsoft.VSCode', directory])) return
-  throw new Error(label('无法启动 VS Code', 'Could not launch VS Code'))
+}
+
+async function openInEditor(directory) {
+  const executable = findVSCodeExecutable()
+  if (executable && await launchEditor(executable, ['--new-window', directory], directory)) return
+  if (process.platform === 'darwin' && hasVSCode() && await launchEditor('/usr/bin/open', [
+    '-b', 'com.microsoft.VSCode', '--args', '--new-window', directory,
+  ], directory)) return
+  try {
+    await shell.openExternal(vsCodeExternalUrl(directory))
+    return
+  } catch {
+    throw new Error(label('无法启动 VS Code', 'Could not launch VS Code'))
+  }
+}
+
+async function openFileInEditor(filePath, line) {
+  const target = line ? `${filePath}:${line}` : filePath
+  const cwd = path.dirname(filePath)
+  const executable = findVSCodeExecutable()
+  if (executable && await launchEditor(executable, ['--goto', target], cwd)) return
+  if (process.platform === 'darwin' && hasVSCode() && await launchEditor('/usr/bin/open', [
+    '-b', 'com.microsoft.VSCode', '--args', '--goto', target,
+  ], cwd)) return
+  try {
+    await shell.openExternal(vsCodeExternalUrl(filePath, false, line))
+    return
+  } catch {
+    throw new Error(label('无法启动 VS Code', 'Could not launch VS Code'))
+  }
 }
 
 function trayMenuIcon(kind) {
@@ -416,9 +539,22 @@ function registerSecurity() {
     const error = await shell.openPath(await checkedDirectory(value))
     if (error) throw new Error(error)
   })
+  ipcMain.handle('desktop:editor-available', event => {
+    verifySender(event)
+    return hasVSCode()
+  })
   ipcMain.handle('desktop:open-in-editor', async (event, value) => {
     verifySender(event)
     await openInEditor(await checkedDirectory(value))
+  })
+  ipcMain.handle('desktop:open-file-in-editor', async (event, value, line) => {
+    verifySender(event)
+    if (line !== undefined && (!Number.isInteger(line) || line <= 0)) throw new Error('Expected a positive line number')
+    await openFileInEditor(await checkedFile(value), line)
+  })
+  ipcMain.handle('desktop:reveal-file', async (event, value) => {
+    verifySender(event)
+    shell.showItemInFolder(await checkedFile(value))
   })
   ipcMain.handle('desktop:notify', (event, payload) => {
     verifySender(event)
@@ -465,6 +601,13 @@ function registerSecurity() {
       callback(true)
       return
     }
+    if (permission === 'media') {
+      const requestingUrl = details?.requestingUrl || contents?.getURL()
+      const audioOnly = !Array.isArray(details?.mediaTypes) ||
+        (details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'audio'))
+      callback(Boolean(trusted && requestingUrl?.startsWith(`${rendererOrigin}/`) && audioOnly))
+      return
+    }
     callback(false)
   })
   webSession.webRequest.onBeforeSendHeaders((details, callback) => {
@@ -497,9 +640,9 @@ function registerUpdates() {
     setJob({ phase: 'failed', error: error.message })
   })
 
-  ipcMain.handle('desktop:update-check', async event => {
+  ipcMain.handle('desktop:update-check', async (event, force = false) => {
     verifySender(event)
-    if (!signedBuild) return checkPreviewUpdate()
+    if (!signedBuild) return checkPreviewUpdate(force === true)
     updateError = ''
     const result = await autoUpdater.checkForUpdates()
     const info = result?.updateInfo || updateInfo
@@ -529,7 +672,7 @@ function registerUpdates() {
         setJob({ phase: 'installing' })
         quitting = true
         await stopBackend()
-        setTimeout(() => autoUpdater.quitAndInstall(false, true), 100)
+        setTimeout(() => autoUpdater.quitAndInstall(true, true), 100)
       }
       return job
     }
@@ -540,12 +683,91 @@ function registerUpdates() {
   })
 }
 
-async function checkPreviewUpdate() {
-  const response = await fetch('https://api.github.com/repos/natsuz0ra/SlimeBot/releases/latest', {
-    headers: { 'User-Agent': 'SlimeBot-Desktop' },
-  })
-  if (!response.ok) throw new Error(`GitHub Releases: ${response.status}`)
-  const release = await response.json()
+function previewRateLimitDeadline(headers) {
+  const now = Date.now()
+  const reset = Number(headers.get('X-RateLimit-Reset')) * 1000
+  const retryAfter = headers.get('Retry-After') || ''
+  const retry = /^\d+$/.test(retryAfter) ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter)
+  const retryIsFuture = Number.isFinite(retry) && retry > now
+  if (Number.isFinite(reset) && reset > now && (!retryIsFuture || (
+    headers.get('X-RateLimit-Remaining') === '0' && reset > retry
+  ))) return reset
+  return retryIsFuture ? retry : now + PREVIEW_RELEASE_TTL
+}
+
+async function fetchPreviewRelease() {
+  const cache = previewReleaseCache
+  const signal = AbortSignal.timeout(45_000)
+  if (Date.now() >= cache.rateLimitedUntil) {
+    const headers = { Accept: 'application/vnd.github+json', 'User-Agent': PREVIEW_USER_AGENT }
+    const token = ['SLIMEBOT_GITHUB_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN']
+      .map(name => process.env[name]?.trim()).find(Boolean)
+    if (token) headers.Authorization = `Bearer ${token}`
+    if (cache.api?.etag) headers['If-None-Match'] = cache.api.etag
+
+    const response = await fetch(PREVIEW_RELEASE_API, { headers, signal })
+    if (response.status === 304 && cache.api?.etag) {
+      cache.api.etag = response.headers.get('ETag') || cache.api.etag
+      return cache.api.release
+    }
+    if (response.ok) {
+      const release = await response.json()
+      if (typeof release?.tag_name !== 'string' || !release.tag_name.trim()) {
+        throw new Error(label('GitHub 返回的发布信息缺少版本号。', 'GitHub returned release information without a version tag.'))
+      }
+      cache.api = { release, etag: response.headers.get('ETag') }
+      return release
+    }
+    const rateLimited = (response.status === 403 || response.status === 429) && (
+      response.headers.get('X-RateLimit-Remaining') === '0' || (await response.text()).toLowerCase().includes('rate limit')
+    )
+    if (!response.bodyUsed) await response.body?.cancel()
+    if (!rateLimited) {
+      throw new Error(label(`无法从 GitHub 检查更新（HTTP ${response.status}）。`, `Could not check for updates on GitHub (HTTP ${response.status}).`))
+    }
+    cache.rateLimitedUntil = previewRateLimitDeadline(response.headers)
+  }
+
+  try {
+    const response = await fetch(PREVIEW_RELEASE_WEB, {
+      redirect: 'manual', headers: { 'User-Agent': PREVIEW_USER_AGENT }, signal,
+    })
+    const location = response.headers.get('Location')
+    await response.body?.cancel()
+    if (response.status < 300 || response.status >= 400 || !location) {
+      throw new Error('GitHub release page did not return a redirect')
+    }
+    const url = new URL(location, PREVIEW_RELEASE_WEB)
+    if (url.origin !== 'https://github.com' || url.username || url.password ||
+      !url.pathname.toLowerCase().startsWith(PREVIEW_RELEASE_TAG_PATH.toLowerCase())) {
+      throw new Error('GitHub release page did not redirect to a SlimeBot release tag')
+    }
+    const tag = decodeURIComponent(url.pathname.slice(PREVIEW_RELEASE_TAG_PATH.length))
+    if (!tag.trim()) throw new Error('GitHub release page returned an empty tag')
+    return { tag_name: tag, html_url: url.href }
+  } catch (error) {
+    throw new Error(label(
+      'GitHub 发布接口请求受限，发布页面也暂时无法访问。请稍后再检查更新。',
+      'GitHub is rate limiting update checks and the release page is unavailable. Try again later.',
+    ), { cause: error })
+  }
+}
+
+async function checkPreviewUpdate(force = false) {
+  const cache = previewReleaseCache
+  if (force || !cache.release || Date.now() - cache.checkedAt >= PREVIEW_RELEASE_TTL) {
+    cache.pending ??= fetchPreviewRelease()
+      .then(release => {
+        cache.release = release
+        cache.checkedAt = Date.now()
+      })
+      .catch(error => {
+        if (!cache.release) throw error
+      })
+      .finally(() => { cache.pending = null })
+    await cache.pending
+  }
+  const release = cache.release
   const latest = String(release.tag_name || '')
   const current = `v${app.getVersion()}`
   const versionParts = value => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(value)?.slice(1).map(Number)
@@ -556,7 +778,7 @@ async function checkPreviewUpdate() {
   return {
     current, latest, updateAvailable: hasUpdate, canApply: false,
     reason: hasUpdate ? reason : '', releaseName: release.name || latest,
-    releaseNotes: hasUpdate ? release.body || '' : '', releaseUrl: hasUpdate ? release.html_url || '' : '',
+    releaseNotes: hasUpdate ? release.body || '' : '', releaseUrl: release.html_url || '',
     publishedAt: release.published_at || '', assetName: '', manualHint: hasUpdate ? reason : '',
   }
 }

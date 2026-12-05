@@ -324,7 +324,12 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
       handlers.onBackgroundTasks?.(data.tasks, sid)
       break
     case 'background_task':
-      handlers.onBackgroundTask?.({ taskId: data.taskId, processId: data.processId || '', status: data.status }, sid)
+      handlers.onBackgroundTask?.(
+        data.command !== undefined
+          ? { taskId: data.taskId, processId: data.processId || '', status: data.status, command: data.command }
+          : { taskId: data.taskId, processId: data.processId || '', status: data.status },
+        sid,
+      )
       break
     case 'steer_accepted':
       handlers.onSteering?.({ ...data.change, submissionId: data.change.submissionId || '' }, sid)

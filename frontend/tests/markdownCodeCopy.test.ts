@@ -2,7 +2,44 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { renderMarkdown, resolveMarkdownImageSrc } from '../src/utils/markdown'
+import { getAssistantMessageImages, renderMarkdown, resolveMarkdownImageSrc } from '../src/utils/markdown'
+
+test('assistant message previews use bare paths and preserve the original HTTP URL', () => {
+  const markdown = 'See C:\\temp\\chart.PNG, ./out/diagram.webp and https://img.test/chart.jpg?size=2#detail。'
+  assert.deepEqual(getAssistantMessageImages([markdown], 'session').map(({ src }) => src), [
+    '/api/sessions/session/workspace/image?path=C%3A%2Ftemp%2Fchart.PNG',
+    '/api/sessions/session/workspace/image?path=.%2Fout%2Fdiagram.webp',
+    'https://img.test/chart.jpg?size=2#detail',
+  ])
+})
+
+test('assistant message previews skip code, explicit Markdown links and images, and other schemes', () => {
+  const markdown = [
+    '~~~text',
+    'fenced.png https://img.test/fenced.png',
+    '~~~',
+    '',
+    '    indented.png',
+    '',
+    'Use `inline.png`, [linked.png](docs/link.png), [reference][ref], ![caption.png](already.png),',
+    '<https://img.test/explicit.png>, file:///tmp/private.png and ftp://img.test/other.png.',
+    '',
+    '[ref]: docs/reference.png',
+    '',
+    'Visible: already.png and shown.png.',
+  ].join('\n')
+  assert.deepEqual(getAssistantMessageImages([markdown], 'session').map(({ originalSrc }) => originalSrc), ['shown.png'])
+})
+
+test('assistant message previews share the image budget across reply segments', () => {
+  const parts = [
+    '![existing](existing.png) images\\first.png',
+    'images/first.png ' + Array.from({ length: 9 }, (_, i) => 'chart' + i + '.png').join(' '),
+  ]
+  assert.deepEqual(getAssistantMessageImages(parts, 'session').map(({ originalSrc }) => originalSrc), [
+    'images/first.png', 'chart0.png', 'chart1.png', 'chart2.png', 'chart3.png', 'chart4.png', 'chart5.png',
+  ])
+})
 
 const projectRoot = resolve(import.meta.dirname, '..')
 

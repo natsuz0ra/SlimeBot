@@ -87,7 +87,7 @@ function backToProviders() {
           <span class="settings-icon-tile size-[38px]"><ProviderIcon :icon="provider.icon" :protocol="provider.protocol" :size="20" /></span>
           <span class="flex-1 min-w-0 text-left">
             <span class="flex flex-wrap items-center gap-2"><span class="settings-item-name llm-provider-name">{{ provider.name }}</span><span class="llm-protocol-badge">{{ protocolLabel(provider.protocol) }}</span></span>
-            <span class="settings-item-sub llm-provider-url truncate block mt-1" :title="provider.baseUrl">{{ provider.baseUrl }}</span>
+            <span class="settings-item-sub llm-provider-url truncate block mt-1" v-tooltip="provider.baseUrl">{{ provider.baseUrl }}</span>
           </span>
           <span class="llm-provider-count">{{ t('providerModelCount', { count: modelsFor(provider.id).length }) }}</span>
           <ChevronRight :size="17" :stroke-width="1.75" class="llm-entry-chevron flex-shrink-0" aria-hidden="true" />
@@ -105,11 +105,11 @@ function backToProviders() {
               <h3 class="settings-item-name llm-provider-name">{{ selectedProvider.name }}</h3>
               <span class="llm-protocol-badge">{{ protocolLabel(selectedProvider.protocol) }}</span>
             </div>
-            <p class="settings-item-sub llm-provider-url truncate mt-1" :title="selectedProvider.baseUrl">{{ selectedProvider.baseUrl }}</p>
+            <p class="settings-item-sub llm-provider-url truncate mt-1" v-tooltip="selectedProvider.baseUrl">{{ selectedProvider.baseUrl }}</p>
           </div>
           <div class="flex items-center gap-1 flex-shrink-0">
-            <button type="button" class="llm-icon-button" :title="t('editProvider')" :aria-label="t('editProvider')" @click="emit('editProvider', selectedProvider)"><Pencil :size="16" :stroke-width="1.75" aria-hidden="true" /></button>
-            <button type="button" class="llm-icon-button llm-danger-button" :title="t('deleteProvider')" :aria-label="t('deleteProvider')" @click="emit('deleteProvider', selectedProvider.id)"><Trash2 :size="16" :stroke-width="1.75" aria-hidden="true" /></button>
+            <button type="button" class="llm-icon-button" v-tooltip="t('editProvider')" :aria-label="t('editProvider')" @click="emit('editProvider', selectedProvider)"><Pencil :size="16" :stroke-width="1.75" aria-hidden="true" /></button>
+            <button type="button" class="llm-icon-button llm-danger-button" v-tooltip="t('deleteProvider')" :aria-label="t('deleteProvider')" @click="emit('deleteProvider', selectedProvider.id)"><Trash2 :size="16" :stroke-width="1.75" aria-hidden="true" /></button>
           </div>
         </div>
 
@@ -124,8 +124,8 @@ function backToProviders() {
               </div>
               <div class="settings-item-sub truncate mt-0.5">{{ model.model }} · {{ t('contextSize') }} {{ formatContextSize(model.contextSize) }} <span class="llm-context-source">{{ t(model.contextSizeSource === 'detected' ? 'contextSizeDetected' : model.contextSizeSource === 'fallback' ? 'contextSizeEstimated' : 'contextSizeCustom') }}</span></div>
             </div>
-            <button type="button" class="llm-icon-button" :title="t('editModel')" :aria-label="t('editModel')" @click="emit('editModel', model)"><Pencil :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-            <button type="button" class="llm-icon-button llm-danger-button" :title="t('delete')" :aria-label="t('delete')" @click="emit('deleteModel', model.id)"><Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+            <button type="button" class="llm-icon-button" v-tooltip="t('editModel')" :aria-label="t('editModel')" @click="emit('editModel', model)"><Pencil :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+            <button type="button" class="llm-icon-button llm-danger-button" v-tooltip="t('delete')" :aria-label="t('delete')" @click="emit('deleteModel', model.id)"><Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
           </div>
           <p v-if="modelsFor(selectedProvider.id).length === 0" class="llm-no-models px-4 py-5">{{ t('noModelsInProvider') }}</p>
         </div>
@@ -144,7 +144,7 @@ function backToProviders() {
               <p class="settings-item-name">{{ t('discoveredModels') }}</p>
               <p class="llm-description mt-0.5">{{ t('discoveredModelsHint') }}</p>
             </div>
-            <button type="button" class="llm-icon-button" :title="t('close')" :aria-label="t('close')" @click="emit('closeDiscovery')"><X :size="17" :stroke-width="1.75" aria-hidden="true" /></button>
+            <button type="button" class="llm-icon-button" v-tooltip="t('close')" :aria-label="t('close')" @click="emit('closeDiscovery')"><X :size="17" :stroke-width="1.75" aria-hidden="true" /></button>
           </div>
           <div v-if="!discovering" class="llm-discovery-search">
             <Search :size="17" :stroke-width="1.75" aria-hidden="true" />
@@ -160,7 +160,7 @@ function backToProviders() {
               <label v-for="model in visibleDiscovered.slice(0, 100)" :key="model.id" class="llm-discovery-row flex items-center gap-2.5">
                 <input type="checkbox" :checked="selectedModelIds.includes(model.id) || modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" :disabled="modelIdsByProvider.get(selectedProvider.id)?.has(model.id) || discoverySaving" @change="emit('toggleModel', model.id)" />
                 <span class="flex-1 min-w-0"><strong class="truncate block">{{ model.name }}</strong><small class="truncate block">{{ model.id }}</small></span>
-                <span v-if="model.contextSize && !modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" class="llm-discovery-context" :title="model.contextSize.toLocaleString()">{{ formatContextSize(model.contextSize) }}</span>
+                <span v-if="model.contextSize && !modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" class="llm-discovery-context" v-tooltip="model.contextSize.toLocaleString()">{{ formatContextSize(model.contextSize) }}</span>
                 <span v-if="modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" class="llm-added-label">{{ t('alreadyAdded') }}</span>
               </label>
               <p v-if="visibleDiscovered.length === 0" class="llm-no-models px-3 py-4">{{ t('noDiscoveredModels') }}</p>

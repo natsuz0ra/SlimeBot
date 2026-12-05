@@ -4,6 +4,8 @@
 }
 .animate-spin-icon {
   animation: spin 1s linear infinite;
+  will-change: transform;
+  contain: layout style paint;
 }
 
 @keyframes bounce-dot {

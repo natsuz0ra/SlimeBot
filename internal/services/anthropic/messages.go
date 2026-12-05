@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"slimebot/internal/domain"
 	llmsvc "slimebot/internal/services/llm"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -13,8 +14,14 @@ import (
 
 // buildAnthropicMessages converts ChatMessage slices to Anthropic system blocks and messages.
 func buildAnthropicMessages(messages []llmsvc.ChatMessage, deepSeek bool) ([]anthropic.TextBlockParam, []anthropic.MessageParam) {
+	return buildCachedAnthropicMessages(messages, deepSeek, llmsvc.PromptCachePlan{}, false)
+}
+
+func buildCachedAnthropicMessages(messages []llmsvc.ChatMessage, deepSeek bool, cache llmsvc.PromptCachePlan, hasTools bool) ([]anthropic.TextBlockParam, []anthropic.MessageParam) {
 	var systemBlocks []anthropic.TextBlockParam
 	var apiMessages []anthropic.MessageParam
+	boundaries := make(map[int]*anthropic.CacheControlEphemeralParam)
+	systemIndices := make(map[int]int)
 
 	for i, msg := range messages {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
@@ -23,6 +30,7 @@ func buildAnthropicMessages(messages []llmsvc.ChatMessage, deepSeek bool) ([]ant
 		switch role {
 		case "system", "developer":
 			if content != "" {
+				systemIndices[i] = len(systemBlocks)
 				systemBlocks = append(systemBlocks, anthropic.TextBlockParam{Text: content})
 			}
 
@@ -30,6 +38,7 @@ func buildAnthropicMessages(messages []llmsvc.ChatMessage, deepSeek bool) ([]ant
 			if len(msg.ContentParts) > 0 {
 				parts := buildContentParts(msg.ContentParts)
 				if len(parts) > 0 {
+					boundaries[i] = lastCacheableBlock(parts)
 					apiMessages = append(apiMessages, anthropic.NewUserMessage(parts...))
 					continue
 				}
@@ -37,9 +46,9 @@ func buildAnthropicMessages(messages []llmsvc.ChatMessage, deepSeek bool) ([]ant
 			if content == "" {
 				continue
 			}
-			apiMessages = append(apiMessages, anthropic.NewUserMessage(
-				anthropic.NewTextBlock(content),
-			))
+			block := anthropic.NewTextBlock(content)
+			boundaries[i] = block.GetCacheControl()
+			apiMessages = append(apiMessages, anthropic.NewUserMessage(block))
 
 		case "assistant":
 			blocks := buildAssistantBlocks(msg, deepSeek)
@@ -49,15 +58,17 @@ func buildAnthropicMessages(messages []llmsvc.ChatMessage, deepSeek bool) ([]ant
 				blocks = append([]anthropic.ContentBlockParamUnion{placeholder}, blocks...)
 			}
 			if len(blocks) > 0 {
+				boundaries[i] = lastCacheableBlock(blocks)
 				apiMessages = append(apiMessages, anthropic.NewAssistantMessage(blocks...))
 			} else if content != "" {
-				apiMessages = append(apiMessages, anthropic.NewAssistantMessage(
-					anthropic.NewTextBlock(content),
-				))
+				block := anthropic.NewTextBlock(content)
+				boundaries[i] = block.GetCacheControl()
+				apiMessages = append(apiMessages, anthropic.NewAssistantMessage(block))
 			}
 
 		case "tool":
 			toolResult := anthropic.NewToolResultBlock(msg.ToolCallID, msg.Content, false)
+			boundaries[i] = toolResult.GetCacheControl()
 			if len(apiMessages) > 0 && apiMessages[len(apiMessages)-1].Role == "user" {
 				lastMsg := &apiMessages[len(apiMessages)-1]
 				lastMsg.Content = append(lastMsg.Content, toolResult)
@@ -67,7 +78,40 @@ func buildAnthropicMessages(messages []llmsvc.ChatMessage, deepSeek bool) ([]ant
 		}
 	}
 
+	if cache.Explicit {
+		first, last, rolling := llmsvc.PromptCacheBreakpoints(messages, func(i int, _ llmsvc.ChatMessage) bool {
+			_, system := systemIndices[i]
+			return system || boundaries[i] != nil
+		})
+		marker := cacheMarker(cache.TTL)
+		if first >= 0 {
+			systemBlocks[systemIndices[first]].CacheControl = marker
+		}
+		if !hasTools && last >= 0 && last != first {
+			systemBlocks[systemIndices[last]].CacheControl = marker
+		}
+		for _, i := range rolling {
+			*boundaries[i] = marker
+		}
+	}
 	return systemBlocks, apiMessages
+}
+
+func cacheMarker(ttl string) anthropic.CacheControlEphemeralParam {
+	marker := anthropic.NewCacheControlEphemeralParam()
+	if ttl == "1h" {
+		marker.TTL = anthropic.CacheControlEphemeralTTL(ttl)
+	}
+	return marker
+}
+
+func lastCacheableBlock(parts []anthropic.ContentBlockParamUnion) *anthropic.CacheControlEphemeralParam {
+	for i := len(parts) - 1; i >= 0; i-- {
+		if marker := parts[i].GetCacheControl(); marker != nil {
+			return marker
+		}
+	}
+	return nil
 }
 
 // buildAssistantBlocks builds assistant message content blocks (text + tool_use).
@@ -92,7 +136,7 @@ func buildAssistantBlocks(msg llmsvc.ChatMessage, deepSeek bool) []anthropic.Con
 
 	for _, tc := range msg.ToolCalls {
 		var input any
-		raw := strings.TrimSpace(tc.Arguments)
+		raw := domain.CanonicalToolArguments(tc.Arguments)
 		if raw != "" && json.Valid([]byte(raw)) {
 			input = json.RawMessage(raw)
 		} else {

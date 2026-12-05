@@ -9,6 +9,7 @@ import (
 	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	configsvc "slimebot/internal/services/config"
 )
 
 // EnsureSession ensures a normal chat session exists; reuses valid sessionID or creates one.
@@ -93,11 +94,11 @@ func (s *ChatService) ResolvePlatformModel(ctx context.Context) (string, error) 
 		return "", err
 	}
 	if len(allModels) == 0 {
-		return "", fmt.Errorf("No available model is configured.")
+		return "", fmt.Errorf("no available model is configured: %w", apperrors.ErrNotFound)
 	}
 	fallbackID := strings.TrimSpace(allModels[0].ID)
 	if fallbackID == "" {
-		return "", fmt.Errorf("No available model is configured.")
+		return "", fmt.Errorf("no available model is configured: %w", apperrors.ErrNotFound)
 	}
 	return fallbackID, nil
 }
@@ -135,7 +136,8 @@ func (s *ChatService) ResolveLLMConfig(ctx context.Context, modelID string) (*do
 		}
 		return nil, err
 	}
-	if strings.TrimSpace(config.BaseURL) == "" || strings.TrimSpace(config.APIKey) == "" || strings.TrimSpace(config.Model) == "" {
+	if strings.TrimSpace(config.BaseURL) == "" || strings.TrimSpace(config.Model) == "" ||
+		(strings.TrimSpace(config.APIKey) == "" && !configsvc.ProviderPresetAllowsNoAPIKey(config.ProviderPresetID)) {
 		return nil, fmt.Errorf("Model config is incomplete: %s.", config.Name)
 	}
 	if config.ContextSize <= 0 {

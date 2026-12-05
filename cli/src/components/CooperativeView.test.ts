@@ -5,8 +5,8 @@ import React from "react";
 import { Box, Text, renderSync, forceRedraw } from "ink";
 import stripAnsi from "strip-ansi";
 import CooperativeView, { CooperativeWorkspace } from "./CooperativeView.js";
-import { terminalWorkspaceLayout } from "../utils/terminal.js";
-import { Banner } from "./Banner.js";
+import { terminalWorkspaceHeight } from "../utils/terminal.js";
+import { CompactBanner } from "./Banner.js";
 import { cooperativeWorkspaceLines } from "../utils/cooperative.js";
 import type { CooperativeSnapshot } from "../types/cooperative.js";
 
@@ -87,11 +87,8 @@ test("actual Ink layout reserves room for the banner and context usage on short 
     tasks: [], artifacts: [], approvals: [],
   };
   for (const [columns, rows] of [[30, 12], [40, 16], [80, 24], [120, 32]]) {
-    const layout = terminalWorkspaceLayout(columns!, rows!, ["SlimeBot CLI 1.34.0 [new] [auto review]", "DeepSeek Flash", cwd], true);
-    const lines = cooperativeWorkspaceLines({ snapshot, tab: 0, cursor: 0, columns: Math.min(columns!, 96), height: layout.height, detail: true });
-    const banner = layout.compactBanner
-      ? React.createElement(Text, { wrap: "truncate" }, "SlimeBot CLI 1.34.0 · DeepSeek Flash")
-      : React.createElement(Banner, { version: "1.34.0", modelName: "DeepSeek Flash", cwd, approvalMode: "auto_review", updateAvailable: true });
+    const lines = cooperativeWorkspaceLines({ snapshot, tab: 0, cursor: 0, columns: Math.min(columns!, 96), height: terminalWorkspaceHeight(rows!), detail: true });
+    const banner = React.createElement(CompactBanner, { version: "1.34.0", cwd, updateAvailable: true });
     const result = renderToScreen(React.createElement(Box, { flexDirection: "column" },
       banner, React.createElement(Text, null, " "),
       React.createElement(Text, null, "Context usage"),

@@ -55,6 +55,8 @@ type ApprovalReviewRequest struct {
 	Params           map[string]any
 	Preamble         string
 	WorkingDirectory string
+	FlaggedReason    string
+	WindowsHost      bool
 }
 
 type ApprovalReviewResult struct {
@@ -179,10 +181,14 @@ type AgentCallbacks struct {
 
 // AgentLoopOptions configures nested agent execution.
 type AgentLoopOptions struct {
-	Cooperative          *cooperativeLoop
-	MaxIterations        int
-	ContextRun           *contextsvc.Run
-	OnPrepared           func(contextsvc.Prepared) error
+	PlatformOrigin *domain.ScheduledTaskDeliveryOrigin
+	Cooperative    *cooperativeLoop
+	MaxIterations  int
+	ContextRun     *contextsvc.Run
+	OnPrepared     func(contextsvc.Prepared) error
+	// PrepareWireMessages builds the request copy sent to the provider (replayed images, ...).
+	// It must not mutate the messages it receives; nil sends them unchanged.
+	PrepareWireMessages  func([]llmsvc.ChatMessage) []llmsvc.ChatMessage
 	steering             *turnInbox
 	Depth                int
 	ApprovalMode         string

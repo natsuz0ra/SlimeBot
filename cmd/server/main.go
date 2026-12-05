@@ -5,12 +5,15 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/signal"
 
 	"slimebot/internal/app"
 	"slimebot/internal/cliapp"
 	"slimebot/internal/command"
 	"slimebot/internal/logging"
 	"slimebot/internal/runtime"
+	"slimebot/internal/servicecontrol"
+	"slimebot/internal/services/computer"
 	"slimebot/internal/updater"
 	buildversion "slimebot/internal/version"
 
@@ -23,8 +26,11 @@ func main() {
 		Args:       os.Args[1:],
 		RunCLI:     runCLI,
 		RunDesktop: runDesktop,
+		RunDaemon:  runDaemon,
+		Service:    runService,
 		RunACP:     runACP,
 		Update:     runUpdate,
+		Computer:   runComputer,
 		Version: command.VersionInfo{
 			Version: info.Version,
 			Commit:  info.Commit,
@@ -57,6 +63,17 @@ func runUpdate(args []string, stdout io.Writer) error {
 	return updater.RunCommand(context.Background(), args, stdout, service)
 }
 
+func runComputer(args []string, stdout io.Writer) error {
+	if err := runtime.EnsureAndLoadEnv(); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	service := computer.NewService()
+	defer service.Close()
+	return computer.RunCommand(ctx, args, stdout, service)
+}
+
 func runCLI() error {
 	_, cleanupLogs, _ := logging.Init(logging.Options{Mode: logging.ModeCLI})
 	defer cleanupLogs()
@@ -77,4 +94,14 @@ func runDesktop() error {
 	_, cleanupLogs, _ := logging.Init(logging.Options{Mode: logging.ModeServer})
 	defer cleanupLogs()
 	return app.RunDesktopHost(os.Stdin, os.Stdout)
+}
+
+func runDaemon() error {
+	_, cleanupLogs, _ := logging.Init(logging.Options{Mode: logging.ModeServer})
+	defer cleanupLogs()
+	return app.RunDaemonFromEnv()
+}
+
+func runService(args []string, stdout io.Writer) error {
+	return servicecontrol.RunCommand(args, stdout, runDaemon)
 }

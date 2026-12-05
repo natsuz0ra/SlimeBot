@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	"slimebot/internal/platforms"
 	chatsvc "slimebot/internal/services/chat"
 	schedulesvc "slimebot/internal/services/schedule"
 
@@ -15,10 +17,22 @@ import (
 )
 
 type scheduleChatRunner struct {
-	core *Core
+	core      *Core
+	deliverer ScheduledResultDeliverer
+}
+
+type ScheduledResultDeliverer interface {
+	SendProactive(context.Context, platforms.ProactiveSendRequest) (string, error)
 }
 
 func (r scheduleChatRunner) RunScheduledTask(ctx context.Context, task domain.ScheduledTask) schedulesvc.RunResult {
+	result := r.runScheduledTurn(ctx, task)
+	result.Answer = strings.TrimSpace(domain.StripContentMarkers(result.Answer))
+	r.deliverResult(ctx, task, &result)
+	return result
+}
+
+func (r scheduleChatRunner) runScheduledTurn(ctx context.Context, task domain.ScheduledTask) schedulesvc.RunResult {
 	startedAt := time.Now()
 	requestID := uuid.NewString()
 	result := schedulesvc.RunResult{
@@ -53,7 +67,7 @@ func (r scheduleChatRunner) RunScheduledTask(ctx context.Context, task domain.Sc
 	streamResult, err := r.core.ChatService.RunTurn(runCtx, chatsvc.ChatTurnRequest{
 		SessionID: session.ID, RequestID: requestID, ReceivedAt: startedAt,
 		Content: buildScheduledTaskPrompt(task, startedAt), DisplayContent: task.Prompt, ModelID: modelID,
-		ThinkingLevel: task.ThinkingLevel, ApprovalModeOverride: approvalMode,
+		Surface: constants.ClientSurfaceScheduled, ThinkingLevel: task.ThinkingLevel, ApprovalModeOverride: approvalMode,
 	}, chatsvc.AgentCallbacks{})
 	result.FinishedAt = time.Now()
 	if err != nil {
@@ -66,6 +80,78 @@ func (r scheduleChatRunner) RunScheduledTask(ctx context.Context, task domain.Sc
 		result.Answer = streamResult.Answer
 	}
 	return result
+}
+
+func (r scheduleChatRunner) deliverResult(ctx context.Context, task domain.ScheduledTask, result *schedulesvc.RunResult) {
+	if task.DeliveryTarget == "" || task.DeliveryTarget == domain.ScheduledTaskDeliveryLocal {
+		return
+	}
+	if result.Success && result.Answer == "[SILENT]" {
+		result.DeliveryStatus = domain.ScheduledTaskDeliverySkippedSilent
+		return
+	}
+	result.DeliveryStatus = domain.ScheduledTaskDeliveryFailed
+	if r.deliverer == nil {
+		result.DeliveryError = "Message platform delivery is unavailable."
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	platform, chatID, _ := strings.Cut(task.DeliveryTarget, ":")
+	req := platforms.ProactiveSendRequest{Platform: platform, ChatID: chatID, ThreadID: task.DeliveryThreadID}
+	if task.DeliveryTarget == domain.ScheduledTaskDeliveryOriginTarget {
+		origin, err := r.core.ScheduleService.ResolveDeliveryOrigin(ctx, task)
+		if err != nil {
+			result.DeliveryError = err.Error()
+			return
+		}
+		req.Platform, req.ChatID, req.ConfigID = origin.Platform, origin.ChatID, origin.ConfigID
+		req.Metadata = origin.Metadata
+		if req.ThreadID == "" {
+			req.ThreadID = origin.ThreadID
+		} else if req.ThreadID != origin.ThreadID && req.Platform == "email" {
+			delete(req.Metadata, "messageId")
+			delete(req.Metadata, "references")
+		}
+	}
+	if result.Success {
+		answer := result.Answer
+		if answer == "" {
+			answer = "Task completed with no output."
+		}
+		req.Text = fmt.Sprintf("**%s**\n\n%s", task.Name, answer)
+	} else {
+		req.Text = fmt.Sprintf("**[Scheduled Task Failed] %s**\n%s", task.Name, result.Error)
+	}
+	resolved, err := r.deliverer.SendProactive(ctx, req)
+	var failure platforms.ProactiveSendError
+	if errors.As(err, &failure) && failure.Transient && ctx.Err() == nil {
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			nextTarget, nextErr := r.deliverer.SendProactive(ctx, req)
+			if nextTarget != "" {
+				resolved = nextTarget
+			}
+			err = nextErr
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+	}
+	result.DeliveryResolvedTarget = resolved
+	switch {
+	case err == nil:
+		result.DeliveryStatus = domain.ScheduledTaskDeliveryDelivered
+	case errors.As(err, &failure):
+		result.DeliveryError = failure.Message
+	case errors.Is(err, context.DeadlineExceeded):
+		result.DeliveryError = "Message platform delivery timed out."
+	case errors.Is(err, context.Canceled):
+		result.DeliveryError = "Message platform delivery was canceled."
+	default:
+		result.DeliveryError = "Message platform delivery failed."
+	}
 }
 
 func (r scheduleChatRunner) resolveModelID(ctx context.Context, configured string) (string, error) {
@@ -96,12 +182,20 @@ func (r scheduleChatRunner) resolveModelID(ctx context.Context, configured strin
 }
 
 func buildScheduledTaskPrompt(task domain.ScheduledTask, runAt time.Time) string {
-	return fmt.Sprintf(`[IMPORTANT: You are running as a scheduled SlimeBot task. Complete the task without asking the user for clarification unless absolutely required. If there is nothing meaningful to report, say so briefly.
+	return fmt.Sprintf(`[IMPORTANT: You are running as a scheduled SlimeBot task. Complete the task without asking the user for clarification unless absolutely required. For platform delivery and monitoring or check tasks, write a concise, push-ready report with no conversational filler. If there is nothing actionable or changed to report, output exactly [SILENT] by itself.]
 
 Task name: %s
 Scheduled task ID: %s
 Run time: %s
+Delivery target: %s
 
 Task instructions:
-%s`, task.Name, task.ID, runAt.Format(time.RFC3339), task.Prompt)
+%s`, task.Name, task.ID, runAt.Format(time.RFC3339), scheduledPromptDeliveryTarget(task.DeliveryTarget), task.Prompt)
+}
+
+func scheduledPromptDeliveryTarget(target string) string {
+	if target == "" || target == domain.ScheduledTaskDeliveryLocal {
+		return domain.ScheduledTaskDeliveryLocal
+	}
+	return "messaging platform"
 }

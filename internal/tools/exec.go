@@ -92,7 +92,7 @@ func (e *execTool) Commands() []Command {
 				{Name: "working_directory", Required: false, Description: "Optional working directory. Must exist and be a directory.", Example: "g:\\gitCode\\SlimeBot"},
 				{Name: "description", Required: false, Description: "Short human-readable intent for approval and audit. Required unless reason is provided.", Example: "Run unit tests for tools package"},
 				{Name: "reason", Required: false, Description: "Alternative short audit reason when description is not provided.", Example: "Verify the subagent's code change"},
-				{Name: "sandbox_permissions", Required: false, Description: "Permission intent for approval context: default or required_approval. This does not bypass approval; subagents inherit the parent approval flow.", Example: "required_approval", Schema: map[string]any{"type": "string", "enum": []string{execSandboxPermissionsDefault, execSandboxPermissionsReqApproval}}},
+				{Name: "sandbox_permissions", Required: false, Description: "Permission intent for approval context: default or required_approval. Use default for normal commands; only set required_approval when a command explicitly needs to bypass OS sandbox restrictions.", Example: "default", Schema: map[string]any{"type": "string", "enum": []string{execSandboxPermissionsDefault, execSandboxPermissionsReqApproval}}},
 				{Name: "background", Required: false, Description: "Start in the background and return process_id immediately. When wake_on_completion is true, completion automatically resumes the conversation; you may end this turn while waiting. If false, automatic continuation is unavailable and the user must continue manually. Do not poll or sleep to wait for it.", Example: "false"},
 				{Name: "yield_time_ms", Required: false, Description: "Foreground wait before a long command continues in the background. Default 10000 ms when automatic wake-up is available; range 0..30000. The command is started only once.", Example: "1000"},
 			},
@@ -123,13 +123,18 @@ func (e *execTool) run(ctx context.Context, params map[string]any) (*ExecuteResu
 	if err != nil {
 		return nil, err
 	}
-	if cfg.sandboxPermissions == execSandboxPermissionsReqApproval && !sandboxpolicy.HasEscalationGrant(ctx) {
+	policy, _ := sandboxpolicy.FromContext(ctx)
+	windowsHost := sandboxpolicy.NeedsWindowsHostFallback(policy)
+	granted := sandboxpolicy.HasEscalationGrant(ctx)
+	if (cfg.sandboxPermissions == execSandboxPermissionsReqApproval || windowsHost) && !granted {
 		return nil, fmt.Errorf("sandbox escalation requires approval before execution")
 	}
-	policy, _ := sandboxpolicy.FromContext(ctx)
 	sandboxMode := string(sandboxpolicy.ModeDangerFullAccess)
 	if policy != nil {
 		sandboxMode = string(policy.Mode())
+	}
+	if windowsHost {
+		sandboxMode = "windows-host-approved"
 	}
 	observer, autoWake := BackgroundObserverFromContext(ctx)
 	if autoWake && paramStringTrim(params, "timeout_ms") == "" {
@@ -138,7 +143,15 @@ func (e *execTool) run(ctx context.Context, params map[string]any) (*ExecuteResu
 	if cfg.background || autoWake {
 		manager := processManagerFromContext(ctx)
 		spec := ProcessSpec{Shell: invocation.shell, WorkingDirectory: invocation.workingDirectory, SandboxMode: sandboxMode, TimeoutMs: cfg.timeoutMs, AutoWake: autoWake && !observer.AutoWakeDisabled, WritableRoots: policy.WritableRoots()}
+		if windowsHost {
+			// Checkpoints must account for writes outside the workspace by a host process.
+			spec.SandboxMode = string(sandboxpolicy.ModeDangerFullAccess)
+			spec.WritableRoots = nil
+		}
 		processID := manager.StartWithSpec(cfg.command, spec, func(runCtx context.Context) processRunResult {
+			if granted {
+				runCtx = sandboxpolicy.WithEscalationGrant(runCtx)
+			}
 			start := time.Now()
 			result, runErr := sandboxpolicy.RunCommand(runCtx, policy, sandboxpolicy.CommandRequest{
 				MaxOutputBytes: constants.ExecMaxOutputBytes,
@@ -267,7 +280,7 @@ func parseExecRunConfig(params map[string]any, contexts ...context.Context) (exe
 	if cfg.shell == "" {
 		cfg.shell = "auto"
 	}
-	cfg.sandboxPermissions = normalizeSandboxPermissions(paramString(params, "sandbox_permissions"))
+	cfg.sandboxPermissions = NormalizeSandboxPermissions(paramString(params, "sandbox_permissions"))
 	if cfg.sandboxPermissions == "" {
 		cfg.sandboxPermissions = execSandboxPermissionsDefault
 	}
@@ -303,8 +316,15 @@ func parseExecRunConfig(params map[string]any, contexts ...context.Context) (exe
 	return cfg, nil
 }
 
-func normalizeSandboxPermissions(raw string) string {
-	return strings.ToLower(strings.TrimSpace(raw))
+// NormalizeSandboxPermissions maps permission aliases to the canonical exec value.
+func NormalizeSandboxPermissions(raw string) string {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	switch value {
+	case "require_approval", "require_escalated":
+		return execSandboxPermissionsReqApproval
+	default:
+		return value
+	}
 }
 
 func resolveTimeoutMs(raw string) int {

@@ -8,18 +8,19 @@ import (
 const WeixinDefaultBaseURL = "https://ilinkai.weixin.qq.com"
 
 type PlatformSpec struct {
-	ID              string          `json:"id"`
-	Name            string          `json:"name"`
-	Category        string          `json:"category"`
-	Transport       string          `json:"transport"`
-	Icon            string          `json:"icon"`
-	Description     string          `json:"description"`
-	DocsURL         string          `json:"docsUrl"`
-	WebhookPath     string          `json:"webhookPath,omitempty"`
-	SupportsButtons bool            `json:"supportsButtons"`
-	MaxMessageLen   int             `json:"maxMessageLen"`
-	MaxMessageUnit  string          `json:"maxMessageUnit"`
-	Fields          []PlatformField `json:"fields"`
+	ID                string          `json:"id"`
+	Name              string          `json:"name"`
+	Category          string          `json:"category"`
+	Transport         string          `json:"transport"`
+	Icon              string          `json:"icon"`
+	Description       string          `json:"description"`
+	DocsURL           string          `json:"docsUrl"`
+	WebhookPath       string          `json:"webhookPath,omitempty"`
+	SupportsButtons   bool            `json:"supportsButtons"`
+	MaxMessageLen     int             `json:"maxMessageLen"`
+	MaxMessageUnit    string          `json:"maxMessageUnit"`
+	ProactivePushMode string          `json:"proactivePushMode"`
+	Fields            []PlatformField `json:"fields"`
 }
 
 type PlatformField struct {
@@ -41,7 +42,10 @@ type PlatformFieldOption struct {
 }
 
 var accessFields = []PlatformField{
+	{Key: "showToolProgress", Label: "显示工具执行进度", Type: "boolean", Default: false, Help: "开启后在消息平台逐条发送工具开始与完成状态；默认仅在需要审批或出错时通知。", Section: "access"},
 	{Key: "allowedUsers", Label: "允许的用户", Type: "textarea", Help: "使用逗号或换行分隔用户 ID。填写后严格按白名单放行。", Section: "access"},
+	{Key: "commandAdmins", Label: "指令管理员", Type: "textarea", Help: "使用逗号或换行分隔可管理群聊会话的用户 ID。", Section: "access"},
+	{Key: "allowedCommands", Label: "群聊成员可执行的指令", Type: "textarea", Help: "使用逗号或换行分隔指令名，例如 model, reasoning。", Section: "access"},
 	{Key: "allowAllUsers", Label: "允许所有用户", Type: "boolean", Default: true, Help: "白名单为空时生效。", Section: "access"},
 	{Key: "requireMention", Label: "群聊要求提及机器人", Type: "boolean", Default: true, Section: "access"},
 	{Key: "freeResponseChats", Label: "无需提及的群聊", Type: "textarea", Help: "使用逗号或换行分隔群聊 ID。", Section: "access"},
@@ -66,7 +70,7 @@ var platformCatalog = []PlatformSpec{
 	platformSpec("weixin", "微信（iLink Bot）", "china", "polling", "通过 iLink Bot 接入微信，支持扫码绑定。", "https://ilinkai.weixin.qq.com/", false, 2000, "runes",
 		textField("accountId", "账号 ID", true), secretField("token", "Token", true),
 		defaultField("baseUrl", "API 地址", "text", WeixinDefaultBaseURL)),
-	platformSpec("qqbot", "QQ 机器人", "china", "websocket", "接入 QQ 私聊、群聊与频道机器人。", "https://bot.q.qq.com/wiki/", false, 4000, "runes",
+	platformSpec("qqbot", "QQ 机器人", "china", "websocket", "接入 QQ 私聊、群聊与频道机器人。", "https://bot.q.qq.com/wiki/", false, 1800, "runes",
 		textField("appId", "App ID", true), secretField("clientSecret", "Client Secret", true), defaultField("sandbox", "沙箱环境", "boolean", false)),
 	platformSpec("yuanbao", "腾讯元宝", "china", "websocket", "通过元宝开放平台长连接收发消息。", "https://yuanbao.tencent.com/", false, 4000, "runes",
 		textField("appId", "App ID", true), secretField("appSecret", "App Secret", true),
@@ -79,7 +83,7 @@ var platformCatalog = []PlatformSpec{
 		secretField("botToken", "Bot Token", true)),
 	platformSpec("slack", "Slack", "global", "websocket", "通过 Slack Socket Mode 接收工作区消息。", "https://api.slack.com/apis/socket-mode", true, 3800, "runes",
 		PlatformField{Key: "botToken", Label: "Bot Token", Type: "password", Required: true, Secret: true, Placeholder: "xoxb-…"},
-		PlatformField{Key: "appToken", Label: "App Token", Type: "password", Required: true, Secret: true, Placeholder: "xapp-…"}),
+		PlatformField{Key: "appToken", Label: "App Token", Type: "password", Required: true, Secret: true, Placeholder: "xapp-…", Help: "在 Slack 应用的 Slash Commands 中配置 /slimebot，可用 /slimebot help 查看指令。"}),
 	platformSpec("whatsapp_cloud", "WhatsApp Business (Cloud)", "global", "webhook", "接入 Meta Cloud API 消息和交互按钮。", "https://developers.facebook.com/docs/whatsapp/cloud-api/", true, 4000, "runes",
 		textField("phoneNumberId", "Phone Number ID", true), secretField("accessToken", "Access Token", true),
 		PlatformField{Key: "appSecret", Label: "App Secret", Type: "password", Secret: true, Help: "接收入站 Webhook 时必填，用于校验事件签名。"},
@@ -146,6 +150,14 @@ func platformSpec(id, name, category, transport, description, docsURL string, bu
 	}
 	spec := PlatformSpec{ID: id, Name: name, Category: category, Transport: transport, Icon: "/im_icon/" + id + ".svg", Description: description,
 		DocsURL: docsURL, SupportsButtons: buttons, MaxMessageLen: limit, MaxMessageUnit: unit, Fields: append(fields, accessFields...)}
+	switch id {
+	case "dingtalk", "webhook":
+		spec.ProactivePushMode = "webhook_fallback"
+	case "weixin", "wecom", "qqbot", "yuanbao", "teams", "whatsapp_cloud":
+		spec.ProactivePushMode = "context_required"
+	default:
+		spec.ProactivePushMode = "native"
+	}
 	if transport == "webhook" || id == "feishu" || id == "whatsapp" {
 		spec.WebhookPath = "/api/webhooks/platforms/" + id
 	}

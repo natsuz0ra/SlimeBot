@@ -3,8 +3,12 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,11 +41,13 @@ import (
 	"slimebot/internal/platforms/weixin"
 	"slimebot/internal/platforms/whatsapp"
 	"slimebot/internal/platforms/yuanbao"
+	sbruntime "slimebot/internal/runtime"
 	"slimebot/internal/server/controller"
 	"slimebot/internal/server/router"
 	"slimebot/internal/server/ws"
 	schedulesvc "slimebot/internal/services/schedule"
 	"slimebot/internal/services/terminal"
+	buildversion "slimebot/internal/version"
 	"slimebot/web"
 )
 
@@ -54,6 +60,8 @@ type App struct {
 	scheduleRunner  *schedulesvc.Scheduler
 	core            *Core
 	cliToken        string
+	daemon          bool
+	daemonStatePID  int
 	startCancelMu   sync.Mutex
 	startCancel     context.CancelFunc
 }
@@ -67,7 +75,7 @@ func NewDesktop(cfg config.Config, desktopToken string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	core, err := NewCore(cfg)
+	core, err := newCore(cfg, "desktop")
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +92,7 @@ func NewDesktop(cfg config.Config, desktopToken string) (*App, error) {
 
 	httpController := wireHTTPController(core)
 	httpController.SetPlatformManager(platformManager)
+	core.ChatService.SetPlatformDeliveryTargetLister(platformManager)
 	wsController := ws.NewController(core.ChatService, core.PlanService)
 	engine := router.New(httpController, wsController, subDist,
 		router.RouterConfig{DesktopToken: desktopToken})
@@ -102,7 +111,7 @@ func NewDesktop(cfg config.Config, desktopToken string) (*App, error) {
 		scheduleRunner:  schedulesvc.NewScheduler(core.ScheduleService, 30*time.Second),
 		core:            core,
 	}
-	core.ScheduleService.SetRunner(scheduleChatRunner{core: core})
+	core.ScheduleService.SetRunner(scheduleChatRunner{core: core, deliverer: platformManager})
 	core.WarmupInBackground(context.Background())
 
 	rc := buildRunContext(false)
@@ -113,10 +122,30 @@ func NewDesktop(cfg config.Config, desktopToken string) (*App, error) {
 	return app, nil
 }
 
-// NewHeadless builds a CLI headless app without a platform runtime or SPA.
-// Returns the app instance and the generated CLI token.
+// NewHeadless builds an in-process CLI server.
 func NewHeadless(cfg config.Config) (*App, error) {
-	core, err := NewCore(cfg)
+	return newHeadless(cfg, false)
+}
+
+// NewDaemon builds a headless server with messaging platforms and scheduling.
+func NewDaemon(cfg config.Config) (*App, error) {
+	dbPath, err := filepath.Abs(cfg.DBPath)
+	if err != nil {
+		return nil, fmt.Errorf("resolve daemon database path: %w", err)
+	}
+	cfg.DBPath = dbPath
+	return newHeadless(cfg, true)
+}
+
+func newHeadless(cfg config.Config, daemon bool) (*App, error) {
+	mode, address := "cli", "127.0.0.1:0"
+	if daemon {
+		mode = "daemon"
+		if configured := strings.TrimSpace(cfg.DaemonListenAddr); configured != "" {
+			address = configured
+		}
+	}
+	core, err := newCore(cfg, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -135,11 +164,16 @@ func NewHeadless(cfg config.Config) (*App, error) {
 		return nil, err
 	}
 	httpController.SetPlatformManager(platformManager)
+	core.ChatService.SetPlatformDeliveryTargetLister(platformManager)
+	if daemon {
+		httpController.SetDaemonDBPath(cfg.DBPath)
+	}
 	wsController := ws.NewController(core.ChatService, core.PlanService)
 	engine := router.New(httpController, wsController, nil,
 		router.RouterConfig{
 			CLIToken: cliToken,
 			Headless: true,
+			Daemon:   daemon,
 		},
 	)
 	terminals := wireTerminal(httpController, wsController, core)
@@ -147,7 +181,7 @@ func NewHeadless(cfg config.Config) (*App, error) {
 	app := &App{
 		terminalManager: terminals,
 		httpServer: &http.Server{
-			Addr:              "127.0.0.1:0", // localhost only, OS assigns port
+			Addr:              address,
 			Handler:           engine,
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       30 * time.Second,
@@ -155,10 +189,16 @@ func NewHeadless(cfg config.Config) (*App, error) {
 		},
 		core:     core,
 		cliToken: cliToken,
+		daemon:   daemon,
+	}
+	if daemon {
+		app.platformManager = platformManager
+		app.scheduleRunner = schedulesvc.NewScheduler(core.ScheduleService, 30*time.Second)
+		core.ScheduleService.SetRunner(scheduleChatRunner{core: core, deliverer: platformManager})
 	}
 	core.WarmupInBackground(context.Background())
 
-	rc := buildRunContext(true)
+	rc := buildRunContext(!daemon)
 	core.ChatService.SetRunContext(rc)
 	configureSkillSources(core, rc.IsCLI, rc.WorkingDir)
 
@@ -185,17 +225,27 @@ func (a *App) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var localListener net.Listener
+	localAddress := ln.Addr().String()
+	if a.daemon {
+		localAddress, localListener, err = daemonLoopback(ln)
+		if err != nil {
+			_ = ln.Close()
+			return err
+		}
+	}
 	a.listener = ln
+	ctx, cancel := context.WithCancel(ctx)
+	a.setStartCancel(cancel)
 	a.startPlatforms(ctx)
 	if a.scheduleRunner != nil {
 		a.scheduleRunner.Start(ctx)
 	}
 
-	go func() {
-		if err := a.httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
-			logging.Error("http_server_error", "err", err)
-		}
-	}()
+	go a.serve(ln)
+	if localListener != nil {
+		go a.serve(localListener)
+	}
 
 	go func() {
 		<-ctx.Done()
@@ -204,7 +254,45 @@ func (a *App) Start(ctx context.Context) error {
 		_ = a.httpServer.Shutdown(shutdownCtx)
 	}()
 
+	if a.daemon {
+		state := sbruntime.DaemonState{
+			PID: os.Getpid(), Address: localAddress, Token: a.cliToken,
+			Version: buildversion.Info().Version, DBPath: a.core.Config.DBPath, StartedAt: time.Now().UTC(),
+		}
+		if err := sbruntime.WriteDaemonState(state); err != nil {
+			return fmt.Errorf("write daemon state: %w", err)
+		}
+		a.daemonStatePID = state.PID
+		logging.Info("daemon_ready", "pid", state.PID, "listen_address", a.Addr(), "local_address", localAddress)
+	}
 	return nil
+}
+
+func (a *App) serve(listener net.Listener) {
+	if err := a.httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logging.Error("http_server_error", "err", err)
+	}
+}
+
+func daemonLoopback(listener net.Listener) (string, net.Listener, error) {
+	address := listener.Addr().(*net.TCPAddr)
+	if address.IP.IsLoopback() {
+		return address.String(), nil, nil
+	}
+	if address.IP.IsUnspecified() {
+		loopback := net.IPv6loopback
+		if address.IP.To4() != nil {
+			loopback = net.IPv4(127, 0, 0, 1)
+		}
+		return (&net.TCPAddr{IP: loopback, Port: address.Port}).String(), nil, nil
+	}
+	// A listener bound to a specific external interface can't accept local CLI
+	// requests on loopback. Keep a separate loopback socket for that case.
+	local, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, fmt.Errorf("listen for local daemon clients: %w", err)
+	}
+	return local.Addr().String(), local, nil
 }
 
 // Close shuts down resources owned by the app.
@@ -220,6 +308,11 @@ func (a *App) Close(ctx context.Context) {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = a.httpServer.Shutdown(shutdownCtx)
+	if a.daemonStatePID != 0 {
+		if err := sbruntime.RemoveDaemonStateIfPID(a.daemonStatePID); err != nil {
+			logging.Warn("daemon_state_cleanup_failed", "err", err)
+		}
+	}
 	a.cleanup(ctx)
 }
 
@@ -266,7 +359,10 @@ func (a *App) startPlatforms(ctx context.Context) {
 }
 
 func wirePlatformManager(core *Core) (*platforms.Manager, error) {
-	dispatcher := platforms.NewDispatcher(core.ChatService, platforms.NewApprovalBroker())
+	dispatcher := platforms.NewSessionDispatcher(core.ChatService, platforms.NewApprovalBroker(), core.Repo, core.LLMConfigService, core.SkillRuntime)
+	if core.UsageService != nil {
+		dispatcher.SetUsageReader(core.UsageService)
+	}
 	manager := platforms.NewManager(core.Repo, platforms.AdapterDeps{Dispatcher: dispatcher, Uploads: core.ChatUpload})
 	factories := map[string]platforms.AdapterFactory{
 		constants.TelegramPlatformName: telegram.NewRuntimeAdapter,
@@ -329,6 +425,8 @@ func wireHTTPController(core *Core) *controller.HTTPController {
 	httpController.SetBackgroundTaskService(core.ChatService)
 	httpController.SetUsageService(core.UsageService)
 	httpController.SetPrivacyService(core.PrivacyService)
+	httpController.SetComputerService(core.ComputerService)
+	httpController.SetVoiceService(core.VoiceService)
 	return httpController
 }
 

@@ -215,7 +215,7 @@ function save() {
               <span class="settings-icon-tile preset-logo"><ProviderIcon :icon="item.icon" :size="20" /></span>
               <span class="preset-card-text">
                 <strong>{{ item.name }}</strong>
-                <span v-if="item.note" :title="item.note">{{ item.note }}</span>
+                <span v-if="item.note" v-tooltip="item.note">{{ item.note }}</span>
               </span>
             </button>
           </div>
@@ -337,7 +337,7 @@ function save() {
                   :key="icon"
                   type="button"
                   class="icon-grid-item"
-                  :title="icon"
+                  v-tooltip="icon"
                   :aria-label="icon"
                   :aria-pressed="form.icon === icon"
                   @click="form.icon = icon"

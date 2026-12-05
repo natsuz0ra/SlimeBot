@@ -58,6 +58,9 @@ export interface WorkspaceGitDiff {
 const endpoint = (sessionId: string, method: string) =>
   `/api/sessions/${encodeURIComponent(sessionId)}/workspace/${method}`
 
+const previewEndpoint = (sessionId: string, method: 'tree' | 'file') =>
+  sessionId ? endpoint(sessionId, method) : `/api/working-directory/${method}`
+
 export const workspaceAPI = {
   branches: async (id: string, signal: AbortSignal) =>
     (await apiClient.get<WorkspaceGitBranch[]>(endpoint(id, 'git-branches'), { signal })).data,
@@ -72,8 +75,12 @@ export const workspaceAPI = {
     (await apiClient.get<WorkspaceGitStatus>(endpoint(id, 'git-status'), { signal })).data,
   diff: async (id: string, path: string, staged: boolean, signal: AbortSignal, oldPath?: string) =>
     (await apiClient.get<WorkspaceGitDiff>(endpoint(id, 'git-diff'), { params: { path, staged, oldPath }, signal })).data,
-  tree: async (id: string, path: string, showHidden: boolean, signal: AbortSignal) =>
-    (await apiClient.get<WorkspaceTreeEntry[]>(endpoint(id, 'tree'), { params: { path, showHidden }, signal })).data,
-  file: async (id: string, path: string, signal: AbortSignal) =>
-    (await apiClient.get<WorkspaceFile>(endpoint(id, 'file'), { params: { path }, signal })).data,
+  tree: async (id: string, path: string, showHidden: boolean, signal: AbortSignal, workingDirectory: string) =>
+    (await apiClient.get<WorkspaceTreeEntry[]>(previewEndpoint(id, 'tree'), {
+      params: { path, showHidden, workingDirectory: id ? undefined : workingDirectory }, signal,
+    })).data,
+  file: async (id: string, path: string, signal: AbortSignal, workingDirectory: string) =>
+    (await apiClient.get<WorkspaceFile>(previewEndpoint(id, 'file'), {
+      params: { path, workingDirectory: id ? undefined : workingDirectory }, signal,
+    })).data,
 }

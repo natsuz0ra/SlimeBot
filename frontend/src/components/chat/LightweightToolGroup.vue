@@ -62,25 +62,29 @@ function toggleExpanded() {
     </button>
 
     <Transition name="tool-subagent-expand">
-      <div v-if="expanded" class="light-tool-list">
-        <div v-for="item in items" :key="item.toolCallId" class="light-tool-item">
-          <span
-            :class="[
-              'light-tool-status',
-              `light-tool-status--${getToolCallStatusTone(item.status)}`,
-              isActiveStatus(item.status) ? 'light-tool-status--active' : '',
-            ]"
-            :aria-label="getToolCallStatusLabel(item.status, (key) => t(key))"
-          >
-            <template v-if="statusSymbol(item.status)">{{ statusSymbol(item.status) }}</template>
-            <span v-else-if="isActiveStatus(item.status)" class="light-tool-running-dot" aria-hidden="true" />
-            <span v-else>{{ getToolCallStatusLabel(item.status, (key) => t(key)) }}</span>
-          </span>
-          <span class="light-tool-item-label">{{ toolLabel(item.toolName) }}</span>
-          <span class="light-tool-item-main">
-            <span class="light-tool-item-target" :title="item.target">{{ item.target }}</span>
-            <span v-if="item.error" class="light-tool-error">{{ item.error }}</span>
-          </span>
+      <div v-if="expanded" class="light-tool-list-shell">
+        <div class="light-tool-list-inner">
+          <div class="light-tool-list">
+            <div v-for="item in items" :key="item.toolCallId" class="light-tool-item">
+              <span
+                :class="[
+                  'light-tool-status',
+                  `light-tool-status--${getToolCallStatusTone(item.status)}`,
+                  isActiveStatus(item.status) ? 'light-tool-status--active' : '',
+                ]"
+                :aria-label="getToolCallStatusLabel(item.status, (key) => t(key))"
+              >
+                <template v-if="statusSymbol(item.status)">{{ statusSymbol(item.status) }}</template>
+                <span v-else-if="isActiveStatus(item.status)" class="light-tool-running-dot" aria-hidden="true" />
+                <span v-else>{{ getToolCallStatusLabel(item.status, (key) => t(key)) }}</span>
+              </span>
+              <span class="light-tool-item-label">{{ toolLabel(item.toolName) }}</span>
+              <span class="light-tool-item-main">
+                <span class="light-tool-item-target" v-tooltip="item.target">{{ item.target }}</span>
+                <span v-if="item.error" class="light-tool-error">{{ item.error }}</span>
+              </span>
+            </div>
+          </div>
         </div>
       </div>
     </Transition>
@@ -277,29 +281,31 @@ function toggleExpanded() {
   line-height: 1.45;
 }
 
-.tool-subagent-expand-enter-active {
-  transition: opacity 180ms ease, max-height 250ms ease;
+.light-tool-list-shell {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.tool-subagent-expand-leave-active {
-  transition: opacity 120ms ease, max-height 180ms ease;
+.light-tool-list-inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .tool-subagent-expand-enter-active,
 .tool-subagent-expand-leave-active {
-  overflow: hidden;
+  transition: grid-template-rows 200ms var(--ease-out-expo);
 }
 
 .tool-subagent-expand-enter-from,
 .tool-subagent-expand-leave-to {
-  opacity: 0;
-  max-height: 0;
+  grid-template-rows: 0fr;
 }
 
-.tool-subagent-expand-enter-to,
-.tool-subagent-expand-leave-from {
-  opacity: 1;
-  max-height: 500px;
+.tool-subagent-expand-leave-active {
+  pointer-events: none;
 }
 
 @keyframes light-tool-running-breathe {

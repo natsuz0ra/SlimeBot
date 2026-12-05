@@ -8,7 +8,7 @@ type ToastLike = { error(message: string): void }
 type Translate = (key: string) => string
 
 function emptyModelForm(providerId = '') {
-  return { providerId, name: '', model: '', contextSize: 0, contextSizeSource: 'auto' as 'auto' | 'detected' | 'fallback' | 'manual' }
+  return { providerId, name: '', model: '', contextSize: 0, contextSizeSource: 'auto' as 'auto' | 'detected' | 'fallback' | 'manual', supportsVision: true }
 }
 
 function errorMessage(error: unknown, fallback: string) {
@@ -111,7 +111,7 @@ export function useSettingsLLM(options: {
   }
 
   function openModelEditDialog(item: LLMConfig) {
-    modelForm.value = { providerId: item.providerId, name: item.name, model: item.model, contextSize: item.contextSize || CONTEXT_SIZE_DEFAULT, contextSizeSource: item.contextSizeSource || 'manual' }
+    modelForm.value = { providerId: item.providerId, name: item.name, model: item.model, contextSize: item.contextSize || CONTEXT_SIZE_DEFAULT, contextSizeSource: item.contextSizeSource || 'manual', supportsVision: item.supportsVision !== false }
     modelEditingId.value = item.id
     modelEditingOriginalModel.value = item.model
     modelDialogVisible.value = true
@@ -179,7 +179,7 @@ export function useSettingsLLM(options: {
     discoverySaving.value = true
     try {
       for (const item of selected) {
-        await llmAPI.create({ providerId: discoveryProviderId.value, name: item.name, model: item.id, contextSize: item.contextSize || 0, contextSizeSource: item.contextSize ? 'detected' : 'fallback' })
+        await llmAPI.create({ providerId: discoveryProviderId.value, name: item.name, model: item.id, contextSize: item.contextSize || 0, contextSizeSource: item.contextSize ? 'detected' : 'fallback', supportsVision: true })
       }
       selectedModelIds.value = []
       await refresh()

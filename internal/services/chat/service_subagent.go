@@ -28,6 +28,7 @@ func runtimeConfigFromLLMConfig(cfg *domain.LLMConfig) llmsvc.ModelRuntimeConfig
 		ConfigID: cfg.ID, ProviderID: cfg.ProviderID, Provider: cfg.Provider,
 		BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, Model: cfg.Model, ContextSize: cfg.ContextSize,
 		PresetID: cfg.ProviderPresetID, RegionID: cfg.ProviderRegionID, AuthHeader: cfg.ProviderAuthHeader, Headers: cfg.ProviderHeaders,
+		VisionDisabled: cfg.SupportsVision != nil && !*cfg.SupportsVision,
 	}
 }
 
@@ -40,8 +41,8 @@ func (s *ChatService) BuildSubagentMessages(ctx context.Context, sessionID, task
 
 	msgs := []llmsvc.ChatMessage{{Role: "system", Content: systemPrompt, ContextLayer: "system"}}
 	msgs = append(msgs, llmsvc.ChatMessage{Role: "system", Content: subagentConstraintSystemBlock(), ContextLayer: "system"})
-	if s.skillRuntime != nil {
-		catalog, _, catalogErr := s.skillRuntime.BuildCatalogPrompt()
+	if runtime := s.skillRuntime.ForCLIWorkspace(ctx); runtime != nil {
+		catalog, _, catalogErr := runtime.BuildLiveCatalogPrompt()
 		if catalogErr != nil {
 			return nil, catalogErr
 		}

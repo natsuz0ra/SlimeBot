@@ -242,7 +242,7 @@ func TestHandleRunSubagentTool_ChildExecApprovalUsesParentCallbacksWithSubagentS
 	}
 }
 
-func TestHandleRunSubagentTool_ChildExecRequiredApprovalUsesManualApproval(t *testing.T) {
+func TestHandleRunSubagentTool_ChildExecRequiredApprovalUsesAutoReview(t *testing.T) {
 	provider := &subagentExecProvider{autoReviewApproves: true}
 	agent := NewAgentService(llmsvc.NewFactory(provider), nil, nil)
 	agent.SetSubagentHost(&stubSubagentHost{})
@@ -285,11 +285,11 @@ func TestHandleRunSubagentTool_ChildExecRequiredApprovalUsesManualApproval(t *te
 	if err != nil {
 		t.Fatalf("handleRunSubagentTool failed: %v", err)
 	}
-	if !waited {
-		t.Fatal("required_approval child exec should wait for manual approval even in auto_review mode")
+	if waited {
+		t.Fatal("approved auto_review child exec should not block on manual approval")
 	}
-	if len(reviewStatuses) != 0 {
-		t.Fatalf("required_approval should bypass auto-review and require manual approval, got statuses %v", reviewStatuses)
+	if strings.Join(reviewStatuses, ",") != "reviewing,approved" {
+		t.Fatalf("expected auto_review lifecycle reviewing,approved, got statuses %v", reviewStatuses)
 	}
 	for _, event := range reviewEvents {
 		if event.ParentToolCallID != "call-subagent" || event.SubagentRunID == "" {
@@ -297,7 +297,7 @@ func TestHandleRunSubagentTool_ChildExecRequiredApprovalUsesManualApproval(t *te
 		}
 	}
 	if approvalReq == nil || approvalReq.Params["sandbox_permissions"] != "required_approval" {
-		t.Fatalf("manual approval request missing child exec audit params: %+v", approvalReq)
+		t.Fatalf("approval request missing child exec audit params: %+v", approvalReq)
 	}
 }
 
@@ -645,11 +645,11 @@ func TestRunAgentLoop_SubagentCanRunBeyondFormerThirtyIterationCap(t *testing.T)
 	}
 }
 
-func TestRunAgentLoop_MainAgentStillStopsAtMaxIterations(t *testing.T) {
+func TestRunAgentLoop_MainAgentHasNoDefaultMaxIterations(t *testing.T) {
 	provider := &loopUntilTextProvider{textAtCall: constants.AgentMaxIterations + 1}
 	agent := NewAgentService(llmsvc.NewFactory(provider), nil, nil)
 
-	_, err := agent.RunAgentLoop(
+	answer, err := agent.RunAgentLoop(
 		context.Background(),
 		llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI},
 		"session-1",
@@ -659,14 +659,30 @@ func TestRunAgentLoop_MainAgentStillStopsAtMaxIterations(t *testing.T) {
 		AgentCallbacks{},
 		AgentLoopOptions{},
 	)
-	if err == nil {
-		t.Fatal("expected main agent to stop at max iterations")
+	if err != nil {
+		t.Fatalf("expected main agent to finish without default max iteration cap, got %v", err)
 	}
-	if !strings.Contains(err.Error(), fmt.Sprintf("max iterations (%d)", constants.AgentMaxIterations)) {
-		t.Fatalf("unexpected max iteration error: %v", err)
+	if answer != "done after loop" {
+		t.Fatalf("unexpected answer: %q", answer)
 	}
-	if provider.call != constants.AgentMaxIterations {
-		t.Fatalf("expected %d model calls, got %d", constants.AgentMaxIterations, provider.call)
+	if provider.call != constants.AgentMaxIterations+1 {
+		t.Fatalf("expected %d model calls, got %d", constants.AgentMaxIterations+1, provider.call)
+	}
+
+	cappedProvider := &loopUntilTextProvider{textAtCall: 5}
+	cappedAgent := NewAgentService(llmsvc.NewFactory(cappedProvider), nil, nil)
+	_, err = cappedAgent.RunAgentLoop(
+		context.Background(),
+		llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI},
+		"session-2",
+		[]llmsvc.ChatMessage{{Role: "user", Content: "keep going"}},
+		nil,
+		map[string]struct{}{},
+		AgentCallbacks{},
+		AgentLoopOptions{MaxIterations: 3},
+	)
+	if err == nil || !strings.Contains(err.Error(), "max iterations (3)") {
+		t.Fatalf("expected explicit MaxIterations=3 to stop loop, got %v", err)
 	}
 }
 

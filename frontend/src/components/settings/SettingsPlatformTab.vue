@@ -62,6 +62,7 @@ const rows = computed(() => props.platforms.map(config => {
       <AppSelect
         :model-value="messagePlatformDefaultModel"
         :options="messagePlatformModelOptions"
+        hide-option-icons
         :disabled="llmRowsEmpty"
         @update:model-value="emit('update:messagePlatformDefaultModel', $event)"
       />
@@ -108,7 +109,7 @@ const rows = computed(() => props.platforms.map(config => {
             <div class="platform-row-meta">
               <span v-if="row.config.displayName && row.config.displayName !== row.name" class="settings-item-sub">{{ row.name }}</span>
               <span v-if="row.transport" class="transport-badge">{{ t(`platformGateway.transport.${row.transport}`) }}</span>
-              <span class="status-label" :title="row.config.status?.lastError">
+              <span class="status-label" v-tooltip="row.config.status?.lastError">
                 <span class="status-dot" :data-state="row.state" aria-hidden="true" />
                 {{ t(`platformGateway.state.${row.state}`) }}
               </span>
@@ -140,7 +141,7 @@ const rows = computed(() => props.platforms.map(config => {
             type="button"
             class="platform-action platform-delete"
             :aria-label="t('delete') + ' · ' + (row.config.displayName || row.name)"
-            :title="t('delete')"
+            v-tooltip="t('delete')"
             :disabled="mutating"
             @click="emit('remove', row.config.id)"
           >

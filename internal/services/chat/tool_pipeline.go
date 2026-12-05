@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slimebot/internal/domain"
-	"slimebot/internal/logging"
-	"slimebot/internal/sandbox"
+	"slices"
 	"strings"
 
 	"slimebot/internal/constants"
+	"slimebot/internal/domain"
+	"slimebot/internal/logging"
 	"slimebot/internal/mcp"
+	"slimebot/internal/sandbox"
 	llmsvc "slimebot/internal/services/llm"
 	"slimebot/internal/tools"
 )
@@ -23,6 +24,9 @@ type resolvedToolInvocation struct {
 	modelFuncName    string
 	requiresApproval bool
 	approvalPolicy   toolApprovalPolicy
+	escalationGrant  bool
+	windowsHost      bool
+	flaggedReason    string
 }
 
 type toolApprovalPolicy string
@@ -35,19 +39,9 @@ const (
 
 // resolveToolInvocation normalizes a model function name into a tool invocation.
 func resolveToolInvocation(tc llmsvc.ToolCallInfo, mcpToolMeta map[string]mcp.ToolMeta, approvalMode string) (resolvedToolInvocation, error) {
-	if meta, ok := tools.MetadataForFunction(tc.Name); ok && meta.StableName && meta.DefaultCommand != "" {
-		policy := determineToolApprovalPolicy(meta.Name, false, approvalMode)
-		return resolvedToolInvocation{
-			toolName:         meta.Name,
-			command:          meta.DefaultCommand,
-			isMCP:            false,
-			modelFuncName:    tc.Name,
-			requiresApproval: policy != toolApprovalPolicyNone,
-			approvalPolicy:   policy,
-		}, nil
-	}
-	toolName, command, err := parseToolCallName(tc.Name)
-	if mcpMeta, ok := mcpToolMeta[tc.Name]; ok {
+	meta, _ := tools.MetadataForTool(tc.Name)
+	stableName := meta.StableName && meta.DefaultCommand != ""
+	if mcpMeta, ok := mcpToolMeta[tc.Name]; ok && !stableName {
 		policy := determineToolApprovalPolicy(mcpMeta.ServerAlias, true, approvalMode)
 		serverName := strings.TrimSpace(mcpMeta.ServerName)
 		if serverName == "" {
@@ -67,24 +61,136 @@ func resolveToolInvocation(tc llmsvc.ToolCallInfo, mcpToolMeta map[string]mcp.To
 			approvalPolicy:   policy,
 		}, nil
 	}
+	toolName, command, modelFuncName := meta.Name, meta.DefaultCommand, tc.Name
+	var err error
+	if !stableName {
+		toolName, command, err = parseToolCallName(tc.Name)
+		if err != nil {
+			toolName = tc.Name
+		}
+	}
+	if tool, ok := tools.Get(toolName); ok {
+		commands := tool.Commands()
+		if err != nil && len(commands) == 1 {
+			toolName, command = tool.Name(), commands[0].Name
+			modelFuncName = tools.ModelFunctionName(toolName, command)
+			err = nil
+		} else if err == nil && !slices.ContainsFunc(commands, func(candidate tools.Command) bool {
+			return candidate.Name == command
+		}) {
+			return resolvedToolInvocation{}, invalidToolCommand(tc.Name, toolName, commands)
+		}
+	}
 	if err != nil {
 		return resolvedToolInvocation{}, err
 	}
 	policy := determineToolApprovalPolicy(toolName, false, approvalMode)
+	if toolName == constants.ScheduleToolName && (command == "runs" || command == "targets") {
+		policy = toolApprovalPolicyNone
+	}
 	return resolvedToolInvocation{
 		toolName:         toolName,
 		command:          command,
 		isMCP:            false,
-		modelFuncName:    tc.Name,
+		modelFuncName:    modelFuncName,
 		requiresApproval: policy != toolApprovalPolicyNone,
 		approvalPolicy:   policy,
 	}, nil
 }
 
+func invalidToolCommand(name, toolName string, commands []tools.Command) error {
+	if tools.IsStableNameTool(toolName) {
+		return fmt.Errorf("unknown tool %q: use %s", name, toolName)
+	}
+	if len(commands) == 1 {
+		return fmt.Errorf("unknown tool %q: use %s", name, tools.ModelFunctionName(toolName, commands[0].Name))
+	}
+	functions := make([]string, 0, len(commands))
+	for _, command := range commands {
+		functions = append(functions, tools.ModelFunctionName(toolName, command.Name))
+	}
+	return fmt.Errorf("unknown tool %q: supported functions: %s", name, strings.Join(functions, ", "))
+}
+
 func applyParamApprovalPolicy(invocation resolvedToolInvocation, params map[string]any) resolvedToolInvocation {
-	if invocation.toolName == constants.ExecToolName && strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", params["sandbox_permissions"])), "required_approval") {
+	return applyParamApprovalPolicyWithMode(invocation, constants.ApprovalModeStandard, params, false)
+}
+
+func applyParamApprovalPolicyWithMode(invocation resolvedToolInvocation, approvalMode string, params map[string]any, noOSSandbox bool) resolvedToolInvocation {
+	permissions, _ := params["sandbox_permissions"].(string)
+	if !invocation.isExecRun() || tools.NormalizeSandboxPermissions(permissions) != "required_approval" {
+		return invocation
+	}
+	invocation.escalationGrant = true
+	switch approvalMode {
+	case constants.ApprovalModeAuto, constants.ApprovalModeScheduledAuto:
+		// Auto modes execute commands without prompting while carrying the escalation grant.
+		return invocation
+	case constants.ApprovalModeAutoReview:
+		// Hardline commands stay manual. When no OS sandbox is active (Windows host fallback
+		// or danger-full-access), redundant required_approval hints on safe commands stay on the fast path.
+		if invocation.approvalPolicy == toolApprovalPolicyManual {
+			return invocation
+		}
+		if (invocation.windowsHost || noOSSandbox) && !invocation.requiresApproval {
+			return invocation
+		}
+		invocation.requiresApproval = true
+		invocation.approvalPolicy = toolApprovalPolicyAutoReview
+		if invocation.flaggedReason == "" {
+			invocation.flaggedReason = "sandbox escalation requested (required_approval)"
+		}
+		return invocation
+	default:
 		invocation.requiresApproval = true
 		invocation.approvalPolicy = toolApprovalPolicyManual
+		return invocation
+	}
+}
+
+func (invocation resolvedToolInvocation) isExecRun() bool {
+	return !invocation.isMCP && invocation.toolName == constants.ExecToolName && invocation.command == "run"
+}
+
+func applyWindowsHostApproval(invocation resolvedToolInvocation, approvalMode string, needsFallback bool) resolvedToolInvocation {
+	if needsFallback && invocation.isExecRun() {
+		invocation.windowsHost = true
+		invocation.escalationGrant = true
+		if approvalMode != constants.ApprovalModeAuto &&
+			approvalMode != constants.ApprovalModeScheduledAuto &&
+			approvalMode != constants.ApprovalModeAutoReview {
+			invocation.requiresApproval = true
+			invocation.approvalPolicy = toolApprovalPolicyManual
+		}
+	}
+	return invocation
+}
+
+func applyAutoReviewClassification(invocation resolvedToolInvocation, approvalMode string, params map[string]any, workingDir string) resolvedToolInvocation {
+	if invocation.toolName == "computer" && !invocation.isMCP {
+		tier, reason := classifyToolActionRisk(invocation, params, workingDir)
+		if tier == toolRiskSafe {
+			invocation.requiresApproval = false
+			invocation.approvalPolicy = toolApprovalPolicyNone
+		}
+		invocation.flaggedReason = reason
+		return invocation
+	}
+	if approvalMode != constants.ApprovalModeAutoReview || invocation.approvalPolicy != toolApprovalPolicyAutoReview {
+		return invocation
+	}
+	tier, reason := classifyToolActionRisk(invocation, params, workingDir)
+	switch tier {
+	case toolRiskSafe:
+		invocation.requiresApproval = false
+		invocation.approvalPolicy = toolApprovalPolicyNone
+		invocation.flaggedReason = ""
+	case toolRiskHardline:
+		invocation.requiresApproval = true
+		invocation.approvalPolicy = toolApprovalPolicyManual
+		invocation.flaggedReason = reason
+	default:
+		invocation.flaggedReason = reason
 	}
 	return invocation
 }
@@ -151,8 +257,12 @@ func waitApprovalIfNeeded(
 	approvalCtx, cancel := context.WithTimeout(ctx, constants.AgentApprovalTimeout)
 	defer cancel()
 
-	approval, err := callbacks.WaitApproval(approvalCtx, tc.ID)
-	if err != nil {
+	var approval *ApprovalResponse
+	var err error
+	if callbacks.WaitApproval != nil {
+		approval, err = callbacks.WaitApproval(approvalCtx, tc.ID)
+	}
+	if err != nil || approval == nil {
 		notifyToolResult(callbacks, ToolCallResult{
 			ToolCallID:       tc.ID,
 			ToolName:         invocation.toolName,
@@ -213,6 +323,8 @@ func runApprovalReview(
 			Params:           params,
 			Preamble:         preamble,
 			WorkingDirectory: sandbox.WorkingDirectoryFromContext(ctx),
+			FlaggedReason:    invocation.flaggedReason,
+			WindowsHost:      invocation.windowsHost,
 		}); err == nil && got != nil {
 			result = normalizeApprovalReviewResult(got)
 		}

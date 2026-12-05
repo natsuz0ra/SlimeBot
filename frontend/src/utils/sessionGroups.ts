@@ -27,11 +27,23 @@ export function groupSessionsByDirectory(sessions: SessionItem[], unclassifiedLa
   return [...groups.values()].sort((a, b) => a.path === '' ? 1 : b.path === '' ? -1 : 0)
 }
 
-export function buildSidebarSessionGroups(sessions: SessionItem[], unclassifiedLabel: string, directoryFilter?: string) {
+/** Sessions with an unsent draft float to the top of their project while everyone else keeps the existing order. */
+export function sortDraftsFirst(sessions: SessionItem[], hasDraft?: (id: string) => boolean): SessionItem[] {
+  if (!hasDraft) return sessions
+  return [...sessions].sort((a, b) => Number(hasDraft(b.id)) - Number(hasDraft(a.id)))
+}
+
+export function buildSidebarSessionGroups(
+  sessions: SessionItem[],
+  unclassifiedLabel: string,
+  directoryFilter?: string,
+  hasDraft?: (id: string) => boolean,
+) {
   const directories = groupSessionsByDirectory(sessions, unclassifiedLabel)
   const filtered = directoryFilter === undefined ? sessions : sessions.filter(session => (session.workingDirectory ?? '') === directoryFilter)
   const pinnedSessions = filtered.filter(session => session.isPinned)
     .sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? '') || b.updatedAt.localeCompare(a.updatedAt))
   const directoryGroups = groupSessionsByDirectory(filtered.filter(session => !session.isPinned), unclassifiedLabel)
+    .map(group => ({ ...group, sessions: sortDraftsFirst(group.sessions, hasDraft) }))
   return { directories, pinnedSessions, directoryGroups }
 }

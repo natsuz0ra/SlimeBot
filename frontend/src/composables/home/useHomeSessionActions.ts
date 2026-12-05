@@ -1,10 +1,11 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { sessionAPI, type ChatSearchHit } from '@/api/chat'
-import { isMessagePlatformSessionId, platformSessionName } from '@/utils/messagePlatformSessions'
+import { canManageSession, isMessagePlatformSessionId, platformSessionTitle } from '@/utils/messagePlatformSessions'
 import { isACPEngine } from '@/utils/acp'
 import { useToast } from '@/composables/useToast'
 import { useChatStore } from '@/stores/chat'
+import { NEW_SESSION_DRAFT_ID, useSessionDrafts } from '@/composables/home/useSessionDrafts'
 
 type UiState = {
   drawerOpen: Ref<boolean>
@@ -50,21 +51,24 @@ export function useHomeSessionActions(options: {
   const messagePlatformPollingTimer = ref<number | null>(null)
   const MESSAGE_PLATFORM_POLLING_INTERVAL_MS = 5000
 
+  const drafts = useSessionDrafts({ inputValue: uiState.inputValue, pendingFiles: uiState.pendingFiles })
   const isMessagePlatformSession = computed(() => isMessagePlatformSessionId(store.currentSessionId))
   const currentSession = computed(() => {
-    const current = store.sessions.find((item) => item.id === store.currentSessionId)
-    if (isMessagePlatformSession.value) {
+    const id = store.currentSessionId
+    if (!id) return undefined
+    const current = store.sessions.find((item) => item.id === id)
+      ?? (store.searchSelection?.id === id ? store.searchSelection : undefined)
+    if (isMessagePlatformSessionId(id)) {
       return {
-        id: store.currentSessionId!,
-        name: platformSessionName(store.currentSessionId!, t),
+        ...current,
+        id,
+        name: platformSessionTitle(id, t, current?.name),
         updatedAt: current?.updatedAt ?? '',
       }
     }
-    if (current) return current
-    if (store.searchSelection?.id === store.currentSessionId) return store.searchSelection
-    return undefined
+    return current
   })
-  const canManageCurrentSession = computed(() => !isMessagePlatformSession.value)
+  const canManageCurrentSession = computed(() => !store.currentSessionId || canManageSession(store.currentSessionId))
 
   function showWarning(message: string) {
     toast.warning(message)
@@ -120,21 +124,24 @@ export function useHomeSessionActions(options: {
   }
 
   function openRename(sessionId: string, oldName: string) {
-    if (isMessagePlatformSessionId(sessionId)) return
+    if (!canManageSession(sessionId)) return
     uiState.renameTargetId.value = sessionId
     uiState.renameValue.value = oldName
     uiState.renameVisible.value = true
   }
 
   async function confirmRename() {
-    if (!uiState.renameTargetId.value || !uiState.renameValue.value.trim()) return
-    await sessionAPI.rename(uiState.renameTargetId.value, uiState.renameValue.value.trim())
-    await store.loadSessions()
+    const id = uiState.renameTargetId.value
+    const name = uiState.renameValue.value.trim()
+    if (!id || !name) return
+    await sessionAPI.rename(id, name)
+    if (store.searchSelection?.id === id) store.searchSelection.name = name
+    await store.loadSessions(true)
     uiState.renameVisible.value = false
   }
 
   function removeSession(id: string) {
-    if (isMessagePlatformSessionId(id)) return
+    if (!canManageSession(id)) return
     uiState.deleteTargetId.value = id
     uiState.deleteConfirmVisible.value = true
     uiState.activeSessionMenu.value = null
@@ -146,8 +153,9 @@ export function useHomeSessionActions(options: {
     try {
       const isDeletingCurrent = uiState.deleteTargetId.value === store.currentSessionId
       await sessionAPI.remove(uiState.deleteTargetId.value)
+      drafts.clear(uiState.deleteTargetId.value)
       store.forgetSession(uiState.deleteTargetId.value)
-      await store.loadSessions()
+      await store.loadSessions(true)
       if (isDeletingCurrent) {
         store.resetToNewSession()
       }
@@ -160,14 +168,12 @@ export function useHomeSessionActions(options: {
   }
 
   async function pickSession(id: string) {
-    uiState.pendingFiles.value = []
     await store.selectSession(id)
     await nextTick()
     scrollState.scrollMessagesToBottom(true)
   }
 
   async function pickSearchResult(hit: ChatSearchHit) {
-    uiState.pendingFiles.value = []
     await store.selectSession(hit.sessionId, hit)
     await nextTick()
     if (hit.messageId) await scrollState.scrollToMessage(hit.messageId)
@@ -175,11 +181,11 @@ export function useHomeSessionActions(options: {
   }
 
   async function createSession(workingDirectory?: string) {
-    uiState.pendingFiles.value = []
     store.resetToNewSession(workingDirectory)
+    if (window.matchMedia('(width < 48rem)').matches) uiState.drawerOpen.value = false
     scrollState.autoStickToBottom.value = true
     scrollState.queueScrollMessagesToBottom(true)
-    void router.push('/chat/new_chat')
+    await router.push('/chat/new_chat')
   }
 
   async function sendMessage() {
@@ -200,6 +206,7 @@ export function useHomeSessionActions(options: {
     }
     uiState.inputValue.value = ''
     uiState.pendingFiles.value = []
+    drafts.clear(drafts.ownerId.value)
     void store.loadSessions()
   }
 
@@ -220,7 +227,7 @@ export function useHomeSessionActions(options: {
     const menu = uiState.activeSessionMenu.value
     if (!menu) return
     const name = store.sessions.find((s) => s.id === menu.id)?.name || ''
-    openRename(menu.id, name)
+    openRename(menu.id, isMessagePlatformSessionId(menu.id) ? platformSessionTitle(menu.id, t, name) : name)
     uiState.activeSessionMenu.value = null
   }
 
@@ -235,6 +242,12 @@ export function useHomeSessionActions(options: {
   }
 
   watch(() => route.name, (name) => store.setChatViewActive(name === 'chat'), { immediate: true })
+
+  // The composer always belongs to the session the store is showing; drafts follow that switch.
+  watch(() => store.currentSessionId, (id) => drafts.switchTo(id || NEW_SESSION_DRAFT_ID), { immediate: true })
+  watch(() => store.sessions.map(session => session.id), (ids) => {
+    drafts.prune(ids)
+  }, { deep: true })
 
   onMounted(() => {
     document.addEventListener('visibilitychange', onVisibilityChange)
@@ -286,6 +299,7 @@ export function useHomeSessionActions(options: {
     currentSession,
     isMessagePlatformSession,
     canManageCurrentSession,
+    draftSessionIds: drafts.draftSessionIds,
     openRename,
     confirmRename,
     removeSession,

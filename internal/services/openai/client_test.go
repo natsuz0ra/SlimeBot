@@ -4,15 +4,172 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	llmsvc "slimebot/internal/services/llm"
 
 	"github.com/openai/openai-go/v3"
 )
+
+type testOpenCodeTransport struct{ upstream *url.URL }
+
+func (transport testOpenCodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	forward := req.Clone(req.Context())
+	forward.URL.Scheme, forward.URL.Host = transport.upstream.Scheme, transport.upstream.Host
+	return http.DefaultTransport.RoundTrip(forward)
+}
+
+func TestOpenCodeSessionHeaderAcrossStreamingTurns(t *testing.T) {
+	captured := make(chan string, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/inference/go/openai/v1/chat/completions" || req.Header.Get("Authorization") != "Bearer test-key" || !strings.HasPrefix(req.UserAgent(), "SlimeBot/") {
+			t.Errorf("wrong OpenCode request: %s %v", req.URL.Path, req.Header)
+		}
+		if session := req.Header.Get("x-opencode-session"); session != "" {
+			for _, name := range []string{"X-Opencode-Session-Id", "X-Session-Affinity", "X-Session-Id"} {
+				if got := req.Header.Get(name); got != session {
+					t.Errorf("%s = %q, want %q", name, got, session)
+				}
+			}
+			captured <- session
+		} else {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"type":"MissingSessionID"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	upstream, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &OpenAIClient{Client: &http.Client{Transport: testOpenCodeTransport{upstream}}}
+	cfg := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI, BaseURL: "https://opencode.ai/inference/go/openai/v1", APIKey: "test-key", Model: "test", ContextSize: 8192}
+	messages := []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}
+	for i, session := range []string{"one", "one", "two"} {
+		ctx := llmsvc.WithPrivacyScope(t.Context(), session, fmt.Sprint(i), "chat")
+		if _, err := client.StreamChatWithTools(ctx, cfg, messages, nil, llmsvc.StreamCallbacks{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sessions []string
+	for len(captured) > 0 {
+		sessions = append(sessions, <-captured)
+	}
+	if len(sessions) != 3 || sessions[0] != sessions[1] || sessions[0] == sessions[2] {
+		t.Fatalf("unexpected routing across turns: %v", sessions)
+	}
+}
+
+func TestOpenCodeRetriesBareBadRequest(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		baseURL    string
+		body       string
+		failures   int32
+		wantCalls  int32
+		wantOK     bool
+		cancelSoon bool
+	}{
+		{"recovers after two bare refusals", "https://api.opencode.ai/inference/go/openai/v1", `{"model":"test"}`, 2, 3, true, false},
+		{"stops after two retries", "https://opencode.ai/zen/go/v1", `{}`, 5, 3, false, false},
+		{"structured refusal", "https://opencode.ai/zen/go/v1", `{"error":{"message":"bad model"}}`, 1, 1, false, false},
+		{"flat refusal", "https://opencode.ai/zen/go/v1", `{"type":"MissingSessionID"}`, 1, 1, false, false},
+		{"non-object refusal", "https://opencode.ai/zen/go/v1", `null`, 1, 1, false, false},
+		{"other provider", "https://api.example.test/v1", `{"model":"test"}`, 1, 1, false, false},
+		{"honors cancellation", "https://opencode.ai/zen/go/v1", `{"model":"test"}`, 5, 1, false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			requests := make(chan [2]string, 6)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				requests <- [2]string{r.Header.Get("X-Opencode-Session"), string(body)}
+				if n <= tt.failures {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, tt.body)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			}))
+			defer server.Close()
+			upstream, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &OpenAIClient{Client: &http.Client{Transport: testOpenCodeTransport{upstream}}}
+			ctx := t.Context()
+			if tt.cancelSoon {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 300*time.Millisecond)
+				defer cancel()
+			}
+			cfg := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI, BaseURL: tt.baseURL, Model: "test", ContextSize: 8192}
+			result, err := client.StreamChatWithTools(ctx, cfg, []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}, nil, llmsvc.StreamCallbacks{})
+			if tt.cancelSoon && err != context.DeadlineExceeded {
+				t.Fatalf("expected deadline to interrupt backoff, got %v", err)
+			}
+			if got := calls.Load(); (err == nil) != tt.wantOK || got != tt.wantCalls {
+				t.Fatalf("attempts = %d, want %d, result = %+v, error = %v", got, tt.wantCalls, result, err)
+			}
+			if tt.wantOK && result.AssistantMessage.Content != "ok" {
+				t.Fatalf("unexpected completion: %+v", result)
+			}
+			first := <-requests
+			for len(requests) > 0 {
+				if got := <-requests; got != first {
+					t.Fatalf("retry changed request body or affinity: %v != %v", got, first)
+				}
+			}
+		})
+	}
+}
+
+func TestStreamingNormalizesEmptyToolArgumentsAfterAccumulation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range []string{
+			`{"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"missing","type":"function","function":{"name":"one"}},{"index":1,"id":"blank","type":"function","function":{"name":"two","arguments":" \t"}},{"index":2,"id":"split","type":"function","function":{"name":"three","arguments":"{\"n\":"}}]}}]}`,
+			`{"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":2,"function":{"arguments":"1}"}}]}}]}`,
+			`{"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+			"[DONE]",
+		} {
+			fmt.Fprintf(w, "data: %s\n\n", event)
+		}
+	}))
+	defer server.Close()
+	cfg := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI, BaseURL: server.URL, Model: "test", ContextSize: 8192}
+	result, err := NewOpenAIClient().StreamChatWithTools(t.Context(), cfg, []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}, nil, llmsvc.StreamCallbacks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, calls := range [][]llmsvc.ToolCallInfo{result.ToolCalls, result.AssistantMessage.ToolCalls} {
+		want := []string{"{}", "{}", `{"n":1}`}
+		if len(calls) != len(want) {
+			t.Fatalf("calls = %+v", calls)
+		}
+		for i, args := range want {
+			if calls[i].Arguments != args {
+				t.Fatalf("call %d arguments = %q, want %q", i, calls[i].Arguments, args)
+			}
+		}
+	}
+}
 
 func TestStreamingOutputBudgetAndFinishReason(t *testing.T) {
 	for _, finish := range []string{"stop", "length"} {

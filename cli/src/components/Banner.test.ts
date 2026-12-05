@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
-import { Banner } from "./Banner";
+import { Banner, CompactBanner } from "./Banner";
 import { CLI_THEME } from "../utils/theme.js";
 
 function collectText(node: unknown): string {
@@ -65,4 +65,27 @@ test("Banner renders seamless background-colored pixel Slime logo and optional s
   const { renderToScreen } = await import(new URL("../../packages/ink/src/ink/render-to-screen.ts", import.meta.url).href);
   const rendered = renderToScreen(element, 60);
   assert.equal(rendered.height, 3);
+});
+
+test("CompactBanner renders a single-line heading with the model as subtitle", async () => {
+  const element = CompactBanner({
+    version: "1.36.0",
+    modelName: "claude",
+    cwd: "/repo",
+  });
+  const text = collectText(element);
+
+  assert.match(text, /SlimeBot CLI 1\.36\.0 · claude/);
+  assert.doesNotMatch(text, /█/);
+  assert.deepEqual(collectBackgroundColors(element), []);
+
+  const { renderToScreen } = await import(new URL("../../packages/ink/src/ink/render-to-screen.ts", import.meta.url).href);
+  const rendered = renderToScreen(element, 60);
+  assert.equal(rendered.height, 1);
+});
+
+test("CompactBanner falls back to the working directory when no model is given", () => {
+  const text = collectText(CompactBanner({ version: "1.36.0", cwd: "/repo" }));
+
+  assert.match(text, /SlimeBot CLI 1\.36\.0 · \/repo/);
 });

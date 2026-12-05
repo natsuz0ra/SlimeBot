@@ -10,18 +10,24 @@ import (
 
 // InboundMessage is the normalized inbound shape from a platform.
 type InboundMessage struct {
-	Platform      string
-	ChatID        string
-	SenderID      string
-	SenderName    string
-	MessageID     string
-	ThreadID      string
-	IsGroup       bool
-	IsMentioned   bool
-	Text          string
-	Attachments   []InboundAttachment
-	AttachmentIDs []string
-	Metadata      map[string]string
+	Platform         string
+	ConfigID         string
+	SessionID        string
+	ChatID           string
+	SenderID         string
+	SenderName       string
+	MessageID        string
+	ThreadID         string
+	IsGroup          bool
+	IsMentioned      bool
+	Text             string
+	Attachments      []InboundAttachment
+	AttachmentIDs    []string
+	Metadata         map[string]string
+	ShowToolProgress bool
+	commandAdmin     bool
+	canRunCommand    func(string) bool
+	choice           *commandChoice
 }
 
 // InboundAttachment holds basic metadata for a platform-side attachment.
@@ -44,6 +50,28 @@ type ContextualSender interface {
 	OutboundSender
 	SendTextWithContext(ctx context.Context, chatID, text string, meta map[string]string) error
 	SendApprovalWithContext(ctx context.Context, chatID, text, approveData, rejectData string, meta map[string]string) error
+}
+
+type CommandButton struct {
+	Label string
+	Data  string
+}
+
+type CommandMenuSender interface {
+	// Empty buttons complete an existing menu interaction.
+	SendCommandMenu(ctx context.Context, chatID string, text string, buttons [][]CommandButton, metadata map[string]string) error
+}
+
+type platformUsageReader interface {
+	Summary(context.Context, domain.UsageQuery) ([]domain.UsageSummary, error)
+}
+
+type platformContextCompactor interface {
+	CompactContext(context.Context, string, string) (chatsvc.ContextCompactionResult, error)
+}
+
+type platformTurnSteerer interface {
+	SteerSession(context.Context, string, string, string) (chatsvc.SteeringMessage, error)
 }
 
 // Start returns when the adapter is ready. Its context stays valid until shutdown.
@@ -70,6 +98,7 @@ type AttachmentRegistrar interface {
 type AdapterDeps struct {
 	Dispatcher *Dispatcher
 	Uploads    AttachmentRegistrar
+	ConfigID   string
 	// ReportConnection reports changes after Start, for adapters that reconnect in the background.
 	ReportConnection func(err error)
 }

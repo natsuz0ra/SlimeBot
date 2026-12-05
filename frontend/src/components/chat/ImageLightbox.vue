@@ -157,43 +157,6 @@ onUnmounted(() => {
         @click.self="closeImageLightbox"
         @wheel.prevent="handleWheel"
       >
-        <div class="image-lightbox-toolbar" @click.stop>
-          <span v-if="imageLightboxState.alt" class="image-lightbox-caption" :title="imageLightboxState.alt">
-            {{ imageLightboxState.alt }}
-          </span>
-          <div class="image-lightbox-controls">
-            <button type="button" class="image-lightbox-btn" :title="t('imagePreviewZoomOut')" :aria-label="t('imagePreviewZoomOut')" @click="zoomBy(0.8)">
-              <ZoomOut :size="15" />
-            </button>
-            <button type="button" class="image-lightbox-zoom-label" :title="t('imagePreviewReset')" @click="resetTransform">
-              {{ zoomPercent }}
-            </button>
-            <button type="button" class="image-lightbox-btn" :title="t('imagePreviewZoomIn')" :aria-label="t('imagePreviewZoomIn')" @click="zoomBy(1.25)">
-              <ZoomIn :size="15" />
-            </button>
-            <button type="button" class="image-lightbox-btn" :title="t('imagePreviewReset')" :aria-label="t('imagePreviewReset')" @click="resetTransform">
-              <RotateCcw :size="14" />
-            </button>
-            <span class="image-lightbox-divider" aria-hidden="true" />
-            <button type="button" class="image-lightbox-btn" :title="t('imagePreviewDownload')" :aria-label="t('imagePreviewDownload')" @click="downloadImage">
-              <Download :size="15" />
-            </button>
-            <button
-              v-if="isExternalUrl"
-              type="button"
-              class="image-lightbox-btn"
-              :title="t('imagePreviewOpenOriginal')"
-              :aria-label="t('imagePreviewOpenOriginal')"
-              @click="openOriginal"
-            >
-              <ExternalLink :size="15" />
-            </button>
-            <button type="button" class="image-lightbox-btn image-lightbox-btn--close" :title="t('imagePreviewClose')" :aria-label="t('imagePreviewClose')" @click="closeImageLightbox">
-              <X :size="16" />
-            </button>
-          </div>
-        </div>
-
         <div class="image-lightbox-stage" @click.self="closeImageLightbox">
           <img
             :src="imageLightboxState.src"
@@ -209,6 +172,43 @@ onUnmounted(() => {
             @pointercancel="handlePointerUp"
           />
         </div>
+        <div class="image-lightbox-toolbar" @click.stop>
+          <span v-if="imageLightboxState.alt" class="image-lightbox-caption" v-tooltip="imageLightboxState.alt">
+            {{ imageLightboxState.alt }}
+          </span>
+          <div class="image-lightbox-controls">
+            <button type="button" class="image-lightbox-btn" v-tooltip="t('imagePreviewZoomOut')" :aria-label="t('imagePreviewZoomOut')" @click="zoomBy(0.8)">
+              <ZoomOut :size="15" />
+            </button>
+            <button type="button" class="image-lightbox-zoom-label" v-tooltip="t('imagePreviewReset')" @click="resetTransform">
+              {{ zoomPercent }}
+            </button>
+            <button type="button" class="image-lightbox-btn" v-tooltip="t('imagePreviewZoomIn')" :aria-label="t('imagePreviewZoomIn')" @click="zoomBy(1.25)">
+              <ZoomIn :size="15" />
+            </button>
+            <button type="button" class="image-lightbox-btn" v-tooltip="t('imagePreviewReset')" :aria-label="t('imagePreviewReset')" @click="resetTransform">
+              <RotateCcw :size="14" />
+            </button>
+            <span class="image-lightbox-divider" aria-hidden="true" />
+            <button type="button" class="image-lightbox-btn" v-tooltip="t('imagePreviewDownload')" :aria-label="t('imagePreviewDownload')" @click="downloadImage">
+              <Download :size="15" />
+            </button>
+            <button
+              v-if="isExternalUrl"
+              type="button"
+              class="image-lightbox-btn"
+              v-tooltip="t('imagePreviewOpenOriginal')"
+              :aria-label="t('imagePreviewOpenOriginal')"
+              @click="openOriginal"
+            >
+              <ExternalLink :size="15" />
+            </button>
+            <button type="button" class="image-lightbox-btn image-lightbox-btn--close" v-tooltip="t('imagePreviewClose')" :aria-label="t('imagePreviewClose')" @click="closeImageLightbox">
+              <X :size="16" />
+            </button>
+          </div>
+        </div>
+
       </div>
     </Transition>
   </Teleport>
@@ -227,6 +227,7 @@ onUnmounted(() => {
   user-select: none;
 }
 
+/* Controls sit below the image so they never collide with the desktop window buttons in the top-right corner. */
 .image-lightbox-toolbar {
   position: relative;
   z-index: 2;
@@ -234,7 +235,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
-  padding: 14px 18px;
+  padding: 0 18px 18px;
 }
 
 .image-lightbox-caption {
@@ -304,7 +305,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   min-height: 0;
-  padding: 0 24px 28px;
+  padding: 24px 24px 0;
   overflow: hidden;
 }
 

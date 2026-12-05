@@ -73,6 +73,8 @@ type MessageAttachment struct {
 	MimeType  string `json:"mimeType"`
 	Category  string `json:"category,omitempty"`
 	IconType  string `json:"iconType"`
+	// ContentHash is the sha256 of the retained bytes; it identifies the file independently of its name.
+	ContentHash string `json:"contentHash,omitempty"`
 }
 
 // ToolCallRecord persists one tool call lifecycle for history replay.
@@ -140,6 +142,8 @@ type LLMConfig struct {
 	Model              string              `gorm:"size:128;not null" json:"model"`
 	ContextSize        int                 `gorm:"not null;default:1000000" json:"contextSize"`
 	ContextSizeSource  string              `gorm:"size:16;not null;default:'manual'" json:"contextSizeSource"`
+	// SupportsVision opts a model out of inline image input; nil keeps the default (images inline).
+	SupportsVision *bool `json:"supportsVision,omitempty"`
 	CreatedAt          time.Time           `json:"createdAt"`
 	UpdatedAt          time.Time           `json:"updatedAt"`
 }
@@ -225,6 +229,7 @@ type Skill struct {
 	Provider     string    `json:"provider"`
 	ReadOnly     bool      `json:"readOnly"`
 	Enabled      bool      `json:"enabled"`
+	Hidden       bool      `json:"hidden,omitempty"`
 	AbsolutePath string    `json:"absolutePath,omitempty"`
 	UploadedAt   time.Time `json:"uploadedAt"`
 	CreatedAt    time.Time `json:"createdAt"`

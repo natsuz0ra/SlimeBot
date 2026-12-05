@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,8 @@ import (
 )
 
 const originTag = "slimebot-origin"
+
+var topicName = regexp.MustCompile(`^[-_A-Za-z0-9]{1,64}$`)
 
 type config struct{ ServerURL, Topic, Token, Username, Password, ReplyTopic string }
 
@@ -80,10 +83,16 @@ func (a *adapter) read(r io.Reader) {
 	}
 }
 
-func (a *adapter) send(ctx context.Context, _ string, text string, _ map[string]string) error {
+func (a *adapter) send(ctx context.Context, chat string, text string, meta map[string]string) error {
 	topic := a.cfg.ReplyTopic
 	if topic == "" {
 		topic = a.cfg.Topic
+	}
+	if meta[platforms.ProactiveMetadataKey] == "true" {
+		if !topicName.MatchString(chat) {
+			return platforms.PublicConnectionError("Invalid ntfy topic.")
+		}
+		topic = chat
 	}
 	h := a.headers()
 	h.Set("Content-Type", "text/plain; charset=utf-8")

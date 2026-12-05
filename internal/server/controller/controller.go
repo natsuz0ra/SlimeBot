@@ -11,14 +11,17 @@ import (
 	"slimebot/internal/platforms"
 	agentssvc "slimebot/internal/services/agents"
 	chatsvc "slimebot/internal/services/chat"
+	computersvc "slimebot/internal/services/computer"
 	configsvc "slimebot/internal/services/config"
 	memorysvc "slimebot/internal/services/memory"
 	privacysvc "slimebot/internal/services/privacy"
 	schedulesvc "slimebot/internal/services/schedule"
 	sessionsvc "slimebot/internal/services/session"
 	settingssvc "slimebot/internal/services/settings"
+	skillsvc "slimebot/internal/services/skill"
 	subagentsvc "slimebot/internal/services/subagent"
 	"slimebot/internal/services/terminal"
+	voicesvc "slimebot/internal/services/voice"
 	"slimebot/internal/updater"
 )
 
@@ -29,8 +32,11 @@ type sessionService interface {
 	Create(ctx context.Context, name string, workingDirectory ...string) (*domain.Session, error)
 	RenameByUser(ctx context.Context, id, name string) error
 	Delete(ctx context.Context, id string) error
+	RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*domain.Message, error)
 	GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (sessionsvc.MessageHistoryPage, error)
 	GetHistoryNav(ctx context.Context, sessionID string) ([]sessionsvc.HistoryNavItem, error)
+	ListSessionAttachments(ctx context.Context, sessionID string) ([]domain.MessageAttachment, error)
+	FindSessionAttachment(ctx context.Context, sessionID, attachmentID string) (*domain.MessageAttachment, error)
 }
 
 type settingsService interface {
@@ -84,6 +90,7 @@ type skillPackageService interface {
 }
 
 type skillRuntimeService interface {
+	ForCLIWorkspace(context.Context) *skillsvc.SkillRuntimeService
 	ListSkills() ([]domain.Skill, error)
 	DeleteSkillByID(id string) error
 	SetSkillEnabled(id string, enabled bool) error
@@ -92,6 +99,9 @@ type skillRuntimeService interface {
 
 type chatUploadService interface {
 	SaveFiles(sessionID string, files []*multipart.FileHeader) ([]chatsvc.UploadedAttachment, error)
+	ReadPersisted(sessionID, contentHash, name string) ([]byte, error)
+	PurgeSession(sessionID string) error
+	SweepSession(sessionID string, referenced []domain.MessageAttachment) error
 }
 
 type chatContextUsageService interface {
@@ -113,6 +123,7 @@ type HTTPController struct {
 	sessionWorkbench sessionWorkbenchService
 	terminal         *terminal.Manager
 	terminalSettings terminalSettings
+	voice            *voicesvc.Service
 	skillPackage     skillPackageService
 	skillRuntime     skillRuntimeService
 	chatUploads      chatUploadService
@@ -125,12 +136,14 @@ type HTTPController struct {
 	platforms        messagePlatformConfigService
 	platformManager  *platforms.Manager
 	platformConfigMu sync.Mutex
+	daemonDBPath     string
 	plans            planService
 	chatUsage        chatContextUsageService
 	schedule         *schedulesvc.Service
 	cooperative      *subagentsvc.Service
 	update           updateService
 	privacy          *privacysvc.Service
+	computer         *computersvc.Service
 	backgroundTasks  backgroundTaskService
 	taskCenter       taskCenterService
 	usage            usageService
@@ -185,4 +198,8 @@ func (h *HTTPController) SetMemoryService(service memoryService) {
 func (h *HTTPController) SetScheduleService(service *schedulesvc.Service) { h.schedule = service }
 func (h *HTTPController) SetPrivacyService(service *privacysvc.Service) {
 	h.privacy = service
+}
+
+func (h *HTTPController) SetComputerService(service *computersvc.Service) {
+	h.computer = service
 }

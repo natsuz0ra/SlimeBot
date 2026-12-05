@@ -78,7 +78,7 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 		state.userContent = req.Content
 		state.modelUser = llmsvc.ChatMessage{Role: "user"}
 		if len(state.attachments) > 0 {
-			parts, fallback := buildUserMessageContentParts(state.userContent, state.attachments)
+			parts, fallback := buildUserMessageContentParts(state.userContent, state.attachments, !model.VisionDisabled)
 			state.modelUser.ContentParts = parts
 			if len(parts) == 0 || len(fallback) > 0 {
 				state.userContent = buildUserPromptWithAttachments(state.userContent, state.attachments)
@@ -88,6 +88,10 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 		user, err = s.persistUserMessage(ctx, req.SessionID, req.Content, req.DisplayContent, req.ReceivedAt, state.attachments)
 		if err != nil {
 			return err
+		}
+		// Retain the bytes under their content hash so history can show them again after the turn.
+		if err := s.uploads.Commit(state.attachments); err != nil {
+			logging.Warn("attachment_retain_failed", "session", req.SessionID, "err", err)
 		}
 		state.userCreatedAt = req.ReceivedAt
 	}
@@ -124,6 +128,10 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 	state.userMessageID = user.ID
 	state.modelConfig = model
 	state.contextMessages = history.messages
+	state.prefixOptions = history.prefixOptions
+	state.prefixOptions.UserMessageID = user.ID
+	state.prefixOptions.PlanMode = req.PlanMode
+	state.prefixOptions.PlanGuidance = planModeGuidance
 	state.contextUsage = history.usage
 	state.contextCompacted = history.compactedNow
 	state.enabledMCPConfigs = mcps
@@ -135,6 +143,7 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 	sessionID, requestID := req.SessionID, req.RequestID
 	planMode, subagentModelID := req.PlanMode, req.SubagentModelID
 	callbacks := turn.events
+	ctx = s.withSessionCLIWorkspace(ctx, state.session)
 	usageTracker := newContextUsageTracker(state.contextUsage, callbacks.OnContextUsage)
 	requestTeamRuntime := newTeamRuntime(s.teamService, sessionID, requestID)
 	activatedSkills := s.getSessionActivatedSkills(sessionID)
@@ -210,10 +219,16 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 	if cooperative != nil {
 		agentCallbacks = s.cooperativeApprovals(ctx, cooperative.caller, requestID, agentCallbacks)
 	}
+	// History rows only keep attachment metadata; re-attach the newest retained images on the wire copy.
+	var replayAttachments map[string][]domain.MessageAttachment
+	if !state.modelConfig.VisionDisabled {
+		replayAttachments = s.loadReplayAttachments(ctx, sessionID)
+	}
 	agentStart := time.Now()
 	var planCompleted bool
 	var latestUsage llmsvc.TokenUsage
 	answer, err := s.agent.RunAgentLoop(ctx, state.modelConfig, sessionID, state.contextMessages, state.enabledMCPConfigs, activatedSkills, agentCallbacks, AgentLoopOptions{
+		PlatformOrigin:  turn.request.PlatformOrigin,
 		Cooperative:     cooperative,
 		steering:        func() *turnInbox { v, _ := ctx.Value(turnInboxKey{}).(*turnInbox); return v }(),
 		ApprovalMode:    approvalMode,
@@ -225,6 +240,9 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 			return usageTracker.setUsedTokens(usage.InputContextTokens(state.modelConfig.Provider))
 		},
 		ContextRun: contextRun,
+		PrepareWireMessages: func(messages []llmsvc.ChatMessage) []llmsvc.ChatMessage {
+			return replayRetainedImages(messages, replayAttachments, sessionID, s.uploads.ReadPersisted, replayRecentImageCount)
+		},
 		OnPrepared: func(p contextsvc.Prepared) error {
 			if p.CompactedAt == "" {
 				p.CompactedAt = state.contextUsage.CompactedAt

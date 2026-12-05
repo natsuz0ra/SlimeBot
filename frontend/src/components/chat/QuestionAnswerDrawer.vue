@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isMaskSelfEvent, shouldCloseOnMaskInteraction } from '@/utils/dialogMask'
 
@@ -32,26 +32,6 @@ const step = ref<'questions' | 'confirm'>('questions')
 const answers = ref<Answer[]>([])
 const submitBtnRef = ref<HTMLButtonElement | null>(null)
 const pointerDownStartedOnMask = ref(false)
-
-const tooltipState = reactive({
-  visible: false,
-  text: '',
-  x: 0,
-  y: 0,
-})
-
-function showTooltip(e: MouseEvent, text: string) {
-  const el = e.currentTarget as HTMLElement
-  const rect = el.getBoundingClientRect()
-  tooltipState.visible = true
-  tooltipState.text = text
-  tooltipState.x = rect.left + rect.width / 2
-  tooltipState.y = rect.top - 8
-}
-
-function hideTooltip() {
-  tooltipState.visible = false
-}
 
 watch(
   () => props.visible,
@@ -190,7 +170,13 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
                     />
                     <span class="qa-option-radio" />
                     <span class="qa-option-text">{{ opt }}</span>
-                    <span v-if="q.option_descriptions?.[oi]" class="qa-option-help ml-auto flex-shrink-0" @mouseenter="showTooltip($event, q.option_descriptions[oi])" @mouseleave="hideTooltip">
+                    <span
+                      v-if="q.option_descriptions?.[oi]"
+                      class="qa-option-help ml-auto flex-shrink-0"
+                      tabindex="0"
+                      :aria-label="q.option_descriptions[oi]"
+                      v-tooltip.instant="q.option_descriptions[oi]"
+                    >
                       <span class="qa-option-help-icon">?</span>
                     </span>
                   </label>
@@ -259,15 +245,6 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
             </template>
           </footer>
         </div>
-      </div>
-    </Transition>
-    <Transition name="tooltip-fade">
-      <div
-        v-if="tooltipState.visible"
-        class="qa-desc-floating-tooltip"
-        :style="{ left: tooltipState.x + 'px', top: tooltipState.y + 'px' }"
-      >
-        {{ tooltipState.text }}
       </div>
     </Transition>
   </Teleport>
@@ -591,32 +568,5 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
   .drawer-slide-leave-active .drawer-panel {
     transition: none;
   }
-}
-</style>
-
-<style>
-.qa-desc-floating-tooltip {
-  position: fixed;
-  transform: translate(-50%, -100%);
-  width: 220px;
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 12px;
-  line-height: 20px;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.78);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  z-index: 99999;
-  pointer-events: none;
-}
-
-.tooltip-fade-enter-active,
-.tooltip-fade-leave-active {
-  transition: opacity 150ms;
-}
-
-.tooltip-fade-enter-from,
-.tooltip-fade-leave-to {
-  opacity: 0;
 }
 </style>

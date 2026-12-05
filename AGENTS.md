@@ -11,7 +11,7 @@ Top-level navigation:
 ├─ .github/
 │  └─ workflows/             # GitHub Actions CI/release workflows
 ├─ cmd/                      # Go entrypoints
-│  ├─ server/                # Desktop host, CLI, ACP, update, and version entrypoint
+│  ├─ server/                # Desktop host, CLI, ACP, daemon, service, update, and version entrypoint
 │  └─ cli/                   # Headless CLI bridge bootstrap
 ├─ internal/                 # Backend application code
 ├─ frontend/                 # Vue 3 desktop renderer
@@ -41,11 +41,12 @@ internal/
 ├─ apperrors/                # Shared application errors
 ├─ auth/                     # Loopback authentication and random CLI tokens
 ├─ config/                   # Runtime configuration
+├─ configstore/              # JSON configuration, schema, SQLite import, and external edit reload
 ├─ constants/                # Shared constants
 ├─ domain/                   # Domain models, provider-neutral LLM value types, and shared service/tool DTOs
 ├─ logging/                  # Logger setup and helpers
 ├─ mcp/                      # MCP protocol integration
-├─ platforms/                # Messaging platform catalog, runtime, access policies, and approvals
+├─ platforms/                # Messaging platform runtime, conversation routing, slash commands, and approvals
 │  ├─ bluebubbles/            # BlueBubbles iMessage callbacks and chat replies
 │  ├─ dingtalk/              # DingTalk Stream Mode and session webhook replies
 │  ├─ discord/               # Discord Gateway, REST, attachments, and approval buttons
@@ -77,6 +78,7 @@ internal/
 │  ├─ agent/                 # Durable activations, inbox scheduling, root budgets, and database ownership
 │  └─ workspace/             # Isolated worktrees, integration journals, and main-session file checkpoints
 ├─ sandbox/                  # Tool sandbox policies and OS sandbox runners
+├─ servicecontrol/           # Background daemon registration and status via OS service managers
 ├─ server/
 │  ├─ apierrors/             # HTTP API error mapping
 │  ├─ controller/            # HTTP handlers/controllers
@@ -86,6 +88,7 @@ internal/
 ├─ services/
 │  ├─ anthropic/             # Anthropic provider integration
 │  ├─ chat/                  # Chat orchestration, tool dispatch, subagent execution, and active-turn steering
+│  ├─ computer/              # Managed cua-driver releases, MCP stdio, desktop observations and actions, and Doctor
 │  ├─ context/               # Model transcript projection, per-request budgets, pruning, and atomic checkpoints
 │  ├─ config/                # Configuration, LLM provider presets, and model discovery
 │  ├─ gemini/                # Native Google Gemini streaming and tool calling
@@ -96,14 +99,16 @@ internal/
 │  ├─ plan/                  # Planning workflow logic
 │  ├─ privacy/               # Local request masking, response restoration, and model lifecycle
 │  │  └─ inference/          # Pure Go Unigram tokenizer and fixed INT8 BERT inference; offline reference fixtures in testdata/
-│  ├─ schedule/              # Scheduled chat task CRUD and scheduler
+│  ├─ schedule/              # Scheduled chat tasks, delivery target validation, and run history
 │  ├─ session/               # Session lifecycle/state
 │  ├─ settings/              # User/system settings
-│  ├─ skill/                 # Skill catalogs, activation, and bundled SlimeBot guidance in builtin/
+│  ├─ skill/                 # Skill catalogs, activation, and embedded SlimeBot guidance in builtin/slimebot/
+│  │  └─ builtin/slimebot/references/ # Architecture, storage, data flows, migration, and operations
 │  ├─ subagent/              # Persistent agents, scoped messaging, task DAG/CAS, and artifact acceptance
 │  ├─ terminal/              # Interactive PTY sessions, replay, and process lifecycle
 │  ├─ team/                  # Legacy Agent Team history and compatibility records
 │  ├─ usage/                 # Provider-reported token accounting and usage summaries
+│  ├─ voice/                 # Dictation settings and OpenAI-compatible audio transcription
 │  └─ workspace/             # Session file previews, Git status/diffs, and local branch switching
 ├─ tools/                    # Tool implementations
 ├─ updater/                  # Release update checking/apply helper
@@ -126,6 +131,7 @@ frontend/src/
 │  ├─ chat/                  # Chat composables
 │  ├─ home/                  # Home composables
 │  └─ settings/              # Settings composables
+├─ directives/               # Shared Vue directives
 ├─ pages/                    # Desktop route views
 ├─ stores/                   # Pinia stores and pure chat session event reduction
 ├─ styles/                   # Global styles/themes
@@ -162,11 +168,14 @@ desktop/
 Quick index (feature -> first place to inspect):
 
 - HTTP route definitions: `internal/server/router/`
+- Declarative configuration and SQLite migration: `internal/configstore/`, `internal/config/config.go` (`config.json`, `config.schema.json`, `SLIMEBOT_CONFIG`)
 - HTTP controller behavior: `internal/server/controller/`
 - Messaging platform gateway and configuration: `internal/platforms/catalog.go`, `internal/platforms/manager.go`, `internal/platforms/adapter_runtime.go`, `internal/platforms/adapter_transport.go`, `internal/app/app.go` (`wirePlatformManager`), `internal/server/controller/message_platform_configs.go`
+- Messaging platform commands and conversation history: `internal/platforms/commands.go`, `internal/platforms/command_sessions.go`, `internal/repositories/repo_platform_sessions.go`, `frontend/src/utils/messagePlatformSessions.ts`
 - WebSocket server flow: `internal/server/ws/`
 - Shared chat wire contract and history timeline: `internal/server/ws/events.go`, `shared/chat-protocol/` (Vue and CLI decoding, projection, and cross-surface golden fixtures)
 - Integrated terminal: `internal/services/terminal/`, `internal/server/controller/terminal.go`, `internal/server/ws/terminal.go`, `frontend/src/components/chat/TerminalDrawer.vue`
+- Voice dictation: `internal/services/voice/`, `internal/server/controller/voice.go`, `frontend/src/composables/chat/useVoiceInput.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/settings/SettingsBasicTab.vue`
 - Read-only workspace browser: `internal/services/workspace/`, `internal/server/controller/workspace.go`, `frontend/src/components/chat/WorkspaceDrawer.vue`
 - Workspace branch switching: `internal/services/workspace/branches.go`, `internal/server/controller/workspace.go`, `frontend/src/components/home/WorkspaceBranchPicker.vue`
 - System prompt and built-in SlimeBot skill: `prompts/system_prompt.md`, `internal/services/chat/service_context.go`, `internal/services/skill/builtin/slimebot/SKILL.md`
@@ -176,6 +185,7 @@ Quick index (feature -> first place to inspect):
 - Sandbox policy and command isolation: `internal/sandbox/`
 - LLM abstraction/provider wiring: `internal/services/llm/` (compatibility aliases and HTTP authentication), `internal/domain/llm_types.go` (provider-neutral values), `internal/services/openai/`, `internal/services/anthropic/`, `internal/services/gemini/`
 - Model reasoning capabilities and wire parameters: `internal/services/llm/catalog/`, `internal/services/llm/effort.go`, `internal/services/llm/thinking_plan.go`, `internal/services/llm/refusal_cache.go`
+- Prompt cache route policy lives in `internal/services/llm/prompt_cache.go`. See `internal/services/context/prefix.go` for frozen prompts and pinned tools, and `internal/services/context/cache_clock.go` for cache expiry, provider usage anchors, and durable tool stubs.
 - Provider presets and model discovery: `internal/services/config/provider_presets.go`, `internal/services/config/llm_discovery.go`, `frontend/src/components/settings/ProviderPresetDialog.vue`, CLI `/provider`
 - Turn tool execution: `internal/services/chat/tool_dispatcher.go`, `internal/services/chat/special_tool_handlers.go`, `internal/tools/runtime_context.go` (per-turn dependencies, tool batches, approvals, and special handlers)
 - Nested subagent execution: `internal/services/chat/agent_run_subagent.go` (shared executor contract and team lifecycle for cooperative and direct execution)
@@ -185,6 +195,7 @@ Quick index (feature -> first place to inspect):
 - Desktop conversation history navigation: `frontend/src/components/chat/ChatHistoryNav.vue`, `frontend/src/composables/home/useHomeScroll.ts`
 - Conversation pinning and export: `internal/repositories/repo_sessions.go`, `internal/services/session/export.go`, `internal/server/controller/session_export.go`, `frontend/src/components/chat/SessionExportDialog.vue`
 - Desktop slash commands for workbench actions and enabled skills: `frontend/src/components/chat/SlashCommandMenu.vue`, `frontend/src/utils/slashCommands.ts`
+- Desktop hover and focus tooltips: `frontend/src/directives/tooltip.ts`, `frontend/src/utils/tooltip.ts`, `frontend/src/styles/base.css`
 - Background command completion, persistence and manual recovery: `internal/tools/process.go`, `internal/tools/exec.go`, `internal/services/chat/background_tasks.go`, `internal/services/chat/background_recovery.go`, `AGENT-FLOW.md`
 - Context compaction: `internal/services/context/`, `internal/repositories/repo_context.go`, `internal/services/chat/context_bridge.go` (raw model steps are separate from UI messages; usage reads never call models; `SLIMEBOT_CONTEXT_COMPACTION=off` bypasses checkpoints while keeping pruning/budget guards)
 - Sensitive data masking, encrypted mapping retention and local model lifecycle: `internal/services/privacy/`, `internal/server/controller/privacy.go`, `internal/server/controller/session_privacy.go`
@@ -192,6 +203,8 @@ Quick index (feature -> first place to inspect):
 - Pure Go privacy inference and tokenizer reference tests: `internal/services/privacy/inference/`
 - Long-term memory store/service: `internal/services/memory/`, `internal/tools/memory.go`
 - Scheduled tasks and execution history: `internal/services/schedule/`, `internal/tools/schedule.go`, `internal/app/schedule_runner.go`, `internal/server/controller/scheduled_tasks.go` (claim/completion use atomic store transactions)
+- Scheduled result delivery and recent platform chats: `internal/platforms/proactive.go`, `internal/repositories/repo_platform_sessions.go`, `internal/app/schedule_runner.go` (platform routing, thread metadata, and per-run delivery status)
+- Embedded SlimeBot reference guides: `internal/services/skill/builtin/slimebot/` (load individual references with `activate_skill` and its `resource` argument)
 - Home scheduled task workspace: `frontend/src/components/home/ScheduledTasksWorkspace.vue`, `frontend/src/components/home/TaskRunTimeline.vue`, `frontend/src/api/schedule.ts` (sidebar entry and `/tasks` route; execution contexts are excluded from ordinary chats)
 - Task center API: `internal/app/task_center.go`, `internal/server/controller/task_center.go` (background commands, subagents and scheduled runs)
 - Workspace file mentions: `internal/services/workspace/search.go`, `shared/chat-protocol/fileMentions.ts`, `frontend/src/components/chat/ChatComposer.vue`, `cli/src/hooks/useFileMentions.ts`
@@ -201,6 +214,7 @@ Quick index (feature -> first place to inspect):
 - CLI collaboration: `cli/src/components/CooperativeView.tsx`, `/agents` routing in `cli/src/controllers/commands.ts` and `cli/src/app.tsx`
 - Legacy Agent Team compatibility: `internal/services/team/`, `internal/services/chat/team_runtime.go`
 - Tool implementations: `internal/tools/`
+- Computer Use and cua-driver lifecycle: `internal/services/computer/`, `internal/tools/computer.go`, `internal/server/controller/computer_use.go`, `frontend/src/components/settings/SettingsComputerUseTab.vue`, and `cli/src/utils/computer.ts` (`slimebot computer` and Ink `/computer`)
 - Update checking/apply flow: `internal/updater/`, `internal/server/controller/update.go`
 - Build/version metadata: `internal/version/`
 - Desktop settings page UI: `frontend/src/components/settings/`, `frontend/src/composables/settings/`, `frontend/src/pages/`
@@ -216,6 +230,7 @@ Quick index (feature -> first place to inspect):
 - Prompt templates: `prompts/`
 - Release/install packaging: `scripts/`
 - GitHub Release automation: `.github/workflows/release.yml`
+- Background daemon, CLI auto-attach, and OS service management: `internal/app/bootstrap.go`, `internal/runtime/daemon_state.go`, `internal/cliapp/cliapp.go`, `internal/servicecontrol/`
 - Desktop host and loopback token middleware: `internal/app/desktop.go`, `cmd/server/main.go`, `internal/server/middleware/auth_local.go`
 - Desktop title bar, settings modal, and inspector: `desktop/main.cjs`, `frontend/src/components/home/HomeHeaderBar.vue`, `frontend/src/components/home/SettingsModal.vue`, `frontend/src/components/home/WorkspaceInspector.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
 - Desktop packaging and release: `desktop/`, `.github/workflows/release.yml`
@@ -309,4 +324,4 @@ GitHub Release notes should use the current bilingual format:
 
 ## Security & Configuration Tips
 
-Runtime data defaults to `~/.slimebot`. Keep `config.cfg`, legacy `.env`, SQLite data, uploads, credentials, and local `.slimebot` directories out of commits. Desktop and CLI hosts listen on ephemeral loopback ports with per-process tokens.
+Runtime data defaults to `~/.slimebot`. Keep `config.cfg`, runtime `config.json`, legacy `.env`, SQLite data, uploads, credentials, and local `.slimebot` directories out of commits. Desktop and CLI hosts listen on ephemeral loopback ports with per-process tokens.

@@ -18,8 +18,11 @@ type Options struct {
 	Stdout     io.Writer
 	RunCLI     func() error
 	RunDesktop func() error
+	RunDaemon  func() error
+	Service    func(args []string, stdout io.Writer) error
 	RunACP     func(args []string) error
 	Update     func(args []string, stdout io.Writer) error
+	Computer   func(args []string, stdout io.Writer) error
 	Version    VersionInfo
 }
 
@@ -39,6 +42,13 @@ func Execute(opts Options) error {
 		return call("cli", opts.RunCLI)
 	case "desktop-host":
 		return call("desktop-host", opts.RunDesktop)
+	case "daemon":
+		return call("daemon", opts.RunDaemon)
+	case "service":
+		if opts.Service == nil {
+			return fmt.Errorf("service controller is not configured")
+		}
+		return opts.Service(args[1:], stdout)
 	case "acp":
 		if opts.RunACP == nil {
 			return fmt.Errorf("ACP command is not configured")
@@ -46,6 +56,11 @@ func Execute(opts Options) error {
 		return opts.RunACP(args[1:])
 	case "update":
 		return executeUpdate(args[1:], stdout, opts.Update)
+	case "computer":
+		if opts.Computer == nil {
+			return fmt.Errorf("computer controller is not configured")
+		}
+		return opts.Computer(args[1:], stdout)
 	case "version":
 		printVersion(stdout, opts.Version)
 		return nil
@@ -95,9 +110,21 @@ func HelpText() string {
 	return `Usage:
   slimebot                          Start the CLI TUI
   slimebot acp                      Start the ACP agent over stdio
+  slimebot daemon                   Run the background daemon in the foreground
+  slimebot service install          Register the background service
+  slimebot service start            Start the background service and wait for readiness
+  slimebot service stop             Stop the background service
+  slimebot service restart          Restart the background service and wait for readiness
+  slimebot service status           Show service and daemon status
+  slimebot service uninstall        Remove the background service
   slimebot update --check           Check for updates
   slimebot update                   Update to the latest release
   slimebot update --version vX.Y.Z  Update to a specific release
+  slimebot computer status [--refresh]         Show cua-driver status
+  slimebot computer install [--version X.Y.Z] Install cua-driver
+  slimebot computer update                     Update cua-driver
+  slimebot computer uninstall                  Uninstall the managed cua-driver
+  slimebot computer doctor                     Diagnose desktop permissions and MCP
   slimebot version                  Show version information
   slimebot help                     Show this help
 `

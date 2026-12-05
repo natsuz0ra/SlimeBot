@@ -1,5 +1,6 @@
 /**
  * Banner — top bar showing pixel Slime logo, product name, version, model, session, and working directory.
+ * CompactBanner — single-line heading used by full-screen subviews that need the vertical space.
  */
 
 import React from "react";
@@ -67,5 +68,30 @@ export function Banner({
         </Text>
       </Box>
     </Box>
+  );
+}
+
+interface CompactBannerProps {
+  version: string;
+  cwd: string;
+  modelName?: string;
+  updateAvailable?: boolean;
+}
+
+export function CompactBanner({
+  version,
+  cwd,
+  modelName,
+  updateAvailable,
+}: CompactBannerProps): React.ReactElement {
+  const label = modelName || shortenHomePath(cwd) || cwd;
+
+  return (
+    <Text wrap="truncate">
+      <Text bold>SlimeBot CLI </Text>
+      <Text color={CLI_THEME.secondary}>{version}</Text>
+      {updateAvailable && <Text color={CLI_THEME.warning}> [new]</Text>}
+      {label && <Text color={CLI_THEME.hint}>{` · ${label}`}</Text>}
+    </Text>
   );
 }

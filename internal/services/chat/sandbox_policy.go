@@ -12,19 +12,27 @@ import (
 )
 
 func (s *ChatService) resolveSandboxPolicy(ctx context.Context, workingDirectory ...string) (*sandboxpolicy.Policy, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return nil, fmt.Errorf("resolve sandbox cwd: %w", err)
+	surface := constants.ClientSurfaceFromContext(ctx)
+	var cwd string
+	if surface == constants.ClientSurfaceCLI && !s.runContext.IsCLI {
+		cwd = sandboxpolicy.WorkingDirectoryFromContext(ctx)
 	}
-	if len(workingDirectory) > 0 && strings.TrimSpace(workingDirectory[0]) != "" && constants.ClientSurfaceFromContext(ctx) != constants.ClientSurfaceCLI {
+	if len(workingDirectory) > 0 && strings.TrimSpace(workingDirectory[0]) != "" && (surface != constants.ClientSurfaceCLI || cwd != "") {
 		cwd = workingDirectory[0]
+	}
+	if cwd == "" {
+		var err error
+		cwd, err = os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("resolve sandbox cwd: %w", err)
+		}
 	}
 	mode := string(sandboxpolicy.ModeWorkspaceWrite)
 	modeKey := constants.SettingSandboxMode
 	writableRootsKey := constants.SettingSandboxWritableRoots
 	networkEnabledKey := constants.SettingSandboxNetworkEnabled
 	allowedDomainsKey := constants.SettingSandboxNetworkAllowedDomains
-	if constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceCLI {
+	if surface == constants.ClientSurfaceCLI {
 		modeKey = constants.SettingCLISandboxMode
 		writableRootsKey = constants.SettingCLISandboxWritableRoots
 		networkEnabledKey = constants.SettingCLISandboxNetworkEnabled

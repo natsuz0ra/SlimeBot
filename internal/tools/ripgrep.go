@@ -125,6 +125,7 @@ type ripgrepResult struct {
 
 type ripgrepRunOptions struct {
 	allowPartialOutput bool
+	workingDir         string
 }
 
 func runRipgrep(ctx context.Context, args []string, target string) (ripgrepResult, error) {
@@ -141,6 +142,7 @@ func runRipgrepWithOptions(ctx context.Context, args []string, target string, op
 	}
 
 	cmd := exec.CommandContext(timeoutCtx, rgPath, append(append([]string{}, args...), target)...)
+	cmd.Dir = opts.workingDir
 	var stdout limitedBuffer
 	var stderr limitedBuffer
 	stdout.limit = ripgrepMaxOutputBytes
@@ -150,6 +152,11 @@ func runRipgrepWithOptions(ctx context.Context, args []string, target string, op
 
 	err = cmd.Run()
 	if timeoutCtx.Err() == context.DeadlineExceeded {
+		if opts.allowPartialOutput {
+			if lines := splitRipgrepLines(stdout.String()); len(lines) > 0 {
+				return ripgrepResult{lines: lines, truncated: true}, nil
+			}
+		}
 		return ripgrepResult{}, fmt.Errorf("ripgrep search timed out after %s; try a more specific path or pattern", ripgrepDefaultTimeout)
 	}
 	if errors.Is(err, exec.ErrNotFound) {

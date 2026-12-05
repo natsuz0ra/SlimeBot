@@ -66,7 +66,6 @@ export function MCPToolsView({ config, result, loading, error }: MCPToolsViewPro
       <Text bold color={MCP_TOOLS_COLORS.title}>
         MCP Tools{config?.name ? ` · ${config.name}` : ""}
       </Text>
-      <Text color={MCP_TOOLS_COLORS.hint}>Esc return · R refresh</Text>
       <Text> </Text>
       <Text color={statusColor}>{status}</Text>
       <Text> </Text>

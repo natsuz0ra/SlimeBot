@@ -22,7 +22,11 @@ func checkpointMessage(summary string) llm.ChatMessage {
 
 // Checkpoints are resolved from entry metadata before decoding payloads. Covered large
 // logs are not unpacked on every request, while originals remain available to scoped reads.
-func project(entries []domain.ContextEntry, checkpoints []domain.ContextCheckpoint) ([]item, error) {
+func project(entries []domain.ContextEntry, checkpoints []domain.ContextCheckpoint, stubs ...map[int64]string) ([]item, error) {
+	var toolStubs map[int64]string
+	if len(stubs) > 0 {
+		toolStubs = stubs[0]
+	}
 	positions := map[int64]int{}
 	latestUser := int64(0)
 	for i, e := range entries {
@@ -85,6 +89,13 @@ func project(entries []domain.ContextEntry, checkpoints []domain.ContextCheckpoi
 		m, err := e.Message()
 		if err != nil {
 			return nil, err
+		}
+		if stub := toolStubs[e.ID]; m.Role == "tool" && stub != "" {
+			m.Content = stub
+		}
+		// The payload never carries the link to its history row; the entry keeps it for replay lookups.
+		if m.Role == "user" && m.SourceMessageID == "" {
+			m.SourceMessageID = e.SourceMessageID
 		}
 		items = append(items, item{message: m, ids: []int64{e.ID}, kind: e.SourceKind})
 	}

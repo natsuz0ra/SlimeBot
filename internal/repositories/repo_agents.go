@@ -317,7 +317,7 @@ func (r *Repository) UpdateAgentRoot(ctx context.Context, id, status string) err
 	})
 }
 func (r *Repository) ReserveAgentBudget(ctx context.Context, id string, n int) error {
-	result := r.dbWithContext(ctx).Model(&domain.AgentRootRequest{}).Where("id = ? AND status IN ? AND consumed + reserved + ? <= budget", id, []string{"running", "waiting"}, n).Update("reserved", gorm.Expr("reserved + ?", n))
+	result := r.dbWithContext(ctx).Model(&domain.AgentRootRequest{}).Where("id = ? AND status IN ? AND (budget <= 0 OR consumed + reserved + ? <= budget)", id, []string{"running", "waiting"}, n).Update("reserved", gorm.Expr("reserved + ?", n))
 	if result.Error != nil {
 		return result.Error
 	}

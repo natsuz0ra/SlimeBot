@@ -3,7 +3,7 @@ package platforms
 import (
 	"context"
 	"fmt"
-	"slimebot/internal/domain"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"slimebot/internal/constants"
+	"slimebot/internal/domain"
 	chatsvc "slimebot/internal/services/chat"
 )
 
@@ -51,7 +52,8 @@ func TestDispatcherShortcutsAndContext(t *testing.T) {
 		{"/status", "Session: im-platform-session:irc"},
 	} {
 		message.Text = tc.command
-		if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil || !strings.Contains(sender.items[len(sender.items)-1], tc.reply) {
+		count := len(sender.items)
+		if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil || !strings.Contains(strings.Join(sender.items[count:], "\n"), tc.reply) {
 			t.Fatalf("shortcut %q, messages = %v, err = %v", tc.command, sender.items, err)
 		}
 	}
@@ -314,28 +316,103 @@ func (m *mockSender) SendApprovalKeyboard(_ string, text string, approveData str
 	return nil
 }
 
-func TestDispatcherHandleInbound_SendsToolSummaryAndFinalAnswer(t *testing.T) {
+func TestDispatcherToolProgress(t *testing.T) {
 	dispatcher := NewDispatcher(&mockPlatformChatService{}, newMockApprovalBroker())
-	sender := &mockSender{}
+	for _, tc := range []struct {
+		name string
+		show bool
+		want []string
+	}{
+		{name: "quiet by default", want: []string{"hello-from-mock"}},
+		{name: "opt in", show: true, want: []string{"Tool execution started: http_request", "Tool execution succeeded: http_request", "hello-from-mock"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sender := &mockSender{}
+			message := InboundMessage{Platform: "telegram", ChatID: "10001", Text: "hello", ShowToolProgress: tc.show}
+			if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil {
+				t.Fatal(err)
+			}
+			if len(sender.items) != len(tc.want) {
+				t.Fatalf("messages = %v, want %v", sender.items, tc.want)
+			}
+			for i, want := range tc.want {
+				if !strings.HasPrefix(sender.items[i], want) {
+					t.Fatalf("message %d = %q, want prefix %q", i, sender.items[i], want)
+				}
+			}
+		})
+	}
+}
 
-	err := dispatcher.HandleInbound(context.Background(), InboundMessage{
-		Platform: "telegram",
-		ChatID:   "10001",
-		Text:     "hello",
-	}, sender)
+type toolFailuresChat struct{ mockPlatformChatService }
+
+func (toolFailuresChat) RunTurn(_ context.Context, _ chatsvc.ChatTurnRequest, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+	if err := cb.OnToolCallStart(chatsvc.ApprovalRequest{
+		ToolName: "review", ReviewStatus: string(chatsvc.ApprovalReviewStatusReviewing),
+	}); err != nil {
+		return nil, err
+	}
+	for _, result := range []chatsvc.ToolCallResult{
+		{ToolName: "errored", Status: constants.ToolCallStatusError},
+		{ToolName: "rejected", Status: constants.ToolCallStatusRejected},
+		{ToolName: "failed", Status: "failed"},
+		{ToolName: "with error", Status: constants.ToolCallStatusCompleted, Error: "failed to run"},
+	} {
+		if err := cb.OnToolCallResult(result); err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+func TestDispatcherQuietModeSendsReviewAndFailures(t *testing.T) {
+	dispatcher := NewDispatcher(&toolFailuresChat{}, NewApprovalBroker())
+	sender := &mockSender{}
+	if err := dispatcher.HandleInbound(t.Context(), InboundMessage{Platform: "telegram", ChatID: "room", Text: "hello"}, sender); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"Automatic approval review is checking this tool call: Tool execution started: review",
+		"Tool execution failed: errored",
+		"Tool execution failed: rejected",
+		"Tool execution failed: failed",
+		"Tool execution failed: with error (failed to run)",
+	}
+	if !slices.Equal(sender.items, want) {
+		t.Fatalf("messages = %v, want %v", sender.items, want)
+	}
+}
+
+type qqbotToolProgressChat struct{ mockPlatformChatService }
+
+func (qqbotToolProgressChat) RunTurn(_ context.Context, _ chatsvc.ChatTurnRequest, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+	for _, event := range []chatsvc.ApprovalRequest{
+		{ToolCallID: "normal", ToolName: "http_request"},
+		{ToolCallID: "review", ToolName: "exec", RequiresApproval: true, ReviewStatus: string(chatsvc.ApprovalReviewStatusReviewing)},
+		{ToolCallID: "manual", ToolName: "exec", RequiresApproval: true},
+	} {
+		if err := cb.OnToolCallStart(event); err != nil {
+			return nil, err
+		}
+		if err := cb.OnToolCallResult(chatsvc.ToolCallResult{ToolCallID: event.ToolCallID, ToolName: event.ToolName}); err != nil {
+			return nil, err
+		}
+	}
+	if err := cb.OnToolApprovalReview(chatsvc.ApprovalReviewEvent{ReviewStatus: "approved"}); err != nil {
+		return nil, err
+	}
+	return &chatsvc.ChatStreamResult{Answer: "Summary\n<!-- TOOL_CALL:normal -->\nFinal answer"}, nil
+}
+
+func TestQQBotDispatcherSkipsToolProgressButSendsApprovalAndAnswer(t *testing.T) {
+	dispatcher := NewDispatcher(&qqbotToolProgressChat{}, newMockApprovalBroker())
+	sender := &mockSender{}
+	err := dispatcher.HandleInbound(t.Context(), InboundMessage{Platform: "qqbot", ChatID: "group:room", Text: "run tools"}, sender)
 	if err != nil {
-		t.Fatalf("handle inbound failed: %v", err)
+		t.Fatal(err)
 	}
-	if len(sender.items) < 3 {
-		t.Fatalf("expected at least 3 messages(tool start, tool result, final), got=%d", len(sender.items))
-	}
-	start := sender.items[0]
-	if !strings.Contains(start, "run") {
-		t.Fatalf("expected tool start message to include command, got=%s", start)
-	}
-	last := sender.items[len(sender.items)-1]
-	if last != "hello-from-mock" {
-		t.Fatalf("expected final answer message, got=%s", last)
+	if len(sender.items) != 2 || !strings.Contains(sender.items[0], "Reply /approve") || sender.items[1] != "Summary\n\nFinal answer" {
+		t.Fatalf("sent replies = %q", sender.items)
 	}
 }
 
@@ -475,7 +552,7 @@ func TestDispatcherHandleInbound_PassesPlatformRuntimeSettings(t *testing.T) {
 	if chatSvc.lastRequest.ApprovalModeOverride != constants.ApprovalModeAutoReview {
 		t.Fatalf("approval mode = %q, want %q", chatSvc.lastRequest.ApprovalModeOverride, constants.ApprovalModeAutoReview)
 	}
-	if chatSvc.lastRequest.RequestID == "" || chatSvc.lastRequest.ModelID != "mock-model-id" || chatSvc.lastRequest.Content != "hello" {
+	if chatSvc.lastRequest.RequestID == "" || chatSvc.lastRequest.ModelID != "mock-model-id" || chatSvc.lastRequest.Content != "hello" || chatSvc.lastRequest.Surface != constants.ClientSurfaceMessaging {
 		t.Fatalf("inbound turn = %+v", chatSvc.lastRequest)
 	}
 }

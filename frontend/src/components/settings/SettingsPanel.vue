@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
+import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
 import CodeMirror from 'vue-codemirror6'
 
 import AppDialog from '@/components/ui/AppDialog.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import AppPasswordInput from '@/components/ui/AppPasswordInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import SettingsBasicTab from '@/components/settings/SettingsBasicTab.vue'
 import ProviderPresetDialog from '@/components/settings/ProviderPresetDialog.vue'
 import SettingsLLMTab from '@/components/settings/SettingsLLMTab.vue'
 import SettingsMCPTab from '@/components/settings/SettingsMCPTab.vue'
 import SettingsACPTab from '@/components/settings/SettingsACPTab.vue'
+import SettingsComputerUseTab from '@/components/settings/SettingsComputerUseTab.vue'
 import SettingsSkillsTab from '@/components/settings/SettingsSkillsTab.vue'
 import SettingsAgentsTab from '@/components/settings/SettingsAgentsTab.vue'
 import SettingsMemoryTab from '@/components/settings/SettingsMemoryTab.vue'
@@ -62,6 +64,7 @@ const settingsTabs: { key: SettingsTabKey; labelKey: string; icon: LucideIcon }[
   { key: 'llm', labelKey: 'llmSettings', icon: Server },
   { key: 'mcp', labelKey: 'mcpSettings', icon: Plug },
   { key: 'acp', labelKey: 'acpSettings', icon: Terminal },
+  { key: 'computer', labelKey: 'computerUse.title', icon: Monitor },
   { key: 'skills', labelKey: 'skillsSettings', icon: Puzzle },
   { key: 'agents', labelKey: 'agentsSettings', icon: FileText },
   { key: 'memory', labelKey: 'memorySettings', icon: Notebook },
@@ -78,6 +81,7 @@ watch(() => props.initialTab, (nextInitial) => {
 })
 const tabTitle = computed(() => t(settingsTabs.find(item => item.key === tab.value)!.labelKey))
 const tabTitleId = useId()
+const modelVisionLabelId = useId()
 const settingsContent = ref<HTMLElement | null>(null)
 const hasUpdateNotice = computed(() => props.hasUpdateNotice)
 const llmList = ref<LLMConfig[]>([])
@@ -604,6 +608,7 @@ watch(tab, (nextTab) => {
         />
 
         <SettingsACPTab v-if="tab === 'acp'" @changed="emit('llmChanged')" />
+        <SettingsComputerUseTab v-if="tab === 'computer'" />
 
         <SettingsSkillsTab
           v-if="tab === 'skills'"
@@ -740,6 +745,13 @@ watch(tab, (nextTab) => {
           <span class="settings-item-meta">tokens</span>
         </div>
         <span v-else class="settings-item-meta">{{ t('contextSizeAutoHint') }}</span>
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-col gap-1">
+          <label :id="modelVisionLabelId" class="settings-dialog-label">{{ t('modelVision') }}</label>
+          <span class="settings-item-meta">{{ t('modelVisionHint') }}</span>
+        </div>
+        <ToggleSwitch v-model="modelForm.supportsVision" role="switch" :aria-checked="modelForm.supportsVision" :aria-labelledby="modelVisionLabelId" />
       </div>
     </div>
   </AppDialog>

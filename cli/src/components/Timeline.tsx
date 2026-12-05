@@ -5,10 +5,13 @@
 
 import React, { useMemo } from "react";
 import { Box, Text } from "ink";
-import { CLI_ACCENT_COLOR, CLI_ACCENT_SOFT_COLOR, DOT } from "../utils/terminal.js";
+import { splitMessageFileReferences } from "../../../shared/chat-protocol/messageFileReferences.js";
+import { DOT, trimLeadingBlankLines } from "../utils/terminal.js";
+import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
+import { fitTerminalLine, stringWidth } from "../utils/stringWidth.js";
+import { buildFileToolDisplays } from "../utils/fileToolDisplay.js";
 import type { RuntimeTodoItem, TimelineEntry, ToolCallStatus } from "../types.js";
 import {
-  formatToolCallSummary,
   wrapText,
   formatAskQuestionsDisplay,
   formatAskQuestionsPending,
@@ -16,10 +19,9 @@ import {
 } from "../utils/format.js";
 import {
   PLAN_GOLD,
-  SHOW_CLI_THINKING,
   TODO_FIRST_PREFIX,
   TODO_NEXT_PREFIX,
-  TOOL_SUMMARY_TAG_COLOR,
+  TOOL_DETAIL_PREFIX,
   WAITING_STATS_COLOR,
   buildTimelineDisplayRows,
   formatPlanBorderLine,
@@ -27,20 +29,21 @@ import {
   formatRunSubagentDetailLines,
   formatLightweightToolGroupLines,
   formatLightweightToolGroupHeader,
-  formatSubagentStreamLines,
-  formatSubagentThinkingLines,
+  getLightweightToolGroupStatus,
   formatThinkingLabel,
+  formatFileToolChanges,
+  formatToolDetailSection,
   formatToolOutputLines,
   formatToolParamLines,
   formatToolStatusPart,
-  formatToolSummaryTag,
-  formatTimelineToolInvocation,
-  getRunSubagentDetailLineColor,
+  formatToolSummaryLine,
+  formatToolTitle,
   isFileToolEntry,
   isRunSubagentEntry,
-  shouldSeparatePlanningAndWaiting,
+  readTimelineToolResult,
+  separateToolDetails,
   shouldShowWaitingPrompt,
-  toolDotState,
+  todoStatusSymbol,
 } from "../utils/timelineFormat.js";
 import { GradientFlowText } from "./GradientFlowText.js";
 import { FileToolDiffBlock } from "./FileToolDiffBlock.js";
@@ -61,6 +64,12 @@ interface TimelineProps {
   planReceived: boolean;
   waitingStatsSuffix?: string;
   runtimeTodos?: RuntimeTodoItem[];
+  /** Render only the last N display rows; older rows collapse into a single hint line. */
+  maxRows?: number;
+  /** Older history is currently being fetched for the collapsed range. */
+  loadingOlder?: boolean;
+  /** More history pages exist above the loaded range. */
+  hasMoreHistory?: boolean;
 }
 
 function WaitingPrompt({ waitingStatsSuffix }: { waitingStatsSuffix?: string }): React.ReactElement {
@@ -84,8 +93,8 @@ function TodoList({ items, maxWidth }: { items: RuntimeTodoItem[]; maxWidth: num
     <Box flexDirection="column">
       {items.flatMap((item, itemIndex) => {
         const prefix = itemIndex === 0 ? TODO_FIRST_PREFIX : TODO_NEXT_PREFIX;
-        const marker = `${item.status === "completed" ? "✔" : item.status === "in_progress" ? "◼" : "◻"} `;
-        const contentWidth = Math.max(1, maxWidth - prefix.length - marker.length);
+        const marker = `${todoStatusSymbol(item.status)} `;
+        const contentWidth = Math.max(1, maxWidth - stringWidth(prefix + marker));
         return wrapText(item.content, contentWidth).split("\n").map((line, lineIndex) => (
           <Text key={`todo-${item.id}-${lineIndex}`}>
             <Text>{lineIndex === 0 ? prefix : TODO_NEXT_PREFIX}</Text>
@@ -130,6 +139,27 @@ function PlanningIndicator({ blinkOn }: { blinkOn: boolean }): React.ReactElemen
   );
 }
 
+function UserBlock({ content, maxWidth }: { content: string; maxWidth: number }): React.ReactElement {
+  const marker = `${CLI_SYMBOLS.user} `;
+  const segments = useMemo(() => splitMessageFileReferences(
+    trimLeadingBlankLines(content.replace(/\r\n/g, "\n").split("\n")).join("\n"),
+  ), [content]);
+  return (
+    <Box>
+      <Text color={CLI_THEME.user}>{marker}</Text>
+      <Box width={Math.max(1, maxWidth - stringWidth(marker))}>
+        <Text>
+          {segments.map((segment, index) => segment.kind === "text" ? segment.text : (
+            <React.Fragment key={index}>
+              <Text color={CLI_THEME.accent} underline>{segment.name}</Text>
+              {segment.path !== segment.name && <Text color={CLI_THEME.hint}>{` (${segment.path})`}</Text>}
+            </React.Fragment>
+          ))}
+        </Text>
+      </Box>
+    </Box>
+  );
+}
 
 function TimelineBlock({
   entry,
@@ -137,8 +167,6 @@ function TimelineBlock({
   maxWidth,
   compact,
   toolOutputExpanded,
-  nestedUnderParent,
-  thinkingNumber,
   nestedTools,
 }: {
   entry: TimelineEntry;
@@ -146,8 +174,6 @@ function TimelineBlock({
   maxWidth: number;
   compact: boolean;
   toolOutputExpanded: boolean;
-  nestedUnderParent?: boolean;
-  thinkingNumber?: number;
   nestedTools?: TimelineEntry[];
 }): React.ReactElement {
   if (entry.kind === "plan") {
@@ -155,198 +181,130 @@ function TimelineBlock({
   }
 
   if (entry.kind === "user") {
-    const contentWidth = Math.max(1, maxWidth - 2);
-    const lines = entry.content
-      .split("\n")
-      .flatMap((line) => wrapText(line, contentWidth).split("\n"));
-    return (
-      <Box flexDirection="column">
-        {lines.map((line, i) => (
-          <Text key={i}>
-            {i === 0 ? (
-              <Text color={CLI_ACCENT_COLOR}>{"\u276F "}</Text>
-            ) : (
-              <Text>{"  "}</Text>
-            )}
-            <Text>{line}</Text>
-          </Text>
-        ))}
-      </Box>
-    );
+    return <UserBlock content={entry.content} maxWidth={maxWidth} />;
   }
 
   if (entry.kind === "assistant") {
-    return (
-      <StreamingMarkdown
-        content={entry.content}
-        maxWidth={Math.max(1, maxWidth - 2)}
-        compact={compact}
-        renderPrefix={(index) =>
-          index === 0 ? (
-            <Text bold>
-              {DOT}{" "}
-            </Text>
-          ) : (
-            <Text>{"  "}</Text>
-          )
-        }
-      />
-    );
+    return <AssistantBlock content={entry.content} maxWidth={maxWidth} compact={compact} />;
   }
 
   if (entry.kind === "system") {
     const isError = entry.content.startsWith("Error:") || entry.content.startsWith("Failed ");
     return (
       <Text>
-        <Text bold color={isError ? "red" : CLI_ACCENT_COLOR}>
-          {isError ? "⚠ " : "ℹ "}
+        <Text bold color={isError ? CLI_THEME.toolError : CLI_THEME.hint}>
+          {isError ? CLI_SYMBOLS.failure : CLI_SYMBOLS.assistant}{" "}
         </Text>
-        <Text color={isError ? "red" : undefined} dimColor={!isError}>{entry.content}</Text>
+        <Text color={isError ? CLI_THEME.toolError : CLI_THEME.hint}>{entry.content}</Text>
       </Text>
     );
   }
 
   if (entry.kind === "thinking") {
-    const done = entry.thinkingDone;
-    const label = formatThinkingLabel(entry);
-    const numPrefix = thinkingNumber !== undefined ? `[${thinkingNumber}] ` : "";
-    const dotColor = done ? CLI_ACCENT_SOFT_COLOR : CLI_ACCENT_COLOR;
-    const labelColor = done ? CLI_ACCENT_SOFT_COLOR : CLI_ACCENT_COLOR;
-    const indexColor = CLI_ACCENT_COLOR;
-    return (
-      <Text>
-        <Text bold color={dotColor}>
-          {!done && !blinkOn ? " " : DOT}
-        </Text>
-        <Text>{" "}</Text>
-        <Text color={indexColor}>{numPrefix}</Text>
-        <Text color={labelColor} bold={!done}>{label}</Text>
-      </Text>
-    );
+    return <ToolHeader title={formatThinkingLabel(entry)} status={entry.thinkingDone ? "completed" : "executing"} maxWidth={maxWidth} blinkOn={blinkOn} />;
   }
 
-  const status = (entry.status || "completed") as ToolCallStatus;
-  const dot = toolDotState(status);
-  const nestPrefix =
-    entry.parentToolCallId !== undefined && entry.parentToolCallId !== ""
-      ? nestedUnderParent
-        ? "  "
-        : "> "
-      : "";
-  const invocation =
-    nestPrefix +
-    formatTimelineToolInvocation(entry.toolName, entry.command);
-  const summaryParams = entry.subagentTitle
-    ? { ...(entry.params || {}), title: entry.subagentTitle }
-    : entry.params;
-  const normalizedTool = (entry.toolName || "").trim().toLowerCase();
-  const normalizedCommand = (entry.command || "").trim().toLowerCase();
-  const isExecRun = normalizedTool === "exec" && normalizedCommand === "run";
-  const summaryParamsForDisplay = isExecRun && !toolOutputExpanded && status === "completed"
-    ? (() => {
-        const cloned = { ...(summaryParams || {}) } as Record<string, unknown>;
-        delete cloned.command;
-        return cloned;
-      })()
-    : summaryParams;
-  const summaryTag = formatToolSummaryTag(
-    formatToolCallSummary(entry.toolName || "", entry.command || "", summaryParamsForDisplay),
-  );
-  const statusPart = formatToolStatusPart(status);
-  const isAskQuestions = (entry.toolName || "").trim().toLowerCase() === "ask_questions";
-  const isRunSubagent = isRunSubagentEntry(entry);
-  let qaDisplayLines: string[] | null = null;
-  if (isAskQuestions && status === "completed") {
-    qaDisplayLines = formatAskQuestionsDisplay((entry.output || entry.content) || "");
-  } else if (isAskQuestions && (status === "error" || status === "rejected")) {
-    qaDisplayLines = formatAskQuestionsDisplay((entry.output || entry.content) || "");
-    if (!qaDisplayLines) {
-      const questionsRaw = entry.params?.questions;
-      if (questionsRaw) qaDisplayLines = formatAskQuestionsQuestionsOnly(String(questionsRaw));
-    }
-  } else if (isAskQuestions && (status === "pending" || status === "executing")) {
-    const questionsRaw = entry.params?.questions;
-    if (typeof questionsRaw === "string") qaDisplayLines = formatAskQuestionsPending(questionsRaw);
+  const result = readTimelineToolResult(entry);
+  const { status } = result;
+  const failed = status === "error" || status === "rejected";
+  const fileChanges = status === "completed" && isFileToolEntry(entry) ? buildFileToolDisplays(entry) : [];
+  const changedPath = fileChanges.length === 1 ? fileChanges[0]?.filePath : undefined;
+  const changes = fileChanges.length ? formatFileToolChanges(fileChanges) : "";
+  const qa = entry.toolName === "ask_questions" ? formatQuestionToolDetails(entry, maxWidth, toolOutputExpanded) : null;
+  let details: string[] = [];
+  if (isRunSubagentEntry(entry)) {
+    details = formatRunSubagentDetailLines(entry, nestedTools || [], maxWidth, toolOutputExpanded);
+  } else if (!fileChanges.length) {
+    const params = qa && !failed ? [] : formatToolParamLines(entry, maxWidth, toolOutputExpanded);
+    const output = qa && !failed ? qa : formatToolOutputLines(entry, maxWidth, toolOutputExpanded, result);
+    details = separateToolDetails(params, output, maxWidth);
   }
-  const isFileTool = isFileToolEntry(entry);
-  const paramLines = qaDisplayLines || isRunSubagent || isFileTool ? [] : formatToolParamLines(entry, maxWidth, toolOutputExpanded);
-  const resultLines = qaDisplayLines || isFileTool ? [] : (status === "completed" || status === "error" || status === "rejected")
-    ? formatToolOutputLines(entry, maxWidth, toolOutputExpanded)
-    : [];
-  const subStreamLines =
-    entry.subagentStream && entry.subagentStream.trim() !== ""
-      ? formatSubagentStreamLines(entry.subagentStream, maxWidth, toolOutputExpanded)
-      : [];
-  const subThinkingLines = SHOW_CLI_THINKING
-    ? formatSubagentThinkingLines(entry, maxWidth, toolOutputExpanded)
-    : [];
-  const runSubagentLines = isRunSubagent
-    ? formatRunSubagentDetailLines(entry, nestedTools || [], maxWidth, toolOutputExpanded)
-    : [];
-  let runSubagentLineColor = "gray";
-  const coloredRunSubagentLines = runSubagentLines.map((line) => {
-    runSubagentLineColor = getRunSubagentDetailLineColor(line, runSubagentLineColor);
-    return { line, color: runSubagentLineColor };
-  });
 
   return (
     <Box flexDirection="column">
-      <Text>
-        <Text bold color={dot.color}>
-          {dot.blink && !blinkOn ? " " : DOT}
-        </Text>
-        <Text>{" "}</Text>
-        <Text bold>{invocation}</Text>
-        {summaryTag ? (
-          <Text color={TOOL_SUMMARY_TAG_COLOR}>{` ${summaryTag}`}</Text>
-        ) : null}
-        {statusPart.text ? (
-          <Text color={statusPart.color}>{` ${statusPart.text}`}</Text>
-        ) : null}
-      </Text>
-      {qaDisplayLines ? (
-        qaDisplayLines.map((line, index) => (
-          <Text key={`${entry.toolCallId || invocation}-qa-${index}`} color="gray">
-            {"   "}{line}
-          </Text>
-        ))
-      ) : isRunSubagent ? (
-        coloredRunSubagentLines.map((item, index) => (
-          <Text key={`${entry.toolCallId || invocation}-run-subagent-${index}`} color={item.color}>
-            {item.line}
-          </Text>
-        ))
-      ) : (
-        <>
-          {paramLines.map((line, index) => (
-            <Text key={`${entry.toolCallId || invocation}-param-${index}`} color="gray">
-              {line}
-            </Text>
-          ))}
-          {subThinkingLines.map((line, index) => (
-            <Text key={`${entry.toolCallId || invocation}-subthink-${index}`} color={CLI_ACCENT_COLOR}>
-              {line}
-            </Text>
-          ))}
-          {subStreamLines.map((line, index) => (
-            <Text key={`${entry.toolCallId || invocation}-sub-${index}`} color="gray">
-              {line}
-            </Text>
-          ))}
-          {isFileTool ? (
-            <FileToolDiffBlock
-              entry={entry}
-              maxWidth={maxWidth}
-              expanded={toolOutputExpanded}
-            />
-          ) : null}
-          {resultLines.map((line, index) => (
-            <Text key={`${entry.toolCallId || invocation}-result-${index}`}>{line}</Text>
-          ))}
-        </>
-      )}
+      <ToolHeader title={formatToolTitle(entry, changedPath)} status={status} changes={changes} maxWidth={maxWidth} blinkOn={blinkOn} />
+      <ToolDetails lines={details} status={status} />
+      {toolOutputExpanded && fileChanges.length > 0 && <FileToolDiffBlock displays={fileChanges} maxWidth={maxWidth} />}
     </Box>
   );
+}
+
+function formatQuestionToolDetails(entry: TimelineEntry, maxWidth: number, expanded: boolean): string[] | null {
+  const raw = entry.params?.questions;
+  const questions = typeof raw === "string" ? raw : JSON.stringify(raw || []);
+  const answered = entry.status === "completed" ? formatAskQuestionsDisplay(entry.output || entry.content) : null;
+  if (!expanded) {
+    const count = (answered || formatAskQuestionsQuestionsOnly(questions))?.length ?? 0;
+    return count ? [formatToolSummaryLine(`${count} ${count === 1 ? "question" : "questions"}`, maxWidth, "Ctrl+O details")] : null;
+  }
+  const rows = answered || formatAskQuestionsPending(questions);
+  if (!rows?.length) return null;
+  return formatToolDetailSection(answered ? "Answers" : "Questions", rows.join("\n"), maxWidth);
+}
+
+function ToolHeader({ title, status, changes = "", maxWidth, blinkOn }: {
+  title: string; status: ToolCallStatus; changes?: string; maxWidth: number; blinkOn: boolean;
+}): React.ReactElement {
+  const badge = formatToolStatusPart(status);
+  const done = status === "completed";
+  const marker = badge.blink && !blinkOn ? " " : DOT;
+  const prefix = `${marker} `;
+  const fullSuffix = [changes, badge.text].filter(Boolean).join(" ");
+  const compactChanges = changes.split(" · ").at(-1);
+  const compactSuffix = [compactChanges, badge.text.split(" ")[0]].filter(Boolean).join(" ");
+  const suffix = maxWidth - stringWidth(prefix + fullSuffix) >= 8 ? fullSuffix : compactSuffix;
+  const statusText = suffix ? ` ${suffix}` : "";
+  const titleWidth = maxWidth - stringWidth(prefix + statusText);
+  if (titleWidth < 1) {
+    return <Text color={badge.color} dimColor={done} wrap="truncate">{fitTerminalLine(`${prefix}${suffix || title}`, maxWidth)}</Text>;
+  }
+  return (
+    <Text dimColor={done} wrap="truncate">
+      <Text bold={!done} color={badge.color}>{prefix}</Text>
+      <Text bold={!done} color={done ? CLI_THEME.toolDone : CLI_THEME.toolHeader}>{fitTerminalLine(title, titleWidth)}</Text>
+      <Text color={badge.color}>{statusText}</Text>
+    </Text>
+  );
+}
+
+function ToolDetails({ lines, status }: { lines: string[]; status: ToolCallStatus }): React.ReactElement {
+  const color = status === "error" || status === "rejected" ? CLI_THEME.toolError : CLI_THEME.toolDone;
+  return <>
+    {lines.map((line, index) => (
+      <Text key={index} wrap="truncate" dimColor={status === "completed"}>
+        <Text color={CLI_THEME.border}>{line.slice(0, TOOL_DETAIL_PREFIX.length)}</Text>
+        <Text color={color}>{line.slice(TOOL_DETAIL_PREFIX.length)}</Text>
+      </Text>
+    ))}
+  </>;
+}
+
+function AssistantBlock({ content, maxWidth, compact }: { content: string; maxWidth: number; compact: boolean }): React.ReactElement {
+  return <StreamingMarkdown
+    content={content}
+    maxWidth={Math.max(1, maxWidth - stringWidth(`${CLI_SYMBOLS.assistant} `))}
+    compact={compact}
+    preserveParagraphSpacing
+    renderPrefix={index => index === 0
+      ? <Text color={CLI_THEME.assistant} bold>{CLI_SYMBOLS.assistant}{" "}</Text>
+      : <Text>{"  "}</Text>}
+  />;
+}
+
+function isStandaloneMessage(kind: TimelineEntry["kind"] | undefined): boolean {
+  return kind === "user" || kind === "system";
+}
+
+function isToolishRow(kind: TimelineEntry["kind"] | undefined): boolean {
+  return kind !== undefined && !isStandaloneMessage(kind) && kind !== "assistant" && kind !== "plan";
+}
+
+/** A blank line separates message blocks from each other and from tool activity, but never splits a run of tools. */
+function needsBlankLine(previous: TimelineEntry["kind"] | undefined, current: TimelineEntry["kind"] | undefined): boolean {
+  if (previous === undefined || current === undefined) return false;
+  if (previous === current) return current === "assistant" || isStandaloneMessage(current);
+  if (isToolishRow(previous) !== isToolishRow(current)) return true;
+  return isStandaloneMessage(previous) || isStandaloneMessage(current);
 }
 
 export function Timeline({
@@ -362,50 +320,50 @@ export function Timeline({
   planReceived,
   waitingStatsSuffix,
   runtimeTodos = [],
+  maxRows,
+  loadingOlder = false,
+  hasMoreHistory = false,
 }: TimelineProps): React.ReactElement {
   const displayRows = useMemo(() => buildTimelineDisplayRows(entries), [entries]);
-  let thinkingCounter = 0;
+  const windowStart = maxRows === undefined ? 0 : Math.max(0, displayRows.length - Math.max(1, maxRows));
+  const hiddenRows = windowStart;
+  const visibleRows = windowStart === 0 ? displayRows : displayRows.slice(windowStart);
+  const entryKindAt = (index: number) => {
+    const row = displayRows[index];
+    if (!row) return undefined;
+    return row.kind === "entry" ? row.entry.kind : "tool";
+  };
 
   return (
     <Box flexDirection="column">
-      {displayRows.map((row, index) => (
+      {hiddenRows > 0 && (
+        <Text color={CLI_THEME.hint} wrap="truncate">
+          {loadingOlder
+            ? "⋯ Loading earlier history…"
+            : `⋯ ${hiddenRows} earlier rows hidden · PgUp show more${hasMoreHistory ? "" : " · start of session"}`}
+        </Text>
+      )}
+      {visibleRows.map((row, offset) => {
+        const index = windowStart + offset;
+        return (
         <React.Fragment key={row.kind === "lightweight_tool_group" ? row.id : row.kind === "agent_team" ? row.team.id : `${row.entry.kind}-${row.entry.toolCallId ?? `r-${index}`}`}>
-          {index > 0 && <Text> </Text>}
+          {!(offset === 0 && hiddenRows > 0) && needsBlankLine(entryKindAt(index - 1), entryKindAt(index)) && <Text> </Text>}
           {row.kind === "agent_team" ? (
             <Box flexDirection="column">
-              {formatAgentTeamRows(row.team, maxWidth).map((line, lineIndex) => (
-                <Text key={`${row.team.id}-line-${lineIndex}`} color={line.color}>
-                  {line.active && !blinkOn ? line.text.replace(/^./u, " ") : line.text}
+              {formatAgentTeamRows(row.team, maxWidth, undefined, blinkOn).map((line, lineIndex) => (
+                <Text key={`${row.team.id}-line-${lineIndex}`} color={line.color} dimColor={row.team.status === "succeeded"}>
+                  {line.text}
                 </Text>
               ))}
             </Box>
           ) : row.kind === "lightweight_tool_group" ? (
             (() => {
-              const runningOverride = streaming && row.trailing;
-              const autoPreview = streaming && !toolOutputExpanded;
-              const groupExpanded = toolOutputExpanded || autoPreview;
-              const groupFormatOptions = {
-                detailLimit: autoPreview ? 3 : undefined,
-                tail: autoPreview,
-                preview: autoPreview,
-                statusOverride: runningOverride ? ("running" as const) : undefined,
-              };
-              const failed = row.items.some((item) => item.status === "error" || item.status === "rejected");
-              const dot = toolDotState(runningOverride ? "executing" : failed ? "error" : "completed");
-              const detailLines = groupExpanded
-                ? formatLightweightToolGroupLines(row.items, maxWidth, true, groupFormatOptions).slice(1)
-                : [];
+              const status = getLightweightToolGroupStatus(row.items);
+              const details = formatLightweightToolGroupLines(row.items, maxWidth, toolOutputExpanded, streaming && row.trailing);
               return (
                 <Box flexDirection="column">
-                  <Text>
-                    <Text bold color={dot.color}>{dot.blink && !blinkOn ? " " : DOT}</Text>
-                    <Text>{" "}</Text>
-                    <Text bold>tools</Text>
-                    <Text dimColor>{` ${formatLightweightToolGroupHeader(row.items, groupExpanded, groupFormatOptions)}`}</Text>
-                  </Text>
-                  {detailLines.map((line, lineIndex) => (
-                    <Text key={`${row.id}-line-${lineIndex}`}>{line}</Text>
-                  ))}
+                  <ToolHeader title={formatLightweightToolGroupHeader(row.items)} status={status} maxWidth={maxWidth} blinkOn={blinkOn} />
+                  <ToolDetails lines={details} status={status} />
                 </Box>
               );
             })()
@@ -416,59 +374,40 @@ export function Timeline({
               maxWidth={maxWidth}
               compact={compact}
               toolOutputExpanded={toolOutputExpanded}
-              thinkingNumber={row.entry.kind === "thinking" ? ++thinkingCounter : undefined}
               nestedTools={row.nestedTools}
             />
           )}
           {row.kind === "entry" && row.nestedTools && row.nestedTools.length > 0 && !isRunSubagentEntry(row.entry) ? (
             <Box flexDirection="column" marginLeft={2}>
               {row.nestedTools.map((child, ci) => (
-                <React.Fragment key={`nested-${child.toolCallId ?? ci}`}>
-                  {ci > 0 && <Text> </Text>}
-                  <TimelineBlock
-                    entry={child}
-                    blinkOn={blinkOn}
-                    maxWidth={Math.max(10, maxWidth - 2)}
-                    compact={compact}
-                    toolOutputExpanded={toolOutputExpanded}
-                    nestedUnderParent
-                  />
-                </React.Fragment>
+                <TimelineBlock
+                  key={`nested-${child.toolCallId ?? ci}`}
+                  entry={child}
+                  blinkOn={blinkOn}
+                  maxWidth={Math.max(1, maxWidth - 2)}
+                  compact={compact}
+                  toolOutputExpanded={toolOutputExpanded}
+                />
               ))}
             </Box>
           ) : null}
         </React.Fragment>
-      ))}
+        );
+      })}
 
       {streaming && (
         <>
-          {entries.length > 0 && <Text> </Text>}
+          {((liveAssistant && !assistantWaiting) || planGenerating || shouldShowWaitingPrompt(planGenerating, planReceived) || runtimeTodos.length > 0)
+            && needsBlankLine(entryKindAt(displayRows.length - 1), "assistant") && <Text> </Text>}
           {liveAssistant && !assistantWaiting && (
-            <>
-              <StreamingMarkdown
-                content={liveAssistant}
-                maxWidth={Math.max(1, maxWidth - 2)}
-                compact={compact}
-                renderPrefix={(index) =>
-                  index === 0 ? (
-                    <Text bold>
-                      {DOT}{" "}
-                    </Text>
-                  ) : (
-                    <Text>{"  "}</Text>
-                  )
-                }
-              />
-              <Text> </Text>
-            </>
+            <AssistantBlock content={liveAssistant} maxWidth={maxWidth} compact={compact} />
           )}
           {planGenerating && !planReceived && (
             <PlanningIndicator blinkOn={blinkOn} />
           )}
-          {shouldSeparatePlanningAndWaiting(planGenerating, planReceived) && <Text> </Text>}
           {shouldShowWaitingPrompt(planGenerating, planReceived) && (
             <Box key="waiting">
-              <Spinner enabled={true} />
+              <Spinner />
               <WaitingPrompt waitingStatsSuffix={waitingStatsSuffix} />
             </Box>
           )}

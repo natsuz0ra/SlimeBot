@@ -104,7 +104,7 @@ func parseFileReadRequests(params map[string]any) ([]fileReadRequest, error) {
 		return requests, nil
 	}
 
-	filePath := paramStringTrim(params, "file_path")
+	filePath := SingleFilePathParam(params)
 	if filePath == "" {
 		return nil, fmt.Errorf("file_path is required when requests is not provided")
 	}

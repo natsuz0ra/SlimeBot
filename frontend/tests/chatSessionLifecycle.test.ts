@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
-import { watch } from 'vue'
+import { createRenderer, nextTick, watch } from 'vue'
 import { createServer, type ViteDevServer } from 'vite'
 
 let server: ViteDevServer
@@ -38,7 +38,7 @@ class MockWebSocket {
 
 before(async () => {
   // Vite resolves the app's aliases and import.meta.env, so these tests exercise the actual store and socket dispatcher.
-  server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' })
+  server = await createServer({ server: { middlewareMode: true, ws: false }, appType: 'custom' })
   ;({ useChatStore } = await server.ssrLoadModule('/src/stores/chat.ts'))
   ;({ sessionAPI } = await server.ssrLoadModule('/src/api/chat.ts'))
   ;({ toastState } = await server.ssrLoadModule('/src/composables/useToast.ts'))
@@ -73,6 +73,232 @@ async function select(store: ReturnType<typeof useChatStore>, id: string) {
   socket.open()
   return socket
 }
+
+test('jumping to older history and back to latest keeps the session connected without a network notice', async t => {
+  const store = useChatStore()
+  const { useHomeNetworkNotice } = await server.ssrLoadModule('/src/composables/home/useHomeNetworkNotice.ts') as typeof import('../src/composables/home/useHomeNetworkNotice')
+  const { i18n } = await server.ssrLoadModule('/src/i18n.ts') as typeof import('../src/i18n')
+  const warning = t.mock.fn<(message: string) => void>()
+  let badge = ''
+  const renderer = createRenderer({
+    createComment: () => ({}), createElement: () => ({}),
+    createText: text => { badge = text; return {} },
+    setText: (_node, text) => { badge = text }, setElementText: () => {},
+    insert: () => {}, remove: () => {}, patchProp: () => {},
+    parentNode: () => null, nextSibling: () => null,
+  })
+  const app = renderer.createApp({
+    setup() {
+      const { networkStatusText } = useHomeNetworkNotice({
+        store,
+        t: key => i18n.global.t(key),
+        toast: { warning, info: () => {}, success: () => {}, error: () => {} },
+      })
+      return () => networkStatusText.value
+    },
+  })
+  app.mount({})
+  const older = { id: 'older', sessionId: 'a', role: 'user', content: 'Older message', seq: 1, createdAt: '2026-01-01T00:00:00Z' } as const
+  const following = { ...older, id: 'following', content: 'Following message', seq: 2, createdAt: '2026-01-01T00:00:01Z' }
+  const latest = { ...older, id: 'latest', content: 'Latest message', seq: 3, createdAt: '2026-01-01T00:00:02Z' }
+  t.mock.method(sessionAPI, 'historyNav', async () => [older, following, latest])
+  sessionAPI.history = async (_id, query) => {
+    let messages = [latest]
+    if (query?.beforeSeq) messages = [older]
+    if (query?.afterSeq) messages = [following]
+    return { messages, toolCallsByAssistantMessageId: {}, hasMore: !query?.beforeSeq }
+  }
+  const socket = await select(store, 'a')
+  await nextTick()
+  const statusChanges: string[] = []
+  const stopWatching = watch(() => store.connectionStatus, status => statusChanges.push(status), { flush: 'sync' })
+  t.after(() => {
+    stopWatching()
+    app.unmount()
+    store.disconnectSocket()
+  })
+  assert.deepEqual(store.messages.map(message => message.id), [latest.id])
+
+  await store.selectSession('a', {
+    sessionId: 'a', sessionName: 'a', messageId: older.id, snippet: older.content,
+    createdAt: older.createdAt, seq: older.seq,
+  })
+  assert.deepEqual(store.messages.map(message => message.id), [older.id, following.id])
+  assert.equal(store.focusedMessageId, older.id)
+  assert.equal(store.hasNewerHistory, true)
+  assert.equal(store.connectionStatus, 'connected')
+  assert.equal(badge, '')
+  assert.equal(warning.mock.callCount(), 0)
+
+  await store.selectSession('a')
+  assert.deepEqual(store.messages.map(message => message.id), [latest.id])
+  assert.equal(store.hasNewerHistory, false)
+  assert.equal(socket.closed, false)
+  assert.deepEqual(MockWebSocket.instances, [socket])
+  assert.deepEqual(socket.sent, [{ type: 'watch_session', sessionId: 'a' }])
+  assert.deepEqual(statusChanges, [])
+  assert.equal(badge, '')
+  assert.equal(warning.mock.callCount(), 0)
+
+  socket.close()
+  await nextTick()
+  assert.equal(badge, '网络重连中')
+  assert.deepEqual(warning.mock.calls.map(call => call.arguments), [['网络重连中']])
+})
+
+test('switching to a different session releases the previous idle socket', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const a = await select(store, 'a')
+  const b = await select(store, 'b')
+  assert.notEqual(a, b)
+  assert.equal(a.closed, true)
+  assert.equal(b.closed, false)
+  assert.deepEqual(b.sent, [{ type: 'watch_session', sessionId: 'b' }])
+})
+
+test('a missing platform history preserves its connection until opening a new draft', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const id = 'im-platform-session'
+  const socket = await select(store, id)
+  sessionAPI.history = async () => { throw new Error('missing history') }
+
+  await store.selectSession(id)
+  assert.equal(store.currentSessionId, id)
+  assert.equal(store.connectionStatus, 'connected')
+  assert.equal(socket.closed, false)
+  assert.deepEqual(MockWebSocket.instances, [socket])
+
+  store.resetToNewSession()
+  assert.equal(store.currentSessionId, undefined)
+  assert.equal(socket.closed, true)
+})
+
+test('stream chunks render once per frame and flush in wire order at event boundaries', async t => {
+  const frames = new Map<number, FrameRequestCallback>()
+  let frameId = 0
+  const { requestAnimationFrame, cancelAnimationFrame } = globalThis
+  Object.assign(globalThis, {
+    requestAnimationFrame: (callback: FrameRequestCallback) => {
+      frames.set(++frameId, callback)
+      return frameId
+    },
+    cancelAnimationFrame: (id: number) => { frames.delete(id) },
+  })
+  t.after(() => Object.assign(globalThis, { requestAnimationFrame, cancelAnimationFrame }))
+
+  const store = useChatStore()
+  const socket = await select(store, 'a')
+  socket.emit('start', 'a')
+  socket.emit('thinking_start', 'a')
+  const messages = store.messages
+  let batchChanges = 0
+  const unwatch = watch(() => store.replyBatches, () => { batchChanges++ }, { flush: 'sync' })
+  t.after(unwatch)
+  t.after(() => store.disconnectSocket())
+
+  socket.emit('thinking_chunk', 'a', { content: 'First ' })
+  socket.emit('thinking_chunk', 'a', { content: 'thought' })
+  assert.equal(batchChanges, 0)
+  assert.equal(frames.size, 1)
+  const [id, renderFrame] = [...frames][0]!
+  frames.delete(id)
+  renderFrame(0)
+  assert.equal(batchChanges, 1)
+  assert.equal(store.messages, messages)
+  const renderedThought = store.replyBatches[0]!.timeline[0]
+  assert.equal(renderedThought?.kind, 'thinking')
+  assert.equal(renderedThought.content, 'First thought')
+
+  socket.emit('thinking_chunk', 'a', { content: ' continued' })
+  socket.emit('chunk', 'a', { content: 'Answer' })
+  socket.emit('thinking_chunk', 'a', { content: 'too late' })
+  socket.emit('tool_call_start', 'a', { toolCallId: 'parent-a', toolName: 'subagent' })
+  const [thought, answer, toolStart] = store.replyBatches[0]!.timeline
+  assert.equal(frames.size, 0)
+  assert.equal(thought?.kind, 'thinking')
+  assert.equal(thought.content, 'First thought continued')
+  assert.equal(thought.done, true)
+  assert.equal(answer?.kind, 'text')
+  assert.equal(answer.content, 'Answer')
+  assert.equal(toolStart?.kind, 'tool_start')
+
+  socket.emit('tool_call_start', 'a', { toolCallId: 'parent-b', toolName: 'subagent' })
+  const workerA = { parentToolCallId: 'parent-a', subagentRunId: 'worker-a' }
+  const workerB = { parentToolCallId: 'parent-b', subagentRunId: 'worker-b' }
+  socket.emit('thinking_start', 'a', workerA)
+  socket.emit('thinking_start', 'a', workerB)
+  socket.emit('thinking_chunk', 'a', { ...workerA, content: 'Worker ' })
+  socket.emit('thinking_chunk', 'a', { ...workerB, content: 'Other worker' })
+  socket.emit('thinking_chunk', 'a', { ...workerA, content: 'A' })
+  socket.emit('thinking_done', 'a', workerA)
+  const [toolA, toolB] = store.replyBatches[0]!.toolCalls
+  assert.equal(frames.size, 0)
+  assert.equal(toolA?.subagentThinking?.content, 'Worker A')
+  assert.equal(toolA?.subagentThinking?.done, true)
+  assert.equal(toolB?.subagentThinking?.content, 'Other worker')
+  assert.equal(toolB?.subagentThinking?.done, false)
+
+  socket.emit('subagent_chunk', 'a', { ...workerB, content: 'Child output' })
+  socket.emit('plan_start', 'a')
+  assert.equal(store.replyBatches[0]!.toolCalls[1]?.subagentStream, 'Child output')
+  socket.emit('plan_chunk', 'a', { content: 'Draft ' })
+  socket.emit('plan_chunk', 'a', { content: 'plan' })
+  socket.emit('chunk', 'a', { content: ' ending' })
+  socket.emit('done', 'a')
+  assert.equal(frames.size, 0)
+  assert.equal(store.messages.at(-1)?.content, 'Answer ending')
+  const [plan, ending] = store.replyBatches[0]!.timeline
+    .filter(entry => entry.kind === 'plan' || entry.kind === 'text')
+    .slice(-2)
+  assert.equal(plan?.kind, 'plan')
+  assert.equal(plan.content, 'Draft plan')
+  assert.equal(ending?.kind, 'text')
+  assert.equal(ending.content, ' ending')
+})
+
+test('starting a draft from a project remembers that directory for the next draft', () => {
+  const store = useChatStore()
+  localStorage.setItem('slimebot:last-working-directory', 'G:/previous-project')
+  store.resetToNewSession('G:/current-project')
+  assert.equal(store.currentWorkingDirectory, 'G:/current-project')
+  assert.equal(localStorage.getItem('slimebot:last-working-directory'), 'G:/current-project')
+  store.resetToNewSession()
+  assert.equal(store.currentWorkingDirectory, 'G:/current-project')
+})
+
+test('reopening a draft keeps its WebSocket and updates the working directory', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const sessionSocket = await select(store, 'a')
+  store.resetToNewSession('G:/first-project')
+  const draftSocket = MockWebSocket.instances.at(-1)!
+  assert.equal(sessionSocket.closed, true)
+  assert.equal(store.currentSessionId, undefined)
+  assert.equal(store.currentWorkingDirectory, 'G:/first-project')
+
+  store.resetToNewSession()
+  assert.equal(store.connectionStatus, 'reconnecting')
+  assert.deepEqual(MockWebSocket.instances, [sessionSocket, draftSocket])
+  draftSocket.open()
+
+  const statusChanges: string[] = []
+  const unwatch = watch(() => store.connectionStatus, status => statusChanges.push(status), { flush: 'sync' })
+  t.after(unwatch)
+  store.resetToNewSession()
+  assert.equal(store.connectionStatus, 'connected')
+  assert.equal(store.currentWorkingDirectory, 'G:/first-project')
+  store.resetToNewSession('G:/second-project')
+  assert.equal(store.connectionStatus, 'connected')
+  assert.equal(store.currentWorkingDirectory, 'G:/second-project')
+  store.resetToNewSession()
+  assert.equal(store.currentWorkingDirectory, 'G:/second-project')
+  assert.equal(localStorage.getItem('slimebot:last-working-directory'), 'G:/second-project')
+  assert.equal(draftSocket.closed, false)
+  assert.deepEqual(MockWebSocket.instances, [sessionSocket, draftSocket])
+  assert.deepEqual(statusChanges, [])
+})
 
 test('manual context compaction stays with its session while navigating', async () => {
   const store = useChatStore()
@@ -320,6 +546,73 @@ test('editing keeps local history until message_edited confirms the backend prun
   assert.equal(store.messages.at(-1)?.content, 'after edit')
   assert.deepEqual(store.replyBatches.map(batch => batch.assistantMessageId), ['a1'])
   store.disconnectSocket()
+})
+
+test('rolling back an earlier message waits for HTTP and ignores stale history pages', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const messages = [
+    { id: 'u1', sessionId: 'a', role: 'user', content: 'first', seq: 1, createdAt: '2026-01-01T00:00:00Z' },
+    { id: 'a1', sessionId: 'a', role: 'assistant', content: 'first answer', seq: 2, createdAt: '2026-01-01T00:00:01Z' },
+    { id: 'u2', sessionId: 'a', role: 'user', content: 'Review @docs/a.txt', seq: 3, createdAt: '2026-01-01T00:00:02Z' },
+    { id: 'a2', sessionId: 'a', role: 'assistant', content: 'answer to prune', seq: 4, createdAt: '2026-01-01T00:00:03Z' },
+    { id: 'u3', sessionId: 'a', role: 'user', content: 'later', seq: 5, createdAt: '2026-01-01T00:00:04Z' },
+  ] as const
+  type History = import('../src/api/chat').SessionHistoryPayload
+  let finishStaleHistory!: (history: History) => void
+  sessionAPI.history = async (_id, query) => query?.afterSeq
+    ? new Promise(resolve => { finishStaleHistory = resolve })
+    : { messages: [...messages], toolCallsByAssistantMessageId: {}, hasMore: false }
+  const historyNav = t.mock.method(sessionAPI, 'historyNav', async () => messages.filter(item => item.role === 'user'))
+  const socket = await select(store, 'a')
+  store.focusedMessageId = 'u2'
+  store.hasNewerHistory = true
+  store.promptSuggestion = 'discarded suggestion'
+  const paging = store.loadNewMessagesForSession('a')
+  let finishRollback!: (value: { messageId: string; seq: number; content: string }) => void
+  const rollback = t.mock.method(sessionAPI, 'rollbackMessage', () => new Promise(resolve => { finishRollback = resolve }))
+
+  assert.equal(store.isEditableUserMessage(messages[2]), true)
+  const editing = store.rollbackMessageForEdit('u2')
+  assert.equal(store.rollingBackMessage, true)
+  assert.deepEqual(store.messages.map(item => item.id), messages.map(item => item.id))
+  assert.equal(await store.rollbackMessageForEdit('u3'), null)
+  assert.equal(await store.sendMessage('concurrent message', 'model'), false)
+  assert.equal(rollback.mock.callCount(), 1)
+  assert.deepEqual(rollback.mock.calls[0]?.arguments, ['a', 'u2'])
+
+  historyNav.mock.mockImplementation(async () => [messages[0]])
+  finishRollback({ messageId: 'u2', seq: 3, content: messages[2].content })
+  assert.deepEqual(await editing, { content: messages[2].content })
+  finishStaleHistory({ messages: [messages[4]], hasMore: true, toolCallsByAssistantMessageId: {} })
+  assert.equal(await paging, false)
+  assert.deepEqual(store.messages.map(item => item.id), ['u1', 'a1'])
+  assert.deepEqual(store.replyBatches.map(item => item.assistantMessageId), ['a1'])
+  assert.deepEqual(store.historyNavItems.map(item => item.id), ['u1'])
+  assert.equal(store.focusedMessageId, '')
+  assert.equal(store.hasNewerHistory, false)
+  assert.equal(store.loadingNewerMessages, false)
+  assert.equal(store.promptSuggestion, '')
+  assert.equal(store.rollingBackMessage, false)
+  assert.deepEqual(socket.sent, [{ type: 'watch_session', sessionId: 'a' }])
+})
+
+test('rolling back the first message of a loaded page restores earlier history', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const earlier = { id: 'u1', sessionId: 'a', role: 'user', content: 'older', seq: 1, createdAt: '' } as const
+  const target = { ...earlier, id: 'u2', content: 'edit me', seq: 2 }
+  histories.set('a', { messages: [target], toolCallsByAssistantMessageId: {}, hasMore: true })
+  t.mock.method(sessionAPI, 'historyNav', async () => [earlier])
+  t.mock.method(sessionAPI, 'rollbackMessage', async () => {
+    histories.set('a', { messages: [earlier], toolCallsByAssistantMessageId: {}, hasMore: false })
+    return { messageId: target.id, content: target.content, seq: target.seq }
+  })
+
+  await select(store, 'a')
+  assert.deepEqual(await store.rollbackMessageForEdit(target.id), { content: target.content })
+  assert.deepEqual(store.messages.map(item => item.id), [earlier.id])
+  assert.equal(store.hasMoreHistory, false)
 })
 
 test('completion while the browser is hidden remains unread until it becomes visible', async () => {

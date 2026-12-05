@@ -23,13 +23,25 @@ func TestScheduledTaskClaimIsAtomicAndExclusive(t *testing.T) {
 	if err := repo.CreateScheduledTask(ctx, task); err != nil {
 		t.Fatal(err)
 	}
+	stale := *task
+	if err := repo.UpdateScheduledTask(ctx, task.ID, map[string]any{"delivery_target": "telegram:chat", "updated_at": task.UpdatedAt.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
 	first := &domain.ScheduledTaskRun{ID: "run-1", TaskID: task.ID, Status: domain.ScheduledTaskRunStatusRunning, StartedAt: now}
-	claimed, err := repo.ClaimScheduledTaskRun(ctx, task.ID, now, &next, first)
+	claimed, err := repo.ClaimScheduledTaskRun(ctx, stale, now, &next, first)
+	if err != nil || claimed {
+		t.Fatalf("stale destination claim = %v, %v", claimed, err)
+	}
+	task, err = repo.GetScheduledTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err = repo.ClaimScheduledTaskRun(ctx, *task, now, &next, first)
 	if err != nil || !claimed {
 		t.Fatalf("first claim = %v, %v", claimed, err)
 	}
 	second := &domain.ScheduledTaskRun{ID: "run-2", TaskID: task.ID, Status: domain.ScheduledTaskRunStatusRunning, StartedAt: now}
-	claimed, err = repo.ClaimScheduledTaskRun(ctx, task.ID, now, &next, second)
+	claimed, err = repo.ClaimScheduledTaskRun(ctx, *task, now, &next, second)
 	if err != nil || claimed {
 		t.Fatalf("duplicate claim = %v, %v", claimed, err)
 	}
@@ -56,12 +68,16 @@ func TestScheduledTaskCompletionIsAtomicAndIdempotent(t *testing.T) {
 	if err := repo.CreateScheduledTask(ctx, task); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := repo.ClaimScheduledTaskRun(ctx, task.ID, now, task.NextRunAt, &domain.ScheduledTaskRun{ID: "run-1", StartedAt: now})
+	claimed, err := repo.ClaimScheduledTaskRun(ctx, *task, now, task.NextRunAt, &domain.ScheduledTaskRun{ID: "run-1", StartedAt: now})
 	if err != nil || !claimed {
 		t.Fatalf("claim = %v, %v", claimed, err)
 	}
 	finished := now.Add(time.Second)
-	completion := &domain.ScheduledTaskRun{ID: "run-1", TaskID: task.ID, RequestID: "request-1", Status: domain.ScheduledTaskRunStatusOK, Answer: "done", StartedAt: now, FinishedAt: &finished}
+	completion := &domain.ScheduledTaskRun{
+		ID: "run-1", TaskID: task.ID, RequestID: "request-1", Status: domain.ScheduledTaskRunStatusOK, Answer: "done",
+		StartedAt: now, FinishedAt: &finished, DeliveryStatus: domain.ScheduledTaskDeliveryFailed,
+		DeliveryResolvedTarget: "telegram:-100", DeliveryError: "Platform disconnected.",
+	}
 	updates := map[string]any{
 		"status": domain.ScheduledTaskStatusCompleted, "completed_runs": 1,
 		"last_run_at": &finished, "last_status": domain.ScheduledTaskRunStatusOK, "next_run_at": nil,
@@ -72,6 +88,7 @@ func TestScheduledTaskCompletionIsAtomicAndIdempotent(t *testing.T) {
 	}
 	duplicate := *completion
 	duplicate.Answer = "must not replace terminal result"
+	duplicate.DeliveryStatus = domain.ScheduledTaskDeliveryDelivered
 	completed, err = repo.CompleteScheduledTaskRun(ctx, task.ID, "run-1", &duplicate, map[string]any{"completed_runs": 2})
 	if err != nil || completed {
 		t.Fatalf("duplicate completion = %v, %v", completed, err)
@@ -81,33 +98,41 @@ func TestScheduledTaskCompletionIsAtomicAndIdempotent(t *testing.T) {
 		t.Fatalf("completed task = %+v, %v", gotTask, err)
 	}
 	gotRun, err := repo.GetScheduledTaskRun(ctx, "run-1")
-	if err != nil || gotRun.Status != domain.ScheduledTaskRunStatusOK || gotRun.Answer != "done" || gotRun.FinishedAt == nil {
+	if err != nil || gotRun.Status != domain.ScheduledTaskRunStatusOK || gotRun.Answer != "done" || gotRun.FinishedAt == nil ||
+		gotRun.DeliveryStatus != "failed" || gotRun.DeliveryResolvedTarget != "telegram:-100" || gotRun.DeliveryError != "Platform disconnected." {
 		t.Fatalf("completed run = %+v, %v", gotRun, err)
+	}
+	runs, err := repo.ListScheduledTaskRuns(ctx, task.ID, "ok", 20, 0)
+	if err != nil || len(runs) != 1 || runs[0].DeliveryStatus != gotRun.DeliveryStatus ||
+		runs[0].DeliveryResolvedTarget != gotRun.DeliveryResolvedTarget || runs[0].DeliveryError != gotRun.DeliveryError {
+		t.Fatalf("delivery history = %+v, %v", runs, err)
 	}
 }
 
 func TestScheduledTaskTransactionsRollBack(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 5, 23, 9, 0, 0, 0, time.UTC)
-	newTask := func(repo *Repository, id string) {
+	newTask := func(t *testing.T, repo *Repository, id string) domain.ScheduledTask {
 		t.Helper()
-		if err := repo.CreateScheduledTask(ctx, &domain.ScheduledTask{
+		task := domain.ScheduledTask{
 			ID: id, Name: id, Prompt: "run", SessionID: "source", ScheduleKind: string(domain.ScheduleKindOnce),
 			RunAt: &now, Timezone: "UTC", Status: domain.ScheduledTaskStatusScheduled, NextRunAt: &now,
-		}); err != nil {
+		}
+		if err := repo.CreateScheduledTask(ctx, &task); err != nil {
 			t.Fatal(err)
 		}
+		return task
 	}
 
 	t.Run("claim", func(t *testing.T) {
 		db := NewSQLiteDBTest(t, "scheduled_claim_rollback")
 		repo := New(db)
-		newTask(repo, "rollback-claim")
+		snapshot := newTask(t, repo, "rollback-claim")
 		if err := db.Exec(`CREATE TRIGGER fail_running_run BEFORE INSERT ON scheduled_task_runs
 			WHEN NEW.status = 'running' BEGIN SELECT RAISE(ABORT, 'injected claim failure'); END`).Error; err != nil {
 			t.Fatal(err)
 		}
-		claimed, err := repo.ClaimScheduledTaskRun(ctx, "rollback-claim", now, &now, &domain.ScheduledTaskRun{ID: "run", StartedAt: now})
+		claimed, err := repo.ClaimScheduledTaskRun(ctx, snapshot, now, &now, &domain.ScheduledTaskRun{ID: "run", StartedAt: now})
 		if err == nil || claimed || !strings.Contains(err.Error(), "injected claim failure") {
 			t.Fatalf("claim = %v, %v", claimed, err)
 		}
@@ -124,8 +149,8 @@ func TestScheduledTaskTransactionsRollBack(t *testing.T) {
 	t.Run("completion", func(t *testing.T) {
 		db := NewSQLiteDBTest(t, "scheduled_complete_rollback")
 		repo := New(db)
-		newTask(repo, "rollback-complete")
-		claimed, err := repo.ClaimScheduledTaskRun(ctx, "rollback-complete", now, &now, &domain.ScheduledTaskRun{ID: "run", StartedAt: now})
+		snapshot := newTask(t, repo, "rollback-complete")
+		claimed, err := repo.ClaimScheduledTaskRun(ctx, snapshot, now, &now, &domain.ScheduledTaskRun{ID: "run", StartedAt: now})
 		if err != nil || !claimed {
 			t.Fatalf("claim = %v, %v", claimed, err)
 		}

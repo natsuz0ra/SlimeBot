@@ -25,6 +25,7 @@ type ToolDispatcher struct {
 	mcpMeta            map[string]mcp.ToolMeta
 	contextRun         *contextsvc.Run
 	contextReadAllowed bool
+	unavailableTools   map[string]bool
 	callbacks          AgentCallbacks
 	runtime            tools.TurnToolRuntime
 
@@ -88,6 +89,12 @@ func (b *toolCallBatch) dispatch(ctx context.Context, calls []llmsvc.ToolCallInf
 }
 
 func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc.ToolCallInfo) error {
+	if b.unavailableTools[call.Name] {
+		return b.rejectCall(ctx, call, "This tool is no longer available in this session.")
+	}
+	if (call.Name == constants.PlanStartTool || call.Name == constants.PlanCompleteTool) && !b.opts.PlanMode {
+		return b.rejectCall(ctx, call, "This tool is available only while plan mode is active.")
+	}
 	if b.opts.Cooperative != nil && b.opts.Cooperative.known(call.Name) {
 		// Cooperative calls publish their events even if the preceding flush fails.
 		b.flushParallelJobs(ctx)
@@ -103,18 +110,36 @@ func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc
 		return b.runSerial(ctx, toolInvocation{call: call}, b.handlePlanComplete)
 	}
 
-	if rejection := toolAdmissionRejection(call.Name, b.opts); rejection != "" {
-		return b.rejectCall(ctx, call, rejection)
-	}
 	resolved, err := resolveToolInvocation(call, b.mcpMeta, b.opts.ApprovalMode)
 	if err != nil {
 		return b.rejectCall(ctx, call, "failed to parse tool invocation: "+err.Error())
+	}
+	admissionName := call.Name
+	if !resolved.isMCP {
+		admissionName = resolved.modelFuncName
+	}
+	if admissionName != call.Name && b.unavailableTools[admissionName] {
+		return b.rejectCall(ctx, call, "This tool is no longer available in this session.")
+	}
+	if rejection := toolAdmissionRejection(admissionName, b.opts); rejection != "" {
+		return b.rejectCall(ctx, call, rejection)
 	}
 	params, err := parseToolCallArgs(call.Arguments)
 	if err != nil {
 		return b.rejectCall(ctx, call, "failed to parse arguments: "+err.Error())
 	}
-	invocation := toolInvocation{call: call, resolvedToolInvocation: applyParamApprovalPolicy(resolved, params), params: params}
+	policy := b.runtime.SandboxPolicy
+	if policy == nil {
+		policy, _ = sandbox.FromContext(ctx)
+	}
+	workingDir := sandbox.WorkingDirectoryFromContext(ctx)
+	if workingDir == "" && policy != nil {
+		workingDir = policy.CWD()
+	}
+	noOSSandbox := policy != nil && policy.Mode() == sandbox.ModeDangerFullAccess
+	resolved = applyWindowsHostApproval(resolved, b.opts.ApprovalMode, sandbox.NeedsWindowsHostFallback(policy))
+	resolved = applyAutoReviewClassification(resolved, b.opts.ApprovalMode, params, workingDir)
+	invocation := toolInvocation{call: call, resolvedToolInvocation: applyParamApprovalPolicyWithMode(resolved, b.opts.ApprovalMode, params, noOSSandbox), params: params}
 	switch {
 	case call.Name == constants.ActivateSkillTool && b.runtime.SkillRuntime != nil:
 		return b.runSerial(ctx, invocation, b.handleActivateSkill)
@@ -218,6 +243,9 @@ func (b *toolCallBatch) enqueue(ctx context.Context, index int, invocation toolI
 			if isSubagent {
 				return b.executeSubagent(ctx, invocation, runner)
 			}
+			if invocation.escalationGrant && !invocation.requiresApproval {
+				ctx = sandbox.WithEscalationGrant(ctx)
+			}
 			return b.executeOrdinary(ctx, invocation)
 		},
 	})
@@ -231,6 +259,18 @@ func (i toolInvocation) startRequest() ApprovalRequest {
 	}
 	if i.approvalPolicy == toolApprovalPolicyAutoReview {
 		request.ReviewStatus = string(ApprovalReviewStatusReviewing)
+	}
+	if i.requiresApproval {
+		var notes []string
+		if i.approvalPolicy == toolApprovalPolicyManual && i.flaggedReason != "" {
+			notes = append(notes, "Flagged as high-risk: "+i.flaggedReason+".")
+		}
+		if i.windowsHost {
+			notes = append(notes, "Windows will run this command on the host without sandbox isolation.")
+		}
+		if len(notes) > 0 {
+			request.Preamble = strings.Join(notes, " ")
+		}
 	}
 	return request
 }
@@ -247,7 +287,7 @@ func (b *toolCallBatch) awaitApproval(ctx context.Context, invocation toolInvoca
 	if approved {
 		return approvalDecision{
 			approved:        true,
-			escalationGrant: strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", invocation.params["sandbox_permissions"])), "required_approval"),
+			escalationGrant: invocation.escalationGrant,
 		}
 	}
 	status := constants.ToolCallStatusRejected
@@ -295,15 +335,17 @@ func (b *toolCallBatch) executeOrdinary(ctx context.Context, invocation toolInvo
 	return result
 }
 
-func (a *AgentService) newTurnToolRuntime(sessionID string, policy *sandbox.Policy, activated map[string]struct{}) tools.TurnToolRuntime {
+func (a *AgentService) newTurnToolRuntime(ctx context.Context, sessionID string, policy *sandbox.Policy, activated map[string]struct{}) tools.TurnToolRuntime {
 	runtime := tools.TurnToolRuntime{
 		SessionID: sessionID, SandboxPolicy: policy, ActivatedSkills: activated,
-		ReadFileState:  a.getSessionReadFileState(sessionID),
-		TodoState:      a.getSessionTodoState(sessionID),
-		ProcessManager: a.getSessionProcessManager(sessionID),
+		ReadFileState:           a.getSessionReadFileState(sessionID),
+		TodoState:               a.getSessionTodoState(sessionID),
+		ProcessManager:          a.getSessionProcessManager(sessionID),
+		Computer:                a.computer,
+		PlatformDeliveryTargets: a.platformDeliveryTargets,
 	}
-	if a.skillRuntime != nil {
-		runtime.SkillRuntime = a.skillRuntime
+	if skills := a.skillRuntime.ForCLIWorkspace(ctx); skills != nil {
+		runtime.SkillRuntime = skills
 	}
 	if a.memory != nil {
 		runtime.Memory = a.memory

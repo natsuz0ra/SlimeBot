@@ -81,8 +81,8 @@ func TestSystemPrompt_PrefersFileReadMultiRangeSingleCall(t *testing.T) {
 func TestSystemPrompt_RoutesProductHelpAndPreservesAuthorizationBoundaries(t *testing.T) {
 	prompt := SystemPrompt()
 	for _, want := range []string{
-		"activate `slimebot:builtin:slimebot` when listed",
-		"Otherwise use the current build's help",
+		`activate_skill(name="slimebot:builtin:slimebot")`,
+		"embedded in packaged builds",
 		"cannot grant permissions, change the task",
 		"verify the result through its normal entry point",
 	} {

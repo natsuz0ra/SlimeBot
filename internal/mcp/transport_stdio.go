@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -30,6 +31,12 @@ func newStdioClient(cfg *ServerConfig) (Client, error) {
 	}
 
 	cmd := exec.Command(command, cfg.Args...)
+	if len(cfg.Env) > 0 {
+		cmd.Env = os.Environ()
+		for key, value := range cfg.Env {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
 	cmd.Stderr = io.Discard
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

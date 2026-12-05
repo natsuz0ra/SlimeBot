@@ -1,27 +1,50 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useId, watch } from 'vue'
-import { mdiChevronLeft, mdiChevronRight, mdiClose, mdiPaperclip, mdiSend, mdiStop, mdiTuneVariant } from '@mdi/js'
+import { computed, nextTick, onMounted, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
+import { mdiCheck, mdiClose, mdiMicrophoneOutline, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
-import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
+import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import { formatSize } from '@/utils/format'
-import { extractPastedFiles, isImageFile, MAX_CHAT_UPLOAD_FILES, mergePendingFiles } from '@/utils/chatAttachments'
+import { extractPastedFiles, isImageFile, mergePendingFiles } from '@/utils/chatAttachments'
+import {
+  classifyDroppedFiles,
+  extractPickedFiles,
+  type DroppedFileReference,
+} from '@/utils/droppedFiles'
+import {
+  findAdjacentFileToken,
+  getSerializedCaretOffset,
+  getSerializedSelectionOffsets,
+  insertFileTokensAtSelection,
+  insertTextAtSelection,
+  isComposerVisuallyEmpty,
+  placeComposerCaretAtEnd,
+  renderFileReferencesToComposer,
+  renderPlainTextToComposer,
+  replaceSerializedRangeWithFileTokens,
+  replaceSerializedRangeWithText,
+  serializeComposerNodes,
+} from '@/utils/composerRichInput'
 import { useToast } from '@/composables/useToast'
-import type { ContextUsageData } from '@/api/chatSocket'
+import type { BackgroundTaskData, ContextUsageData } from '@/api/chatSocket'
 import type { ApprovalMode } from '@/types/settings'
 import WorkspacePicker from '@/components/chat/WorkspacePicker.vue'
+import BackgroundTasksBar from '@/components/chat/BackgroundTasksBar.vue'
 import ContextUsagePopover from '@/components/chat/ContextUsagePopover.vue'
+import ComposerModelMenu from '@/components/chat/ComposerModelMenu.vue'
 import SlashCommandMenu from '@/components/chat/SlashCommandMenu.vue'
 import FileMentionMenu from '@/components/chat/FileMentionMenu.vue'
 import { workspaceAPI } from '@/api/workspace'
-import { findFileMention, insertFileMention } from '../../../../shared/chat-protocol/fileMentions.js'
+import { findFileMention } from '../../../../shared/chat-protocol/fileMentions.js'
+import { resolveWorkspaceFilePreviewPath } from '@/utils/workspaceInspector'
 import { filterSlashCommands, slashQuery, type SlashCommand, type WorkspaceCommand } from '@/utils/slashCommands'
-import { getApprovalModeLabelKey, getApprovalModeOptions, getApprovalModeTone } from '@/utils/approvalMode'
-import { isACPEngine } from '@/utils/acp'
+import { composerModelTriggerLabels } from '@/utils/composerModelMenu'
 import { normalizePromptSuggestion, shouldShowPromptSuggestion } from '@/utils/promptSuggestion'
+import { useVoiceInput } from '@/composables/chat/useVoiceInput'
+import { formatRecordingDuration, insertTranscriptAtCursor, VOICE_INPUT_ENABLED } from '@/utils/voiceInput'
 
 const props = defineProps<{
   modelValue: string
@@ -36,6 +59,7 @@ const props = defineProps<{
   sendDisabled: boolean
   stopDisabled: boolean
   isStreaming: boolean
+  backgroundTasks?: BackgroundTaskData[]
   backgroundTaskCount?: number
   pendingFiles: File[]
   placeholder: string
@@ -57,6 +81,7 @@ const emit = defineEmits<{
   send: []
   stop: []
   stopBackground: []
+  stopBackgroundTask: [taskId: string]
   filesChange: [files: File[]]
   removeFile: [index: number]
   modelChange: [modelId: string]
@@ -70,12 +95,73 @@ const emit = defineEmits<{
   compactContext: []
   slashAction: [command: WorkspaceCommand]
   dismissPromptSuggestion: []
+  openFile: [path: string]
 }>()
 
-const textareaRef = ref<HTMLTextAreaElement | null>(null)
+const editorRef = ref<HTMLDivElement | null>(null)
+const lastEmittedValue = ref(props.modelValue)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const { t } = useI18n()
 const toast = useToast()
+const voiceButtonRef = ref<HTMLButtonElement | null>(null)
+const voiceInput = VOICE_INPUT_ENABLED ? proxyRefs(useVoiceInput(insertVoiceTranscript)) : undefined
+const voiceButtonLabel = computed(() => t(voiceInput?.state === 'recording'
+  ? 'voiceFinishRecording'
+  : voiceInput?.state === 'transcribing' ? 'voiceTranscribing' : 'voiceStartRecording'))
+
+function syncEditorEmpty() {
+  const editor = editorRef.value
+  if (!editor) return
+  if (isComposerVisuallyEmpty(editor)) editor.setAttribute('data-empty', 'true')
+  else editor.removeAttribute('data-empty')
+}
+
+function syncCaret() {
+  const editor = editorRef.value
+  const selection = editor?.ownerDocument.defaultView?.getSelection() ?? null
+  caret.value = editor ? getSerializedCaretOffset(editor, selection) : -1
+  caretAfterFileToken.value = !!editor && !!findAdjacentFileToken(editor, selection, 'backward')
+}
+
+function emitEditorValue() {
+  const editor = editorRef.value
+  if (!editor) return
+  const value = serializeComposerNodes(editor)
+  lastEmittedValue.value = value
+  emit('update:modelValue', value)
+  syncCaret()
+  syncEditorEmpty()
+}
+
+function setEditorPlainText(value: string) {
+  const editor = editorRef.value
+  if (!editor) return
+  renderPlainTextToComposer(editor, value)
+  lastEmittedValue.value = value
+  emit('update:modelValue', value)
+  syncEditorEmpty()
+}
+
+async function insertVoiceTranscript(text: string) {
+  const editor = editorRef.value
+  if (!editor || props.planConfirmationVisible) return
+  const selection = editor.ownerDocument.defaultView?.getSelection() ?? null
+  const offsets = getSerializedSelectionOffsets(editor, selection)
+  const value = serializeComposerNodes(editor)
+  const start = offsets?.start ?? value.length
+  const end = offsets?.end ?? start
+  const result = insertTranscriptAtCursor(value, start, end, text)
+  const replacement = result.value.slice(start, result.caret)
+  editor.focus()
+  replaceSerializedRangeWithText(editor, start, end, replacement)
+  emitEditorValue()
+}
+
+function onVoiceCancelClick() {
+  voiceInput?.cancel()
+  voiceButtonRef.value?.focus()
+}
+
 const showStopAction = computed(() => props.isStreaming && props.sendDisabled)
 const primaryActionDisabled = computed(() => (showStopAction.value ? props.stopDisabled : props.sendDisabled))
 const primaryActionLabel = computed(() => {
@@ -95,6 +181,7 @@ const slashMenuId = useId()
 const inputFocused = ref(false)
 const composing = ref(false)
 const caret = ref(0)
+const caretAfterFileToken = ref(false)
 const slashDismissed = ref(false)
 const slashIndex = ref(0)
 const slashMatches = computed(() => {
@@ -107,7 +194,7 @@ const mentionDismissed = ref(false)
 const mentionIndex = ref(0)
 const mentionFiles = ref<string[]>([])
 const mentionStatus = ref('')
-const mention = computed(() => inputFocused.value && !composing.value && !mentionDismissed.value && !props.planConfirmationVisible
+const mention = computed(() => inputFocused.value && !composing.value && !mentionDismissed.value && !caretAfterFileToken.value && !props.planConfirmationVisible
   ? findFileMention(props.modelValue, caret.value)
   : undefined)
 const normalizedPromptSuggestion = computed(() => normalizePromptSuggestion(props.promptSuggestion))
@@ -123,7 +210,7 @@ const showPromptSuggestion = computed(() => shouldShowPromptSuggestion({
 async function acceptPromptSuggestion() {
   const suggestion = normalizedPromptSuggestion.value
   if (!suggestion) return
-  emit('update:modelValue', suggestion)
+  setEditorPlainText(suggestion)
   emit('dismissPromptSuggestion')
   await nextTick()
   focusAtEnd()
@@ -155,46 +242,56 @@ watch([() => mention.value?.query, () => props.sessionId, () => props.workingDir
   })
 })
 
-watch(() => props.modelValue, () => {
+watch(() => props.modelValue, value => {
   slashDismissed.value = false
   mentionDismissed.value = false
   slashIndex.value = 0
+  if (value === lastEmittedValue.value) return
+  restoreEditorValue(value)
 })
 
-async function selectMention(path: string) {
-  if (!mention.value) return
-  const result = insertFileMention(props.modelValue, mention.value, path)
-  emit('update:modelValue', result.value)
-  await nextTick()
-  const field = textareaRef.value
-  if (!field) return
-  field.focus()
-  field.setSelectionRange(result.caret, result.caret)
+function restoreEditorValue(value = props.modelValue) {
+  lastEmittedValue.value = value
+  const editor = editorRef.value
+  if (!editor) return
+  renderFileReferencesToComposer(editor, value)
+  syncEditorEmpty()
   syncCaret()
+}
+
+async function selectMention(path: string) {
+  const activeMention = mention.value
+  if (!activeMention) return
+  const editor = editorRef.value
+  if (!editor) return
+  const parts = path.split('/').filter(Boolean)
+  const reference: DroppedFileReference = {
+    path,
+    fullPath: resolveWorkspaceFilePreviewPath(
+      props.workingDirectory,
+      path,
+      window.slimebotDesktop?.platform === 'win32',
+    ) || path,
+    name: parts[parts.length - 1] || path,
+    isDirectory: false,
+  }
+  editor.focus()
+  replaceSerializedRangeWithFileTokens(editor, activeMention.start, activeMention.end, [reference])
+  emitEditorValue()
 }
 watch(slashMatches, matches => {
   if (slashIndex.value >= matches.length) slashIndex.value = 0
 })
 
-function syncCaret() {
-  const field = textareaRef.value
-  caret.value = field?.selectionStart === field?.selectionEnd ? field?.selectionStart ?? 0 : -1
-}
-
 async function selectSlashCommand(command: SlashCommand) {
   if (command.kind === 'workbench') {
-    emit('update:modelValue', '')
+    setEditorPlainText('')
     emit('slashAction', command.slash)
     return
   }
-  emit('update:modelValue', command.content)
+  setEditorPlainText(command.content)
   await nextTick()
-  const field = textareaRef.value
-  if (!field) return
-  field.focus()
-  field.setSelectionRange(command.content.length, command.content.length)
-  resizeTextarea(field)
-  syncCaret()
+  focusAtEnd()
 }
 
 function syncImagePreviews(files: File[]) {
@@ -222,20 +319,71 @@ watch(() => props.pendingFiles, (files) => {
   syncImagePreviews(files)
 }, { immediate: true, deep: true })
 
-function resizeTextarea(el: HTMLTextAreaElement) {
-  el.style.height = 'auto'
-  el.style.height = `${el.scrollHeight}px`
+function onEditorInput() {
+  emitEditorValue()
 }
 
-function onTextareaInput(e: Event) {
-  const el = e.target as HTMLTextAreaElement
-  resizeTextarea(el)
-  syncCaret()
-  emit('update:modelValue', el.value)
+function onEditorClick(event: MouseEvent) {
+  const path = event.target instanceof Element
+    ? event.target.closest<HTMLElement>('.composer-file-token')?.dataset.fileRefPath
+    : undefined
+  if (path) emit('openFile', path)
+  else syncCaret()
 }
 
-function onTextareaKeydown(e: KeyboardEvent) {
+function onCompositionStart() {
+  composing.value = true
+  editorRef.value?.removeAttribute('data-empty')
+}
+
+function onCompositionEnd() {
+  composing.value = false
+  emitEditorValue()
+}
+
+function removeAdjacentFileToken(token: HTMLElement) {
+  const editor = editorRef.value
+  if (!editor) return
+  const document = editor.ownerDocument
+  const range = document.createRange()
+  range.setStartBefore(token)
+  range.collapse(true)
+  const trailingSpace = token.nextSibling
+  token.remove()
+  if (trailingSpace?.nodeType === Node.TEXT_NODE && trailingSpace.textContent === ' ') {
+    trailingSpace.parentNode?.removeChild(trailingSpace)
+  }
+  editor.focus()
+  const selection = document.defaultView?.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+  emitEditorValue()
+}
+
+function deleteAdjacentFileToken(direction: 'backward' | 'forward'): boolean {
+  const editor = editorRef.value
+  const selection = editor?.ownerDocument.defaultView?.getSelection() ?? null
+  const token = editor ? findAdjacentFileToken(editor, selection, direction) : null
+  if (!token) return false
+  removeAdjacentFileToken(token)
+  return true
+}
+
+function onEditorBeforeInput(event: InputEvent) {
+  if (event.isComposing) return
+  const direction = event.inputType === 'deleteContentBackward'
+    ? 'backward'
+    : event.inputType === 'deleteContentForward' ? 'forward' : undefined
+  if (!direction) return
+  if (deleteAdjacentFileToken(direction)) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+
+function onEditorKeydown(e: KeyboardEvent) {
   if (e.isComposing || e.keyCode === 229) return
+  if (e.target instanceof Element && e.target.closest('.composer-file-token')) return
   const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
   if (plainKey && mention.value) {
     const count = mentionFiles.value.length
@@ -285,9 +433,24 @@ function onTextareaKeydown(e: KeyboardEvent) {
       return
     }
   }
-  if (e.key === 'Enter' && !e.shiftKey) {
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'Backspace' || e.key === 'Delete')) {
+    if (deleteAdjacentFileToken(e.key === 'Backspace' ? 'backward' : 'forward')) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+  }
+  if (e.key === 'Enter') {
     e.preventDefault()
-    emit('send')
+    if (e.shiftKey) {
+      const editor = editorRef.value
+      if (editor) {
+        insertTextAtSelection(editor, '\n')
+        emitEditorValue()
+      }
+    } else {
+      emit('send')
+    }
   }
 }
 
@@ -306,9 +469,6 @@ function addFiles(incoming: File[]) {
   if (result.skippedTooLarge.length > 0) {
     toast.warning(t('uploadSkippedTooLarge', { names: result.skippedTooLarge.join(', ') }))
   }
-  if (result.skippedOverflow > 0) {
-    toast.warning(t('uploadSkippedOverflow', { max: MAX_CHAT_UPLOAD_FILES }))
-  }
   if (result.addedCount > 0) {
     emit('filesChange', result.files)
   }
@@ -316,31 +476,62 @@ function addFiles(incoming: File[]) {
 
 function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement
-  addFiles(Array.from(input.files || []))
+  const files = Array.from(input.files || [])
   input.value = ''
+  const candidates = extractPickedFiles(
+    files,
+    file => window.slimebotDesktop?.getPathForFile?.(file) || '',
+  )
+  const { attachments, references } = classifyDroppedFiles(candidates, {
+    workspaceDirectory: props.workingDirectory,
+    isWindows: window.slimebotDesktop?.platform === 'win32',
+  })
+  addFiles(attachments)
+  if (references.length > 0) void insertReferences(references)
 }
 
-function onTextareaPaste(event: ClipboardEvent) {
+function onEditorPaste(event: ClipboardEvent) {
   const files = extractPastedFiles(event.clipboardData)
-  if (files.length === 0) return
+  if (files.length > 0) {
+    event.preventDefault()
+    addFiles(files)
+    return
+  }
   event.preventDefault()
-  addFiles(files)
+  const editor = editorRef.value
+  const text = event.clipboardData?.getData('text/plain') ?? ''
+  if (!editor || !text) return
+  insertTextAtSelection(editor, text)
+  emitEditorValue()
 }
 
 function focus() {
-  textareaRef.value?.focus()
-}
-
-function focusAtEnd() {
-  const textarea = textareaRef.value
-  if (!textarea) return
-  textarea.focus()
-  textarea.setSelectionRange(textarea.value.length, textarea.value.length)
-  resizeTextarea(textarea)
+  editorRef.value?.focus()
   syncCaret()
 }
 
-defineExpose({ focus, focusAtEnd, addFiles })
+async function insertReferences(references: DroppedFileReference[]) {
+  if (references.length === 0 || props.planConfirmationVisible) return
+  if (props.isStreaming) {
+    toast.warning(t('uploadBlockedStreaming'))
+    return
+  }
+  const editor = editorRef.value
+  if (!editor) return
+  editor.focus()
+  insertFileTokensAtSelection(editor, references)
+  emitEditorValue()
+}
+
+function focusAtEnd() {
+  const editor = editorRef.value
+  if (!editor) return
+  editor.focus()
+  placeComposerCaretAtEnd(editor)
+  syncCaret()
+}
+
+defineExpose({ focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences })
 
 function getFileExt(name: string) {
   const parts = name.split('.')
@@ -348,143 +539,34 @@ function getFileExt(name: string) {
   return parts[parts.length - 1]?.toUpperCase() || ''
 }
 
-// --- Settings menu ---
 const menuOpen = ref(false)
-const submenuKey = ref<string | null>(null)
-const menuTriggerRef = ref<HTMLElement | null>(null)
-const menuPanelRef = ref<HTMLElement | null>(null)
-const menuStyle = ref<Record<string, string>>({})
-const settingsMenuWidth = 224
-const approvalTooltipState = reactive({
-  visible: false,
-  text: '',
-  x: 0,
-  y: 0,
-})
-
+const menuTriggerRef = ref<HTMLButtonElement | null>(null)
+const modelMenuId = useId()
 const currentModel = computed(() => props.modelSelectOptions.find(option => option.value === props.selectedModelId))
 const currentModelLabel = computed(() => currentModel.value?.label || props.selectedModelId)
+const selectedThinkingLabel = computed(() => props.thinkingSelectOptions.find(option => option.value === props.selectedThinkingLevel)?.label)
+const currentThinkingLabel = computed(() => props.externalEngine
+  ? t('thinkingUnsupported')
+  : props.thinkingStatus || selectedThinkingLabel.value || t('thinkingUnsupported'))
+const triggerLabels = computed(() => composerModelTriggerLabels({
+  modelLabel: currentModelLabel.value,
+  fallbackLabel: t('model'),
+  selectedThinkingLevel: props.selectedThinkingLevel,
+  selectedThinkingLabel: selectedThinkingLabel.value,
+  thinkingStatus: props.thinkingStatus,
+  unsupportedThinkingLabel: t('thinkingUnsupported'),
+  externalEngine: props.externalEngine,
+}))
+const modelTriggerTitle = computed(() => [triggerLabels.value.model, triggerLabels.value.thinking].filter(Boolean).join(' · '))
 
-const currentThinkingLabel = computed(() => {
-  const found = props.thinkingSelectOptions.find((o) => o.value === props.selectedThinkingLevel)
-  return props.thinkingStatus || found?.label || props.selectedThinkingLevel
-})
-
-const currentSubagentModelLabel = computed(() => {
-  const found = props.subagentModelSelectOptions.find((o) => o.value === props.selectedSubagentModelId)
-  return found?.label || props.selectedSubagentModelId
-})
-
-const approvalModeOptions = getApprovalModeOptions()
-const currentApprovalModeLabel = computed(() => t(getApprovalModeLabelKey(props.approvalMode)))
-const currentApprovalModeTone = computed(() => getApprovalModeTone(props.approvalMode))
-
-function calcMenuStyle() {
-  if (!menuTriggerRef.value) return
-  const rect = menuTriggerRef.value.getBoundingClientRect()
-  menuStyle.value = {
-    position: 'fixed',
-    bottom: `${window.innerHeight - rect.top + 6}px`,
-    left: `${Math.max(8, Math.min(rect.right, window.innerWidth - 8) - settingsMenuWidth)}px`,
-  }
-}
-
-function toggleMenu() {
-  if (!menuOpen.value) {
-    calcMenuStyle()
-    submenuKey.value = null
-  }
-  menuOpen.value = !menuOpen.value
-}
-
-function closeMenu() {
+watch([() => props.sessionId, () => props.planConfirmationVisible], () => {
   menuOpen.value = false
-  submenuKey.value = null
-  hideApprovalTooltip()
-}
-
-function onSelectModel(value: string) {
-  emit('modelChange', value)
-  closeMenu()
-}
-
-function onSelectThinking(value: string) {
-  emit('thinkingChange', value)
-  closeMenu()
-}
-
-function onSelectSubagentModel(value: string) {
-  emit('subagentModelChange', value)
-  closeMenu()
-}
-
-function onSelectApprovalMode(value: ApprovalMode) {
-  emit('approvalModeChange', value)
-  closeMenu()
-}
-
-function showApprovalTooltip(event: MouseEvent | FocusEvent, text: string) {
-  const el = event.currentTarget as HTMLElement
-  const rect = el.getBoundingClientRect()
-  approvalTooltipState.visible = true
-  approvalTooltipState.text = text
-  approvalTooltipState.x = rect.left + rect.width / 2
-  approvalTooltipState.y = rect.top - 8
-}
-
-function hideApprovalTooltip() {
-  approvalTooltipState.visible = false
-}
-
-function onGlobalMenuClick(e: MouseEvent) {
-  const target = e.target as Node
-  if (
-    menuTriggerRef.value && !menuTriggerRef.value.contains(target) &&
-    menuPanelRef.value && !menuPanelRef.value.contains(target)
-  ) {
-    closeMenu()
-  }
-}
-
-function onMenuKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    if (submenuKey.value) {
-      submenuKey.value = null
-    } else if (menuOpen.value) {
-      closeMenu()
-    }
-  }
-}
-
-watch(
-  () => props.modelValue,
-  () => {
-    void nextTick(() => {
-      if (textareaRef.value) {
-        resizeTextarea(textareaRef.value)
-      }
-    })
-  },
-)
-
-function onScrollCapture(e: Event) {
-  const target = e.target as Node
-  if (menuPanelRef.value && menuPanelRef.value.contains(target)) return
-  closeMenu()
-}
-
-onMounted(() => {
-  document.addEventListener('click', onGlobalMenuClick, true)
-  document.addEventListener('keydown', onMenuKeydown)
-  window.addEventListener('resize', closeMenu)
-  window.addEventListener('scroll', onScrollCapture, true)
+  voiceInput?.cancel()
 })
+
+onMounted(() => restoreEditorValue())
 
 onUnmounted(() => {
-  document.removeEventListener('click', onGlobalMenuClick, true)
-  document.removeEventListener('keydown', onMenuKeydown)
-  window.removeEventListener('resize', closeMenu)
-  window.removeEventListener('scroll', onScrollCapture, true)
   for (const url of imagePreviewMap.values()) {
     URL.revokeObjectURL(url)
   }
@@ -494,6 +576,12 @@ onUnmounted(() => {
 
 <template>
   <WorkspacePicker v-if="workspaceEditable" :path="workingDirectory" :editable="workspaceEditable" @select="emit('workspaceChange', $event)" />
+  <BackgroundTasksBar
+    v-else-if="backgroundTasks && backgroundTasks.length > 0"
+    :tasks="backgroundTasks"
+    @stop-task="emit('stopBackgroundTask', $event)"
+    @stop-all="emit('stopBackground')"
+  />
   <div class="input-container glass-card focus-ring rounded-xl">
     <FileMentionMenu
       v-if="mention" :id="mentionMenuId" :files="mentionFiles" :active="mentionIndex" :status="t(mentionStatus)"
@@ -550,25 +638,27 @@ onUnmounted(() => {
       @change="onFileChange"
     >
     <div class="composer-textarea-wrap relative">
-      <textarea
-        ref="textareaRef"
+      <div
+        ref="editorRef"
         data-chat-composer-input="true"
-        :value="modelValue"
-        class="textarea-primary block w-full resize-none border-0 outline-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed min-h-[76px] max-h-[220px] overflow-y-auto"
-        :placeholder="showPromptSuggestion ? '' : (isStreaming ? t('steerPlaceholder') : placeholder)"
-        rows="1"
-        @keydown="onTextareaKeydown"
-        @input="onTextareaInput"
+        role="textbox"
+        aria-multiline="true"
+        contenteditable="true"
+        class="composer-rich-input textarea-primary block w-full border-0 outline-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed"
+        :data-placeholder="showPromptSuggestion ? '' : (isStreaming ? t('steerPlaceholder') : placeholder)"
+        @keydown="onEditorKeydown"
+        @beforeinput="onEditorBeforeInput"
+        @input="onEditorInput"
         @focus="inputFocused = true; mentionDismissed = false; syncCaret()"
         @blur="inputFocused = false"
-        @compositionstart="composing = true"
-        @compositionend="composing = false; syncCaret()"
+        @compositionstart="onCompositionStart"
+        @compositionend="onCompositionEnd"
         @keyup="syncCaret"
-        @click="syncCaret"
-        @select="syncCaret"
+        @click="onEditorClick"
+        @mouseup="syncCaret"
         :aria-controls="mentionFiles.length ? mentionMenuId : slashMatches.length ? slashMenuId : undefined"
         :aria-activedescendant="mentionFiles.length ? `${mentionMenuId}-${mentionIndex}` : slashMatches.length ? `${slashMenuId}-${slashIndex}` : undefined"
-        @paste="onTextareaPaste"
+        @paste="onEditorPaste"
       />
       <Transition name="prompt-suggestion-fade">
         <div
@@ -581,7 +671,7 @@ onUnmounted(() => {
             type="button"
             tabindex="-1"
             class="prompt-suggestion-tab-pill"
-            :title="t('promptSuggestionAcceptHint')"
+            v-tooltip="t('promptSuggestionAcceptHint')"
             @mousedown.prevent="acceptPromptSuggestion"
           >
             <span class="prompt-suggestion-tab-glyph" aria-hidden="true">⇥</span>
@@ -590,36 +680,32 @@ onUnmounted(() => {
         </div>
       </Transition>
     </div>
+    <p v-if="VOICE_INPUT_ENABLED && voiceInput?.interimTranscript" class="composer-voice-preview truncate px-4 pt-1 text-xs" v-tooltip="voiceInput.interimTranscript">
+      {{ voiceInput.interimTranscript }}
+    </p>
     <div class="relative flex items-center justify-between gap-2 px-3 pt-0.5 pb-2 z-10">
-      <div class="flex items-center gap-1.5">
-        <div class="relative z-[120] group/upload-tip">
-          <button
-            type="button"
-            class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0 attach-btn"
-            :disabled="isStreaming || pendingFiles.length >= MAX_CHAT_UPLOAD_FILES"
-            :aria-label="t('uploadTipLine1')"
-            @click="openFilePicker"
-          >
-            <MdiIcon :path="mdiPaperclip" :size="15" />
-          </button>
-          <div
-            class="pointer-events-none absolute bottom-full left-0 mb-2 w-[240px] rounded-lg px-3 py-2 text-sm leading-5 text-white bg-black/78 opacity-0 translate-y-1 transition-all duration-150 shadow-lg group-hover/upload-tip:opacity-100 group-hover/upload-tip:translate-y-0 group-focus-within/upload-tip:opacity-100 group-focus-within/upload-tip:translate-y-0"
-          >
-            <div>{{ t('uploadTipLine1') }}</div>
-            <div class="mt-1 opacity-90">{{ t('uploadTipLine2') }}</div>
-          </div>
-        </div>
+      <div class="flex min-w-0 items-center gap-1.5">
+        <button
+          type="button"
+          class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0 attach-btn"
+          :disabled="isStreaming"
+          :aria-label="t('uploadAttachLabel')"
+          v-tooltip="`${t('uploadAttachLabel')}\n${t('uploadDropHint')}`"
+          @click="openFilePicker"
+        >
+          <MdiIcon :path="mdiPaperclip" :size="15" />
+        </button>
         <button
           v-if="planMode"
           type="button"
-          class="composer-plan-chip group/plan-chip"
+          class="composer-plan-chip min-w-0 group/plan-chip"
           @click="emit('planToggle')"
         >
-          <span class="composer-plan-chip-label">{{ t('planModeLabel') }}</span>
+          <span class="composer-plan-chip-label truncate">{{ t('planModeLabel') }}</span>
           <MdiIcon :path="mdiClose" :size="12" class="composer-plan-chip-icon" />
         </button>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex min-w-0 items-center gap-2">
         <ContextUsagePopover
           v-if="contextUsage"
           :usage="contextUsage"
@@ -631,18 +717,61 @@ onUnmounted(() => {
         <button
           ref="menuTriggerRef"
           type="button"
-          class="composer-settings-btn w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer"
-          :aria-label="t('model')"
+          class="composer-model-trigger flex min-w-0 items-center rounded-lg transition-colors duration-150 cursor-pointer"
+          :aria-label="modelTriggerTitle"
           :aria-expanded="menuOpen"
-          :title="currentModelLabel || t('model')"
-          @click.stop="toggleMenu"
+          :aria-controls="menuOpen ? modelMenuId : undefined"
+          aria-haspopup="dialog"
+          v-tooltip="modelTriggerTitle"
+          @click="menuOpen = !menuOpen"
         >
-          <MdiIcon :path="mdiTuneVariant" :size="14" />
+          <ProviderIcon v-if="currentModel?.icon || currentModel?.providerProtocol" :icon="currentModel.icon" :protocol="currentModel.providerProtocol" :size="15" />
+          <span class="min-w-0 max-w-[150px] truncate">{{ triggerLabels.model }}</span>
+          <span v-if="triggerLabels.thinking" class="composer-model-thinking min-w-0 truncate">{{ triggerLabels.thinking }}</span>
         </button>
-        <button v-if="backgroundTaskCount" type="button" class="text-xs px-2 py-1 rounded-lg attach-btn" :title="t('backgroundStopHint')" @click="emit('stopBackground')">{{ t('backgroundStop', { count: backgroundTaskCount }) }}</button>
+        <div
+          v-if="VOICE_INPUT_ENABLED && voiceInput && voiceInput.voiceStatus?.enabled !== false"
+          class="composer-voice-controls flex h-8 shrink-0 items-center"
+          :class="{ 'composer-voice-controls--recording': voiceInput.state === 'recording' }"
+        >
+          <template v-if="voiceInput.state === 'recording'">
+            <span class="composer-voice-levels" aria-hidden="true">
+              <span v-for="(level, index) in voiceInput.audioLevels" :key="index" :style="{ transform: `scaleY(${0.22 + level * 0.78})` }" />
+            </span>
+            <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(voiceInput.elapsedSeconds) }}</span>
+            <button
+              type="button"
+              class="composer-voice-cancel flex size-6 items-center justify-center rounded-lg cursor-pointer"
+              v-tooltip="t('voiceCancelRecording')"
+              :aria-label="t('voiceCancelRecording')"
+              @click="onVoiceCancelClick"
+            >
+              <MdiIcon :path="mdiClose" :size="13" />
+            </button>
+          </template>
+          <button
+            ref="voiceButtonRef"
+            type="button"
+            class="composer-voice-trigger flex w-8 h-8 items-center justify-center rounded-xl cursor-pointer"
+            :class="{ 'attach-btn': voiceInput.state === 'idle' }"
+            v-tooltip="voiceInput.state === 'idle' ? t('voiceRecordingHint') : voiceButtonLabel"
+            :aria-label="voiceButtonLabel"
+            :aria-busy="voiceInput.state === 'transcribing' ? true : undefined"
+            :disabled="voiceInput.state === 'transcribing'"
+            @pointerdown="voiceInput.onPointerDown"
+            @pointerup="voiceInput.onPointerUp"
+            @pointercancel="voiceInput.onPointerCancel"
+            @lostpointercapture="voiceInput.onPointerCancel"
+            @contextmenu.prevent
+            @click="voiceInput.onClick"
+          >
+            <LoadingSpinner v-if="voiceInput.state === 'transcribing'" size-class="w-3.5 h-3.5" aria-hidden="true" />
+            <MdiIcon v-else :path="voiceInput.state === 'recording' ? mdiCheck : mdiMicrophoneOutline" :size="15" />
+          </button>
+        </div>
         <button
           type="button"
-          :title="showStopAction || isStreaming ? primaryActionLabel : undefined"
+          v-tooltip="showStopAction || isStreaming ? primaryActionLabel : undefined"
           :aria-label="primaryActionLabel"
           class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
           :class="primaryActionDisabled ? 'send-btn-disabled' : (showStopAction ? 'stop-btn' : 'send-btn btn-primary')"
@@ -653,204 +782,30 @@ onUnmounted(() => {
         </button>
       </div>
     </div>
+    <ComposerModelMenu
+      :id="modelMenuId"
+      :open="menuOpen"
+      :trigger="menuTriggerRef"
+      :model-select-options="modelSelectOptions"
+      :selected-model-id="selectedModelId"
+      :current-model-label="currentModelLabel"
+      :thinking-select-options="thinkingSelectOptions"
+      :selected-thinking-level="selectedThinkingLevel"
+      :current-thinking-label="currentThinkingLabel"
+      :subagent-model-select-options="subagentModelSelectOptions"
+      :selected-subagent-model-id="selectedSubagentModelId"
+      :external-engine="externalEngine"
+      :plan-mode="planMode"
+      :approval-mode="approvalMode"
+      @close="menuOpen = false"
+      @model-change="emit('modelChange', $event)"
+      @thinking-change="emit('thinkingChange', $event)"
+      @subagent-model-change="emit('subagentModelChange', $event)"
+      @plan-toggle="emit('planToggle')"
+      @approval-mode-change="emit('approvalModeChange', $event)"
+    />
     </template>
   </div>
-
-  <!-- Settings menu panel -->
-  <Teleport to="body">
-    <Transition name="composer-menu">
-      <div
-        v-if="menuOpen"
-        ref="menuPanelRef"
-        :style="{ ...menuStyle, width: `${settingsMenuWidth}px` }"
-        class="composer-settings-panel z-[9999] rounded-xl overflow-hidden"
-        @click.stop
-      >
-        <!-- Submenu: model -->
-        <Transition name="composer-submenu">
-          <div v-if="submenuKey === 'model'" class="composer-submenu sb-scrollbar">
-            <button type="button" class="composer-submenu-header" @click="submenuKey = null">
-              <MdiIcon :path="mdiChevronLeft" :size="16" />
-              <span>{{ t('model') }}</span>
-            </button>
-            <template v-for="(opt, index) in modelSelectOptions" :key="opt.value">
-              <div v-if="opt.group && (index === 0 || modelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="14" />{{ opt.group }}</div>
-              <button
-                type="button"
-                class="composer-submenu-option"
-                :class="opt.value === selectedModelId ? 'composer-submenu-option-active' : ''"
-                @click="onSelectModel(opt.value)"
-              >
-                <span class="composer-option-label">{{ opt.label }}</span>
-                <ProviderIcon v-if="opt.icon || opt.providerProtocol" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
-                <span v-if="isACPEngine(opt.value)" class="composer-acp-pill">{{ t('acpEnginePill') }}</span>
-                <span v-if="opt.value === selectedModelId" class="composer-option-dot" aria-hidden="true" />
-              </button>
-            </template>
-          </div>
-        </Transition>
-
-        <!-- Submenu: subagent model -->
-        <Transition name="composer-submenu">
-          <div v-if="submenuKey === 'subagent'" class="composer-submenu sb-scrollbar">
-            <button type="button" class="composer-submenu-header" @click="submenuKey = null">
-              <MdiIcon :path="mdiChevronLeft" :size="16" />
-              <span>{{ t('subagentModelLabel') }}</span>
-            </button>
-            <template v-for="(opt, index) in subagentModelSelectOptions" :key="opt.value">
-              <div v-if="opt.group && (index === 0 || subagentModelSelectOptions[index - 1]?.group !== opt.group)" class="composer-model-group"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="14" />{{ opt.group }}</div>
-              <button
-                type="button"
-                class="composer-submenu-option"
-                :class="opt.value === selectedSubagentModelId ? 'composer-submenu-option-active' : ''"
-                @click="onSelectSubagentModel(opt.value)"
-              >
-                <span class="composer-option-label">{{ opt.label }}</span>
-                <ProviderIcon v-if="opt.icon || opt.providerProtocol" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
-                <span v-if="opt.value === selectedSubagentModelId" class="composer-option-dot" aria-hidden="true" />
-              </button>
-            </template>
-          </div>
-        </Transition>
-
-        <!-- Submenu: thinking -->
-        <Transition name="composer-submenu">
-          <div v-if="submenuKey === 'thinking' && thinkingSelectOptions.length" class="composer-submenu sb-scrollbar">
-            <button type="button" class="composer-submenu-header" @click="submenuKey = null">
-              <MdiIcon :path="mdiChevronLeft" :size="16" />
-              <span>{{ t('thinkingStrength') }}</span>
-            </button>
-            <button
-              v-for="opt in thinkingSelectOptions"
-              :key="opt.value"
-              type="button"
-              class="composer-submenu-option"
-              :class="opt.value === selectedThinkingLevel ? 'composer-submenu-option-active' : ''"
-              @click="onSelectThinking(opt.value)"
-            >
-              <span class="min-w-0 flex-1">{{ opt.label }}</span>
-              <span v-if="opt.value === selectedThinkingLevel" class="composer-option-dot" aria-hidden="true" />
-            </button>
-          </div>
-        </Transition>
-
-        <!-- Submenu: approval mode -->
-        <Transition name="composer-submenu">
-          <div v-if="submenuKey === 'approval'" class="composer-submenu sb-scrollbar">
-            <button type="button" class="composer-submenu-header" @click="submenuKey = null">
-              <MdiIcon :path="mdiChevronLeft" :size="16" />
-              <span>{{ t('approvalMode') }}</span>
-            </button>
-            <button
-              v-for="opt in approvalModeOptions"
-              :key="opt.value"
-              type="button"
-              class="composer-submenu-option"
-              :class="[
-                `approval-mode-option--${opt.tone}`,
-                opt.value === approvalMode ? 'composer-submenu-option-active' : '',
-              ]"
-              @click="onSelectApprovalMode(opt.value)"
-            >
-              <span
-                class="approval-mode-dot flex-shrink-0"
-                :class="`approval-mode-dot--${opt.tone}`"
-              />
-              <span class="approval-mode-option-label">{{ t(opt.labelKey) }}</span>
-              <span
-                class="approval-mode-help ml-auto flex-shrink-0"
-                tabindex="0"
-                :aria-label="t(opt.descriptionKey)"
-                @click.stop
-                @mouseenter="showApprovalTooltip($event, t(opt.descriptionKey))"
-                @mouseleave="hideApprovalTooltip"
-                @focus="showApprovalTooltip($event, t(opt.descriptionKey))"
-                @blur="hideApprovalTooltip"
-              >
-                <span class="approval-mode-help-icon">?</span>
-              </span>
-            </button>
-          </div>
-        </Transition>
-
-        <!-- Main menu body -->
-        <div class="composer-menu-body" :class="submenuKey ? 'invisible' : ''">
-          <button
-            type="button"
-            class="composer-menu-item"
-            :disabled="modelOptionsCount === 0"
-            @click="submenuKey = 'model'"
-          >
-            <div>
-              <div class="composer-menu-item-label">{{ t('model') }}</div>
-              <div class="composer-menu-item-value flex items-center gap-1.5">
-                <ProviderIcon v-if="currentModel?.icon || currentModel?.providerProtocol" :icon="currentModel.icon" :protocol="currentModel.providerProtocol" :size="14" />
-                {{ currentModelLabel }}
-                <span v-if="externalEngine" class="composer-acp-pill">{{ t('acpEnginePill') }}</span>
-              </div>
-            </div>
-            <MdiIcon :path="mdiChevronRight" :size="14" class="sb-text-muted" />
-          </button>
-          <template v-if="!externalEngine">
-            <div class="composer-menu-divider" />
-            <button
-              type="button"
-              class="composer-menu-item"
-              :disabled="modelOptionsCount === 0"
-              @click="submenuKey = 'subagent'"
-            >
-              <div>
-                <div class="composer-menu-item-label">{{ t('subagentModelLabel') }}</div>
-                <div class="composer-menu-item-value">{{ currentSubagentModelLabel }}</div>
-              </div>
-              <MdiIcon :path="mdiChevronRight" :size="14" class="sb-text-muted" />
-            </button>
-          </template>
-          <div class="composer-menu-divider" />
-          <button type="button" class="composer-menu-item" :disabled="!thinkingSelectOptions.length" @click="submenuKey = 'thinking'">
-            <div>
-              <div class="composer-menu-item-label">{{ t('thinkingStrength') }}</div>
-              <div class="composer-menu-item-value">{{ currentThinkingLabel }}</div>
-            </div>
-            <MdiIcon v-if="thinkingSelectOptions.length" :path="mdiChevronRight" :size="14" class="sb-text-muted" />
-          </button>
-          <div class="composer-menu-divider" />
-          <button type="button" class="composer-menu-item" @click="submenuKey = 'approval'">
-            <div>
-              <div class="composer-menu-item-label">{{ t('approvalMode') }}</div>
-              <div
-                class="composer-menu-item-value approval-mode-current-value"
-                :class="`approval-mode-current-value--${currentApprovalModeTone}`"
-              >
-                {{ currentApprovalModeLabel }}
-              </div>
-            </div>
-            <MdiIcon :path="mdiChevronRight" :size="14" class="sb-text-muted" />
-          </button>
-          <div class="composer-menu-divider" />
-          <button type="button" class="composer-menu-item" @click="emit('planToggle')">
-            <div>
-              <div class="composer-menu-item-label">{{ t('planModeLabel') }}</div>
-            </div>
-            <ToggleSwitch
-              :model-value="planMode"
-              @click.stop
-              @update:model-value="emit('planToggle')"
-            />
-          </button>
-        </div>
-      </div>
-    </Transition>
-    <Transition name="approval-tooltip-fade">
-      <div
-        v-if="approvalTooltipState.visible"
-        class="approval-mode-tooltip"
-        :style="{ left: approvalTooltipState.x + 'px', top: approvalTooltipState.y + 'px' }"
-      >
-        {{ approvalTooltipState.text }}
-      </div>
-    </Transition>
-  </Teleport>
 </template>
 
 <style scoped>
@@ -935,15 +890,90 @@ onUnmounted(() => {
   }
 }
 
-/* --- Settings menu --- */
-
-.composer-settings-btn {
+.composer-model-trigger {
+  min-height: 30px;
+  gap: 6px;
+  padding: 2px 7px;
   color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
 }
-.composer-settings-btn:hover {
+
+.composer-model-trigger:hover,
+.composer-model-trigger[aria-expanded='true'] {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
+
+.composer-model-trigger:focus-visible {
+  outline: 1px solid var(--sb-brand);
+  outline-offset: -1px;
+}
+
+.composer-model-thinking {
+  max-width: min(76px, 18vw);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.composer-voice-trigger {
+  touch-action: none;
+  user-select: none;
+  color: var(--text-secondary);
+}
+
+.composer-voice-trigger:disabled {
+  cursor: wait;
+}
+
+.composer-voice-controls--recording {
+  gap: 2px;
+  padding-left: 6px;
+  border-radius: 12px;
+  background: var(--danger-alpha-04);
+  color: var(--color-danger);
+}
+
+.composer-voice-controls--recording .composer-voice-trigger {
+  width: 25px;
+  height: 26px;
+  color: inherit;
+}
+
+.composer-voice-controls--recording button:hover {
+  background: var(--danger-alpha-20);
+}
+
+.composer-voice-controls button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.composer-voice-levels {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+}
+
+.composer-voice-levels span {
+  width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.composer-voice-timer {
+  min-width: 25px;
+  font-size: 11px;
+  text-align: center;
+}
+
+.composer-voice-preview {
+  color: var(--text-secondary);
+}
+
 .input-container.glass-card {
   background: var(--glass-composer);
   backdrop-filter: blur(20px) saturate(125%);
@@ -952,6 +982,82 @@ onUnmounted(() => {
 
 .composer-textarea-wrap {
   position: relative;
+}
+
+.composer-rich-input {
+  min-height: 76px;
+  max-height: 220px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  cursor: text;
+}
+
+.composer-rich-input[data-empty='true']::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  top: 0.875rem;
+  right: 1rem;
+  left: 1rem;
+  color: var(--text-muted);
+  pointer-events: none;
+  white-space: pre-wrap;
+  opacity: 0.72;
+}
+
+.composer-rich-input :deep(.composer-file-token) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  max-width: 100%;
+  margin: 0 1px;
+  padding: 0 2px;
+  border-radius: 4px;
+  vertical-align: baseline;
+  user-select: none;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.composer-rich-input :deep(.composer-file-token:hover) {
+  background: var(--primary-alpha-06);
+}
+
+.composer-rich-input :deep(.composer-file-token:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.composer-rich-input :deep(.composer-file-token-icon) {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  align-self: center;
+  color: var(--text-secondary);
+}
+
+.composer-rich-input :deep(.composer-file-token-link) {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  color: var(--sb-brand);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.composer-rich-input :deep(.composer-file-token-name) {
+  max-width: min(260px, 55vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-rich-input :deep(.composer-file-token-size) {
+  margin-left: 4px;
+  flex-shrink: 0;
+  font-size: 0.85em;
+  opacity: 0.82;
 }
 
 .prompt-suggestion-overlay {
@@ -1126,261 +1232,4 @@ onUnmounted(() => {
   color: #fcd34d;
 }
 
-.composer-settings-panel {
-  background: var(--glass-composer-menu);
-  backdrop-filter: var(--glass-blur-l3);
-  border: 1px solid var(--border-default);
-  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
-}
-
-.composer-menu-body {
-  padding: 4px 0;
-}
-
-.composer-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 8px 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background 100ms ease;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-}
-.composer-menu-item:hover {
-  background: var(--bg-hover);
-}
-.composer-menu-item:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.composer-menu-item-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.composer-menu-item-value {
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-top: 1px;
-}
-
-.composer-menu-divider {
-  height: 1px;
-  margin: 2px 12px;
-  background: var(--menu-border);
-}
-
-.composer-submenu {
-  position: absolute;
-  inset: 0;
-  background: var(--menu-bg);
-  border-radius: inherit;
-  padding: 4px 0;
-  overflow-y: auto;
-  z-index: 1;
-}
-
-.composer-submenu-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 8px 12px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-  cursor: pointer;
-  border: none;
-  background: transparent;
-}
-.composer-submenu-header:hover {
-  background: var(--bg-hover);
-}
-
-.composer-model-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 12px 4px;
-  border-top: 1px solid var(--menu-border);
-  color: var(--text-muted);
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: .03em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.composer-option-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composer-acp-pill {
-  flex-shrink: 0;
-  margin-left: auto;
-  padding: 1px 5px;
-  border: 1px solid var(--primary-alpha-22);
-  border-radius: 6px;
-  background: var(--primary-alpha-08);
-  color: var(--sb-brand);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: .04em;
-}
-
-.composer-submenu-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  padding: 6px 12px;
-  font-size: 13px;
-  cursor: pointer;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  transition: background 100ms ease;
-}
-.composer-submenu-option:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.composer-submenu-option-active {
-  background: var(--primary-alpha-10);
-  color: var(--sb-brand);
-  font-weight: 500;
-}
-
-.approval-mode-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  box-shadow: 0 0 0 3px var(--approval-mode-soft);
-  background: var(--approval-mode-color);
-}
-
-.approval-mode-option--safe,
-.approval-mode-current-value--safe {
-  --approval-mode-color: var(--tool-success-dot);
-  --approval-mode-soft: var(--tool-success-bg);
-  --approval-mode-text: var(--tool-success-text);
-}
-
-.approval-mode-option--review,
-.approval-mode-current-value--review {
-  --approval-mode-color: var(--color-warning);
-  --approval-mode-soft: var(--warning-alpha-12);
-  --approval-mode-text: #b45309;
-}
-
-.dark .approval-mode-option--review,
-.dark .approval-mode-current-value--review {
-  --approval-mode-text: #fbbf24;
-}
-
-.approval-mode-option--auto,
-.approval-mode-current-value--auto {
-  --approval-mode-color: var(--tool-error-dot);
-  --approval-mode-soft: var(--tool-error-bg);
-  --approval-mode-text: var(--tool-error-text);
-}
-
-.approval-mode-option-label {
-  min-width: 0;
-  color: inherit;
-}
-
-.approval-mode-option--safe.composer-submenu-option-active,
-.approval-mode-option--review.composer-submenu-option-active,
-.approval-mode-option--auto.composer-submenu-option-active {
-  background: var(--approval-mode-soft);
-  color: var(--approval-mode-text);
-  font-weight: 600;
-}
-
-.approval-mode-current-value {
-  color: var(--approval-mode-text);
-  font-weight: 600;
-}
-
-.approval-mode-help {
-  display: inline-flex;
-  align-items: center;
-  cursor: help;
-}
-
-.approval-mode-help-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  background: var(--approval-mode-soft);
-  color: var(--approval-mode-text);
-}
-
-.approval-mode-tooltip {
-  position: fixed;
-  transform: translate(-50%, -100%);
-  width: 240px;
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 12px;
-  line-height: 20px;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.78);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  z-index: 10000;
-  pointer-events: none;
-}
-
-.approval-tooltip-fade-enter-active,
-.approval-tooltip-fade-leave-active {
-  transition: opacity 150ms;
-}
-
-.approval-tooltip-fade-enter-from,
-.approval-tooltip-fade-leave-to {
-  opacity: 0;
-}
-
-/* --- Menu transitions --- */
-
-.composer-menu-enter-active,
-.composer-menu-leave-active {
-  transition: opacity 130ms ease-out;
-}
-.composer-menu-enter-from,
-.composer-menu-leave-to {
-  opacity: 0;
-}
-
-.composer-submenu-enter-active,
-.composer-submenu-leave-active {
-  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), opacity 120ms ease-out;
-}
-.composer-submenu-enter-from,
-.composer-submenu-leave-to {
-  transform: translateX(30px);
-  opacity: 0;
-}
 </style>

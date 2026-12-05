@@ -88,6 +88,10 @@ remove_shell_path_config() {
   remove_slimebot_path_block "$HOME/.profile"
 }
 
+if [ -x "$INSTALL_DIR/bin/slimebot" ]; then
+  "$INSTALL_DIR/bin/slimebot" service stop >/dev/null 2>&1 || true
+  "$INSTALL_DIR/bin/slimebot" service uninstall >/dev/null 2>&1 || true
+fi
 rm -f "$SHIM_DIR/slimebot" "$SHIM_DIR/slimebot-cli"
 rm -rf "$INSTALL_DIR"
 remove_shell_path_config

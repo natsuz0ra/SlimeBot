@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { inspectionState, launcherShortcuts, resolveWorkspacePath, selectWorkspaceChange, workspaceLineTotals } from '../src/utils/workspaceInspector'
+import { inspectionState, launcherShortcuts, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, selectWorkspaceChange, shouldToggleCloseAgentInspector, workspaceLineTotals } from '../src/utils/workspaceInspector'
 
 test('the inspector replaces the rail and widening temporarily collapses the left sidebar', () => {
   assert.deepEqual(inspectionState(true, null, false, true), { rail: true, sidebar: true })
@@ -8,6 +9,49 @@ test('the inspector replaces the rail and widening temporarily collapses the lef
   assert.deepEqual(inspectionState(true, 'diff', true, true), { rail: false, sidebar: false })
   assert.deepEqual(inspectionState(false, null, false, false), { rail: false, sidebar: false })
   assert.deepEqual(launcherShortcuts, { d: 'diff', a: 'agents', f: 'files', t: 'terminal', c: 'checkpoints' })
+})
+
+test('clicking the same agent inspector target toggles it closed', () => {
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: null },
+    { agentId: 'agent-a' },
+  ), false, 'closed inspector should open')
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: 'agents', focusedAgentId: 'agent-a' },
+    { agentId: 'agent-a' },
+  ), true, 'same agent should close')
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: 'agents', focusedAgentId: 'agent-a' },
+    { agentId: 'agent-b' },
+  ), false, 'different agent should switch focus')
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: 'agents', focusedAgentId: 'agent-a', selectedTool: { messageId: 'message-a', toolCallId: 'tool-a' } },
+    { agentId: 'agent-a', tool: { messageId: 'message-a', toolCallId: 'tool-a' } },
+  ), true, 'same tool should close')
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: 'diff', focusedAgentId: 'agent-a' },
+    { agentId: 'agent-a' },
+  ), false, 'different tab should open agents')
+  assert.equal(shouldToggleCloseAgentInspector(
+    { tab: 'agents' },
+    {},
+  ), true, 'two undefined agent ids should close')
+})
+
+test('the rail bounds both scrolling agent lists and shows only a total on the history toggle', () => {
+  const rail = readFileSync(new URL('../src/components/home/WorkspaceUtilityRail.vue', import.meta.url), 'utf8')
+  const scrollRules = rail.match(/\.utility-agent-list, \.utility-agent-history-list\s*\{([^}]+)\}/)?.[1] || ''
+  assert.match(scrollRules, /min-width:\s*0/)
+  assert.match(scrollRules, /overflow-y:\s*auto/)
+  assert.match(scrollRules, /overflow-x:\s*hidden/)
+  assert.match(scrollRules, /overscroll-behavior:\s*contain/)
+  assert.match(rail, /\.utility-agent-list\s*\{[^}]*max-height:\s*min\(200px, 28vh\)/)
+  assert.match(rail, /\.utility-agent-history-list\s*\{[^}]*max-height:\s*min\(220px, 32vh\)/)
+  assert.match(rail, /\.utility-card\s*\{[^}]*flex:\s*0 0 auto/)
+
+  const toggle = rail.match(/<button[^>]*class="utility-row utility-agent-history-toggle"[^>]*>([\s\S]*?)<\/button>/)?.[1] || ''
+  assert.deepEqual([...toggle.matchAll(/\{\{\s*(.*?)\s*\}\}/g)].map(match => match[1]), ["t('desktopPreviousAgents')", 'historicalAgents.length'])
+  assert.match(toggle, /<code class="utility-row-value">\s*\{\{ historicalAgents\.length \}\}\s*<\/code>/)
 })
 
 test('line totals include staged and unstaged changes, and mark unavailable counts', () => {
@@ -25,8 +69,50 @@ test('inline review selects the matching file or rename and prefers the working 
   const changes = [{ path: 'other', unstaged: 'M' }, { path: 'src/new.ts', oldPath: 'src/old.ts', staged: 'R' }]
   assert.equal(resolveWorkspacePath('/src/project', '/src/project/src/old.ts'), 'src/old.ts')
   assert.equal(resolveWorkspacePath('C:\\git\\Project', 'c:\\GIT\\project\\src\\old.ts', true), 'src/old.ts')
-  assert.equal(resolveWorkspacePath('/src/project', '/src/project-other/example.ts'), '/src/project-other/example.ts')
   assert.deepEqual(selectWorkspaceChange(changes, 'src/old.ts'), { path: 'src/new.ts', staged: true })
   assert.deepEqual(selectWorkspaceChange(changes, 'other'), { path: 'other', staged: false })
   assert.equal(selectWorkspaceChange([]), undefined)
+})
+
+test('file targets resolve to paths inside the current workspace', () => {
+  assert.equal(resolveWorkspacePath('/src/project', './docs/../src/App.vue'), 'src/App.vue')
+  assert.equal(resolveWorkspacePath('/src/project/', '/src/project/./src//App.vue'), 'src/App.vue')
+  assert.equal(resolveWorkspacePath('/', '/app.go'), 'app.go')
+  assert.equal(resolveWorkspacePath('C:\\Project', 'c:/project/src\\App.vue'), 'src/App.vue')
+  assert.equal(resolveWorkspacePath('\\\\Host\\Share\\Project', '//host/share/project/src/App.vue'), 'src/App.vue')
+
+  for (const path of ['../outside.ts', 'src/../../outside.ts', '/src/project/../other.ts', '/src/project-other/example.ts', '/src/Project/example.ts', '/src/project', 'C:/other/file.ts', '//host/root/file.ts']) {
+    assert.equal(resolveWorkspacePath('/src/project', path), undefined, path)
+  }
+  for (const path of ['..\\outside.ts', 'D:/Project/src/App.vue', 'C:/Other/src/App.vue', 'C:App.vue']) {
+    assert.equal(resolveWorkspacePath('C:\\Project', path), undefined, path)
+  }
+})
+
+test('file previews retain relative workspace paths and allow normalized absolute paths outside', () => {
+  assert.equal(resolveWorkspaceFilePreviewPath('/src/project', './src/App.vue'), 'src/App.vue')
+  assert.equal(resolveWorkspaceFilePreviewPath('/src/project', '../outside.ts'), '/src/outside.ts')
+  assert.equal(resolveWorkspaceFilePreviewPath('/src/project', '/var/tmp/note.txt'), '/var/tmp/note.txt')
+  assert.equal(resolveWorkspaceFilePreviewPath('C:\\Project', 'D:/Download/viewer/README.txt', true), 'D:/Download/viewer/README.txt')
+  assert.equal(resolveWorkspaceFilePreviewPath('C:\\Project', '..\\outside\\README.txt', true), 'C:/outside/README.txt')
+  assert.equal(resolveWorkspaceFilePreviewPath('/src/project', '../../outside.ts'), '/outside.ts')
+  assert.equal(resolveWorkspaceFilePreviewPath('/src/project', '../../../outside.ts'), undefined)
+  assert.equal(resolveWorkspaceFilePreviewPath('', 'notes.md'), undefined)
+  assert.equal(resolveWorkspaceFilePreviewPath('', '/home/alex/notes.md'), '/home/alex/notes.md')
+  assert.equal(resolveWorkspaceFilePreviewPath('', 'D:\\Downloads\\meeting notes.md'), 'D:/Downloads/meeting notes.md')
+  assert.equal(resolveWorkspaceFilePreviewPath('', '\\\\Host\\Share\\notes.md'), '//Host/Share/notes.md')
+})
+
+test('the rail disables VS Code until the desktop reports an installed editor', () => {
+  const rail = readFileSync(new URL('../src/components/home/WorkspaceUtilityRail.vue', import.meta.url), 'utf8')
+  const home = readFileSync(new URL('../src/pages/HomePage.vue', import.meta.url), 'utf8')
+  const drawer = readFileSync(new URL('../src/components/chat/WorkspaceDrawer.vue', import.meta.url), 'utf8')
+
+  assert.match(rail, /editorAvailable:\s*boolean/)
+  assert.match(rail, /:disabled="!directory \|\| !editorAvailable"/)
+  assert.match(rail, /desktopEditorUnavailable/)
+  assert.match(home, /desktop\.isEditorAvailable\(\)/)
+  assert.match(home, /:editor-available="editorAvailable"/)
+  assert.doesNotMatch(home, /workspaceFileOutsideWorkspace/)
+  assert.match(drawer, /isWindowsWorkspacePath\(requested\.path\) \|\| requested\.path\.startsWith\('\/'\)/)
 })

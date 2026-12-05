@@ -1,5 +1,5 @@
 import { inject, provide, type ComputedRef, type InjectionKey } from 'vue'
-import type { ToolCallItem } from '@/api/chat'
+import type { MessageItem, ToolCallItem } from '@/api/chat'
 import type { ReplyTimelineEntry } from '@/types/chat'
 
 export interface ToolCallLocation {
@@ -9,11 +9,13 @@ export interface ToolCallLocation {
 
 export interface ChatMessageContext {
   openWorkspaceDiff?: (path: string) => void
+  openWorkspaceFile?: (path: string, lineStart?: number, lineEnd?: number) => void
   openAgentDetails?: (id?: string, tool?: ToolCallLocation) => void
   sendToTerminal?: (code: string, language: string) => void
   waiting: ComputedRef<boolean>
   planGenerating: ComputedRef<boolean>
-  latestEditableUserMessageId: ComputedRef<string>
+  canEditUserMessage: (message: MessageItem) => boolean
+  rollingBackMessage: ComputedRef<boolean>
   isStreamingMessage: (messageId: string) => boolean
   getReplyToolCount: (messageId: string) => number
   getReplyToolSummary: (messageId: string) => string
@@ -31,7 +33,7 @@ export interface ChatMessageContext {
   approveToolCall: (toolCallId: string, approved: boolean) => void
   approveAllPendingToolCalls: () => void
   rejectAllPendingToolCalls: () => void
-  sendEditedMessage: (messageId: string, content: string) => Promise<boolean>
+  rollbackMessageForEdit: (messageId: string) => Promise<void>
   isFailedUserMessage: (messageId: string) => boolean
   isAssistantErrorMessage: (messageId: string) => boolean
   isChatAssistantAvatarAnimated: (messageId: string) => boolean

@@ -21,6 +21,9 @@ import (
 var ErrBlocked = errors.New("privacy policy blocked this request; nothing was sent")
 var placeholderRE = regexp.MustCompile(`(?i)\{\{\s*(SB_[A-Z0-9_]{1,24}_[0-9a-f]{32})\s*\}\}`)
 var unresolvedRE = regexp.MustCompile(`(?i)(?:\{\{\s*)?SB_[A-Z0-9_]+_[0-9a-f]{8,}`)
+var toolArgumentsPlaceholderStartRE = regexp.MustCompile(`(?i)\{\{\s*SB_`)
+
+const invalidToolArgumentsJSON = "__invalid_tool_arguments_json__"
 
 type transaction struct {
 	service          *Service
@@ -287,9 +290,12 @@ func decodeJSON(raw string) (any, error) {
 }
 
 func (t *transaction) maskJSON(ctx context.Context, raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "{}", nil
+	}
 	v, err := decodeJSON(raw)
 	if err != nil {
-		return "", errors.New("invalid tool arguments JSON")
+		return t.maskText(ctx, raw, "")
 	}
 	before := len(t.hits)
 	var walk func(any, string, int) (any, error)
@@ -356,9 +362,16 @@ func (t *transaction) restore(text string) (string, error) {
 }
 
 func (t *transaction) restoreJSON(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "{}", nil
+	}
 	v, err := decodeJSON(raw)
 	if err != nil {
-		return "", errors.New("model returned invalid tool arguments JSON")
+		// Keep malformed input invalid so the dispatcher rejects only this call.
+		if placeholderRE.MatchString(raw) || unresolvedRE.MatchString(raw) || toolArgumentsPlaceholderStartRE.MatchString(raw) {
+			return invalidToolArgumentsJSON, nil
+		}
+		return raw, nil
 	}
 	var walk func(any, int) (any, error)
 	walk = func(v any, depth int) (any, error) {

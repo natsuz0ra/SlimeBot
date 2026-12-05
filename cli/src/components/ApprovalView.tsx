@@ -7,6 +7,7 @@ import { Box, Text } from "ink";
 import { filterToolParamsForDetail, formatToolCallSummary, truncateText, wrapText } from "../utils/format.js";
 import { buildFileToolDisplay, isFileToolName } from "../utils/fileToolDisplay.js";
 import { CLI_ACCENT_COLOR } from "../utils/terminal.js";
+import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
 import { renderColorDiffRows } from "../native/colorDiff.js";
 import type { ApprovalReviewItem, ApprovalReviewStatus } from "../types.js";
 
@@ -30,8 +31,8 @@ interface ApprovalViewProps {
 
 export interface ApprovalQueueRow {
   index: string;
-  cursor: " " | "❯";
-  mark: "☐" | "☑";
+  cursor: " " | typeof CLI_SYMBOLS.user;
+  mark: " " | typeof CLI_SYMBOLS.success;
   toolLabel: string;
   riskLabel: "READ" | "WRITE" | "EXEC" | "TOOL";
   riskColor: "blue" | "yellow" | "magenta" | "gray";
@@ -39,8 +40,8 @@ export interface ApprovalQueueRow {
 }
 
 export interface ApprovalProgressDot {
-  symbol: "●" | "○";
-  color: "green" | "red" | "yellow" | "gray";
+  symbol: typeof CLI_SYMBOLS.success | typeof CLI_SYMBOLS.failure | typeof CLI_SYMBOLS.pending;
+  color: string;
 }
 
 const DETAIL_PREVIEW_LINES = 5;
@@ -108,8 +109,8 @@ export function buildApprovalQueueRows(
   const marked = new Set(markedApprovalIds);
   return items.map((item, index) => ({
     index: String(index + 1).padStart(2, "0"),
-    cursor: index === cursor ? "❯" : " ",
-    mark: marked.has(item.toolCallId) ? "☑" : "☐",
+    cursor: index === cursor ? CLI_SYMBOLS.user : " ",
+    mark: marked.has(item.toolCallId) ? CLI_SYMBOLS.success : " ",
     toolLabel: toolLabel(item),
     ...riskForTool(item),
     summary: truncateText(compactSummary(item), 76),
@@ -121,10 +122,9 @@ export function buildApprovalProgressDots(
   currentIndex = 0,
 ): ApprovalProgressDot[] {
   return items.map((item, index) => {
-    if (item.approvalStatus === "approved") return { symbol: "●", color: "green" };
-    if (item.approvalStatus === "rejected") return { symbol: "●", color: "red" };
-    if (index === currentIndex) return { symbol: "●", color: "yellow" };
-    return { symbol: "○", color: "gray" };
+    if (item.approvalStatus === "approved") return { symbol: CLI_SYMBOLS.success, color: CLI_THEME.success };
+    if (item.approvalStatus === "rejected") return { symbol: CLI_SYMBOLS.failure, color: CLI_THEME.toolError };
+    return { symbol: CLI_SYMBOLS.pending, color: index === currentIndex ? CLI_THEME.toolRunning : CLI_THEME.hint };
   });
 }
 
@@ -310,7 +310,7 @@ export function ApprovalView({
         {formatApprovalTitle(reviewIndex, reviewItems.length || approvalItems.length)}
       </Text>
       <Box>
-        <Text color="gray">Progress </Text>
+        <Text color={CLI_THEME.hint}>Progress </Text>
         {progressDots.map((dot, index) => (
           <Text key={index} color={dot.color}>
             {dot.symbol}{index < progressDots.length - 1 ? " " : ""}
@@ -354,10 +354,6 @@ export function ApprovalView({
       ) : (
         <Text color="gray">(no pending tool call)</Text>
       )}
-      <Text> </Text>
-      <Text color="gray">
-        Y approve | N reject | A approve all | R reject all
-      </Text>
     </Box>
   );
 }

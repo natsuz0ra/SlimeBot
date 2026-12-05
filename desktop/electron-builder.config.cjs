@@ -29,6 +29,9 @@ module.exports = {
     icon: 'resources/icon.icns',
     artifactName: 'SlimeBot-${version}-macos-${arch}.${ext}',
     hardenedRuntime: true,
+    extendInfo: {
+      NSMicrophoneUsageDescription: 'SlimeBot uses the microphone to transcribe voice input into the chat composer.',
+    },
     x64ArchFiles: 'Contents/Resources/bin/vendor/ripgrep/**',
     target: ['dmg'],
   },
@@ -41,6 +44,8 @@ module.exports = {
     oneClick: false,
     perMachine: false,
     allowToChangeInstallationDirectory: true,
+    installerLanguages: ['en_US', 'zh_CN'],
+    displayLanguageSelector: true,
     include: 'scripts/installer.nsh',
   },
   publish: { provider: 'github', owner: 'natsuz0ra', repo: 'SlimeBot' },

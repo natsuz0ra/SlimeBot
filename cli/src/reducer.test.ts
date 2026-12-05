@@ -1119,3 +1119,40 @@ test("editing a provider retains its branding and authentication metadata", () =
     presetId: "openrouter", icon: "github", regionId: "us", authHeader: "bearer", headers: { "X-Route": "route" },
   });
 });
+
+test("history paging replaces or prepends entries and tracks the older-page cursor", () => {
+	let state = reduce(initState(), {
+		type: "LOAD_HISTORY",
+		entries: [{ kind: "assistant", content: "newer" }],
+		hasMore: true,
+		cursor: { createdAt: "2026-12-05T10:00:00Z", seq: 20 },
+	});
+	assert.deepEqual(state.timeline, [{ kind: "assistant", content: "newer" }]);
+	assert.equal(state.historyHasMore, true);
+	assert.deepEqual(state.historyCursor, { createdAt: "2026-12-05T10:00:00Z", seq: 20 });
+	assert.equal(state.timelineExtraRows, 0);
+
+	state = reduce(state, { type: "TIMELINE_WINDOW_DELTA", delta: 40 });
+	assert.equal(state.timelineExtraRows, 40);
+
+	state = reduce(state, {
+		type: "PREPEND_HISTORY",
+		entries: [{ kind: "user", content: "older" }],
+		hasMore: false,
+		cursor: { createdAt: "2026-12-05T09:00:00Z", seq: 1 },
+	});
+	assert.deepEqual(state.timeline, [{ kind: "user", content: "older" }, { kind: "assistant", content: "newer" }]);
+	assert.equal(state.historyHasMore, false);
+	assert.deepEqual(state.historyCursor, { createdAt: "2026-12-05T09:00:00Z", seq: 1 });
+	assert.equal(state.timelineExtraRows, 40, "loading older history keeps the expanded window");
+
+	state = reduce(state, { type: "TIMELINE_WINDOW_DELTA", delta: -100 });
+	assert.equal(state.timelineExtraRows, 0, "the window never shrinks below the default size");
+	state = reduce(state, { type: "TIMELINE_WINDOW_DELTA", delta: 10 });
+	state = reduce(state, { type: "TIMELINE_WINDOW_RESET" });
+	assert.equal(state.timelineExtraRows, 0);
+
+	state = reduce(state, { type: "LOAD_HISTORY", entries: [] });
+	assert.equal(state.historyHasMore, false);
+	assert.equal(state.historyCursor, undefined);
+});

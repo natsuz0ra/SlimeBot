@@ -82,9 +82,18 @@ func (s *skillsTool) view(ctx context.Context, params map[string]any) (*ExecuteR
 	if name == "" {
 		return nil, fmt.Errorf("name is required")
 	}
-	content, _, err := runtime.ActivateSkill(name, map[string]struct{}{})
+	items, err := runtime.ListSkills()
 	if err != nil {
 		return nil, err
 	}
-	return &ExecuteResult{Output: content}, nil
+	for _, item := range items {
+		if !item.Hidden && item.Enabled && (item.ID == name || !item.ReadOnly && item.Name == name) {
+			content, _, err := runtime.ActivateSkill(item.ID, nil)
+			if err != nil {
+				return nil, err
+			}
+			return &ExecuteResult{Output: content}, nil
+		}
+	}
+	return nil, fmt.Errorf("skill not found: %s", name)
 }

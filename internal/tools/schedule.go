@@ -23,11 +23,15 @@ func (s *scheduleTool) Name() string {
 }
 
 func (s *scheduleTool) Description() string {
-	return "Create and manage scheduled chat tasks. Use it only after the user explicitly asks to schedule, remind, repeat, pause, resume, delete, or immediately run a task."
+	return "Manage scheduled chat tasks and inspect their runs or delivery targets. Change or trigger tasks only at the user's request."
 }
 
 func (s *scheduleTool) Commands() []Command {
 	idParam := CommandParam{Name: "task_id", Required: true, Description: "Scheduled task ID.", Example: "b9e4a2d1"}
+	workingDirectory := CommandParam{Name: "working_directory", Description: "Optional directory for each run. Leave empty to use the source session directory."}
+	timezone := CommandParam{Name: "timezone", Description: "IANA timezone for the schedule. Defaults to Local.", Example: "Asia/Shanghai"}
+	deliveryTarget := CommandParam{Name: "delivery_target", Description: "local (default), origin (send here when requested in a messaging chat), a platform ID for its homeChannel, or platform:chat_id for a specific chat. Use schedule__targets to inspect routes.", Example: "telegram:-1001234567"}
+	deliveryThread := CommandParam{Name: "delivery_thread_id", Description: "Optional platform-specific thread/topic ID. Keep it separate from delivery_target."}
 	scheduleKind := CommandParam{
 		Name:        "schedule_kind",
 		Required:    true,
@@ -51,9 +55,16 @@ func (s *scheduleTool) Commands() []Command {
 				{Name: "thinking_level", Required: false, Description: "Optional thinking level: off, minimal, low, medium, high, xhigh, max. Defaults to off.", Example: "off"},
 				{Name: "approval_mode", Required: false, Description: "Optional approval mode for runs. Defaults to auto.", Example: "auto", Schema: map[string]any{"type": "string", "enum": []string{"standard", "auto_review", "auto"}}},
 				{Name: "max_runs", Required: false, Description: "Optional maximum run count. 0 means unlimited.", Example: "0", Schema: map[string]any{"type": "integer", "minimum": 0}},
+				workingDirectory, timezone, deliveryTarget, deliveryThread,
 			},
 		},
 		{Name: "list", Description: "List scheduled tasks.", Params: []CommandParam{{Name: "include_inactive", Required: false, Description: "Whether to include paused and completed tasks.", Example: "true", Schema: map[string]any{"type": "boolean"}}}},
+		{Name: "runs", Description: "Inspect recent scheduled runs, their answer previews and delivery outcomes.", Params: []CommandParam{
+			{Name: "task_id", Description: "Optional scheduled task ID to filter by."},
+			{Name: "status", Description: "Optional execution status.", Schema: map[string]any{"type": "string", "enum": []string{"running", "ok", "error", "interrupted"}}},
+			{Name: "limit", Description: "Maximum number of runs, defaults to 20.", Schema: map[string]any{"type": "integer", "minimum": 1, "maximum": 50}},
+		}},
+		{Name: "targets", Description: "List enabled messaging platforms, connection status, default chat availability, push mode, and recent chats."},
 		{Name: "pause", Description: "Pause a scheduled task.", Params: []CommandParam{idParam}},
 		{Name: "resume", Description: "Resume a paused scheduled task and compute a new future run time.", Params: []CommandParam{idParam}},
 		{Name: "delete", Description: "Delete a scheduled task and its run history.", Params: []CommandParam{idParam}},
@@ -74,6 +85,7 @@ func (s *scheduleTool) Commands() []Command {
 				{Name: "thinking_level", Required: false, Description: "New thinking level.", Example: "off"},
 				{Name: "approval_mode", Required: false, Description: "New approval mode.", Example: "auto", Schema: map[string]any{"type": "string", "enum": []string{"standard", "auto_review", "auto"}}},
 				{Name: "max_runs", Required: false, Description: "New maximum run count. 0 means unlimited.", Example: "0", Schema: map[string]any{"type": "integer", "minimum": 0}},
+				workingDirectory, timezone, deliveryTarget, deliveryThread,
 			},
 		},
 	}
@@ -86,16 +98,38 @@ func (s *scheduleTool) Execute(ctx context.Context, command string, params map[s
 	}
 	switch strings.TrimSpace(command) {
 	case "create":
+		deliveryTarget := paramStringTrim(params, "delivery_target")
+		var originJSON string
+		if origin := turnToolRuntimeFromContext(ctx).PlatformOrigin; origin != nil && strings.EqualFold(deliveryTarget, domain.ScheduledTaskDeliveryOriginTarget) {
+			raw, err := json.Marshal(origin)
+			if err != nil {
+				return &ExecuteResult{Error: err.Error()}, nil
+			}
+			originJSON = string(raw)
+		}
 		return scheduleOutput(service.Create(ctx, domain.ScheduledTaskCreateInput{
-			Name:          paramStringTrim(params, "name"),
-			Prompt:        paramStringTrim(params, "prompt"),
-			SessionID:     sessionIDParam(ctx, params),
-			Schedule:      scheduleSpecFromParams(params),
-			ModelConfigID: paramStringTrim(params, "model_config_id"),
-			ThinkingLevel: paramStringTrim(params, "thinking_level"),
-			ApprovalMode:  paramStringTrim(params, "approval_mode"),
-			MaxRuns:       intParam(params, "max_runs"),
+			Name:               paramStringTrim(params, "name"),
+			Prompt:             paramStringTrim(params, "prompt"),
+			SessionID:          sessionIDParam(ctx, params),
+			Schedule:           scheduleSpecFromParams(params),
+			ModelConfigID:      paramStringTrim(params, "model_config_id"),
+			ThinkingLevel:      paramStringTrim(params, "thinking_level"),
+			ApprovalMode:       paramStringTrim(params, "approval_mode"),
+			MaxRuns:            intParam(params, "max_runs"),
+			WorkingDirectory:   paramStringTrim(params, "working_directory"),
+			Timezone:           paramStringTrim(params, "timezone"),
+			DeliveryTarget:     deliveryTarget,
+			DeliveryThreadID:   paramStringTrim(params, "delivery_thread_id"),
+			DeliveryOriginJSON: originJSON,
 		}))
+	case "runs":
+		return scheduleOutput(service.ListRuns(ctx, paramStringTrim(params, "task_id"), paramStringTrim(params, "status"), intParam(params, "limit"), 0))
+	case "targets":
+		lister := turnToolRuntimeFromContext(ctx).PlatformDeliveryTargets
+		if lister == nil {
+			return &ExecuteResult{Error: "message platform delivery targets are unavailable"}, nil
+		}
+		return scheduleOutput(lister.ListDeliverableTargets(ctx))
 	case "list":
 		items, err := service.List(ctx, boolParam(params, "include_inactive"))
 		if err != nil {
@@ -118,38 +152,23 @@ func (s *scheduleTool) Execute(ctx context.Context, command string, params map[s
 		return scheduleOutput(service.Trigger(ctx, paramStringTrim(params, "task_id")))
 	case "update":
 		taskID := paramStringTrim(params, "task_id")
-		input := domain.ScheduledTaskUpdateInput{}
-		if hasParam(params, "name") {
-			value := paramStringTrim(params, "name")
-			input.Name = &value
-		}
-		if hasParam(params, "prompt") {
-			value := paramStringTrim(params, "prompt")
-			input.Prompt = &value
-		}
-		if hasParam(params, "session_id") {
-			value := paramStringTrim(params, "session_id")
-			input.SessionID = &value
+		input := domain.ScheduledTaskUpdateInput{
+			Name:             optionalScheduleText(params, "name"),
+			Prompt:           optionalScheduleText(params, "prompt"),
+			SessionID:        optionalScheduleText(params, "session_id"),
+			WorkingDirectory: optionalScheduleText(params, "working_directory"),
+			Timezone:         optionalScheduleText(params, "timezone"),
+			ModelConfigID:    optionalScheduleText(params, "model_config_id"),
+			ThinkingLevel:    optionalScheduleText(params, "thinking_level"),
+			ApprovalMode:     optionalScheduleText(params, "approval_mode"),
+			DeliveryTarget:   optionalScheduleText(params, "delivery_target"),
+			DeliveryThreadID: optionalScheduleText(params, "delivery_thread_id"),
 		}
 		spec, specErr := scheduleSpecForUpdate(ctx, service, taskID, params)
 		if specErr != nil {
 			return &ExecuteResult{Error: specErr.Error()}, nil
 		}
-		if spec != nil {
-			input.Schedule = spec
-		}
-		if hasParam(params, "model_config_id") {
-			value := paramStringTrim(params, "model_config_id")
-			input.ModelConfigID = &value
-		}
-		if hasParam(params, "thinking_level") {
-			value := paramStringTrim(params, "thinking_level")
-			input.ThinkingLevel = &value
-		}
-		if hasParam(params, "approval_mode") {
-			value := paramStringTrim(params, "approval_mode")
-			input.ApprovalMode = &value
-		}
+		input.Schedule = spec
 		if hasParam(params, "max_runs") {
 			value := intParam(params, "max_runs")
 			input.MaxRuns = &value
@@ -158,6 +177,14 @@ func (s *scheduleTool) Execute(ctx context.Context, command string, params map[s
 	default:
 		return &ExecuteResult{Error: fmt.Sprintf("unknown schedule command: %s", command)}, nil
 	}
+}
+
+func optionalScheduleText(params map[string]any, key string) *string {
+	if !hasParam(params, key) {
+		return nil
+	}
+	value := paramStringTrim(params, key)
+	return &value
 }
 
 func scheduleOutput(task any, err error) (*ExecuteResult, error) {

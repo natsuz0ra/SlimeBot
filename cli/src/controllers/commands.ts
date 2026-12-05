@@ -40,10 +40,12 @@ export interface CliCommandHandlers {
   loadMemory: () => Promise<void>;
   background?: (input: string) => void | Promise<void>;
   checkpoint?: (input: string) => Promise<void>;
+  editMessage?: () => Promise<void>;
   compactContext?: () => Promise<void>;
   showContext?: () => Promise<void>;
   usage?: () => Promise<void>;
   privacy?: (input: string) => Promise<void>;
+  computer?: (input: string) => Promise<void>;
   resetMemory: (target: string) => Promise<void>;
   loadUpdate: () => Promise<void>;
   loadSkills: () => Promise<void>;
@@ -68,6 +70,11 @@ export async function runCliCommand(raw: string, handlers: CliCommandHandlers): 
   }
   if (cmd === "/rewind" || cmd.startsWith("/rewind ")) {
     if (handlers.checkpoint) await handlers.checkpoint(cmd.slice(7).trim());
+    else handlers.unknownCommand(cmd);
+    return;
+  }
+  if (cmd === "/edit") {
+    if (handlers.editMessage) await handlers.editMessage();
     else handlers.unknownCommand(cmd);
     return;
   }
@@ -124,6 +131,11 @@ export async function runCliCommand(raw: string, handlers: CliCommandHandlers): 
   }
   if (cmd === "/privacy" || cmd.startsWith("/privacy ")) {
     if (handlers.privacy) await handlers.privacy(cmd.slice(8).trim());
+    else handlers.unknownCommand(cmd);
+    return;
+  }
+  if (cmd === "/computer" || cmd.startsWith("/computer ")) {
+    if (handlers.computer) await handlers.computer(cmd.slice(9).trim());
     else handlers.unknownCommand(cmd);
     return;
   }

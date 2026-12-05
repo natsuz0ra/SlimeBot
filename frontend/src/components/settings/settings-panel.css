@@ -370,32 +370,6 @@ button.account-edit-btn:hover {
   box-shadow: var(--focus-ring-shadow);
 }
 
-.memory-help-tooltip {
-  position: fixed;
-  transform: translate(-50%, -100%);
-  width: min(260px, calc(100vw - 32px));
-  max-width: calc(100vw - 32px);
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.78);
-  color: #fff;
-  font-size: 12px;
-  line-height: 20px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  pointer-events: none;
-  z-index: 99999;
-}
-
-.memory-tooltip-fade-enter-active,
-.memory-tooltip-fade-leave-active {
-  transition: opacity 150ms;
-}
-
-.memory-tooltip-fade-enter-from,
-.memory-tooltip-fade-leave-to {
-  opacity: 0;
-}
-
 .memory-summary-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

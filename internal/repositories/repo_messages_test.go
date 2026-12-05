@@ -380,3 +380,169 @@ func TestUpdateUserMessageAndPruneAfter_RejectsAssistantMessage(t *testing.T) {
 		t.Fatal("expected editing assistant message to fail")
 	}
 }
+
+func addRollbackTestTurn(t *testing.T, repo *Repository, sessionID, label string) (user, assistant *domain.Message) {
+	t.Helper()
+	ctx := context.Background()
+	user, err := repo.AddMessageWithInput(ctx, domain.AddMessageInput{SessionID: sessionID, Role: "user", Content: "prompt " + label})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistant, err = repo.AddMessageWithInput(ctx, domain.AddMessageInput{SessionID: sessionID, Role: "assistant", Content: "answer " + label})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []any{
+		&domain.ToolCallRecord{ID: "tool-" + label, SessionID: sessionID, RequestID: label, AssistantMessageID: &assistant.ID},
+		&domain.ThinkingRecord{ID: "think-" + label, SessionID: sessionID, RequestID: label, AssistantMessageID: &assistant.ID},
+		&domain.TeamRun{ID: "team-" + label, SessionID: sessionID, RequestID: label, AssistantMessageID: &assistant.ID},
+		&domain.TeamMemberRun{ID: "member-" + label, TeamRunID: "team-" + label},
+	} {
+		if err := repo.db.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return user, assistant
+}
+
+func assertRollbackTestArtifacts(t *testing.T, repo *Repository, label string, want int64) {
+	t.Helper()
+	for _, record := range []struct {
+		model any
+		id    string
+	}{
+		{&domain.ToolCallRecord{}, "tool-" + label},
+		{&domain.ThinkingRecord{}, "think-" + label},
+		{&domain.TeamRun{}, "team-" + label},
+		{&domain.TeamMemberRun{}, "member-" + label},
+	} {
+		var count int64
+		if err := repo.db.Model(record.model).Where("id = ?", record.id).Count(&count).Error; err != nil || count != want {
+			t.Fatalf("%s: count = %d, want %d, error = %v", record.id, count, want, err)
+		}
+	}
+}
+
+func TestRollbackFromUserMessage_DeletesTargetAndTail(t *testing.T) {
+	repo := New(NewSQLiteDBTest(t, "repo_messages_rollback"))
+	ctx := context.Background()
+	session, err := repo.CreateSession(ctx, "rollback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, earlierReply := addRollbackTestTurn(t, repo, session.ID, "earlier")
+	target, tail := addRollbackTestTurn(t, repo, session.ID, "tail")
+	for _, msg := range []*domain.Message{first, earlierReply, target, tail} {
+		record := domain.ContextEntry{ScopeID: session.ID, MessageSeq: msg.Seq, SourceMessageID: msg.ID, Payload: "{}"}
+		if err := repo.db.Create(&record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.db.Create(&domain.ContextCheckpoint{ID: "checkpoint", ScopeID: session.ID, Status: "committed", Active: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertSessionContextSummary(ctx, &domain.SessionContextSummary{SessionID: session.ID, Summary: "summary", SummarizedUntilSeq: tail.Seq}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.db.Model(&domain.ContextHead{}).Where("scope_id = ?", session.ID).Updates(map[string]any{
+		"frozen_prefix_json": "prefix", "prefix_meta_json": "meta", "cache_state_json": "cache",
+		"pinned_tools_json": "pinned", "last_tools_json": "tools", "tool_stubs_json": "stubs",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	beforeHead, err := repo.GetContextHead(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldUpdate := time.Now().Add(-time.Hour)
+	if err := repo.db.Model(session).UpdateColumns(map[string]any{
+		"updated_at": oldUpdate, "acp_agent_id": "agent", "acp_remote_session_id": "old-remote",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	rolledBack, err := repo.RollbackFromUserMessage(ctx, session.ID, target.ID)
+	if err != nil || rolledBack.ID != target.ID || rolledBack.Content != target.Content || rolledBack.Seq != target.Seq {
+		t.Fatalf("rollback returned %+v, err = %v", rolledBack, err)
+	}
+	messages, err := repo.ListAllSessionMessages(ctx, session.ID, 0)
+	if err != nil || len(messages) != 2 || messages[0].ID != first.ID || messages[1].ID != earlierReply.ID {
+		t.Fatalf("remaining history = %+v, err = %v", messages, err)
+	}
+	assertRollbackTestArtifacts(t, repo, "earlier", 1)
+	assertRollbackTestArtifacts(t, repo, "tail", 0)
+	if _, err := repo.GetSessionContextSummary(ctx, session.ID, ""); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("summary lookup error = %v", err)
+	}
+	snapshot, err := repo.GetContextSnapshot(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Entries) != 2 || snapshot.Entries[0].SourceMessageID != first.ID || snapshot.Entries[1].SourceMessageID != earlierReply.ID {
+		t.Fatalf("remaining context entries = %+v", snapshot.Entries)
+	}
+	if len(snapshot.Checkpoints) != 0 || snapshot.LastAttempt == nil || snapshot.LastAttempt.Active || snapshot.LastAttempt.Status != "superseded" {
+		t.Fatalf("checkpoints after rollback = %+v, last attempt = %+v", snapshot.Checkpoints, snapshot.LastAttempt)
+	}
+	head := snapshot.Head
+	if head.HistoryRevision != beforeHead.HistoryRevision+1 || head.ProjectionRevision != beforeHead.ProjectionRevision+1 ||
+		head.FrozenPrefixJSON != "" || head.PrefixMetaJSON != "" || head.CacheStateJSON != "" ||
+		head.PinnedToolsJSON != "" || head.LastToolsJSON != "" || head.ToolStubsJSON != "" {
+		t.Fatalf("context head after rollback = %+v", head)
+	}
+	updated, err := repo.GetSessionByID(ctx, session.ID)
+	if err != nil || !updated.UpdatedAt.After(oldUpdate) || updated.ACPRemoteSessionID != "" || updated.ACPAgentID == nil || *updated.ACPAgentID != "agent" {
+		t.Fatalf("session after rollback = %+v, err = %v", updated, err)
+	}
+}
+
+func TestRollbackFromUserMessage_EarlierUserMessageDeletesAllFollowingTurns(t *testing.T) {
+	repo := New(NewSQLiteDBTest(t, "repo_messages_rollback_earlier"))
+	ctx := context.Background()
+	session, err := repo.CreateSession(ctx, "rollback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _ := addRollbackTestTurn(t, repo, session.ID, "target")
+	addRollbackTestTurn(t, repo, session.ID, "later")
+	other, err := repo.CreateSession(ctx, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addRollbackTestTurn(t, repo, other.ID, "other")
+
+	if _, err := repo.RollbackFromUserMessage(ctx, session.ID, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := repo.ListAllSessionMessages(ctx, session.ID, 0)
+	if err != nil || len(messages) != 0 {
+		t.Fatalf("expected empty history, got %+v, err = %v", messages, err)
+	}
+	assertRollbackTestArtifacts(t, repo, "target", 0)
+	assertRollbackTestArtifacts(t, repo, "later", 0)
+	assertRollbackTestArtifacts(t, repo, "other", 1)
+}
+
+func TestRollbackFromUserMessage_RejectsAssistantAndMissing(t *testing.T) {
+	repo := New(NewSQLiteDBTest(t, "repo_messages_rollback_reject"))
+	ctx := context.Background()
+	session, err := repo.CreateSession(ctx, "rollback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, assistant := addRollbackTestTurn(t, repo, session.ID, "kept")
+	if _, err := repo.RollbackFromUserMessage(ctx, session.ID, assistant.ID); !errors.Is(err, apperrors.ErrInvalidInput) {
+		t.Fatalf("assistant rollback error = %v", err)
+	}
+	if _, err := repo.RollbackFromUserMessage(ctx, session.ID, "missing"); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("missing message rollback error = %v", err)
+	}
+	if _, err := repo.RollbackFromUserMessage(ctx, "other-session", user.ID); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("cross-session rollback error = %v", err)
+	}
+	messages, err := repo.ListAllSessionMessages(ctx, session.ID, 0)
+	if err != nil || len(messages) != 2 {
+		t.Fatalf("rejected rollbacks left messages = %+v, err = %v", messages, err)
+	}
+	assertRollbackTestArtifacts(t, repo, "kept", 1)
+}

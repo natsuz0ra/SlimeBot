@@ -1,4 +1,3 @@
-export const MAX_CHAT_UPLOAD_FILES = 5
 export const MAX_CHAT_UPLOAD_BYTES = 10 * 1024 * 1024
 
 const GENERIC_CLIPBOARD_NAMES = new Set([
@@ -29,7 +28,6 @@ export interface MergeFilesResult {
   files: File[]
   addedCount: number
   skippedTooLarge: string[]
-  skippedOverflow: number
 }
 
 export interface ClipboardDataLike {
@@ -108,22 +106,16 @@ export function extractPastedFiles(clipboardData: ClipboardDataLike | null | und
 export function mergePendingFiles(
   existing: File[],
   incoming: File[],
-  limits: { maxFiles?: number; maxBytes?: number } = {},
+  limits: { maxBytes?: number } = {},
 ): MergeFilesResult {
-  const maxFiles = limits.maxFiles ?? MAX_CHAT_UPLOAD_FILES
   const maxBytes = limits.maxBytes ?? MAX_CHAT_UPLOAD_BYTES
   const files = [...existing]
   const skippedTooLarge: string[] = []
-  let skippedOverflow = 0
   let addedCount = 0
 
   for (const file of incoming) {
     if (file.size > maxBytes) {
       skippedTooLarge.push(file.name)
-      continue
-    }
-    if (files.length >= maxFiles) {
-      skippedOverflow += 1
       continue
     }
     files.push(file)
@@ -134,6 +126,5 @@ export function mergePendingFiles(
     files,
     addedCount,
     skippedTooLarge,
-    skippedOverflow,
   }
 }

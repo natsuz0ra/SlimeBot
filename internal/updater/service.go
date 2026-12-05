@@ -60,7 +60,7 @@ func NewService(opts ServiceOptions) *Service {
 			webBaseURL = "https://github.com"
 		}
 	}
-	token := githubToken(opts.GitHubToken)
+	token := ResolveGitHubToken(opts.GitHubToken)
 	client := opts.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 20 * time.Second}

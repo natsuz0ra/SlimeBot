@@ -79,26 +79,12 @@ export function selectThinkingLevel(want: string, capability?: ThinkingCapabilit
 
 export function buildThinkingOptions(
   capability: ThinkingCapability | undefined,
-  t: (key: string, params?: Record<string, unknown>) => string,
+  t: (key: string) => string,
 ) {
-  const wireSupported = capability?.mode !== 'toggle' && capability?.levels?.length
-    ? availableThinkingLevels(capability)
-    : null
-  return selectableThinkingLevels(capability).map(value => {
-    const baseLabel = t(capability?.mode === 'toggle' && value === 'high' ? 'thinkingOn' : labels[value])
-    if (wireSupported && value !== 'off' && !wireSupported.includes(value)) {
-      const wireLevel = fitThinkingLevel(value, capability)
-      if (wireLevel !== value) {
-        const wireLabel = t(labels[wireLevel])
-        const formatted = t('thinkingClampedHint', { label: baseLabel, wire: wireLabel })
-        return {
-          value,
-          label: formatted === 'thinkingClampedHint' ? `${baseLabel} (${wireLabel})` : formatted,
-        }
-      }
-    }
-    return { value, label: baseLabel }
-  })
+  return selectableThinkingLevels(capability).map(value => ({
+    value,
+    label: t(capability?.mode === 'toggle' && value === 'high' ? 'thinkingOn' : labels[value]),
+  }))
 }
 
 export function fixedThinkingLabel(capability: ThinkingCapability | undefined, t: (key: string) => string) {

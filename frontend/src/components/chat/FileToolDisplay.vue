@@ -137,7 +137,7 @@ function marker(kind: string) {
 
 .file-tool-action {
   color: var(--tool-content-text);
-  font-size: 14px;
+  font-size: 12.5px;
   font-weight: 700;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -171,7 +171,7 @@ function marker(kind: string) {
   border-radius: 0;
   padding: 1px 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--tool-detail-body-text);
 }

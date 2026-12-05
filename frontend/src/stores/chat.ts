@@ -1,16 +1,18 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import { sessionAPI, type ChatSearchHit, type MessageAttachmentItem, type MessageItem, type SessionItem, type UploadedAttachmentItem } from '@/api/chat'
-import { isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
+import { isMessagePlatformSessionId, isRoutedPlatformSessionId } from '@/utils/messagePlatformSessions'
 import { i18n } from '@/i18n'
 import { createClientId } from '@/utils/uuid'
 import { isImageFile } from '@/utils/chatAttachments'
+import { withAttachmentPreviews } from '@/utils/attachmentPreviews'
 import { reconcilePersistedUserMessages } from '@/utils/messageEditing'
 import { markToolApprovalDecision } from '@/utils/toolApprovals'
 import { acpAgentIdFromEngine } from '@/utils/acp'
+import { clampOlderHistoryPageSize } from '@/utils/historyPagination'
 import { createChatSessionRuntime } from './chatSessionRuntime'
 
-const HISTORY_PAGE_SIZE = 10
+const INITIAL_HISTORY_PAGE_SIZE = 20
 const MAX_SESSION_PAGE_SIZE = 100
 
 export const useChatStore = defineStore('chat', () => {
@@ -30,6 +32,10 @@ export const useChatStore = defineStore('chat', () => {
 
   function setDraftWorkingDirectory(path: string) {
     if (currentSessionId.value || creatingSession.value) return
+    rememberDraftWorkingDirectory(path)
+  }
+
+  function rememberDraftWorkingDirectory(path: string) {
     draftWorkingDirectory.value = path
     if (path) window.localStorage.setItem('slimebot:last-working-directory', path)
     else window.localStorage.removeItem('slimebot:last-working-directory')
@@ -100,9 +106,10 @@ export const useChatStore = defineStore('chat', () => {
     if (!id) return
     const runtime = sessionRuntimes.get(id)
     if (!runtime) return
+    const revision = runtime.historyRollbackRevision.value
     try {
       const items = await sessionAPI.historyNav(id)
-      if (sessionRuntimes.get(id) !== runtime) return
+      if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision) return
       runtime.historyNavItems.value = items
       reconcilePersistedUserMessages(runtime.messages.value, items, runtime.failedUserMessageIds.value)
       return
@@ -115,7 +122,7 @@ export const useChatStore = defineStore('chat', () => {
     if (!hasOptimisticUser) return
     try {
       const payload = await sessionAPI.history(id, { limit: 6 })
-      if (sessionRuntimes.get(id) !== runtime) return
+      if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision) return
       const persistedUsers = (payload.messages || []).filter((msg) => msg.role === 'user')
       reconcilePersistedUserMessages(runtime.messages.value, persistedUsers, runtime.failedUserMessageIds.value)
     } catch {
@@ -128,13 +135,16 @@ export const useChatStore = defineStore('chat', () => {
     activeRuntime.value.connectSocket()
   }
 
-  function releaseIdleSocket() {
-    if (!activeRuntime.value.waiting.value && !activeRuntime.value.backgroundTaskCount.value) activeRuntime.value.closeSocket()
+  function releaseIdleSocket(nextSessionId?: string) {
+    const leavingSession = !nextSessionId || nextSessionId !== currentSessionId.value
+    if (leavingSession && !activeRuntime.value.waiting.value && !activeRuntime.value.backgroundTaskCount.value) {
+      activeRuntime.value.closeSocket()
+    }
     if (sessionRuntimes.size <= 20) return
     for (const [id, runtime] of sessionRuntimes) {
       if (sessionRuntimes.size <= 20) break
       const latest = runtime.messages.value[runtime.messages.value.length - 1]
-      if (id === currentSessionId.value || runtime.waiting.value || runtime.backgroundTaskCount.value > 0 || runtime.pendingPlanConfirmation.value || unreadSessionIds.value.has(id) || (latest && runtime.assistantErrorIds.value.has(latest.id))) continue
+      if (id === currentSessionId.value || runtime.waiting.value || runtime.rollingBackMessage.value || runtime.backgroundTaskCount.value > 0 || runtime.pendingPlanConfirmation.value || unreadSessionIds.value.has(id) || (latest && runtime.assistantErrorIds.value.has(latest.id))) continue
       runtime.closeSocket()
       sessionRuntimes.delete(id)
       sessionMetadata.delete(id)
@@ -185,6 +195,8 @@ export const useChatStore = defineStore('chat', () => {
   const isSocketReady = computed(() => activeRuntime.value.isSocketReady.value)
   const pendingApprovalToolCallIds = computed(() => activeRuntime.value.pendingApprovalToolCallIds.value)
   const latestEditableUserMessageId = computed(() => activeRuntime.value.latestEditableUserMessageId.value)
+  const rollingBackMessage = computed(() => activeRuntime.value.rollingBackMessage.value)
+  const isEditableUserMessage = (message: MessageItem) => activeRuntime.value.isEditableUserMessage(message)
   const resetSessionRuntimeState = (...args: Parameters<ReturnType<typeof createSessionRuntime>['resetSessionRuntimeState']>) => activeRuntime.value.resetSessionRuntimeState(...args)
   const clearPromptSuggestion = (...args: Parameters<ReturnType<typeof createSessionRuntime>['clearPromptSuggestion']>) => activeRuntime.value.clearPromptSuggestion(...args)
   const clearContextUsage = (...args: Parameters<ReturnType<typeof createSessionRuntime>['clearContextUsage']>) => activeRuntime.value.clearContextUsage(...args)
@@ -195,6 +207,9 @@ export const useChatStore = defineStore('chat', () => {
   const toggleTodoPanel = (...args: Parameters<ReturnType<typeof createSessionRuntime>['toggleTodoPanel']>) => activeRuntime.value.toggleTodoPanel(...args)
   const resetHistoryState = (...args: Parameters<ReturnType<typeof createSessionRuntime>['resetHistoryState']>) => activeRuntime.value.resetHistoryState(...args)
   const materializeMessages = (...args: Parameters<ReturnType<typeof createSessionRuntime>['materializeMessages']>) => activeRuntime.value.materializeMessages(...args)
+  // History attachments only carry metadata; point their images at the retained bytes.
+  const materializeHistory = (sessionId: string, items: Parameters<ReturnType<typeof createSessionRuntime>['materializeMessages']>[0]) =>
+    withAttachmentPreviews(sessionId, materializeMessages(items))
   const rebuildReplyBatchesFromHistory = (...args: Parameters<ReturnType<typeof createSessionRuntime>['rebuildReplyBatchesFromHistory']>) => activeRuntime.value.rebuildReplyBatchesFromHistory(...args)
   const mergeReplyBatchesFromHistory = (...args: Parameters<ReturnType<typeof createSessionRuntime>['mergeReplyBatchesFromHistory']>) => activeRuntime.value.mergeReplyBatchesFromHistory(...args)
   const isStreamingMessage = (...args: Parameters<ReturnType<typeof createSessionRuntime>['isStreamingMessage']>) => activeRuntime.value.isStreamingMessage(...args)
@@ -205,9 +220,10 @@ export const useChatStore = defineStore('chat', () => {
     sessionPageSize.value = Math.min(Math.max(size, 10), MAX_SESSION_PAGE_SIZE)
   }
 
-  async function loadSessions() {
+  async function loadSessions(keepLoadedWindow = false) {
+    const limit = keepLoadedWindow ? Math.max(sessionPageSize.value, sessions.value.length) : sessionPageSize.value
     hasMoreSessions.value = false
-    const res = await sessionAPI.list({ limit: sessionPageSize.value, offset: 0 })
+    const res = await sessionAPI.list({ limit, offset: 0 })
     sessions.value = res.sessions
     hasMoreSessions.value = res.hasMore
   }
@@ -258,13 +274,17 @@ export const useChatStore = defineStore('chat', () => {
   function resetToNewSession(workingDirectory?: string) {
     historyGeneration++
     searchSelection.value = undefined
-    releaseIdleSocket()
-    // Keep any running session's channel alive when opening a new draft.
-    draftRuntime.value.closeSocket()
-    draftRuntime.value = createSessionRuntime()
+    const alreadyDraft = !currentSessionId.value
+    if (!alreadyDraft || draftRuntime.value.waiting.value || !socketEnabled) {
+      releaseIdleSocket()
+      draftRuntime.value.closeSocket()
+      draftRuntime.value = createSessionRuntime()
+    }
     currentSessionId.value = undefined
-    if (socketEnabled) connectSocket()
-    draftWorkingDirectory.value = workingDirectory ?? window.localStorage.getItem('slimebot:last-working-directory') ?? ''
+    if (socketEnabled && connectionStatus.value === 'disconnected') connectSocket()
+    if (connectionStatus.value === 'connected') connectionError.value = ''
+    if (workingDirectory !== undefined) rememberDraftWorkingDirectory(workingDirectory)
+    else draftWorkingDirectory.value = window.localStorage.getItem('slimebot:last-working-directory') ?? ''
     messages.value = []
     clearContextUsage()
     resetSessionRuntimeState()
@@ -301,10 +321,11 @@ export const useChatStore = defineStore('chat', () => {
     loadingOlderHistory.value = false
     loadingNewerMessages.value = false
     const cached = sessionRuntimes.get(id)
+    const rollbackRevision = cached?.historyRollbackRevision.value
     const latestCachedMessage = cached?.messages.value[cached.messages.value.length - 1]
     const preserveRuntime = () => cached && (cached.waiting.value || cached.backgroundTaskCount.value > 0 || cached.pendingPlanConfirmation.value || (latestCachedMessage && cached.assistantErrorIds.value.has(latestCachedMessage.id)))
     if (preserveRuntime() && cached && cached.messages.value.length > 0 && (!target?.messageId || cached.messages.value.some((item) => item.id === target.messageId))) {
-      releaseIdleSocket()
+      releaseIdleSocket(id)
       currentSessionId.value = id
       focusedMessageId.value = target?.messageId || ''
       searchSelection.value = sessionMetadata.get(id)
@@ -314,18 +335,18 @@ export const useChatStore = defineStore('chat', () => {
       return
     }
     try {
-      const selected = isMessagePlatformSessionId(id) ? undefined : await sessionAPI.get(id)
+      const selected = !isMessagePlatformSessionId(id) || isRoutedPlatformSessionId(id) ? await sessionAPI.get(id) : undefined
       const history = await sessionAPI.history(id, target?.messageId ? {
-        limit: HISTORY_PAGE_SIZE, before: target.createdAt, beforeSeq: target.seq! + 1,
-      } : { limit: HISTORY_PAGE_SIZE })
+        limit: INITIAL_HISTORY_PAGE_SIZE, before: target.createdAt, beforeSeq: target.seq! + 1,
+      } : { limit: INITIAL_HISTORY_PAGE_SIZE })
       const newer = target?.messageId ? await sessionAPI.history(id, {
-        limit: HISTORY_PAGE_SIZE, after: target.createdAt, afterSeq: target.seq,
+        limit: INITIAL_HISTORY_PAGE_SIZE, after: target.createdAt, afterSeq: target.seq,
       }) : undefined
-      if (generation !== historyGeneration) return
+      if (generation !== historyGeneration || rollbackRevision !== cached?.historyRollbackRevision.value) return
       if (target?.messageId && !history.messages.some((item) => item.id === target.messageId)) {
         throw new Error('Search result no longer exists')
       }
-      releaseIdleSocket()
+      releaseIdleSocket(id)
       if (selected) {
         sessionMetadata.set(id, selected)
         const listItem = sessions.value.find((session) => session.id === id)
@@ -334,10 +355,10 @@ export const useChatStore = defineStore('chat', () => {
       currentSessionId.value = id
       // Search may load an older page while the live reply continues. Keep its runtime intact.
       if (preserveRuntime() && cached) {
-        prependUniqueMessages(materializeMessages(history.messages))
+        prependUniqueMessages(materializeHistory(id, history.messages))
         mergeReplyBatchesFromHistory(id, history, 'prepend')
         if (newer) {
-          prependUniqueMessages(materializeMessages(newer.messages))
+          prependUniqueMessages(materializeHistory(id, newer.messages))
           mergeReplyBatchesFromHistory(id, newer, 'prepend')
         }
         hasMoreHistory.value = history.hasMore
@@ -347,7 +368,7 @@ export const useChatStore = defineStore('chat', () => {
         markSessionRead(id)
         return
       }
-      messages.value = materializeMessages(history.messages)
+      messages.value = materializeHistory(id, history.messages)
       clearContextUsage()
       resetHistoryState()
       hasMoreHistory.value = history.hasMore
@@ -360,14 +381,14 @@ export const useChatStore = defineStore('chat', () => {
       markSessionRead(id)
       void refreshHistoryNav(id)
       if (newer) {
-        appendUniqueMessages(materializeMessages(newer.messages))
+        appendUniqueMessages(materializeHistory(id, newer.messages))
         mergeReplyBatchesFromHistory(id, newer, 'append')
       }
     } catch (error) {
       if (generation !== historyGeneration) return
       // Message-platform session may have no DB row before the first platform message; show read-only empty state first.
       if (isMessagePlatformSessionId(id) && !target?.messageId) {
-        releaseIdleSocket()
+        releaseIdleSocket(id)
         currentSessionId.value = id
         messages.value = []
         clearContextUsage()
@@ -379,31 +400,36 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function loadOlderMessages() {
+  async function loadOlderMessages(limit?: number) {
     const generation = historyGeneration
+    const runtime = activeRuntime.value
+    const revision = runtime.historyRollbackRevision.value
     const sessionId = currentSessionId.value
     const first = messages.value[0]
-    if (!sessionId || !first || typeof first.seq !== 'number' || !hasMoreHistory.value || loadingOlderHistory.value)
+    const loading = activeRuntime.value.loadingOlderHistory
+    if (!sessionId || !first || typeof first.seq !== 'number' || !hasMoreHistory.value || loading.value)
       return false
-    loadingOlderHistory.value = true
+    loading.value = true
     try {
       const history = await sessionAPI.history(sessionId, {
-        limit: HISTORY_PAGE_SIZE,
+        limit: clampOlderHistoryPageSize(limit),
         before: first.createdAt,
         beforeSeq: first.seq,
       })
-      if (currentSessionId.value !== sessionId || generation !== historyGeneration) return false
-      prependUniqueMessages(materializeMessages(history.messages))
+      if (currentSessionId.value !== sessionId || generation !== historyGeneration || revision !== runtime.historyRollbackRevision.value || messages.value[0]?.id !== first.id) return false
+      prependUniqueMessages(materializeHistory(sessionId, history.messages))
       hasMoreHistory.value = history.hasMore
       mergeReplyBatchesFromHistory(sessionId, history, 'prepend')
-      return history.messages.length > 0
+      return messages.value[0]?.id !== first.id
     } finally {
-      if (generation === historyGeneration) loadingOlderHistory.value = false
+      if (generation === historyGeneration && revision === runtime.historyRollbackRevision.value) loading.value = false
     }
   }
 
   async function loadNewMessagesForSession(sessionId: string, fromBackgroundSnapshot = false) {
     const generation = historyGeneration
+    const runtime = activeRuntime.value
+    const revision = runtime.historyRollbackRevision.value
     const activeSessionID = currentSessionId.value
     if (!activeSessionID || activeSessionID !== sessionId || loadingNewerMessages.value) return false
     loadingNewerMessages.value = true
@@ -415,15 +441,15 @@ export const useChatStore = defineStore('chat', () => {
         after: latest.createdAt,
         afterSeq: latest.seq,
       })
-      if (currentSessionId.value !== sessionId || generation !== historyGeneration) return false
+      if (currentSessionId.value !== sessionId || generation !== historyGeneration || revision !== runtime.historyRollbackRevision.value) return false
       if (fromBackgroundSnapshot && (activeRuntime.value.waiting.value || messages.value[messages.value.length - 1]?.id !== latest.id)) return false
       hasNewerHistory.value = history.hasMore
-      appendUniqueMessages(materializeMessages(history.messages))
+      appendUniqueMessages(materializeHistory(sessionId, history.messages))
       mergeReplyBatchesFromHistory(sessionId, history, 'append')
       void refreshHistoryNav(sessionId)
       return history.messages.length > 0
     } finally {
-      if (generation === historyGeneration) loadingNewerMessages.value = false
+      if (generation === historyGeneration && revision === runtime.historyRollbackRevision.value) loadingNewerMessages.value = false
     }
   }
 
@@ -463,6 +489,7 @@ export const useChatStore = defineStore('chat', () => {
     const trimmed = content.trim()
     if (!trimmed && files.length === 0) return false
     const current = activeRuntime.value
+    if (current.rollingBackMessage.value) return false
     if (current.waiting.value) {
       const sessionId = currentSessionId.value
       if (!sessionId || !current.activeTurnId.value || files.length > 0) return false
@@ -477,8 +504,12 @@ export const useChatStore = defineStore('chat', () => {
     if (!sessionId) return false
     const runtime = sessionRuntimes.get(sessionId)
     if (!runtime) return false
-    if (runtime.waiting.value) return false
-    if (runtime.hasNewerHistory.value) await selectSession(sessionId)
+    if (runtime.waiting.value || runtime.rollingBackMessage.value) return false
+    if (runtime.hasNewerHistory.value) {
+      const revision = runtime.historyRollbackRevision.value
+      await selectSession(sessionId)
+      if (runtime.waiting.value || runtime.rollingBackMessage.value || revision !== runtime.historyRollbackRevision.value) return false
+    }
     runtime.focusedMessageId.value = ''
     if (!runtime.isSocketReady.value) {
       runtime.connectionError.value = 'socket is not connected'
@@ -512,15 +543,15 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function sendEditedMessage(messageId: string, content: string, modelId: string, thinkingLevel: string = 'off', subagentModelId: string = '') {
+    const sessionId = currentSessionId.value
     const trimmed = content.trim()
-    if (!trimmed || !messageId || messageId !== latestEditableUserMessageId.value) {
+    if (rollingBackMessage.value || isMessagePlatformSessionId(sessionId) || !trimmed || !messageId || messageId !== latestEditableUserMessageId.value) {
       return false
     }
     if (!modelId) {
       connectionError.value = 'modelId is required'
       return false
     }
-    const sessionId = currentSessionId.value
     if (!sessionId || !isSocketReady.value) {
       connectionError.value = 'socket is not connected'
       return false
@@ -539,8 +570,30 @@ export const useChatStore = defineStore('chat', () => {
     return true
   }
 
+  async function rollbackMessageForEdit(messageId: string) {
+    const sessionId = currentSessionId.value
+    if (!sessionId || !messageId || isMessagePlatformSessionId(sessionId)) return null
+    const result = await activeRuntime.value.rollbackMessageForEdit(messageId)
+    if (!result) return null
+    void refreshHistoryNav(sessionId)
+    void loadSessions(true).catch(() => {})
+    return result
+  }
+
   function stopBackgroundTasks() {
     return !!currentSessionId.value && activeRuntime.value.ws.cancelBackground(currentSessionId.value)
+  }
+
+  async function stopBackgroundTask(taskId: string) {
+    if (!taskId) return false
+    const runtime = activeRuntime.value
+    try {
+      await sessionAPI.stopBackgroundTask(taskId)
+      runtime.removeBackgroundTask(taskId)
+      return true
+    } catch {
+      return false
+    }
   }
 
   function stopCurrentResponse() {
@@ -619,7 +672,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function approvePlan(modelId: string, displayContent: string) {
-    if (!pendingPlanConfirmation.value || !isSocketReady.value) return
+    if (rollingBackMessage.value || !pendingPlanConfirmation.value || !isSocketReady.value) return
     const { planId } = pendingPlanConfirmation.value
     const sessionId = currentSessionId.value
     if (!sessionId) return
@@ -642,7 +695,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function rejectPlan() {
-    if (!pendingPlanConfirmation.value || !isSocketReady.value) return
+    if (rollingBackMessage.value || !pendingPlanConfirmation.value || !isSocketReady.value) return
     const { planId } = pendingPlanConfirmation.value
     const sessionId = currentSessionId.value
     if (!sessionId) return
@@ -680,6 +733,8 @@ export const useChatStore = defineStore('chat', () => {
     isAssistantErrorMessage,
     isStreamingMessage,
     latestEditableUserMessageId,
+    isEditableUserMessage,
+    rollingBackMessage,
     isFailedUserMessage,
     replyBatches,
     currentBatchId,
@@ -700,10 +755,13 @@ export const useChatStore = defineStore('chat', () => {
     connectSocket,
     ensureSessionReady,
     activeTurnId: computed(() => activeRuntime.value.activeTurnId.value),
+    backgroundTasks: computed(() => activeRuntime.value.backgroundTaskList.value),
     backgroundTaskCount: computed(() => activeRuntime.value.backgroundTaskCount.value),
     stopBackgroundTasks,
+    stopBackgroundTask,
     sendMessage,
     sendEditedMessage,
+    rollbackMessageForEdit,
     stopCurrentResponse,
     approveToolCall,
     disconnectSocket,

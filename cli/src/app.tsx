@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { runPrivacyCommand } from "./utils/privacy.js";
+import { runComputerCommand } from "./utils/computer.js";
 ﻿/**
  * App — Ink CLI root component.
  * Centralizes state, WebSocket events, menu behavior, and keyboard input dispatch.
@@ -11,7 +12,7 @@ import { APIClient } from "./api/client.js";
 import { ApprovalView } from "./components/ApprovalView.js";
 import { PlanConfirmView } from "./components/PlanConfirmView.js";
 import QuestionAnswerView from "./components/QuestionAnswerView.js";
-import { Banner } from "./components/Banner.js";
+import { Banner, CompactBanner } from "./components/Banner.js";
 import { CheckpointView } from "./components/CheckpointView.js";
 import { CommandHints } from "./components/CommandHints.js";
 import { ContextView } from "./components/ContextView.js";
@@ -34,9 +35,10 @@ import { UsageView } from "./components/UsageView.js";
 import { getChatFooterHint, handleChatShortcut, runCliCommand } from "./controllers/commands.js";
 import { applySessionResponse, captureSessionRequest, type SessionSelection } from "./controllers/sessionRequests.js";
 import { createMemoryConsoleController } from "./controllers/memoryConsole.js";
+import { loadMessageEditItems, rollbackMessageForEdit, type MessageEditTarget } from "./controllers/messageEdit.js";
 import { createUpdateController } from "./controllers/updateController.js";
 import { createWorkspaceConsoleController } from "./controllers/workspaceConsole.js";
-import { useCliKeyboard } from "./hooks/useCliKeyboard.js";
+import { isTimelineScrollKey, useCliKeyboard } from "./hooks/useCliKeyboard.js";
 import { clampContextSize, formatContextSize, formatContextTokenCount, formatContextUsageStatus } from "./utils/contextSize.js";
 import { useCliSocket } from "./hooks/useCliSocket.js";
 import { reducer, createInitialState } from "./reducer.js";
@@ -45,12 +47,13 @@ import { formatTimestamp, formatWaitingStatsSuffix } from "./utils/format.js";
 import { getAgentTeamRuns } from "./utils/agentTeam.js";
 import { mapHistoryMessages } from "./utils/history.js";
 import { buildSandboxMenuItems, type SandboxMenuAction } from "./utils/sandboxSettings.js";
-import { CLI_ACCENT_COLOR, clearScreen, setTerminalTitle, terminalWorkspaceLayout } from "./utils/terminal.js";
+import { clearScreen, setTerminalTitle, terminalWorkspaceHeight } from "./utils/terminal.js";
 import { CLI_THEME } from "./utils/theme.js";
-import { SHOW_CLI_THINKING } from "./utils/timelineFormat.js";
+import { SHOW_CLI_THINKING, buildTimelineDisplayRows } from "./utils/timelineFormat.js";
 import { CLISocket } from "./ws/socket.js";
 import type {
   AppAction,
+  AppState,
   LLMConfig,
   LLMProvider,
   ProviderPreset,
@@ -75,12 +78,18 @@ function moveModelProvider(options: ModelProvider[], current: ModelProvider, del
   return options[(currentIndex + delta + options.length) % options.length];
 }
 
-function formatModelLine(model?: Pick<LLMConfig, "name" | "model">, fallback = "(none)"): string {
-  if (!model) return fallback;
-  const name = model.name?.trim() || "";
-  const actualModel = model.model?.trim() || "";
-  if (name && actualModel) return `${name} · ${actualModel}`;
-  return name || actualModel || fallback;
+export function formatModelLine(config?: { providerName?: string; provider?: string; model?: string }): string {
+  const model = config?.model?.trim();
+  if (!model) return "(none)";
+  const provider = config?.providerName?.trim() || config?.provider?.trim();
+  return provider ? `${provider} · ${model}` : model;
+}
+
+/** Matches the server-side page cap for session messages. */
+const HISTORY_PAGE_SIZE = 50;
+/** Default timeline window: about two screens of rows, extended on demand with PgUp. */
+export function timelineWindowRows(terminalRows: number, extraRows: number): number {
+  return Math.max(24, terminalRows * 2) + Math.max(0, extraRows);
 }
 
 interface AppProps {
@@ -102,11 +111,16 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const [commandHintCursor, setCommandHintCursor] = React.useState(0);
   const [backgroundTaskCount, setBackgroundTaskCount] = React.useState(0);
   const [contextCompacting, setContextCompacting] = React.useState(false);
+  const [messageEditError, setMessageEditError] = React.useState("");
+  const [historyLoading, setHistoryLoading] = React.useState(false);
+  const historyLoadingRef = useRef(false);
+  const terminalRowsRef = useRef(terminalRows);
+  terminalRowsRef.current = terminalRows;
   const border = "─".repeat(width);
 
   const [state, dispatch] = useReducer(
     reducer,
-    createInitialState(apiURL, cliToken, process.cwd(), version),
+    createInitialState(apiURL, cliToken, process.env.SLIMEBOT_CLI_CWD || process.cwd(), version),
   );
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -115,6 +129,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const fileMentions = useFileMentions(apiRef.current, state.inputValue, state.sessionId || "", state.cwd, state.view === "chat" && !isCommand(state.inputValue));
   const providerMenuRef = useRef<LLMProvider | null>(null);
   const pendingProviderDeleteRef = useRef<{ id: string; at: number } | null>(null);
+  const messageEditPending = useRef(false);
   const socketRef = useRef<CLISocket | null>(null);
   const blinkRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sessionRef = useRef<SessionSelection>({ id: "", name: "", generation: 0 });
@@ -244,7 +259,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       dispatch({
         type: "SET_MODEL",
         modelId,
-        modelName: model ? formatModelLine(model, modelId) : "",
+        modelName: model ? formatModelLine(model) : "",
         thinking: model?.thinking,
       } as AppAction);
     } catch {
@@ -519,6 +534,11 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     catch (error) { appendSystem(`Privacy: ${(error as Error).message}`); }
   }, [appendSystem]);
 
+  const computer = useCallback(async (input: string) => {
+    try { appendSystem(await runComputerCommand(apiRef.current, input)); }
+    catch (error) { appendSystem(`Computer Use: ${(error as Error).message}`); }
+  }, [appendSystem]);
+
   const loadBackgroundTasksMenu = useCallback(async () => {
     const sid = sessionRef.current.id;
     if (!sid) {
@@ -661,7 +681,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const syncSessionHistory = useCallback(async (sessionId: string, afterReconnect = false) => {
     await applySessionResponse(
       captureSessionRequest(sessionRef, sessionId),
-      () => apiRef.current.getSessionMessages(sessionId),
+      () => apiRef.current.getSessionMessages(sessionId, HISTORY_PAGE_SIZE),
       (history) => {
         const entries = mapHistoryMessages(
           history.messages,
@@ -670,17 +690,112 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           history.teamRuns || [],
           history.teamMemberRuns || [],
         );
-        dispatch({ type: "LOAD_HISTORY", entries, afterReconnect });
+        const oldest = history.messages[0];
+        dispatch({
+          type: "LOAD_HISTORY", entries, afterReconnect,
+          hasMore: Boolean(history.hasMore && oldest),
+          cursor: oldest ? { createdAt: oldest.createdAt, seq: oldest.seq ?? 0 } : undefined,
+        });
         void refreshContextUsage(sessionId, modelIdRef.current);
       },
       (error) => appendSystem(`Failed to load session history: ${(error as Error).message}`),
     );
   }, [appendSystem, refreshContextUsage]);
 
+  const loadOlderHistory = useCallback(async () => {
+    const sessionId = sessionRef.current.id;
+    const cursor = stateRef.current.historyCursor;
+    if (!sessionId || !cursor || !stateRef.current.historyHasMore || historyLoadingRef.current) return;
+    const isCurrent = captureSessionRequest(sessionRef, sessionId);
+    historyLoadingRef.current = true;
+    setHistoryLoading(true);
+    try {
+      const page = await apiRef.current.getSessionMessages(sessionId, HISTORY_PAGE_SIZE, cursor);
+      if (!isCurrent()) return;
+      const entries = mapHistoryMessages(
+        page.messages,
+        page.toolCallsByAssistantMessageId || {},
+        page.thinkingByAssistantMessageId || {},
+        page.teamRuns || [],
+        page.teamMemberRuns || [],
+      );
+      const oldest = page.messages[0];
+      dispatch({
+        type: "PREPEND_HISTORY", entries,
+        hasMore: Boolean(page.hasMore && oldest),
+        cursor: oldest ? { createdAt: oldest.createdAt, seq: oldest.seq ?? 0 } : undefined,
+      });
+    } catch (error) {
+      if (isCurrent()) appendSystem(`Failed to load earlier history: ${(error as Error).message}`);
+    } finally {
+      historyLoadingRef.current = false;
+      setHistoryLoading(false);
+    }
+  }, [appendSystem]);
+
+  const scrollTimeline = useCallback((direction: "up" | "down") => {
+    const page = Math.max(1, terminalRowsRef.current - 4);
+    if (direction === "down") {
+      dispatch({ type: "TIMELINE_WINDOW_DELTA", delta: -page });
+      return;
+    }
+    const current = stateRef.current;
+    const loadedRows = buildTimelineDisplayRows(current.timeline).length;
+    if (timelineWindowRows(terminalRowsRef.current, current.timelineExtraRows) >= loadedRows && current.historyHasMore) {
+      void loadOlderHistory();
+      return;
+    }
+    dispatch({ type: "TIMELINE_WINDOW_DELTA", delta: page });
+  }, [loadOlderHistory]);
+
   const resyncSessionHistory = useCallback((sessionId: string) => {
     invalidateSessionRequests();
     void syncSessionHistory(sessionId, true);
   }, [invalidateSessionRequests, syncSessionHistory]);
+
+  const openMessageEditMenu = useCallback(async () => {
+    const sessionId = sessionRef.current.id;
+    if (!sessionId) {
+      appendSystem("Create or open a session first.");
+      return;
+    }
+    const sameSession = captureSessionRequest(sessionRef, sessionId);
+    const isCurrent = () => sameSession() && stateRef.current.view === "chat";
+    await applySessionResponse(
+      isCurrent,
+      () => loadMessageEditItems(apiRef.current, sessionId, isCurrent),
+      (items) => {
+        setMessageEditError("");
+        dispatch({
+          type: "SET_MENU", kind: "edit-message", title: "Edit user message", items,
+          hint: "↑↓ navigate · Enter roll back and edit · Esc close",
+        });
+      },
+      (error) => appendSystem(`Failed to load editable messages: ${(error as Error).message}`),
+    );
+  }, [appendSystem]);
+
+  const selectMessageForEdit = useCallback(async (target: MessageEditTarget) => {
+    const { sessionId } = target;
+    const isCurrent = () => sessionRef.current.id === sessionId && stateRef.current.view === "menu" &&
+      stateRef.current.menuKind === "edit-message";
+    if (messageEditPending.current || !isCurrent()) return;
+    messageEditPending.current = true;
+    setMessageEditError("");
+    try {
+      await rollbackMessageForEdit(apiRef.current, target, (actions) => {
+        if (!isCurrent()) return;
+        invalidateSessionRequests();
+        for (const action of actions) dispatch(action);
+        redrawTerminal();
+        void refreshContextUsage(sessionId, modelIdRef.current);
+      });
+    } catch (error) {
+      if (isCurrent()) setMessageEditError((error as Error).message);
+    } finally {
+      messageEditPending.current = false;
+    }
+  }, [invalidateSessionRequests, redrawTerminal, refreshContextUsage]);
 
   const switchSession = useCallback(async (session: Session) => {
     const changed = session.id !== sessionRef.current.id;
@@ -697,6 +812,10 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     if (!item || !state.menuKind) return;
 
     try {
+      if (state.menuKind === "edit-message") {
+        await selectMessageForEdit(item.data as MessageEditTarget);
+        return;
+      }
       if (state.menuKind === "session") {
         await switchSession(item.data as Session);
         return;
@@ -707,7 +826,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         dispatch({
           type: "SET_MODEL",
           modelId: model.id,
-          modelName: formatModelLine(model, model.id),
+          modelName: formatModelLine(model),
           thinking: model.thinking,
         } as AppAction);
         dispatch({ type: "CLOSE_MENU" } as AppAction);
@@ -800,7 +919,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     } catch (error) {
       appendSystem(`Menu action failed: ${(error as Error).message}`);
     }
-  }, [appendSystem, handleBackgroundAction, loadProviderModels, loadSandboxSettings, refreshContextUsage, setThinkingLevel, state.menuKind, state.sessionId, switchSession]);
+  }, [appendSystem, handleBackgroundAction, loadProviderModels, loadSandboxSettings, refreshContextUsage, selectMessageForEdit, setThinkingLevel, state.menuKind, state.sessionId, switchSession]);
 
   const handleMenuDelete = useCallback(async (item: MenuItem | undefined) => {
     if (!item || !state.menuKind) return;
@@ -1194,6 +1313,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       loadSandboxSettings,
       loadMemory,
       checkpoint: handleCheckpointCommand,
+      editMessage: openMessageEditMenu,
       compactContext: handleCompactContext,
       showContext: handleShowContext,
       usage: async () => { dispatch({ type: "SET_VIEW", view: "usage" }); },
@@ -1222,6 +1342,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         appendSystem("Usage: /background [stop [taskId] | retry <taskId> | continue <taskId>]");
       },
       privacy,
+      computer,
       resetMemory,
       openTeamDetail: () => dispatch({ type: "OPEN_TEAM_DETAIL" } as AppAction),
       showHelp,
@@ -1236,6 +1357,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     manageAgents,
     loadBackgroundTasksMenu,
     handleCheckpointCommand,
+    openMessageEditMenu,
     handleCompactContext,
     handleShowContext,
     loadMCPConfigs,
@@ -1243,6 +1365,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     loadProviders,
     loadMemory,
     privacy,
+    computer,
     loadSandboxSettings,
     loadSessions,
     loadSkills,
@@ -1317,13 +1440,12 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     onBackgroundCountChange: setBackgroundTaskCount,
   });
 
-  const workspaceLayout = terminalWorkspaceLayout(width, terminalRows, [
-    `SlimeBot CLI ${state.version}${state.updateCheck?.updateAvailable ? " [new]" : ""}${state.approvalMode === "auto_review" ? " [auto review]" : state.approvalMode === "auto" ? " [auto]" : ""}`,
-    `${state.modelName || "(none)"}${state.modelThinking?.mode === "always" ? " [think:always]" : state.thinkingLevel !== "off" ? ` [think:${thinkingLabel(state.thinkingLevel, state.modelThinking)}]` : ""}`,
-    state.cwd,
-  ], Boolean(state.contextUsage));
+  const workspaceHeight = terminalWorkspaceHeight(terminalRows);
+  const menuHint = state.menuKind === "edit-message" && messageEditError
+    ? `${messageEditError} · Esc close`
+    : state.menuHint;
   const menuPageSize = state.view === "menu" ? getMenuViewport(
-    state.menuItems, state.menuCursor, width, workspaceLayout.height, state.menuHint,
+    state.menuItems, state.menuCursor, width, workspaceHeight, menuHint,
     state.menuKind === "session" ? MENU_VISIBLE_LIMIT : undefined,
   ).items.length : 1;
 
@@ -1334,9 +1456,11 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
 
   useCliKeyboard({
     fileMentionOpen: Boolean(fileMentions.mention),
+    onTimelineScroll: scrollTimeline,
     state,
     cooperativeView,
     menuPageSize,
+    isMenuBusy: () => state.menuKind === "edit-message" && messageEditPending.current,
     dispatch,
     socketRef,
     exit,
@@ -1376,18 +1500,25 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     || (state.view === "team-detail" && cooperativeView);
 
   return (
-    <Box flexDirection="column">
-      {isFullSubview && workspaceLayout.compactBanner ? (
-        <Text bold color={CLI_ACCENT_COLOR} wrap="truncate">SlimeBot CLI {state.version} · {state.modelName || "(none)"}</Text>
-      ) : <Banner
-        version={state.version}
-        modelName={state.modelName}
-        cwd={state.cwd}
-        sessionName={state.sessionName}
-        approvalMode={state.approvalMode}
-        thinkingLevel={state.thinkingLevel}
-        updateAvailable={Boolean(state.updateCheck?.updateAvailable)}
-      />}
+    <Box flexDirection="column" minHeight={state.view === "chat" && stdout?.isTTY ? Math.max(0, terminalRows - 1) : undefined}>
+      {isFullSubview ? (
+        <CompactBanner
+          version={state.version}
+          cwd={state.cwd}
+          modelName={state.modelName || "(none)"}
+          updateAvailable={Boolean(state.updateCheck?.updateAvailable)}
+        />
+      ) : (
+        <Banner
+          version={state.version}
+          modelName={state.modelName || "(none)"}
+          cwd={state.cwd}
+          sessionName={state.sessionName}
+          approvalMode={state.approvalMode}
+          thinkingLevel={state.thinkingLevel}
+          updateAvailable={Boolean(state.updateCheck?.updateAvailable)}
+        />
+      )}
       <Text> </Text>
       {!isFullSubview && state.view !== "team-detail" && (state.timeline.length > 0 || state.streaming) && (
         <>
@@ -1409,10 +1540,14 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               thinkingActive: topLevelThinkingActive,
             }) : ""}
             runtimeTodos={state.runtimeTodos}
+            maxRows={timelineWindowRows(terminalRows, state.timelineExtraRows)}
+            loadingOlder={historyLoading}
+            hasMoreHistory={state.historyHasMore}
           />
           <Text> </Text>
         </>
       )}
+      {state.view === "chat" && <Box flexGrow={1} />}
       {(state.contextUsage || backgroundTaskCount > 0) && (
         <Box justifyContent="space-between">
           <Text>
@@ -1444,6 +1579,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               const value = rawValue.trim();
               if (!value) return;
               dispatch({ type: "SET_INPUT", value: "" } as AppAction);
+              dispatch({ type: "TIMELINE_WINDOW_RESET" } as AppAction);
 
               // Kept behind the display flag so hidden thinking data remains recoverable later.
               const num = parseInt(value, 10);
@@ -1485,6 +1621,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               }
             }}
             onBeforeInput={(input, key, setOffset) => {
+              if (isTimelineScrollKey(key)) return true;
               if (fileMentions.mention && !key.shift && !key.meta && !key.ctrl) {
                 const path = fileMentions.files[fileMentions.selected];
                 if (path && (key.upArrow || key.downArrow)) {
@@ -1537,7 +1674,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           sessionId={state.sessionId}
           busy={state.streaming || backgroundTaskCount > 0}
           columns={width}
-          height={workspaceLayout.height}
+          height={workspaceHeight}
           listCheckpoints={(sid) => apiRef.current.listCheckpoints(sid)}
           getCheckpoint={(sid, cpId) => apiRef.current.getCheckpoint(sid, cpId)}
           diffCheckpoint={(sid, cpId, filePath) => apiRef.current.diffCheckpoint(sid, cpId, filePath)}
@@ -1550,7 +1687,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       {state.view === "usage" && (
         <UsageView
           columns={width}
-          height={workspaceLayout.height}
+          height={workspaceHeight}
           loadSummary={(groupBy, opts) => apiRef.current.getUsageSummary(groupBy, opts)}
           onClose={() => dispatch({ type: "SET_VIEW", view: "chat" } as AppAction)}
         />
@@ -1578,9 +1715,9 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           title={state.menuTitle}
           items={state.menuItems}
           cursor={state.menuCursor}
-          hint={state.menuHint}
+          hint={menuHint}
           columns={width}
-          maxHeight={workspaceLayout.height}
+          maxHeight={workspaceHeight}
           maxVisibleItems={state.menuKind === "session" ? MENU_VISIBLE_LIMIT : undefined}
         />
       )}
@@ -1691,7 +1828,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
 
       {state.view === "team-detail" && cooperativeView && <CooperativeView
         snapshot={cooperativeSnapshot} initialTab={cooperativeTab} columns={width}
-        height={workspaceLayout.height}
+        height={workspaceHeight}
         loading={cooperativeLoading} error={cooperativeError}
         refresh={() => void refreshAgents()}
         onClose={() => dispatch({type:"SET_VIEW",view:"chat"} as AppAction)}
@@ -1848,6 +1985,12 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       {state.view === "mcp-template" && (
         <Text color={CLI_HINT_COLOR} wrap="truncate">
           ↑↓ navigate · Enter select · Esc cancel
+        </Text>
+      )}
+
+      {state.view === "mcp-tools" && (
+        <Text color={CLI_HINT_COLOR} wrap="truncate">
+          Esc return · R refresh
         </Text>
       )}
 

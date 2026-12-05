@@ -8,7 +8,7 @@ import type {
 } from "../types.js";
 import { renderColorDiff, type ColorDiffLine } from "../native/colorDiff.js";
 import { formatTimestamp } from "../utils/format.js";
-import { CLI_THEME } from "../utils/theme.js";
+import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
 
 export interface CheckpointViewProps {
   sessionId: string;
@@ -56,10 +56,10 @@ function checkpointKindLabel(kind: Checkpoint["kind"]): string {
   return "turn";
 }
 
-function fileChangeBadge(kind: "added" | "modified" | "deleted"): { symbol: string; color: string } {
-  if (kind === "added") return { symbol: "+", color: CLI_THEME.success };
-  if (kind === "deleted") return { symbol: "-", color: CLI_THEME.error };
-  return { symbol: "~", color: CLI_THEME.accent };
+function fileChangeColor(kind: "added" | "modified" | "deleted"): string {
+  if (kind === "added") return CLI_THEME.success;
+  if (kind === "deleted") return CLI_THEME.error;
+  return CLI_THEME.accent;
 }
 
 export function CheckpointView({
@@ -291,12 +291,12 @@ export function CheckpointView({
                 ? `Diff · ${diffPath}`
                 : "Confirm Rollback"}
         </Text>
-        {busy && <Text color={CLI_THEME.warning}>workspace busy</Text>}
+        {busy && <Text color={CLI_THEME.toolRunning}>{CLI_SYMBOLS.running} workspace busy</Text>}
       </Box>
       <Text> </Text>
 
-      {error ? <Text color={CLI_THEME.error}>{error}</Text> : null}
-      {statusMessage ? <Text color={CLI_THEME.success}>{statusMessage}</Text> : null}
+      {error ? <Text color={CLI_THEME.toolError}>{CLI_SYMBOLS.failure} {error}</Text> : null}
+      {statusMessage ? <Text color={CLI_THEME.success}>{CLI_SYMBOLS.success} {statusMessage}</Text> : null}
 
       {loading ? (
         <Text color={CLI_THEME.secondary}>Loading...</Text>
@@ -331,13 +331,11 @@ export function CheckpointView({
           ) : (
             detail.files.slice(0, bodyRows).map((file, idx) => {
               const selected = idx === fileCursor;
-              const badge = fileChangeBadge(file.kind);
               return (
                 <Text key={file.path} wrap="truncate">
-                  <Text color={selected ? CLI_THEME.accent : CLI_THEME.muted}>{selected ? "❯ " : "  "}</Text>
-                  <Text color={badge.color} bold>{badge.symbol} </Text>
+                  <Text color={CLI_THEME.user}>{selected ? `${CLI_SYMBOLS.user} ` : "  "}</Text>
                   <Text bold={selected}>{file.path}</Text>
-                  <Text color={CLI_THEME.secondary}> ({file.kind})</Text>
+                  <Text color={fileChangeColor(file.kind)}> ({file.kind})</Text>
                 </Text>
               );
             })
@@ -357,7 +355,7 @@ export function CheckpointView({
               const selected = absoluteIdx === cursor;
               return (
                 <Text key={cp.id} wrap="truncate">
-                  <Text color={selected ? CLI_THEME.accent : CLI_THEME.muted}>{selected ? "❯ " : "  "}</Text>
+                  <Text color={CLI_THEME.user}>{selected ? `${CLI_SYMBOLS.user} ` : "  "}</Text>
                   <Text bold={selected}>{cp.id.slice(0, 8)}</Text>
                   <Text color={CLI_THEME.secondary}> · {checkpointKindLabel(cp.kind)} · {cp.fileCount} file{cp.fileCount === 1 ? "" : "s"} · {formatTimestamp(cp.createdAt)}</Text>
                   {cp.unavailable ? <Text color={CLI_THEME.error}> [unavailable]</Text> : null}

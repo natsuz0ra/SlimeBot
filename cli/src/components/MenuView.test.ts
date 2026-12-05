@@ -15,8 +15,9 @@ import {
 import type { MenuItem } from "../types";
 import React from "react";
 import { Box, Text } from "ink";
-import { Banner } from "./Banner.js";
-import { terminalWorkspaceLayout } from "../utils/terminal.js";
+import { CompactBanner } from "./Banner.js";
+import { terminalWorkspaceHeight } from "../utils/terminal.js";
+import { stringWidth } from "../utils/stringWidth.js";
 import { PassThrough } from "node:stream";
 import { renderSync, forceRedraw } from "ink";
 import stripAnsi from "strip-ansi";
@@ -107,10 +108,52 @@ test("model menu windows keep the selected model visible after scrolling and res
 		const window = getMenuViewport(items, cursor, columns, height, "Enter switch | A providers | E edit | D delete | Esc close");
 		assert.ok(window.items.some(row => row.index === cursor));
 		assert.ok(window.items.length < items.length);
-		assert.match(window.position, new RegExp(`^${cursor + 1}/40`));
+		assert.match(window.footer, new RegExp(`^${cursor + 1}/40`));
 		assert.ok(window.startIndex <= cursor && window.endIndex > cursor);
 	}
 	assert.deepEqual(getMenuViewport([], 0, 40, 8, "Esc close").items, []);
+});
+
+test("menu footer adds missing navigation once and keeps the count on narrow terminals", () => {
+	const items = menuItems(40);
+	const hint = "↑↓ navigate · PgUp page · Enter switch · Esc close";
+	const wide = getMenuViewport(items, 39, 120, 10, hint);
+	assert.equal(wide.footer, "40/40 · ↑↓ navigate · PgUp page · Enter switch · Esc close · PgDn · Home/End");
+	const narrow = getMenuViewport(items, 39, 20, 10, hint);
+	assert.match(narrow.footer, /^40\/40 .*\n.*… · Esc close$/);
+	assert.equal(getMenuViewport(items, 39, 80, 10, "Esc close").items.length, 3);
+});
+
+test("session menu keeps action keys and its count within the screen at 80 and 60 columns", async () => {
+	const { renderToScreen } = await import(new URL("../../packages/ink/src/ink/render-to-screen.ts", import.meta.url).href);
+	const { cellAt } = await import(new URL("../../packages/ink/src/ink/screen.ts", import.meta.url).href);
+	const items = menuItems(7);
+	const hint = "↑↓ navigate · Enter switch · D delete · Esc close";
+	const rows = 12;
+	for (const columns of [80, 60]) {
+		const result = renderToScreen(React.createElement(MenuView, {
+			title: "Session Menu", items, cursor: 0, columns, maxHeight: rows, hint,
+		}), columns);
+		assert.ok(result.height <= rows);
+		const lines = Array.from({ length: result.height }, (_, y) => Array.from({ length: columns }, (_, x) => cellAt(result.screen, x, y).char).join("").trimEnd());
+		const footer = lines.slice(lines.findIndex(line => line.startsWith("1/7")));
+		assert.match(footer[0]!, /^1\/7/);
+		assert.match(footer.join(" "), /D delete.*Esc close/);
+		assert.ok(footer.length <= 2 && footer.every(line => stringWidth(line) <= columns));
+	}
+});
+
+test("long MCP action hints reserve both footer lines before fitting menu items", () => {
+	const items = menuItems(7);
+	const hint = "↑↓ navigate · Enter/E edit · T tools · A add · Space toggle · D delete · Esc close";
+	const viewport = getMenuViewport(items, 0, 60, 12, hint);
+	const footer = viewport.footer.split("\n");
+	assert.equal(footer.length, 2);
+	assert.match(footer[0]!, /^1\/7.*A add/);
+	assert.match(footer[1]!, /Space toggle · D delete · Esc close/);
+	assert.doesNotMatch(viewport.footer, /PgUp|Home|Mouse wheel/);
+	const body = viewport.items.reduce((height, item) => height + 1 + item.descriptionLines.length, 0);
+	assert.ok(2 + body + 1 + footer.length <= 12);
 });
 
 test("actual Ink model menus with many models fit the whole terminal", async () => {
@@ -119,18 +162,19 @@ test("actual Ink model menus with many models fit the whole terminal", async () 
 	const cwd = "/workspace/" + "long-project-directory/".repeat(6);
 	const items = menuItems(40).map(item => ({ ...item, desc: "Provider · deepseek-flash-with-a-long-model-id · 1,000,000 tokens" }));
 	for (const [columns, rows] of [[20, 12], [40, 16], [80, 24], [120, 32]]) for (const cursor of [0, 19, 39]) {
-		const layout = terminalWorkspaceLayout(columns!, rows!, ["SlimeBot CLI 1.34.0 [new] [auto review]", "DeepSeek Flash", cwd], true);
-		const banner = layout.compactBanner
-			? React.createElement(Text, { wrap: "truncate" }, "SlimeBot CLI 1.34.0")
-			: React.createElement(Banner, { version: "1.34.0", modelName: "DeepSeek Flash", cwd, approvalMode: "auto_review", updateAvailable: true });
+		const banner = React.createElement(CompactBanner, { version: "1.34.0", cwd, updateAvailable: true });
 		const result = renderToScreen(React.createElement(Box, { flexDirection: "column" },
 			banner, React.createElement(Text, null, " "), React.createElement(Text, null, "Context usage"), React.createElement(Text, null, "─".repeat(columns!)),
-			React.createElement(MenuView, { title: "Model Menu", items, cursor, columns: columns!, maxHeight: layout.height, hint: "Enter switch | A providers | E edit | D delete | Esc close" }),
+			React.createElement(MenuView, { title: "Model Menu", items, cursor, columns: columns!, maxHeight: terminalWorkspaceHeight(rows!), hint: "Enter switch | A providers | E edit | D delete | Esc close" }),
 		), columns!);
 		assert.ok(result.height <= rows!, `${columns}×${rows} rendered ${result.height} rows`);
 		const text = Array.from({ length: result.height }, (_, y) => Array.from({ length: columns! }, (_, x) => cellAt(result.screen, x, y).char).join("")).join("\n");
 		assert.match(text, new RegExp(`❯ Session ${cursor + 1}(?: |$)`));
-		assert.match(text, new RegExp(`${cursor + 1}/40`));
+		const lines = text.split("\n");
+		const count = new RegExp(`^${cursor + 1}/40`);
+		const footerStart = lines.findIndex(line => count.test(line));
+		assert.ok(footerStart >= lines.length - 2);
+		assert.doesNotMatch(lines.slice(0, footerStart).join("\n"), new RegExp(`${cursor + 1}/40`));
 	}
 });
 

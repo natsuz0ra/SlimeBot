@@ -60,6 +60,10 @@ func (s *Service) ObserveRequest(ctx context.Context, model llm.ModelRuntimeConf
 			return nil
 		}
 		tokens := result.TokenUsage
+		total := tokens.TotalTokens
+		if total <= 0 {
+			total = tokens.InputContextTokens(model.Provider) + tokens.OutputTokens
+		}
 		record := &domain.UsageRecord{
 			ID: uuid.NewString(), RootSessionID: scope.RootSessionID, SessionID: scope.SessionID,
 			RequestID: scope.RequestID, Purpose: model.Purpose, Provider: model.Provider,
@@ -67,7 +71,7 @@ func (s *Service) ObserveRequest(ctx context.Context, model llm.ModelRuntimeConf
 			InputTokens: int64(tokens.InputTokens), OutputTokens: int64(tokens.OutputTokens),
 			CacheCreationInputTokens: int64(tokens.CacheCreationInputTokens),
 			CacheReadInputTokens:     int64(tokens.CacheReadInputTokens),
-			TotalTokens:              int64(tokens.InputTokens + tokens.OutputTokens + tokens.CacheCreationInputTokens),
+			TotalTokens:              int64(total),
 			CreatedAt:                time.Now(),
 		}
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

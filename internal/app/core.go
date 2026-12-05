@@ -11,8 +11,10 @@ import (
 
 	acpclient "slimebot/internal/acp/client"
 	"slimebot/internal/config"
+	"slimebot/internal/configstore"
 	"slimebot/internal/logging"
 	"slimebot/internal/mcp"
+	"slimebot/internal/platforms"
 	"slimebot/internal/repositories"
 	sbruntime "slimebot/internal/runtime"
 	agentruntime "slimebot/internal/runtime/agent"
@@ -20,6 +22,7 @@ import (
 	agentssvc "slimebot/internal/services/agents"
 	antsvc "slimebot/internal/services/anthropic"
 	chatsvc "slimebot/internal/services/chat"
+	computersvc "slimebot/internal/services/computer"
 	configsvc "slimebot/internal/services/config"
 	geminisvc "slimebot/internal/services/gemini"
 	llmsvc "slimebot/internal/services/llm"
@@ -33,6 +36,7 @@ import (
 	skillsvc "slimebot/internal/services/skill"
 	teamsvc "slimebot/internal/services/team"
 	usagesvc "slimebot/internal/services/usage"
+	voicesvc "slimebot/internal/services/voice"
 	"slimebot/internal/updater"
 	buildversion "slimebot/internal/version"
 )
@@ -64,7 +68,9 @@ type Core struct {
 	UpdateService    *updater.Service
 	TeamService      *teamsvc.Service
 	PrivacyService   *privacysvc.Service
+	ComputerService  *computersvc.Service
 	UsageService     *usagesvc.Service
+	VoiceService     *voicesvc.Service
 
 	warmupOnce    sync.Once
 	warmupDone    chan struct{}
@@ -73,6 +79,10 @@ type Core struct {
 
 // NewCore wires services shared by the server and headless entry points.
 func NewCore(cfg config.Config) (*Core, error) {
+	return newCore(cfg, "cli")
+}
+
+func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), os.ModePerm); err != nil {
 		return nil, err
 	}
@@ -82,7 +92,7 @@ func NewCore(cfg config.Config) (*Core, error) {
 	if err := os.MkdirAll(cfg.ChatUploadRoot, os.ModePerm); err != nil {
 		return nil, err
 	}
-	owner, err := agentruntime.AcquireOwner(cfg.DBPath + ".runtime.lock")
+	owner, err := agentruntime.AcquireOwnerWithInfo(cfg.DBPath+".runtime.lock", ownerMode)
 	if err != nil {
 		return nil, err
 	}
@@ -96,12 +106,19 @@ func NewCore(cfg config.Config) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	repo := repositories.New(db)
+	if cfg.ConfigPath == "" {
+		cfg.ConfigPath = filepath.Join(filepath.Dir(cfg.DBPath), "config.json")
+	}
+	cfgStore, err := configstore.Open(cfg.ConfigPath, db)
+	repo := repositories.NewWithConfigStore(db, cfgStore)
 	defer func() {
 		if !owned {
 			_ = repo.Close()
 		}
 	}()
+	if err != nil {
+		return nil, err
+	}
 	if err := repo.RecoverAgentRuntime(context.Background()); err != nil {
 		return nil, err
 	}
@@ -137,8 +154,16 @@ func NewCore(cfg config.Config) (*Core, error) {
 	})
 
 	chatUpload := chatsvc.NewChatUploadService(cfg.ChatUploadRoot)
+	if err := chatUpload.SweepOrphanSessions(func(sessionID string) bool {
+		_, err := repo.GetSessionByID(context.Background(), sessionID)
+		return err == nil
+	}); err != nil {
+		logging.Warn("attachment_orphan_sweep_failed", "err", err)
+	}
 	memoryService := memorysvc.NewServiceFromSettings(repo)
-	scheduleService := schedulesvc.NewService(repo, nil, schedulesvc.Options{})
+	scheduleService := schedulesvc.NewService(repo, nil, schedulesvc.Options{
+		KnownPlatform: platforms.IsKnownPlatform, PlatformSessionLookup: repo.GetPlatformSessionBySessionID,
+	})
 	skillLearning := skillsvc.NewLearningService(providerFactory, skillRuntime)
 	usageService := usagesvc.NewService(repo)
 	planService, err := plansvc.NewPlanService()
@@ -146,6 +171,7 @@ func NewCore(cfg config.Config) (*Core, error) {
 		return nil, err
 	}
 	acpManager := acpclient.NewManager(repo)
+	computerService := computersvc.NewService()
 	chatService := chatsvc.NewChatServiceWithDeps(chatsvc.ChatServiceDeps{
 		Store:                repo,
 		SettingsStore:        repo,
@@ -156,6 +182,7 @@ func NewCore(cfg config.Config) (*Core, error) {
 		SkillRuntime:         skillRuntime,
 		SkillLearning:        skillLearning,
 		Memory:               memoryService,
+		Computer:             computerService,
 		Schedule:             scheduleService,
 		Usage:                usageService,
 		TeamService:          teamService,
@@ -203,7 +230,9 @@ func NewCore(cfg config.Config) (*Core, error) {
 		UpdateService:    updateService,
 		TeamService:      teamService,
 		PrivacyService:   privacyService,
+		ComputerService:  computerService,
 		UsageService:     usageService,
+		VoiceService:     voicesvc.New(cfgStore, cfgStore),
 		warmupDone:       make(chan struct{}),
 	}, nil
 }
@@ -248,6 +277,9 @@ func (c *Core) Close(ctx context.Context) {
 	}
 	if c.PrivacyService != nil {
 		c.PrivacyService.Close()
+	}
+	if c.ComputerService != nil {
+		c.ComputerService.Close()
 	}
 	if c.Repo != nil {
 		if err := c.Repo.Close(); err != nil {

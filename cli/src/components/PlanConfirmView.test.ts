@@ -3,7 +3,6 @@ import test from "node:test";
 import type React from "react";
 import {
 	PLAN_CONFIRM_COLORS,
-	PLAN_CONFIRM_HINT_GAP_LINES,
 	PLAN_CONFIRM_OPTION_GAP_LINES,
 	PLAN_CONFIRM_SECTION_GAP_LINES,
 	PLAN_CONFIRM_TITLE_GAP_LINES,
@@ -39,7 +38,6 @@ function textContent(node: React.ReactNode): string {
 test("plan confirmation menu leaves breathing room between sections", () => {
 	assert.equal(PLAN_CONFIRM_SECTION_GAP_LINES, 1);
 	assert.equal(PLAN_CONFIRM_TITLE_GAP_LINES, 1);
-	assert.equal(PLAN_CONFIRM_HINT_GAP_LINES, 1);
 });
 
 test("plan confirmation keeps adjacent action options together", () => {
@@ -65,11 +63,10 @@ test("plan confirmation renders a title gap and no option gap", () => {
 	assert.equal(lines[1], " ");
 	assert.equal(lines[2], "  > 1. Execute Plan");
 	assert.equal(lines[3], "    2. Type feedback to modify plan...");
-	assert.equal(lines[4], " ");
-	assert.equal(lines[5], "Arrow keys to navigate | Enter to select | Esc to cancel");
+	assert.equal(lines.length, 4);
 });
 
-test("plan confirmation palette separates selected, idle, and hint text", () => {
+test("plan confirmation palette separates selected, idle, and placeholder text", () => {
 	assert.notEqual(PLAN_CONFIRM_COLORS.selected, PLAN_CONFIRM_COLORS.idle);
-	assert.notEqual(PLAN_CONFIRM_COLORS.title, PLAN_CONFIRM_COLORS.hint);
+	assert.notEqual(PLAN_CONFIRM_COLORS.title, PLAN_CONFIRM_COLORS.placeholder);
 });

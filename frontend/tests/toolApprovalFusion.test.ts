@@ -235,8 +235,8 @@ test('ThinkingBlock supports live subagent reasoning content before completion',
   assert.match(thinkingBlockSource, /<path d="M4 6l4 4 4-4" \/>/)
   assert.match(thinkingBlockSource, /\.thinking-chevron\s*\{[\s\S]*width:\s*14px[\s\S]*height:\s*14px[\s\S]*rotate\(-90deg\)/)
   assert.match(thinkingBlockSource, /\.thinking-chevron--open\s*\{[\s\S]*rotate\(0deg\)/)
-  assert.match(thinkingBlockSource, /\.thinking-expand-enter-active\s*\{[\s\S]*opacity 180ms ease, max-height 250ms ease/)
-  assert.match(thinkingBlockSource, /\.thinking-expand-leave-active\s*\{[\s\S]*opacity 120ms ease, max-height 180ms ease/)
+  assert.match(thinkingBlockSource, /\.thinking-expand-enter-active,[\s\S]*\.thinking-expand-leave-active\s*\{[\s\S]*grid-template-rows 200ms var\(--ease-out-expo\)/)
+  assert.match(thinkingBlockSource, /\.thinking-content-shell\s*\{[\s\S]*grid-template-rows:\s*1fr/)
   assert.doesNotMatch(thinkingBlockSource, /Sub-agent thought/)
 })
 
@@ -329,24 +329,24 @@ test('AssistantMessageBody renders the parent reply collapse bar and visible tim
   const assistantBodySource = readFileSync(resolve(import.meta.dirname, '../src/components/chat/AssistantMessageBody.vue'), 'utf8')
 
   assert.match(assistantBodySource, /reply-collapse-bar/)
-  assert.match(assistantBodySource, /<TransitionGroup[\s\S]*name="reply-segment"[\s\S]*tag="div"[\s\S]*class="assistant-reply-timeline"/)
   assert.match(assistantBodySource, /splitReplyActivity/)
-  assert.match(assistantBodySource, /segment\.needsApproval/)
-  assert.match(assistantBodySource, /v-for="\((row, index|row,\s*index)\) in renderedRows"/)
-  assert.match(assistantBodySource, /assistant-reply-segment--first-visible/)
-  assert.match(assistantBodySource, /assistant-reply-segment-inner/)
+  assert.match(assistantBodySource, /:needs-approval="toolSegments\.get\(row\.id\)\?\.needsApproval \?\? false"/)
   assert.match(assistantBodySource, /ctx\.toggleReplyCollapsed\(item\.id\)/)
   assert.match(assistantBodySource, /ctx\.getReplyElapsedMs\((props\.)?item\.id\)/)
   assert.match(assistantBodySource, /reply-collapse-arrow/)
   assert.match(assistantBodySource, /\.reply-collapse-arrow\s*\{[\s\S]*rotate\(-90deg\)/)
   assert.match(assistantBodySource, /\.reply-collapse-arrow--open\s*\{[\s\S]*rotate\(0deg\)/)
-  assert.match(assistantBodySource, /\.assistant-reply-segment\s*\{[\s\S]*grid-template-rows:\s*1fr/)
-  assert.match(assistantBodySource, /\.assistant-reply-segment\s*\{[\s\S]*margin-top:\s*10px/)
-  assert.match(assistantBodySource, /\.assistant-reply-segment:first-child,\s*\.assistant-reply-segment--first-visible\s*\{[\s\S]*margin-top:\s*0/)
-  assert.match(assistantBodySource, /\.reply-segment-enter-active\s*,[\s\S]*grid-template-rows 300ms cubic-bezier\(0\.22, 1, 0\.36, 1\)/)
-  assert.match(assistantBodySource, /\.reply-segment-enter-active\s*,[\s\S]*margin-top 300ms cubic-bezier\(0\.22, 1, 0\.36, 1\)/)
-  assert.match(assistantBodySource, /\.reply-segment-enter-from,\s*\.reply-segment-leave-to[\s\S]*grid-template-rows:\s*0fr[\s\S]*margin-top:\s*0/)
-  assert.match(assistantBodySource, /\.reply-segment-move\s*\{[\s\S]*transform 300ms cubic-bezier\(0\.22, 1, 0\.36, 1\)/)
+})
+
+test('assistant reply rows collapse with their spacing and never animate history moves', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../src/components/chat/AssistantMessageBody.vue'), 'utf8')
+
+  assert.doesNotMatch(source, /\bTransitionGroup\b|\.reply-segment-move\b/)
+  assert.match(source, /<Transition v-for="row in renderedRows" :key="row\.id" name="reply-segment">\s*<div\s+v-if="row\.visible"/)
+  assert.match(source, /\.assistant-reply-segment\s*\{[^}]*grid-template-rows:\s*1fr;[^}]*margin-top:\s*var\(--reply-segment-spacing\);/)
+  assert.match(source, /\.assistant-reply-segment-inner\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/)
+  assert.match(source, /\.reply-segment-enter-active,\s*\.reply-segment-leave-active\s*\{[^}]*grid-template-rows ([^,]+),\s*margin-top \1;/)
+  assert.match(source, /\.reply-segment-enter-from,\s*\.reply-segment-leave-to\s*\{[^}]*grid-template-rows:\s*0fr;[^}]*margin-top:\s*0;/)
 })
 
 test('i18n includes subagent thinking and combined tool-call labels', () => {

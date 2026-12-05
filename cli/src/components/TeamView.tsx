@@ -2,12 +2,14 @@ import React from "react";
 import { Box, Text } from "ink";
 import type { AgentTeamRun, TimelineEntry } from "../types.js";
 import {
+  agentTeamStatusColor,
+  agentTeamStatusSymbol,
   clampAgentTeamCursor,
   formatAgentTeamMemberDetail,
   formatAgentTeamRows,
 } from "../utils/agentTeam.js";
 import { CLI_ACCENT_COLOR } from "../utils/terminal.js";
-import { CLI_THEME } from "../utils/theme.js";
+import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
 
 interface TeamViewProps {
   runs: AgentTeamRun[];
@@ -16,30 +18,6 @@ interface TeamViewProps {
   memberCursor: number;
   columns: number;
   now?: number;
-}
-
-const MEMBER_COLORS = {
-  selected: "#f8fafc",
-  inactive: CLI_THEME.secondary,
-  success: "#34d399",
-  warning: "#fbbf24",
-  danger: "#fb7185",
-  hint: CLI_THEME.hint,
-} as const;
-
-function memberSymbol(status: string): string {
-  if (status === "running") return "●";
-  if (status === "queued") return "○";
-  if (status === "succeeded") return "✓";
-  if (status === "failed") return "✗";
-  return "−";
-}
-
-function memberColor(status: string): string {
-  if (status === "succeeded") return MEMBER_COLORS.success;
-  if (status === "running" || status === "queued") return MEMBER_COLORS.warning;
-  if (status === "failed") return MEMBER_COLORS.danger;
-  return MEMBER_COLORS.inactive;
 }
 
 export default function TeamView({
@@ -56,7 +34,7 @@ export default function TeamView({
     return (
       <Box flexDirection="column" paddingX={1} width={width}>
         <Text bold color={CLI_ACCENT_COLOR}>Agent Team</Text>
-        <Text color={MEMBER_COLORS.inactive}>No Agent Team runs in this session.</Text>
+        <Text color={CLI_THEME.secondary}>No Agent Team runs in this session.</Text>
       </Box>
     );
   }
@@ -82,13 +60,13 @@ export default function TeamView({
 
       <Box flexDirection="column" marginTop={1}>
         {run.members.length === 0 ? (
-          <Text color={MEMBER_COLORS.inactive}>No members yet.</Text>
+          <Text color={CLI_THEME.secondary}>No members yet.</Text>
         ) : run.members.map((member, index) => {
           const selected = index === safeMemberCursor;
           return (
-            <Text key={member.id} bold={selected} color={selected ? MEMBER_COLORS.selected : MEMBER_COLORS.inactive}>
-              <Text color={selected ? CLI_ACCENT_COLOR : MEMBER_COLORS.hint}>{selected ? "❯ " : "  "}</Text>
-              <Text color={memberColor(member.status)}>{memberSymbol(member.status)} </Text>
+            <Text key={member.id} bold={selected} color={selected ? CLI_THEME.assistant : CLI_THEME.secondary}>
+              <Text color={CLI_THEME.user}>{selected ? `${CLI_SYMBOLS.user} ` : "  "}</Text>
+              <Text color={agentTeamStatusColor(member.status)}>{agentTeamStatusSymbol(member.status)} </Text>
               {member.title || "Team member"}
             </Text>
           );

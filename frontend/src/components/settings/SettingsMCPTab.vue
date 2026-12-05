@@ -88,7 +88,8 @@ function schemaText(tool: MCPToolItem) {
               type="button"
               class="w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer action-icon-btn"
               :class="expandedMcpToolsId === item.id ? 'mcp-tool-btn-active' : ''"
-              :title="'查看 tools'"
+              v-tooltip="'查看 tools'"
+              aria-label="查看 tools"
               @click="toggleMcpTools(item)"
             >
               <Wrench :size="14" :stroke-width="1.75" aria-hidden="true" />
@@ -97,7 +98,8 @@ function schemaText(tool: MCPToolItem) {
               v-if="expandedMcpToolsId === item.id && item.isEnabled"
               type="button"
               class="w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer action-icon-btn"
-              :title="'刷新 tools'"
+              v-tooltip="'刷新 tools'"
+              aria-label="刷新 tools"
               :disabled="mcpToolLoading[item.id]"
               @click="loadMcpTools(item, true)"
             >

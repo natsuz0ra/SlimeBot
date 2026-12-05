@@ -142,7 +142,7 @@ func TestHelpListsACPCommand(t *testing.T) {
 }
 
 func TestExecuteRejectsUnknownCommand(t *testing.T) {
-	tests := []string{"wat", "server", "service"}
+	tests := []string{"wat", "server"}
 	for _, command := range tests {
 		t.Run(command, func(t *testing.T) {
 			err := Execute(Options{
@@ -166,5 +166,33 @@ func TestExecuteRoutesDesktopHost(t *testing.T) {
 		return nil
 	}}); err != nil || !called {
 		t.Fatalf("desktop host called = %v, error = %v", called, err)
+	}
+}
+
+func TestExecuteRoutesDaemonAndService(t *testing.T) {
+	var calls []string
+	opts := Options{
+		RunDaemon: func() error {
+			calls = append(calls, "daemon")
+			return nil
+		},
+		Service: func(args []string, _ io.Writer) error {
+			calls = append(calls, args...)
+			return nil
+		},
+	}
+	opts.Args = []string{"daemon"}
+	if err := Execute(opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Args = []string{"service", "restart"}
+	if err := Execute(opts); err != nil {
+		t.Fatal(err)
+	}
+	if want := "daemon,restart"; strings.Join(calls, ",") != want {
+		t.Fatalf("calls = %v, want %q", calls, want)
+	}
+	if strings.Contains(HelpText(), "service run") {
+		t.Fatal("service run is an internal command")
 	}
 }

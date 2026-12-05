@@ -11,6 +11,7 @@ import (
 
 func TestLoadDefaultRuntimePaths(t *testing.T) {
 	t.Setenv("DB_PATH", "")
+	t.Setenv("SLIMEBOT_CONFIG", "")
 	t.Setenv("SKILLS_ROOT", "")
 	t.Setenv("CHAT_UPLOAD_ROOT", "")
 	t.Setenv("EMBEDDING_MODEL_PATH", "")
@@ -24,6 +25,9 @@ func TestLoadDefaultRuntimePaths(t *testing.T) {
 
 	if cfg.DBPath != filepath.Join(home, "storage", "data.db") {
 		t.Fatalf("unexpected DB_PATH default: %s", cfg.DBPath)
+	}
+	if cfg.ConfigPath != filepath.Join(home, "config.json") {
+		t.Fatalf("unexpected SLIMEBOT_CONFIG default: %s", cfg.ConfigPath)
 	}
 	if cfg.SkillsRoot != filepath.Join(home, "skills") {
 		t.Fatalf("unexpected SKILLS_ROOT default: %s", cfg.SkillsRoot)
@@ -41,11 +45,15 @@ func TestLoadDefaultRuntimePaths(t *testing.T) {
 
 func TestLoadExpandsTildePath(t *testing.T) {
 	t.Setenv("DB_PATH", "~/.slimebot/storage/custom.db")
+	t.Setenv("SLIMEBOT_CONFIG", "~/slimebot-profiles/config.json")
 	t.Setenv("CONTEXT_HISTORY_ROUNDS", "30")
 	t.Setenv("DEFAULT_CONTEXT_SIZE", "2048")
 	cfg := Load()
 	if cfg.DBPath == "~/.slimebot/storage/custom.db" {
 		t.Fatalf("expected DB_PATH to expand home directory, got=%s", cfg.DBPath)
+	}
+	if cfg.ConfigPath != runtime.ExpandHome("~/slimebot-profiles/config.json") {
+		t.Fatalf("unexpected expanded config path: %s", cfg.ConfigPath)
 	}
 	if cfg.ContextHistoryRounds != 30 {
 		t.Fatalf("expected CONTEXT_HISTORY_ROUNDS=30, got=%d", cfg.ContextHistoryRounds)

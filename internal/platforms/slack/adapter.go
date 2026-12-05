@@ -133,8 +133,28 @@ func (a *adapter) read(ctx context.Context, socket *platforms.Socket) {
 			}
 		case "interactive":
 			a.interactive(e.ID, e.Payload)
+		case "slash_commands":
+			a.slashCommand(e.ID, e.Payload)
 		}
 	}
+}
+
+func (a *adapter) slashCommand(id string, raw []byte) {
+	var command struct {
+		Command, Text string
+		ChannelID     string `json:"channel_id"`
+		UserID        string `json:"user_id"`
+		TriggerID     string `json:"trigger_id"`
+	}
+	if json.Unmarshal(raw, &command) != nil || command.Command != "/slimebot" {
+		return
+	}
+	if command.TriggerID != "" {
+		id = command.TriggerID
+	}
+	text := strings.TrimPrefix(strings.TrimSpace(command.Text), "/")
+	a.Dispatch(platforms.InboundMessage{ChatID: command.ChannelID, SenderID: command.UserID, MessageID: "slash:" + id,
+		IsGroup: !strings.HasPrefix(command.ChannelID, "D"), IsMentioned: true, Text: "/" + text}, a, nil)
 }
 
 func (a *adapter) inbound(eventID string, e message) {
@@ -186,6 +206,10 @@ func (a *adapter) interactive(id string, raw []byte) {
 		User, Channel struct{ ID string }
 		Container     struct {
 			ChannelID string `json:"channel_id"`
+			ThreadTS  string `json:"thread_ts"`
+		}
+		Message struct {
+			ThreadTS string `json:"thread_ts"`
 		}
 		Actions []struct {
 			Type, Value string
@@ -200,6 +224,10 @@ func (a *adapter) interactive(id string, raw []byte) {
 	if chat == "" {
 		chat = event.Container.ChannelID
 	}
+	thread := event.Message.ThreadTS
+	if thread == "" {
+		thread = event.Container.ThreadTS
+	}
 	for _, action := range event.Actions {
 		if action.Type == "button" && (action.ID == "slimebot_approve" || action.ID == "slimebot_reject") {
 			if action.TS != "" {
@@ -208,7 +236,7 @@ func (a *adapter) interactive(id string, raw []byte) {
 			if id != "" {
 				id = "button:" + id
 			}
-			a.Approve(chat, event.User.ID, id, action.Value)
+			a.ApproveInThread(chat, thread, event.User.ID, id, action.Value)
 			return
 		}
 	}

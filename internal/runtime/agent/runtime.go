@@ -48,15 +48,17 @@ func New(store domain.AgentStore, runner Runner) *Runtime {
 }
 func (r *Runtime) BeginRoot(ctx context.Context, session, request string) (context.Context, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return nil, errors.New("agent runtime closed")
 	}
 	if len(r.roots)+len(r.live) >= 32 {
+		r.mu.Unlock()
 		return nil, domain.ErrAgentCapacity
 	}
 	for _, x := range r.roots {
 		if x.session == session {
+			r.mu.Unlock()
 			return nil, errors.New("session already has an active request")
 		}
 	}
@@ -65,12 +67,15 @@ func (r *Runtime) BeginRoot(ctx context.Context, session, request string) (conte
 		deadline = d
 	}
 	rootCtx, cancel := context.WithDeadline(ctx, deadline)
-	if err := r.Store.PutAgentRoot(ctx, &domain.AgentRootRequest{ID: request, SessionID: session, Status: "running", Budget: 1000000, Deadline: deadline}); err != nil {
+	if err := r.Store.PutAgentRoot(ctx, &domain.AgentRootRequest{ID: request, SessionID: session, Status: "running", Budget: 0, Deadline: deadline}); err != nil {
 		cancel()
+		r.mu.Unlock()
 		return nil, err
 	}
 	r.roots[request] = &root{ctx: rootCtx, cancel: cancel, session: session, signal: make(chan struct{}, 1)}
 	r.perRoot[request] = make(chan struct{}, 4)
+	r.mu.Unlock()
+	r.Emit(ctx, session, session, "", "root_started", map[string]string{"requestId": request, "status": "running"})
 	return rootCtx, nil
 }
 func (r *Runtime) RootContext(request string) (context.Context, bool) {

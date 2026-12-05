@@ -1,9 +1,12 @@
 package skill
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +16,7 @@ import (
 
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	"slimebot/internal/sandbox"
 )
 
 // SkillRuntimeService manages skill directory injection, activation, and runtime deletion.
@@ -20,6 +24,7 @@ type SkillRuntimeService struct {
 	store          domain.SkillStore
 	skillsRootAbs  string
 	statePath      string
+	stateMu        *sync.Mutex
 	includeBuiltin bool
 	sourcesMu      sync.RWMutex
 	sources        []SkillSource
@@ -48,8 +53,33 @@ func NewSkillRuntimeServiceWithOptions(store domain.SkillStore, skillsRoot strin
 		store:          store,
 		skillsRootAbs:  absRoot,
 		statePath:      filepath.Join(stateDirAbs, externalSkillStateFilename),
+		stateMu:        &sync.Mutex{},
 		includeBuiltin: opts.IncludeBuiltin,
 		sources:        cloneSources(opts.Sources),
+	}
+}
+
+// ForCLIWorkspace scopes project skill discovery to the authenticated CLI workspace.
+func (s *SkillRuntimeService) ForCLIWorkspace(ctx context.Context) *SkillRuntimeService {
+	if s == nil || constants.ClientSurfaceFromContext(ctx) != constants.ClientSurfaceCLI {
+		return s
+	}
+	dir := sandbox.WorkingDirectoryFromContext(ctx)
+	project := ProjectSkillSources(dir)
+	if len(project) == 0 {
+		return s
+	}
+	s.sourcesMu.RLock()
+	sources := make([]SkillSource, 0, len(s.sources)+len(project))
+	for _, source := range s.sources {
+		if source.Scope != "project" {
+			sources = append(sources, source)
+		}
+	}
+	s.sourcesMu.RUnlock()
+	return &SkillRuntimeService{
+		store: s.store, skillsRootAbs: s.skillsRootAbs, statePath: s.statePath, stateMu: s.stateMu,
+		includeBuiltin: s.includeBuiltin, sources: append(sources, project...),
 	}
 }
 
@@ -69,13 +99,31 @@ func (s *SkillRuntimeService) AddSources(sources []SkillSource) {
 	s.clearCatalogCache()
 }
 
-// ListSkills returns installed and discovered skills, including disabled external skills for UI management.
+// ListSkills returns visible skills, including disabled external skills for UI management.
 func (s *SkillRuntimeService) ListSkills() ([]domain.Skill, error) {
+	items, err := s.ListRuntimeSkills()
+	if err != nil {
+		return nil, err
+	}
+	visible := items[:0]
+	for _, item := range items {
+		if !item.Hidden {
+			visible = append(visible, item)
+		}
+	}
+	return visible, nil
+}
+
+// ListRuntimeSkills also includes built-in skills reserved for the model.
+func (s *SkillRuntimeService) ListRuntimeSkills() ([]domain.Skill, error) {
 	items, err := s.listAllSkills()
 	if err != nil {
 		return nil, err
 	}
 	sort.Slice(items, func(i, j int) bool {
+		if items[i].Name == items[j].Name {
+			return items[i].ID < items[j].ID
+		}
 		return items[i].Name < items[j].Name
 	})
 	return items, nil
@@ -91,12 +139,14 @@ func (s *SkillRuntimeService) listAllSkills() ([]domain.Skill, error) {
 		items = append(items, markLocalSkill(item))
 	}
 
+	s.stateMu.Lock()
 	state, err := loadSkillState(s.statePath)
+	s.stateMu.Unlock()
 	if err != nil {
 		return nil, err
 	}
 	if s.includeBuiltin {
-		item, err := slimeBotHelpSkill(state)
+		item, err := slimeBotHelpSkill()
 		if err != nil {
 			return nil, err
 		}
@@ -116,7 +166,7 @@ func (s *SkillRuntimeService) listAllSkills() ([]domain.Skill, error) {
 }
 
 func (s *SkillRuntimeService) enabledSkills() ([]domain.Skill, error) {
-	items, err := s.ListSkills()
+	items, err := s.ListRuntimeSkills()
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +191,11 @@ func (s *SkillRuntimeService) BuildCatalogPrompt() (string, []domain.Skill, erro
 	}
 	s.catalogMu.RUnlock()
 
+	return s.BuildLiveCatalogPrompt()
+}
+
+// BuildLiveCatalogPrompt also picks up edits made outside SlimeBot between turns.
+func (s *SkillRuntimeService) BuildLiveCatalogPrompt() (string, []domain.Skill, error) {
 	items, err := s.enabledSkills()
 	if err != nil {
 		return "", nil, err
@@ -233,22 +288,28 @@ func (s *SkillRuntimeService) ActivateSkill(name string, activated map[string]st
 	contentHash := sha256.Sum256(raw)
 	b.WriteString("<skill_content name=\"" + escapeXML(item.ID) + "\" display_name=\"" + escapeXML(item.Name) + "\" content_hash=\"" + hex.EncodeToString(contentHash[:]) + "\">\n")
 	b.WriteString(body)
-	if skillDir != "" {
-		if err := appendSkillResources(&b, skillDir); err != nil {
+	if item.ID == slimeBotSkillID {
+		files, err := slimeBotSkillResources()
+		if err != nil {
 			return "", false, err
 		}
-	} else {
-		b.WriteByte('\n')
+		b.WriteString("\n\nLoad a listed file using activate_skill with the resource parameter. These references are embedded and work without workspace file access.\n")
+		appendSkillResourceList(&b, files)
+	} else if err := appendSkillResources(&b, skillDir); err != nil {
+		return "", false, err
 	}
 	b.WriteString("</skill_content>")
 
-	activated[item.ID] = struct{}{}
+	if activated != nil {
+		activated[item.ID] = struct{}{}
+	}
 	return b.String(), false, nil
 }
 
 func (s *SkillRuntimeService) readSkillMarkdown(item domain.Skill) ([]byte, string, error) {
 	if item.ID == slimeBotSkillID {
-		return slimeBotSkillMarkdown, "", nil
+		raw, err := slimeBotSkillFS.ReadFile(slimeBotSkillDir + "SKILL.md")
+		return raw, "", err
 	}
 	dir, err := s.resolveSkillDir(item)
 	if err != nil {
@@ -265,21 +326,87 @@ func appendSkillResources(b *strings.Builder, dir string) error {
 	}
 	b.WriteString("\n\nSkill directory: " + filepath.ToSlash(dir) + "\n")
 	b.WriteString("Relative paths in this skill are relative to the skill directory.\n")
-	if len(files) > 0 {
-		b.WriteString("\n<skill_resources>\n")
-		for _, file := range files {
-			b.WriteString("  <file>" + escapeXML(file) + "</file>\n")
-		}
-		if len(files) >= constants.MaxSkillResourcesShown {
-			b.WriteString("  <note>Resource list truncated</note>\n")
-		}
-		b.WriteString("</skill_resources>\n")
-	}
+	appendSkillResourceList(b, files)
 	return nil
+}
+
+func appendSkillResourceList(b *strings.Builder, files []string) {
+	if len(files) == 0 {
+		return
+	}
+	b.WriteString("\n<skill_resources>\n")
+	for _, file := range files {
+		b.WriteString("  <file>" + escapeXML(file) + "</file>\n")
+	}
+	if len(files) >= constants.MaxSkillResourcesShown {
+		b.WriteString("  <note>Resource list truncated</note>\n")
+	}
+	b.WriteString("</skill_resources>\n")
+}
+
+// ReadSkillResource reads a relative resource independently of the activation set.
+func (s *SkillRuntimeService) ReadSkillResource(name, resource string) (string, error) {
+	if strings.TrimSpace(resource) == "" || !fs.ValidPath(resource) || resource == "." || strings.ContainsAny(resource, "\\:\x00") {
+		return "", fmt.Errorf("invalid skill resource path")
+	}
+	item, err := s.findEnabledSkill(strings.TrimSpace(name))
+	if err != nil {
+		return "", err
+	}
+	if item == nil {
+		return "", fmt.Errorf("skill not found: %s", name)
+	}
+	var raw []byte
+	if item.ID == slimeBotSkillID {
+		if !strings.HasPrefix(resource, "references/") {
+			return "", fmt.Errorf("built-in skill resources are in references/")
+		}
+		raw, err = slimeBotSkillFS.ReadFile(slimeBotSkillDir + resource)
+	} else {
+		raw, err = s.readFilesystemResource(*item, resource)
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to read skill resource: %w", err)
+	}
+	return fmt.Sprintf("<skill_resource name=\"%s\" path=\"%s\">\n%s\n</skill_resource>", escapeXML(item.ID), escapeXML(resource), strings.TrimSpace(string(raw))), nil
+}
+
+func (s *SkillRuntimeService) readFilesystemResource(item domain.Skill, resource string) ([]byte, error) {
+	dir, err := s.resolveSkillDir(item)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	path := filepath.FromSlash(resource)
+	info, err := root.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("skill resource must be a regular file")
+	}
+	file, err := root.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, constants.MaxSkillSingleFileSize+1))
+	if len(raw) > constants.MaxSkillSingleFileSize {
+		return nil, fmt.Errorf("skill resource exceeds the maximum file size")
+	}
+	return raw, err
 }
 
 // DeleteSkillByID removes the skill directory and clears runtime cache.
 func (s *SkillRuntimeService) DeleteSkillByID(id string) error {
+	id = strings.TrimSpace(id)
+	if id == slimeBotSkillID {
+		return fmt.Errorf("the internal SlimeBot skill cannot be deleted")
+	}
 	item, err := s.findSkill(id)
 	if err != nil {
 		return err
@@ -334,6 +461,9 @@ func (s *SkillRuntimeService) SetSkillEnabled(id string, enabled bool) error {
 	if id == "" {
 		return fmt.Errorf("skill id cannot be empty")
 	}
+	if id == slimeBotSkillID {
+		return fmt.Errorf("the internal SlimeBot skill is always enabled")
+	}
 	item, err := s.findSkill(id)
 	if err != nil {
 		return err
@@ -344,6 +474,8 @@ func (s *SkillRuntimeService) SetSkillEnabled(id string, enabled bool) error {
 	if !item.ReadOnly {
 		return fmt.Errorf("local SlimeBot skills cannot be disabled")
 	}
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
 	state, err := loadSkillState(s.statePath)
 	if err != nil {
 		return err

@@ -116,38 +116,14 @@ func (h *HTTPController) GetScheduledTaskRunHistory(c WebContext) {
 }
 
 func (h *HTTPController) CreateScheduledTask(c WebContext) {
-	var input struct {
-		Name             string                   `json:"name"`
-		Prompt           string                   `json:"prompt"`
-		WorkingDirectory string                   `json:"workingDirectory"`
-		ModelConfigID    string                   `json:"modelConfigId"`
-		ThinkingLevel    string                   `json:"thinkingLevel"`
-		Schedule         schedulesvc.ScheduleSpec `json:"schedule"`
-	}
+	var input schedulesvc.CreateInput
 	if !bindJSONOrBadRequest(c, &input, "Invalid task payload.") {
 		return
 	}
-	if len([]rune(input.Name)) > 128 || len([]rune(input.Prompt)) > 20000 {
-		jsonError(c, http.StatusBadRequest, "Task name or instructions are too long.")
+	if !validateScheduledTaskPayload(c, &input.Name, &input.Prompt, &input.WorkingDirectory, &input.Schedule) {
 		return
 	}
-	if strings.TrimSpace(input.WorkingDirectory) != "" {
-		directory, err := sessionsvc.ValidateWorkingDirectory(input.WorkingDirectory)
-		if err != nil {
-			jsonError(c, http.StatusBadRequest, "Invalid working directory.")
-			return
-		}
-		input.WorkingDirectory = directory
-	}
-	if input.Schedule.Kind == schedulesvc.ScheduleKindInterval && input.Schedule.IntervalMinutes > 525600 {
-		jsonError(c, http.StatusBadRequest, "Interval is too large.")
-		return
-	}
-	if input.Schedule.Kind == schedulesvc.ScheduleKindOnce && !input.Schedule.RunAt.After(time.Now()) {
-		jsonError(c, http.StatusBadRequest, "Execution time must be in the future.")
-		return
-	}
-	task, err := h.schedule.Create(c.Request().Context(), schedulesvc.CreateInput{Name: input.Name, Prompt: input.Prompt, WorkingDirectory: input.WorkingDirectory, ModelConfigID: input.ModelConfigID, ThinkingLevel: input.ThinkingLevel, Schedule: input.Schedule})
+	task, err := h.schedule.Create(c.Request().Context(), input)
 	if err != nil {
 		jsonError(c, http.StatusBadRequest, err.Error())
 		return
@@ -155,17 +131,15 @@ func (h *HTTPController) CreateScheduledTask(c WebContext) {
 	c.JSON(http.StatusCreated, task)
 }
 
-func (h *HTTPController) UpdateScheduledTaskModel(c WebContext) {
-	var input struct {
-		ModelConfigID *string `json:"modelConfigId"`
-		ThinkingLevel *string `json:"thinkingLevel"`
-	}
+func (h *HTTPController) UpdateScheduledTask(c WebContext) {
+	var input schedulesvc.UpdateInput
 	if !bindJSONOrBadRequest(c, &input, "Invalid task payload.") {
 		return
 	}
-	task, err := h.schedule.Update(c.Request().Context(), c.Param("id"), schedulesvc.UpdateInput{
-		ModelConfigID: input.ModelConfigID, ThinkingLevel: input.ThinkingLevel,
-	})
+	if !validateScheduledTaskPayload(c, input.Name, input.Prompt, input.WorkingDirectory, input.Schedule) {
+		return
+	}
+	task, err := h.schedule.Update(c.Request().Context(), c.Param("id"), input)
 	if errors.Is(err, apperrors.ErrNotFound) {
 		jsonError(c, http.StatusNotFound, "Task not found.")
 		return
@@ -175,6 +149,46 @@ func (h *HTTPController) UpdateScheduledTaskModel(c WebContext) {
 		return
 	}
 	c.JSON(http.StatusOK, task)
+}
+
+func validateScheduledTaskPayload(c WebContext, name, prompt, workingDir *string, spec *schedulesvc.ScheduleSpec) bool {
+	if name != nil && len([]rune(*name)) > 128 || prompt != nil && len([]rune(*prompt)) > 20000 {
+		jsonError(c, http.StatusBadRequest, "Task name or instructions are too long.")
+		return false
+	}
+	if workingDir != nil && strings.TrimSpace(*workingDir) != "" {
+		directory, err := sessionsvc.ValidateWorkingDirectory(*workingDir)
+		if err != nil {
+			jsonError(c, http.StatusBadRequest, "Invalid working directory.")
+			return false
+		}
+		*workingDir = directory
+	}
+	if spec == nil {
+		return true
+	}
+	switch {
+	case spec.Kind == schedulesvc.ScheduleKindInterval && spec.IntervalMinutes > 525600:
+		jsonError(c, http.StatusBadRequest, "Interval is too large.")
+		return false
+	case spec.Kind == schedulesvc.ScheduleKindOnce && !spec.RunAt.After(time.Now()):
+		jsonError(c, http.StatusBadRequest, "Execution time must be in the future.")
+		return false
+	}
+	return true
+}
+
+func (h *HTTPController) ListScheduledTaskDeliveryTargets(c WebContext) {
+	if h.platformManager == nil {
+		c.JSON(http.StatusOK, []domain.DeliverablePlatformTarget{})
+		return
+	}
+	targets, err := h.platformManager.ListDeliverableTargets(c.Request().Context())
+	if err != nil {
+		jsonInternalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, targets)
 }
 
 func (h *HTTPController) ActOnScheduledTask(c WebContext) {

@@ -26,7 +26,7 @@ watch(() => props.active, async () => {
     <div v-if="files.length" :id="id" ref="panel" class="file-mention-options sb-scrollbar" role="listbox" :aria-label="t('fileMentionMenu')">
       <button
         v-for="(path, index) in files" :id="`${id}-${index}`" :key="path"
-        type="button" role="option" tabindex="-1" :aria-selected="index === active" :title="path"
+        type="button" role="option" tabindex="-1" :aria-selected="index === active" v-tooltip="path"
         @pointermove="emit('highlight', index)" @mousedown.prevent @click="emit('select', path)"
       >
         <File :size="15" aria-hidden="true" /><span>{{ path }}</span>

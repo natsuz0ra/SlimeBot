@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -44,6 +45,9 @@ func (s *acpConfigStoreStub) GetACPConfig(_ context.Context, id string) (domain.
 }
 
 func (s *acpConfigStoreStub) CreateACPConfig(_ context.Context, value *domain.ACPConfig) error {
+	if value.ID == "" {
+		value.ID = fmt.Sprintf("agent-%d", len(s.items)+1)
+	}
 	now := time.Now().UTC()
 	value.CreatedAt, value.UpdatedAt = now, now
 	s.items[value.ID] = *value

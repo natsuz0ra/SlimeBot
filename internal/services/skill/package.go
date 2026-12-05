@@ -358,7 +358,7 @@ func listSkillResourceFiles(skillDir string) ([]string, error) {
 		if walkErr != nil {
 			return walkErr
 		}
-		if p == skillDir {
+		if !d.Type().IsRegular() {
 			return nil
 		}
 		rel, err := filepath.Rel(skillDir, p)

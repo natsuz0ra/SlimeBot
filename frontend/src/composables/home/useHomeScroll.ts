@@ -1,9 +1,17 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
-import { useChatStore } from '@/stores/chat'
+import type { useChatStore } from '@/stores/chat'
+import {
+  FAST_OLDER_HISTORY_PAGE_SIZE,
+  OLDER_HISTORY_PAGE_SIZE,
+  getHistoryPrefetchThreshold,
+  getOlderHistoryPageSize,
+  shouldPrefetchOlderHistory,
+} from '@/utils/historyPagination'
 import { getLiveReplyContentSignature } from '@/utils/liveReplyTimeline'
+import { USER_MESSAGE_VISIBILITY_CHANGE_EVENT } from '@/utils/userMessageCollapse'
 
 const BOTTOM_STICK_THRESHOLD_PX = 32
-const TOP_LOAD_THRESHOLD_PX = 200
+const MAX_OLDER_HISTORY_PAGES_PER_BURST = 3
 const SIDEBAR_BOTTOM_LOAD_THRESHOLD_PX = 80
 const SCROLL_TO_BOTTOM_PENDING_MAX_MS = 2000
 const ACTION_TARGET_STABILIZE_MAX_FRAMES = 18
@@ -24,11 +32,17 @@ export function useHomeScroll(options: {
   const scrollToBottomPending = ref(false)
   const scrollToBottomPendingTimer = ref<number | null>(null)
   const scrollToBottomEndHandler = ref<(() => void) | null>(null)
-  const loadingOlderFromScroll = ref(false)
   const scrollTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>()
   const scrollHandlers = new Map<HTMLElement, () => void>()
   let messagesResizeObserver: ResizeObserver | null = null
   let observedMessagesContent: Element | null = null
+  let prependAnchor: { el: HTMLElement; topOffset: number } | null = null
+  let prependSettleFrame: number | null = null
+  let olderHistoryBurst: symbol | undefined
+  let prevScrollTop = 0
+  let prevScrollAt = 0
+  let lastOlderLoadAt = -Infinity
+  let lastScrollWasDown = false
   let scrollQueued = false
   let scrollQueuedForce = false
 
@@ -116,11 +130,71 @@ export function useHomeScroll(options: {
     observedMessagesContent = null
   }
 
+  function clearPrependAnchor() {
+    if (prependSettleFrame !== null) {
+      cancelAnimationFrame(prependSettleFrame)
+      prependSettleFrame = null
+    }
+    prependAnchor = null
+  }
+
+  function findVisibleMessageAnchor(el: HTMLElement): { el: HTMLElement; topOffset: number } | null {
+    const scrollerTop = el.getBoundingClientRect().top
+    const items = el.querySelectorAll<HTMLElement>('[data-message-id]')
+    let fallback: HTMLElement | null = null
+    for (const item of items) {
+      if (!fallback) fallback = item
+      const rect = item.getBoundingClientRect()
+      if (rect.bottom > scrollerTop) {
+        return { el: item, topOffset: rect.top - scrollerTop }
+      }
+    }
+    if (!fallback) return null
+    return { el: fallback, topOffset: fallback.getBoundingClientRect().top - scrollerTop }
+  }
+
+  function restorePrependAnchor() {
+    const el = messagesRef.value
+    const anchor = prependAnchor
+    if (!el || !anchor || !anchor.el.isConnected) {
+      clearPrependAnchor()
+      return
+    }
+    const delta = (anchor.el.getBoundingClientRect().top - el.getBoundingClientRect().top) - anchor.topOffset
+    if (Math.abs(delta) > 0.5) {
+      const scrollTop = el.scrollTop
+      el.scrollTop = scrollTop + delta
+      // Keep anchor corrections out of the scroll direction and speed calculations.
+      prevScrollTop += el.scrollTop - scrollTop
+    }
+  }
+
+  function schedulePrependAnchorSettle(remainingFrames = 2) {
+    if (prependSettleFrame !== null) {
+      cancelAnimationFrame(prependSettleFrame)
+      prependSettleFrame = null
+    }
+    if (!prependAnchor) return
+    if (remainingFrames <= 0) {
+      clearPrependAnchor()
+      return
+    }
+    prependSettleFrame = requestAnimationFrame(() => {
+      prependSettleFrame = null
+      restorePrependAnchor()
+      schedulePrependAnchorSettle(remainingFrames - 1)
+    })
+  }
+
   function observeMessagesContentSize(el: HTMLElement | null) {
     unobserveMessagesContentSize()
     if (!el || typeof ResizeObserver === 'undefined') return
     if (!messagesResizeObserver) {
       messagesResizeObserver = new ResizeObserver(() => {
+        if (prependAnchor) {
+          restorePrependAnchor()
+          return
+        }
         if (!autoStickToBottom.value) return
         scrollMessagesToBottom()
       })
@@ -340,41 +414,58 @@ export function useHomeScroll(options: {
     syncAutoStickToBottom(el)
   }
 
-  async function maybeLoadOlderMessages(el: HTMLElement) {
-    if (loadingOlderFromScroll.value) return
-    if (store.loadingOlderHistory || !store.hasMoreHistory) return
-    if (el.scrollTop > TOP_LOAD_THRESHOLD_PX) return
-    loadingOlderFromScroll.value = true
-    const heightBeforeLoad = el.scrollHeight
-    const loadingPromise = store.loadOlderMessages()
-    await nextTick()
-    const spinnerHeight = el.scrollHeight - heightBeforeLoad
-    if (spinnerHeight > 0) el.scrollTop += spinnerHeight
-    const heightWithSpinner = el.scrollHeight
+  function resetOlderHistoryScroll(el: HTMLElement | null) {
+    olderHistoryBurst = undefined
+    prevScrollTop = el?.scrollTop ?? 0
+    prevScrollAt = performance.now()
+    lastOlderLoadAt = -Infinity
+    lastScrollWasDown = false
+  }
+
+  async function loadOlderHistory(el: HTMLElement, initialPageSize: number, fillViewport = false) {
+    if (olderHistoryBurst || store.loadingOlderHistory || !store.hasMoreHistory) return
+    const burst = Symbol()
+    olderHistoryBurst = burst
     try {
-      await loadingPromise
-      await nextTick()
-      const addedHeight = el.scrollHeight - heightWithSpinner
-      if (addedHeight !== 0) el.scrollTop += addedHeight
+      for (let page = 0; page < MAX_OLDER_HISTORY_PAGES_PER_BURST; page += 1) {
+        const pageSize = page === 0 ? initialPageSize : FAST_OLDER_HISTORY_PAGE_SIZE
+        const loaded = await store.loadOlderMessages(pageSize).catch(() => false)
+        await nextTick()
+        if (olderHistoryBurst !== burst || !loaded || !store.hasMoreHistory) return
+        lastOlderLoadAt = performance.now()
+        if (fillViewport) {
+          if (el.scrollHeight > el.clientHeight) return
+        } else if (lastScrollWasDown || el.scrollTop > getHistoryPrefetchThreshold(el.clientHeight)) {
+          return
+        }
+      }
     } finally {
-      loadingOlderFromScroll.value = false
+      if (olderHistoryBurst === burst) olderHistoryBurst = undefined
     }
   }
 
-  async function tryFillOlderUntilScrollable() {
-    const el = messagesRef.value
-    if (!el || isEmptySession.value) return
-    let safety = 0
-    while (safety++ < 100) {
-      if (el.scrollHeight > el.clientHeight) return
-      if (!store.hasMoreHistory) return
-      if (store.loadingOlderHistory || loadingOlderFromScroll.value) {
-        await new Promise<void>((r) => requestAnimationFrame(() => r()))
-        continue
-      }
-      await maybeLoadOlderMessages(el)
-      await nextTick()
+  function onMessagesScroll(el: HTMLElement) {
+    const now = performance.now()
+    const upwardDistance = prevScrollTop - el.scrollTop
+    const scrollInterval = now - prevScrollAt
+    prevScrollTop = el.scrollTop
+    if (upwardDistance !== 0) {
+      prevScrollAt = now
+      lastScrollWasDown = upwardDistance < 0
+      if (prependAnchor) clearPrependAnchor()
     }
+    if (prependAnchor) return
+    syncAutoStickToBottom(el)
+    if (shouldPrefetchOlderHistory(el.scrollTop, el.clientHeight, upwardDistance)) {
+      const pageSize = getOlderHistoryPageSize(upwardDistance, scrollInterval, now - lastOlderLoadAt)
+      void loadOlderHistory(el, pageSize)
+    }
+  }
+
+  function tryFillOlderUntilScrollable() {
+    const el = messagesRef.value
+    if (!el || isEmptySession.value || el.scrollHeight > el.clientHeight) return
+    void loadOlderHistory(el, OLDER_HISTORY_PAGE_SIZE, true)
   }
 
   async function maybeLoadMoreSessionsOnScroll(el: HTMLElement) {
@@ -384,19 +475,31 @@ export function useHomeScroll(options: {
     await store.loadMoreSessions()
   }
 
-  watch(messagesRef, (el, prev) => {
+  watch(messagesRef, (el, prev, onCleanup) => {
     if (prev) unbindScrollFade(prev)
     if (prev) unobserveMessagesContentSize()
+    clearPrependAnchor()
+    resetOlderHistoryScroll(el)
     if (el) {
-      bindScrollFade(el, () => {
-        syncAutoStickToBottom(el)
-        void maybeLoadOlderMessages(el)
+      // Recheck the viewport before the resize observer follows the bottom.
+      const onMessageVisibilityChange = () => syncAutoStickToBottom(el)
+      const cancelPrependLockOnInput = () => {
+        if (prependAnchor) clearPrependAnchor()
+      }
+      el.addEventListener(USER_MESSAGE_VISIBILITY_CHANGE_EVENT, onMessageVisibilityChange)
+      el.addEventListener('wheel', cancelPrependLockOnInput, { passive: true })
+      el.addEventListener('pointerdown', cancelPrependLockOnInput, { passive: true })
+      el.addEventListener('touchstart', cancelPrependLockOnInput, { passive: true })
+      onCleanup(() => {
+        el.removeEventListener(USER_MESSAGE_VISIBILITY_CHANGE_EVENT, onMessageVisibilityChange)
+        el.removeEventListener('wheel', cancelPrependLockOnInput)
+        el.removeEventListener('pointerdown', cancelPrependLockOnInput)
+        el.removeEventListener('touchstart', cancelPrependLockOnInput)
       })
+      bindScrollFade(el, () => onMessagesScroll(el))
       observeMessagesContentSize(el)
       syncAutoStickToBottom(el)
-      void nextTick(() => {
-        void tryFillOlderUntilScrollable()
-      })
+      void nextTick(tryFillOlderUntilScrollable)
     }
   })
 
@@ -417,19 +520,41 @@ export function useHomeScroll(options: {
   watch(
     () => store.currentSessionId,
     () => {
+      clearPrependAnchor()
       autoStickToBottom.value = !store.focusedMessageId
-      loadingOlderFromScroll.value = false
+      resetOlderHistoryScroll(messagesRef.value)
       queueScrollMessagesToBottom(true)
     },
   )
 
   watch(
+    () => store.messages[0]?.id,
+    (nextFirstId, prevFirstId) => {
+      const el = messagesRef.value
+      if (!el || !prevFirstId || !nextFirstId || nextFirstId === prevFirstId) return
+      if (!store.messages.some((message) => message.id === prevFirstId)) return
+      if (el.scrollHeight <= el.clientHeight) return
+      if (autoStickToBottom.value && !olderHistoryBurst) return
+      const anchor = findVisibleMessageAnchor(el)
+      if (!anchor) return
+      clearPrependAnchor()
+      prependAnchor = anchor
+      void nextTick(() => {
+        restorePrependAnchor()
+        void nextTick(() => {
+          restorePrependAnchor()
+          schedulePrependAnchorSettle(2)
+        })
+      })
+    },
+    { flush: 'pre' },
+  )
+
+  watch(
     () => store.messages.length,
     () => {
-      queueScrollMessagesToBottom()
-      void nextTick(() => {
-        void tryFillOlderUntilScrollable()
-      })
+      if (!olderHistoryBurst && !prependAnchor) queueScrollMessagesToBottom()
+      void nextTick(tryFillOlderUntilScrollable)
     },
   )
 
@@ -499,6 +624,8 @@ export function useHomeScroll(options: {
 
   onUnmounted(() => {
     window.removeEventListener('resize', onWindowResizeForSidebarPageSize)
+    olderHistoryBurst = undefined
+    clearPrependAnchor()
     clearScrollToBottomPendingTimer()
     clearScrollToBottomEndHandler()
     unobserveMessagesContentSize()

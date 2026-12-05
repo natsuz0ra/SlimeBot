@@ -262,6 +262,7 @@ func (e directSubagentExecutor) ExecuteSubagent(ctx context.Context, r subagentE
 
 	execution := subagentExecution{id: uuid.NewString(), title: title, task: input.task, modelID: model.ConfigID, member: member}
 	return r.runWithLifecycle(ctx, execution, func(ctx context.Context, meta AgentEventMeta) subagentOutcome {
+		ctx = llmsvc.WithPromptCacheScope(ctx, llmsvc.PromptCacheScope{ScopeID: execution.id, RootScopeID: r.sessionID})
 		callbacks := wrapSubagentCallbacks(r.callbacks, meta)
 		opts := AgentLoopOptions{
 			Depth: r.opts.Depth + 1, ApprovalMode: r.opts.ApprovalMode, PlanMode: r.opts.PlanMode,

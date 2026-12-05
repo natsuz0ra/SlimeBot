@@ -389,6 +389,7 @@ export type ViewMode = "chat" | "menu" | "mcp-editor" | "mcp-template" | "mcp-to
 
 export type MenuKind =
   | "session"
+  | "edit-message"
   | "model"
   | "provider"
   | "provider-preset"
@@ -553,6 +554,7 @@ export const SUPPORTED_COMMANDS: CommandMeta[] = [
   { command: "/subagent_model", description: "Choose sub-agent model", category: "model" },
   { command: "/effort", description: "Set the selected model’s thinking level", category: "model", acceptsArgs: true },
   { command: "/plan", description: "Toggle plan mode (on/off)", category: "workspace" },
+  { command: "/edit", description: "Roll back to a user message and edit it", category: "session" },
   { command: "/checkpoint", description: "Browse file checkpoints, diffs, and rollback", category: "workspace", acceptsArgs: true },
   { command: "/background", description: "Inspect, continue, retry, or stop background tasks", category: "workspace", acceptsArgs: true },
   { command: "/agents", description: "Persistent agents, tasks, and artifacts", category: "workspace", acceptsArgs: true },
@@ -563,6 +565,7 @@ export const SUPPORTED_COMMANDS: CommandMeta[] = [
   { command: "/approval", description: "Cycle approval mode (standard/auto review/auto)", category: "safety" },
   { command: "/sandbox", description: "Configure sandbox mode and network access", category: "safety" },
   { command: "/privacy", description: "Local masking settings, preview, and destroy", category: "safety", acceptsArgs: true },
+  { command: "/computer", description: "Desktop driver status, installation, update, and diagnostics", category: "safety", acceptsArgs: true },
   { command: "/usage", description: "View token usage summary", category: "system" },
   { command: "/update", description: "Check and apply SlimeBot updates", category: "system" },
   { command: "/help", description: "Show available commands and shortcuts", category: "system" },
@@ -585,6 +588,12 @@ export interface AppState {
   modelThinking?: ThinkingCapability;
   approvalMode: ApprovalMode;
   timeline: TimelineEntry[];
+  /** Extra display rows revealed above the default timeline window (PgUp/PgDn). */
+  timelineExtraRows: number;
+  /** Older history pages that can still be fetched for the current session. */
+  historyHasMore: boolean;
+  /** Cursor of the oldest loaded message, used to fetch the previous page. */
+  historyCursor?: { createdAt: string; seq: number };
   streaming: boolean;
   assistantWaiting: boolean;
   liveAssistant: string;
@@ -770,7 +779,10 @@ export type AppAction =
   | { type: "SET_APPROVAL_MODE"; mode: ApprovalMode }
   | { type: "SET_THINKING_LEVEL"; level: ThinkingLevel }
   | { type: "SET_SUBAGENT_MODEL"; modelId: string; modelName: string }
-  | { type: "LOAD_HISTORY"; entries: TimelineEntry[]; afterReconnect?: boolean }
+  | { type: "LOAD_HISTORY"; entries: TimelineEntry[]; afterReconnect?: boolean; hasMore?: boolean; cursor?: { createdAt: string; seq: number } }
+  | { type: "PREPEND_HISTORY"; entries: TimelineEntry[]; hasMore: boolean; cursor?: { createdAt: string; seq: number } }
+  | { type: "TIMELINE_WINDOW_DELTA"; delta: number }
+  | { type: "TIMELINE_WINDOW_RESET" }
   | { type: "THINKING_START"; parentToolCallId?: string; subagentRunId?: string; startedAt?: number }
   | { type: "THINKING_CHUNK"; chunk: string; startedAt?: number; parentToolCallId?: string; subagentRunId?: string }
   | { type: "THINKING_DONE"; finishedAt?: number; parentToolCallId?: string; subagentRunId?: string }

@@ -89,6 +89,16 @@ function Remove-UserPathEntry {
   $env:Path = Remove-PathEntry $env:Path $Directory
 }
 
+$binary = Join-Path $installDir "bin\slimebot.exe"
+if (Test-Path $binary) {
+  foreach ($action in "stop", "uninstall") {
+    try {
+      & $binary service $action *> $null
+    } catch {
+      # Uninstallation may continue if the background service was never installed.
+    }
+  }
+}
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $shimDir "slimebot.cmd"), (Join-Path $shimDir "slimebot-cli.cmd")
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $installDir
 Remove-UserPathEntry $shimDir

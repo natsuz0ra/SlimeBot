@@ -66,19 +66,25 @@ func (r *Repository) CreateScheduledTaskRun(ctx context.Context, run *domain.Sch
 
 // ClaimScheduledTaskRun atomically changes a due task to running and creates
 // its execution record. A competing claim or a stale due snapshot is a no-op.
-func (r *Repository) ClaimScheduledTaskRun(ctx context.Context, taskID string, claimedAt time.Time, nextRunAt *time.Time, run *domain.ScheduledTaskRun) (bool, error) {
+func (r *Repository) ClaimScheduledTaskRun(ctx context.Context, task domain.ScheduledTask, claimedAt time.Time, nextRunAt *time.Time, run *domain.ScheduledTaskRun) (bool, error) {
 	claimed := false
 	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&domain.ScheduledTask{}).
-			Where("id = ? AND status = ? AND next_run_at IS NOT NULL AND julianday(next_run_at) <= julianday(?)", taskID, domain.ScheduledTaskStatusScheduled, claimedAt).
-			Updates(map[string]any{"status": domain.ScheduledTaskStatusRunning, "next_run_at": nextRunAt})
+		q := tx.Model(&domain.ScheduledTask{}).
+			Where("id = ? AND status = ? AND next_run_at IS NOT NULL AND julianday(next_run_at) <= julianday(?)", task.ID, domain.ScheduledTaskStatusScheduled, claimedAt)
+		// Protect the task settings used by this execution, including its destination.
+		if task.UpdatedAt.IsZero() {
+			q = q.Where("(updated_at IS NULL OR updated_at = ?)", task.UpdatedAt)
+		} else {
+			q = q.Where("updated_at = ?", task.UpdatedAt)
+		}
+		result := q.Updates(map[string]any{"status": domain.ScheduledTaskStatusRunning, "next_run_at": nextRunAt})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
 			return nil
 		}
-		run.TaskID = taskID
+		run.TaskID = task.ID
 		run.Status = domain.ScheduledTaskRunStatusRunning
 		if err := tx.Create(run).Error; err != nil {
 			return err
@@ -105,7 +111,9 @@ func (r *Repository) CompleteScheduledTaskRun(ctx context.Context, taskID, runID
 				Updates(map[string]any{
 					"session_id": run.SessionID, "request_id": run.RequestID,
 					"status": run.Status, "answer": run.Answer, "error": run.Error,
-					"started_at": run.StartedAt, "finished_at": run.FinishedAt,
+					"delivery_status": run.DeliveryStatus, "delivery_resolved_target": run.DeliveryResolvedTarget,
+					"delivery_error": run.DeliveryError,
+					"started_at":     run.StartedAt, "finished_at": run.FinishedAt,
 				})
 			if result.Error != nil {
 				return result.Error
@@ -132,7 +140,11 @@ func (r *Repository) CompleteScheduledTaskRun(ctx context.Context, taskID, runID
 func (r *Repository) ListScheduledTaskRuns(ctx context.Context, taskID, status string, limit, offset int) ([]domain.ScheduledTaskRun, error) {
 	runs := []domain.ScheduledTaskRun{}
 	q := r.dbWithContext(ctx).Model(&domain.ScheduledTaskRun{}).
-		Select("scheduled_task_runs.id, scheduled_task_runs.task_id, scheduled_tasks.name AS task_name, scheduled_task_runs.session_id, scheduled_task_runs.request_id, scheduled_task_runs.status, substr(scheduled_task_runs.answer, 1, 240) AS answer, substr(scheduled_task_runs.error, 1, 240) AS error, scheduled_task_runs.started_at, scheduled_task_runs.finished_at, scheduled_task_runs.created_at, scheduled_task_runs.updated_at").
+		Select(`scheduled_task_runs.id, scheduled_task_runs.task_id, scheduled_tasks.name AS task_name,
+			scheduled_task_runs.session_id, scheduled_task_runs.request_id, scheduled_task_runs.status,
+			substr(scheduled_task_runs.answer, 1, 240) AS answer, substr(scheduled_task_runs.error, 1, 240) AS error,
+			scheduled_task_runs.delivery_status, scheduled_task_runs.delivery_resolved_target, scheduled_task_runs.delivery_error,
+			scheduled_task_runs.started_at, scheduled_task_runs.finished_at, scheduled_task_runs.created_at, scheduled_task_runs.updated_at`).
 		Joins("JOIN scheduled_tasks ON scheduled_tasks.id = scheduled_task_runs.task_id")
 	if taskID != "" {
 		q = q.Where("scheduled_task_runs.task_id = ?", taskID)

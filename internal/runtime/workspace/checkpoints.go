@@ -431,7 +431,11 @@ func (c *CheckpointCapture) Finish(ctx context.Context, rootPath string, inconsi
 		}
 	}
 	record.FileCount = len(record.changes)
-	if err := writeCheckpoint(filepath.Join(c.manager.sessionPath(c.sessionID), record.ID+".json"), record); err != nil {
+	path := filepath.Join(c.manager.sessionPath(c.sessionID), record.ID+".json")
+	if record.Kind == "turn" && !record.Unavailable && record.FileCount == 0 {
+		return os.Remove(path)
+	}
+	if err := writeCheckpoint(path, record); err != nil {
 		return err
 	}
 	return c.manager.prune(c.sessionID)

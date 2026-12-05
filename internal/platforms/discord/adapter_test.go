@@ -10,6 +10,7 @@ import (
 
 	"slimebot/internal/platforms"
 	"slimebot/internal/platforms/platformtest"
+	"slimebot/internal/repositories"
 )
 
 func TestGatewayMessagesAndComponentApproval(t *testing.T) {
@@ -147,5 +148,160 @@ func TestGatewayMessagesAndComponentApproval(t *testing.T) {
 	platformtest.Await(t, stopped)
 	if len(sends) != 0 {
 		t.Errorf("unexpected extra messages: %d", len(sends))
+	}
+}
+
+func TestNativeCommandRegistrationAndReply(t *testing.T) {
+	steps := make(chan string, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var input struct {
+			Name    string
+			Type    int
+			Content string
+			Options []struct {
+				Name    string
+				Options []struct {
+					Choices []struct{ Name, Value string }
+				}
+			}
+		}
+		if !platformtest.JSON(t, req, &input) {
+			return
+		}
+		switch req.Method + " " + req.URL.Path {
+		case "POST /applications/app/commands":
+			if input.Name != "slimebot" || len(input.Options) < 2 || input.Options[0].Name != "help" {
+				t.Errorf("application command = %+v", input)
+			}
+			var reasoningChoices []string
+			for _, option := range input.Options {
+				if option.Name == "reasoning" && len(option.Options) == 1 {
+					for _, choice := range option.Options[0].Choices {
+						reasoningChoices = append(reasoningChoices, choice.Value)
+					}
+				}
+			}
+			if got := strings.Join(reasoningChoices, ","); got != "off,minimal,low,medium,high,xhigh,max" {
+				t.Errorf("reasoning choices = %q", got)
+			}
+			steps <- "registered"
+		case "POST /interactions/event/token/callback":
+			if input.Type != 5 {
+				t.Errorf("ack type = %d", input.Type)
+			}
+			steps <- "acknowledged"
+		case "PATCH /webhooks/app/token/messages/@original":
+			if !strings.Contains(input.Content, "Available commands (2/2)") {
+				t.Errorf("command reply = %q", input.Content)
+			}
+			steps <- "replied"
+		default:
+			t.Errorf("unexpected Discord request: %s %s", req.Method, req.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	deps := platforms.AdapterDeps{Dispatcher: platforms.NewDispatcher(nil, platforms.NewApprovalBroker())}
+	rt, err := NewRuntimeAdapter(`{"botToken":"mock-bot"}`, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := rt.(*adapter)
+	a.api, a.client = server.URL, platformtest.Client(t, server)
+	if err := a.StartWorker(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	defer platformtest.Stop(t, a)
+	a.registerCommands(t.Context(), "app")
+	a.interaction([]byte(`{"id":"event","token":"token","type":2,"application_id":"app","channel_id":"topic","user":{"id":"user"},"data":{"name":"slimebot","options":[{"name":"help","options":[{"name":"argument","value":"2"}]}]}}`))
+	for _, want := range []string{"registered", "acknowledged", "replied"} {
+		if got := platformtest.Await(t, steps); got != want {
+			t.Fatalf("step = %s, want %s", got, want)
+		}
+	}
+}
+
+type menuChat struct{ platformtest.EchoChat }
+
+func (menuChat) StopPlatformWork(string) {}
+
+func TestCommandMenusWorkInChannelAndNativeInteractions(t *testing.T) {
+	type menuReply struct {
+		Content    string
+		Components []struct {
+			Type       int
+			Components []struct {
+				Type     int
+				Label    string
+				CustomID string `json:"custom_id"`
+			}
+		}
+	}
+	menus := make(chan menuReply, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.Method + " " + req.URL.Path {
+		case "POST /interactions/native/native-token/callback", "POST /interactions/button/button-token/callback":
+			var ack struct{ Type int }
+			if platformtest.JSON(t, req, &ack) {
+				want := 6
+				if strings.Contains(req.URL.Path, "/native/") {
+					want = 5
+				}
+				if ack.Type != want {
+					t.Errorf("ack = %d, want %d", ack.Type, want)
+				}
+			}
+		case "POST /channels/topic/messages", "PATCH /webhooks/app/native-token/messages/@original", "PATCH /webhooks/app/button-token/messages/@original":
+			var output menuReply
+			if platformtest.JSON(t, req, &output) {
+				menus <- output
+			}
+		default:
+			t.Errorf("unexpected request: %s %s", req.Method, req.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "discord_command_menus"))
+	defer repo.Close()
+	dispatcher := platforms.NewSessionDispatcher(menuChat{}, platforms.NewApprovalBroker(), repo, nil, nil)
+	rt, err := NewRuntimeAdapter(`{"botToken":"mock-bot"}`, platforms.AdapterDeps{Dispatcher: dispatcher})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := rt.(*adapter)
+	a.api, a.client = server.URL, platformtest.Client(t, server)
+	if err := a.StartWorker(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	defer platformtest.Stop(t, a)
+	message := platforms.InboundMessage{Platform: "discord", ChatID: "topic", SenderID: "user", Text: "/new Initial"}
+	if err := dispatcher.HandleInbound(t.Context(), message, &interactionSender{adapter: a, endpoint: server.URL + "/webhooks/app/native-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, menus); got.Content != "Started a new session: Initial" {
+		t.Fatalf("initial session = %+v", got)
+	}
+	message.Text = "/new"
+	if err := dispatcher.HandleInbound(t.Context(), message, a); err != nil {
+		t.Fatal(err)
+	}
+	checkMenu := func(got menuReply) string {
+		t.Helper()
+		if !strings.Contains(got.Content, "Start a fresh session?") || len(got.Components) != 1 || got.Components[0].Type != 1 || len(got.Components[0].Components) != 2 {
+			t.Fatalf("confirmation menu = %+v", got)
+		}
+		cancel := got.Components[0].Components[1]
+		if cancel.Type != 2 || cancel.Label != "✕ Cancel" || !platforms.IsCommandChoice(cancel.CustomID) {
+			t.Fatalf("cancel button = %+v", cancel)
+		}
+		return cancel.CustomID
+	}
+	checkMenu(platformtest.Await(t, menus))
+	a.interaction([]byte(`{"id":"native","token":"native-token","type":2,"application_id":"app","channel_id":"topic","user":{"id":"user"},"data":{"name":"slimebot","options":[{"name":"new"}]}}`))
+	cancel := checkMenu(platformtest.Await(t, menus))
+	a.interaction([]byte(fmt.Sprintf(`{"id":"button","token":"button-token","type":3,"application_id":"app","channel_id":"topic","user":{"id":"user"},"data":{"component_type":2,"custom_id":%q}}`, cancel)))
+	if got := platformtest.Await(t, menus); got.Content != "Menu closed." || got.Components == nil || len(got.Components) != 0 {
+		t.Fatalf("closed menu = %+v", got)
 	}
 }

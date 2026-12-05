@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 	"slimebot/internal/logging"
 	sbruntime "slimebot/internal/runtime"
@@ -15,8 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"slimebot/internal/constants"
 )
 
 type sessionMessagesResponse struct {
@@ -131,10 +130,6 @@ func (h *HTTPController) BrowseWorkingDirectory(c WebContext) {
 // RenameSession renames a session.
 func (h *HTTPController) RenameSession(c WebContext) {
 	id := c.Param("id")
-	if constants.IsMessagePlatformSessionID(id) {
-		jsonError(c, http.StatusBadRequest, "Message platform sessions cannot be renamed.")
-		return
-	}
 	var req struct {
 		Name string `json:"name" binding:"required"`
 	}
@@ -151,10 +146,6 @@ func (h *HTTPController) RenameSession(c WebContext) {
 // DeleteSession deletes a session and related rows.
 func (h *HTTPController) DeleteSession(c WebContext) {
 	id := c.Param("id")
-	if constants.IsMessagePlatformSessionID(id) {
-		jsonError(c, http.StatusBadRequest, "Message platform sessions cannot be deleted.")
-		return
-	}
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 10*time.Second)
 	defer cancel()
 	if h.cooperative != nil {
@@ -226,12 +217,57 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 			logging.Warn("session_file_checkpoint_cleanup_failed", "session", id, "err", err)
 		}
 	}
+	if h.chatUploads != nil {
+		if err := h.chatUploads.PurgeSession(id); err != nil {
+			logging.Warn("session_attachment_cleanup_failed", "session", id, "err", err)
+		}
+	}
 	c.Status(http.StatusNoContent)
 }
 
 // ListMessages returns session messages plus tool-call history keyed by assistant message id.
 func (h *HTTPController) ListMessages(c WebContext) {
 	h.listSessionMessages(c, c.Param("id"), 10)
+}
+
+func (h *HTTPController) RollbackSessionMessage(c WebContext) {
+	sessionID := strings.TrimSpace(c.Param("id"))
+	messageID := strings.TrimSpace(c.Param("messageId"))
+	if sessionID == "" || messageID == "" {
+		jsonError(c, http.StatusBadRequest, "Session ID and message ID are required.")
+		return
+	}
+	if constants.IsMessagePlatformSessionID(sessionID) {
+		jsonError(c, http.StatusBadRequest, "Message platform sessions cannot be rolled back.")
+		return
+	}
+	// Hold the same reservation used by chat turns until both histories are invalidated.
+	if h.checkpoints != nil {
+		release, err := h.checkpoints.ReserveSessionMaintenance(sessionID)
+		if err != nil {
+			if errors.Is(err, workspaceruntime.ErrCheckpointBusy) {
+				jsonError(c, http.StatusConflict, "A turn is running for this session.")
+			} else {
+				jsonInternalError(c, err)
+			}
+			return
+		}
+		defer release()
+	}
+	msg, err := h.sessions.RollbackFromUserMessage(c.Request().Context(), sessionID, messageID)
+	if err != nil {
+		jsonInternalError(c, err)
+		return
+	}
+	if h.acpClient != nil {
+		h.acpClient.ForgetSession(sessionID)
+	}
+	h.sweepSessionAttachments(c.Request().Context(), sessionID)
+	c.JSON(http.StatusOK, struct {
+		MessageID string `json:"messageId"`
+		Content   string `json:"content"`
+		Seq       int64  `json:"seq"`
+	}{MessageID: msg.ID, Content: msg.Content, Seq: msg.Seq})
 }
 
 func (h *HTTPController) listSessionMessages(c WebContext, sessionID string, defaultLimit int) {
@@ -397,4 +433,19 @@ func (h *HTTPController) GetSession(c WebContext) {
 		return
 	}
 	c.JSON(http.StatusOK, session)
+}
+
+// sweepSessionAttachments drops retained files that no message of the session references any more.
+func (h *HTTPController) sweepSessionAttachments(ctx context.Context, sessionID string) {
+	if h.chatUploads == nil {
+		return
+	}
+	referenced, err := h.sessions.ListSessionAttachments(ctx, sessionID)
+	if err != nil {
+		logging.Warn("session_attachment_list_failed", "session", sessionID, "err", err)
+		return
+	}
+	if err := h.chatUploads.SweepSession(sessionID, referenced); err != nil {
+		logging.Warn("session_attachment_sweep_failed", "session", sessionID, "err", err)
+	}
 }

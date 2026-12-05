@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,7 @@ func StripContentMarkers(input string) string {
 type ChatTurnRequest struct {
 	SessionID            string
 	RequestID            string
+	Surface              string
 	ReceivedAt           time.Time
 	Content              string
 	DisplayContent       string
@@ -46,14 +48,17 @@ type ChatTurnRequest struct {
 	SubagentModelID      string
 	ApprovalModeOverride string
 	EditMessageID        string
+	PlatformOrigin       *domain.ScheduledTaskDeliveryOrigin
 }
 
 type chatTurnState struct {
 	engine            turnEngine
 	userMessageID     string
 	modelUser         llmsvc.ChatMessage
+	backgroundInput   []llmsvc.ChatMessage
 	contextRequestID  string
 	contextRun        *contextsvc.Run
+	prefixOptions     contextsvc.PrefixOptions
 	session           *domain.Session
 	modelConfig       llmsvc.ModelRuntimeConfig
 	contextMessages   []llmsvc.ChatMessage
@@ -150,6 +155,7 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	if req.ReceivedAt.IsZero() {
 		req.ReceivedAt = time.Now()
 	}
+	ctx = constants.WithClientSurface(ctx, req.Surface)
 	sessionID, requestID := req.SessionID, req.RequestID
 	ctx = llmsvc.WithPrivacyScope(ctx, sessionID, requestID, "chat")
 	ctx = usagesvc.WithScope(ctx, usagesvc.Scope{RootSessionID: sessionID, SessionID: sessionID, RequestID: requestID, WorkingDirectory: sandboxpolicy.WorkingDirectoryFromContext(ctx)})
@@ -166,6 +172,14 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	}
 	if err != nil {
 		return nil, err
+	}
+	ctx = s.withSessionCLIWorkspace(ctx, session)
+	if !s.runContext.IsCLI && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceCLI && session.WorkingDirectory == "" {
+		if directory := sandboxpolicy.WorkingDirectoryFromContext(ctx); directory != "" {
+			copy := *session
+			copy.WorkingDirectory = directory
+			session = &copy
+		}
 	}
 	engine, err := s.resolveTurnEngine(session, req.ModelID)
 	if err != nil {
@@ -184,9 +198,6 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 		_ = events.OnMessageEdited(req.EditMessageID, state.userContent, state.userCreatedAt)
 	}
 	if localContext {
-		if req.PlanMode {
-			state.contextMessages = append(state.contextMessages, llmsvc.ChatMessage{Role: "system", Content: planModeSystemMessage})
-		}
 		state.contextRun, err = s.beginContextRun(ctx, sessionID, requestID, state)
 		if err != nil {
 			return nil, err
@@ -203,8 +214,26 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	if state.contextCompacted && events.OnContextCompacted != nil {
 		_ = events.OnContextCompacted(state.contextUsage)
 	}
-	if localContext && req.EditMessageID == "" {
-		s.maybeGenerateTitleAsync(state.session, state.modelConfig, state.userContent, events.TitlePrefix, events.OnTitleGenerated)
+	if s.titleGen != nil && req.EditMessageID == "" && !session.IsTitleLocked && isInitialSessionName(session.Name) &&
+		(!localContext || (!state.contextUsage.IsCompacted && isFirstTitleTurn(state.contextMessages))) {
+		// Use the same visible opener as the persisted message, before attachment expansion.
+		opener := req.DisplayContent
+		if strings.TrimSpace(opener) == "" {
+			opener = req.Content
+		}
+		titleCtx, cancel := context.WithTimeout(llmsvc.WithPrivacyScope(ctx, sessionID, "", "title"), provisionalTitleTimeout)
+		protectedOpener := s.titleGen.protectTitleOpener(titleCtx, sessionID, state.modelConfig, opener)
+		instantTitle := applyTitlePrefix(events.TitlePrefix, deriveInstantTitle(protectedOpener))
+		if localContext {
+			provisionalTitle := s.titleGen.applyProvisionalTitle(titleCtx, sessionID, instantTitle, events.OnTitleGenerated)
+			titleSession := *session
+			model := state.modelConfig
+			model.Headers = maps.Clone(model.Headers)
+			go s.maybeGenerateTitleAsync(&titleSession, model, protectedOpener, events.TitlePrefix, provisionalTitle, events.OnTitleGenerated)
+		} else if instantTitle != "" && s.titleGen.persistLockedTitle(titleCtx, sessionID, instantTitle) && events.OnTitleGenerated != nil {
+			events.OnTitleGenerated(sessionID, instantTitle)
+		}
+		cancel()
 	}
 	// Keep the root live until its assistant message is persisted.
 	var interrupted bool
@@ -531,7 +560,7 @@ func splitNarrationAndPlan(fullText string) (string, string) {
 	return "", fullText
 }
 
-const planModeSystemMessage = `Plan mode is active. The user indicated that they do not want you to execute yet — you MUST NOT make any edits, run any commands, or otherwise make any changes to the system. This supersedes any other instructions you have received.
+const planModeGuidance = `Plan mode is active. The user indicated that they do not want you to execute yet — you MUST NOT make any edits, run any commands, or otherwise make any changes to the system. This supersedes any other instructions you have received.
 
 ## Your Task
 

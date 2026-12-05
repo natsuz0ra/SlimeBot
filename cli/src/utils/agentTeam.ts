@@ -1,11 +1,11 @@
 import type { AgentTeamMemberRun, AgentTeamRun, TimelineEntry } from "../types.js";
 import { wrapText } from "./format.js";
-import { stringWidth } from "./stringWidth.js";
+import { fitTerminalLine, stringWidth } from "./stringWidth.js";
+import { CLI_SYMBOLS, CLI_THEME } from "./theme.js";
 
 export type AgentTeamDisplayLine = {
   text: string;
-  color: "gray" | "green" | "yellow" | "red" | "cyan";
-  active?: boolean;
+  color: string;
 };
 
 function compareTimeAndId(leftAt: string | undefined, leftId: string, rightAt: string | undefined, rightId: string): number {
@@ -121,15 +121,17 @@ function memberStatusLabel(status: string): string {
   return ({ queued: "Queued", running: "Running", succeeded: "Completed", failed: "Failed", canceled: "Canceled", interrupted: "Interrupted" } as Record<string, string>)[status] || status;
 }
 
-function statusSymbol(status: string): string {
-  return status === "running" ? "●" : status === "queued" ? "○" : status === "succeeded" ? "✓" : status === "failed" || status === "partial_failed" ? "✗" : "−";
+export function agentTeamStatusSymbol(status: string, blinkOn = true): string {
+  if (status === "running") return blinkOn ? CLI_SYMBOLS.running : " ";
+  if (status === "queued") return CLI_SYMBOLS.pending;
+  if (status === "succeeded") return CLI_SYMBOLS.success;
+  return CLI_SYMBOLS.failure;
 }
 
-function statusColor(status: string): AgentTeamDisplayLine["color"] {
-  if (status === "succeeded") return "green";
-  if (status === "running" || status === "queued") return "yellow";
-  if (status === "failed" || status === "partial_failed") return "red";
-  return "gray";
+export function agentTeamStatusColor(status: string): string {
+  if (status === "succeeded") return CLI_THEME.toolDone;
+  if (status === "running" || status === "queued") return CLI_THEME.toolRunning;
+  return CLI_THEME.toolError;
 }
 
 function memberPriority(status: string): number {
@@ -151,19 +153,6 @@ function formatDuration(ms: number): string {
   return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
 
-function truncateToWidth(value: string, maxWidth: number): string {
-  const width = Math.max(1, Math.floor(maxWidth));
-  if (stringWidth(value) <= width) return value;
-  const suffix = width > 1 ? "…" : "";
-  const target = width - stringWidth(suffix);
-  let result = "";
-  for (const character of Array.from(value)) {
-    if (stringWidth(result + character) > target) break;
-    result += character;
-  }
-  return result + suffix;
-}
-
 export function getAgentTeamRuns(entries: TimelineEntry[]): AgentTeamRun[] {
   return entries
     .filter((entry) => entry.kind === "team" && entry.teamRun)
@@ -182,13 +171,14 @@ export function buildAgentTeamResultPreview(value = "", maxLength = 320): string
   return `${paragraph.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
 }
 
-export function formatAgentTeamRows(run: AgentTeamRun, maxWidth: number, now = Date.now()): AgentTeamDisplayLine[] {
+export function formatAgentTeamRows(run: AgentTeamRun, maxWidth: number, now = Date.now(), blinkOn = true): AgentTeamDisplayLine[] {
   const width = Math.max(10, maxWidth);
   const completed = run.members.filter((member) => member.status !== "queued" && member.status !== "running").length;
   const status = getAgentTeamStatusLabel(run.status);
   const duration = formatDuration(durationMs(run.startedAt, run.finishedAt, now));
-  const compactSummary = `${statusSymbol(run.status)} ${status} · ${completed}/${run.members.length}`;
-  const fullSummary = `${statusSymbol(run.status)} Agent Team · ${status} · ${completed}/${run.members.length} · ${duration}`;
+  const symbol = agentTeamStatusSymbol(run.status, blinkOn);
+  const compactSummary = `${symbol} ${status} · ${completed}/${run.members.length}`;
+  const fullSummary = `${symbol} Agent Team · ${status} · ${completed}/${run.members.length} · ${duration}`;
   const summary = stringWidth(fullSummary) <= width ? fullSummary : compactSummary;
   const orderedMembers = run.members
     .map((member, index) => ({ member, index }))
@@ -198,7 +188,7 @@ export function formatAgentTeamRows(run: AgentTeamRun, maxWidth: number, now = D
   const shown: string[] = [];
 
   for (const member of orderedMembers) {
-    const candidate = `${statusSymbol(member.status)} ${member.title || "Team member"}`;
+    const candidate = `${agentTeamStatusSymbol(member.status, blinkOn)} ${member.title || "Team member"}`;
     const next = [...shown, candidate];
     const remaining = orderedMembers.length - next.length;
     const preview = `${prefix}${next.join(" · ")}${remaining > 0 ? ` · +${remaining}` : ""}`;
@@ -213,21 +203,19 @@ export function formatAgentTeamRows(run: AgentTeamRun, maxWidth: number, now = D
     const remaining = orderedMembers.length - 1;
     const suffix = remaining > 0 ? ` · +${remaining}` : "";
     const available = Math.max(1, width - stringWidth(prefix + suffix));
-    const first = `${statusSymbol(orderedMembers[0]!.status)} ${orderedMembers[0]!.title || "Team member"}`;
-    memberSummary = `${prefix}${truncateToWidth(first, available)}${suffix}`;
+    const first = `${agentTeamStatusSymbol(orderedMembers[0]!.status, blinkOn)} ${orderedMembers[0]!.title || "Team member"}`;
+    memberSummary = `${prefix}${fitTerminalLine(first, available)}${suffix}`;
   } else {
     const remaining = orderedMembers.length - shown.length;
     memberSummary = `${prefix}${shown.join(" · ")}${remaining > 0 ? ` · +${remaining}` : ""}`;
   }
 
   return [{
-    text: truncateToWidth(summary, width),
-    color: statusColor(run.status),
-    active: run.status === "running",
+    text: fitTerminalLine(summary, width),
+    color: agentTeamStatusColor(run.status),
   }, {
-    text: truncateToWidth(memberSummary, width),
-    color: orderedMembers[0] ? statusColor(orderedMembers[0].status) : "gray",
-    active: orderedMembers.some((member) => member.status === "running"),
+    text: fitTerminalLine(memberSummary, width),
+    color: orderedMembers[0] ? agentTeamStatusColor(orderedMembers[0].status) : CLI_THEME.hint,
   }];
 }
 
@@ -241,7 +229,7 @@ function formatDetailField(
   const continuation = " ".repeat(prefix.length);
   const available = Math.max(1, maxWidth - stringWidth(prefix));
   return wrapText(value, available).split("\n").map((line, index) => ({
-    text: truncateToWidth(`${index === 0 ? prefix : continuation}${line}`, maxWidth),
+    text: fitTerminalLine(`${index === 0 ? prefix : continuation}${line}`, maxWidth),
     color,
   }));
 }
@@ -258,9 +246,9 @@ export function formatAgentTeamMemberDetail(
   const toolCount = childTools.filter((entry) => entry.kind === "tool").length;
 
   return [
-    ...formatDetailField("Status", `${memberStatusLabel(member.status)} · ${duration}`, width, statusColor(member.status)),
-    ...formatDetailField("Task", member.task || "No task description", width, "gray"),
-    ...formatDetailField(member.error ? "Error" : "Result", result, width, member.error ? "red" : "gray"),
-    ...formatDetailField("Tools", `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`, width, "cyan"),
+    ...formatDetailField("Status", `${memberStatusLabel(member.status)} · ${duration}`, width, agentTeamStatusColor(member.status)),
+    ...formatDetailField("Task", member.task || "No task description", width, CLI_THEME.secondary),
+    ...formatDetailField(member.error ? "Error" : "Result", result, width, member.error ? CLI_THEME.toolError : CLI_THEME.secondary),
+    ...formatDetailField("Tools", `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`, width, CLI_THEME.toolHeader),
   ];
 }

@@ -9,11 +9,14 @@ import { buildReplyBatchesFromHistory, type AssistantReplyBatch } from '@/utils/
 import { describeChatWSDiagnostic } from '../../../shared/chat-protocol/events.js'
 import { getBatchApprovalToolCallIds } from '@/utils/toolApprovals'
 import { materializeStoppedMessages } from '@/utils/chatMessages'
-import { findLatestEditableUserMessageId } from '@/utils/messageEditing'
+import { withAttachmentPreviews } from '@/utils/attachmentPreviews'
+import { canEditUserMessage, findLatestEditableUserMessageId, rollbackMessagesFromUserMessage } from '@/utils/messageEditing'
 import { createClientId } from '@/utils/uuid'
 import { useToast } from '@/composables/useToast'
 import {
+  reduceChatRuntimeChunks,
   reduceChatRuntimeEvent,
+  type ChatRuntimeChunkEvent,
   type ChatRuntimeEvent,
   type ChatRuntimeReducerDeps,
   type ChatRuntimeState,
@@ -32,8 +35,10 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   let connectionRequested = false
   const messages = ref<MessageItem[]>([])
   const historyNavItems = ref<HistoryNavItem[]>([])
+  const TERMINAL_BACKGROUND_STATUSES = new Set(['completed', 'finished', 'failed', 'stopped', 'interrupted'])
   const backgroundTasks = ref<Record<string, BackgroundTaskData>>({})
-  const backgroundTaskCount = computed(() => Object.keys(backgroundTasks.value).length)
+  const backgroundTaskList = computed(() => Object.values(backgroundTasks.value))
+  const backgroundTaskCount = computed(() => backgroundTaskList.value.length)
   const backgroundTurnBatches = new Map<string, string>()
   const activeTurnId = ref('')
   const waiting = ref(false)
@@ -61,48 +66,58 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const pendingPlanConfirmation = ref<ChatRuntimeState['pendingPlanConfirmation']>(null)
   const pendingApprovalToolCallIds = computed(() => replyBatches.value.flatMap((batch) => getBatchApprovalToolCallIds(batch.toolCalls)))
   const pendingEditMessageId = ref('')
-  const latestEditableUserMessageId = computed(() => (pendingEditMessageId.value || hasNewerHistory.value) ? '' : findLatestEditableUserMessageId(messages.value, waiting.value, failedUserMessageIds.value))
+  const rollingBackMessage = ref(false)
+  const historyRollbackRevision = ref(0)
+  const latestEditableUserMessageId = computed(() => {
+    if (isMessagePlatformSessionId(currentSessionId.value) || pendingEditMessageId.value || hasNewerHistory.value) return ''
+    return findLatestEditableUserMessageId(messages.value, waiting.value, failedUserMessageIds.value)
+  })
   const pendingQuestions = ref<ChatRuntimeState['pendingQuestions']>(null)
 
   const ws = new ChatSocket()
-  let bufferedChunk = ''
+  let bufferedChunks: ChatRuntimeChunkEvent[] = []
   let bufferedChunkFrame: number | null = null
 
-  function clearBufferedChunk() {
+  function flushBufferedChunks() {
     if (bufferedChunkFrame !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(bufferedChunkFrame)
     }
     bufferedChunkFrame = null
-    bufferedChunk = ''
+    if (bufferedChunks.length === 0) return
+    const pending = bufferedChunks
+    bufferedChunks = []
+    applyRuntimeState(reduceChatRuntimeChunks(runtimeState(), pending, reducerDeps))
   }
 
-  function flushBufferedChunk() {
-    if (bufferedChunkFrame !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(bufferedChunkFrame)
-      bufferedChunkFrame = null
-    }
-    if (!bufferedChunk) return
-    const pending = bufferedChunk
-    bufferedChunk = ''
-    applyRuntimeEvent({ type: 'chunk', chunk: pending })
-  }
-
-  function queueChunk(chunk: string) {
-    if (!chunk) return
+  function queueChunk(event: ChatRuntimeChunkEvent) {
+    if (event.type === 'chunk' && !event.chunk) return
     if (typeof requestAnimationFrame !== 'function') {
-      applyRuntimeEvent({ type: 'chunk', chunk })
+      applyRuntimeEvent(event)
       return
     }
-    bufferedChunk += chunk
+    // Only merge adjacent chunks, since text and plan chunks can close an open thinking entry.
+    const last = bufferedChunks[bufferedChunks.length - 1]
+    if (last?.type === event.type && 'chunk' in last && 'chunk' in event) {
+      last.chunk += event.chunk
+    } else if (last?.type === event.type && 'data' in last && 'data' in event
+      && last.data.parentToolCallId === event.data.parentToolCallId && last.data.subagentRunId === event.data.subagentRunId) {
+      if (event.data.content) {
+        last.data = last.data.content
+          ? { ...last.data, content: last.data.content + event.data.content }
+          : event.data
+      }
+    } else {
+      bufferedChunks.push(event)
+    }
     if (bufferedChunkFrame !== null) return
     bufferedChunkFrame = requestAnimationFrame(() => {
       bufferedChunkFrame = null
-      flushBufferedChunk()
+      flushBufferedChunks()
     })
   }
 
   function resetSessionRuntimeState() {
-    clearBufferedChunk()
+    flushBufferedChunks()
     backgroundTurnBatches.clear()
     replyBatches.value = []
     currentBatchId.value = ''
@@ -118,6 +133,61 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     promptSuggestion.value = ''
   }
 
+  function isEditableUserMessage(message: MessageItem) {
+    const sessionId = currentSessionId.value
+    return !!sessionId && canEditUserMessage(message, {
+      sessionId,
+      waiting: waiting.value,
+      failedUserMessageIds: failedUserMessageIds.value,
+    })
+  }
+
+  async function rollbackMessageForEdit(messageId: string) {
+    const sessionId = currentSessionId.value
+    const target = messages.value.find((item) => item.id === messageId)
+    if (!sessionId || rollingBackMessage.value || !target || !isEditableUserMessage(target)) return null
+
+    rollingBackMessage.value = true
+    try {
+      const result = await sessionAPI.rollbackMessage(sessionId, messageId)
+      flushBufferedChunks()
+      historyRollbackRevision.value++
+      const rolledBack = rollbackMessagesFromUserMessage(messages.value, replyBatches.value, result.messageId)
+      const keptMessages = rolledBack?.messages ?? messages.value.filter((item) => typeof item.seq === 'number' && item.seq < result.seq)
+      const keptIds = new Set(keptMessages.map((item) => item.id))
+      messages.value = keptMessages
+      replyBatches.value = rolledBack?.replyBatches ?? replyBatches.value.filter((batch) => keptIds.has(batch.assistantMessageId))
+      currentBatchId.value = ''
+      backgroundTurnBatches.clear()
+      pendingEditMessageId.value = ''
+      pendingPlanConfirmation.value = null
+      pendingQuestions.value = null
+      planGenerating.value = false
+      clearRuntimeTodos()
+      clearPromptSuggestion()
+      clearContextUsage()
+      hasNewerHistory.value = false
+      focusedMessageId.value = ''
+      loadingOlderHistory.value = false
+      loadingNewerMessages.value = false
+      assistantErrorIds.value = new Set([...assistantErrorIds.value].filter(id => keptIds.has(id)))
+      failedUserMessageIds.value = new Set([...failedUserMessageIds.value].filter(id => keptIds.has(id)))
+      historyNavItems.value = historyNavItems.value.filter((item) => item.seq < result.seq)
+      if (keptMessages.length === 0 && result.seq > 1) {
+        // The target may be the first item of a paginated history window.
+        const history = await sessionAPI.history(sessionId).catch(() => null)
+        if (history && messages.value.length === 0) {
+          messages.value = withAttachmentPreviews(sessionId, materializeMessages(history.messages))
+          hasMoreHistory.value = history.hasMore
+          rebuildReplyBatchesFromHistory(sessionId, history)
+        }
+      }
+      return { content: result.content }
+    } finally {
+      rollingBackMessage.value = false
+    }
+  }
+
   function clearContextUsage() {
     contextUsage.value = null
   }
@@ -130,6 +200,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   function appendContextCompactedNotice(sessionId?: string) {
     if (!sessionId || sessionId !== currentSessionId.value) return
+    flushBufferedChunks()
     const batch = getCurrentBatch()
     if (!batch) return
     const content = i18n.global.t('contextCompactedNotice') as string
@@ -140,15 +211,16 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   async function refreshContextUsage(modelId: string) {
     const sessionId = currentSessionId.value
+    const revision = historyRollbackRevision.value
     if (!sessionId || !modelId || isMessagePlatformSessionId(sessionId)) {
       clearContextUsage()
       return
     }
     try {
       const usage = await sessionAPI.contextUsage(sessionId, modelId)
-      if (currentSessionId.value === sessionId) contextUsage.value = usage
+      if (currentSessionId.value === sessionId && revision === historyRollbackRevision.value) contextUsage.value = usage
     } catch {
-      clearContextUsage()
+      if (revision === historyRollbackRevision.value) clearContextUsage()
     }
   }
 
@@ -301,22 +373,22 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   function applyRuntimeState(next: ChatRuntimeState) {
-    messages.value = next.messages
-    replyBatches.value = next.replyBatches
-    currentBatchId.value = next.currentBatchId
-    activeTurnId.value = next.activeTurnId
-    waiting.value = next.waiting
-    streamingStarted.value = next.streamingStarted
-    planGenerating.value = next.planGenerating
-    assistantErrorIds.value = next.assistantErrorIds
-    failedUserMessageIds.value = next.failedUserMessageIds
-    pendingQuestions.value = next.pendingQuestions
-    pendingPlanConfirmation.value = next.pendingPlanConfirmation
-    pendingEditMessageId.value = next.pendingEditMessageId
+    if (messages.value !== next.messages) messages.value = next.messages
+    if (replyBatches.value !== next.replyBatches) replyBatches.value = next.replyBatches
+    if (currentBatchId.value !== next.currentBatchId) currentBatchId.value = next.currentBatchId
+    if (activeTurnId.value !== next.activeTurnId) activeTurnId.value = next.activeTurnId
+    if (waiting.value !== next.waiting) waiting.value = next.waiting
+    if (streamingStarted.value !== next.streamingStarted) streamingStarted.value = next.streamingStarted
+    if (planGenerating.value !== next.planGenerating) planGenerating.value = next.planGenerating
+    if (assistantErrorIds.value !== next.assistantErrorIds) assistantErrorIds.value = next.assistantErrorIds
+    if (failedUserMessageIds.value !== next.failedUserMessageIds) failedUserMessageIds.value = next.failedUserMessageIds
+    if (pendingQuestions.value !== next.pendingQuestions) pendingQuestions.value = next.pendingQuestions
+    if (pendingPlanConfirmation.value !== next.pendingPlanConfirmation) pendingPlanConfirmation.value = next.pendingPlanConfirmation
+    if (pendingEditMessageId.value !== next.pendingEditMessageId) pendingEditMessageId.value = next.pendingEditMessageId
   }
 
   function applyRuntimeEvent(event: ChatRuntimeEvent): boolean {
-    if (event.type !== 'chunk' && bufferedChunk) flushBufferedChunk()
+    flushBufferedChunks()
     const previous = runtimeState()
     const next = reduceChatRuntimeEvent(previous, event, reducerDeps)
     if (next === previous) return false
@@ -350,13 +422,21 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onBackgroundTasks: (tasks, sessionId) => {
         if (sessionId !== currentSessionId.value) return
-        backgroundTasks.value = Object.fromEntries(tasks.map(task => [task.taskId, task]))
+        backgroundTasks.value = Object.fromEntries(
+          tasks
+            .filter(task => !TERMINAL_BACKGROUND_STATUSES.has(task.status))
+            .map(task => [task.taskId, task]),
+        )
         if (sessionId && !waiting.value) callbacks.onBackgroundSnapshot(sessionId)
       },
       onBackgroundTask: (task, sessionId) => {
         if (sessionId !== currentSessionId.value) return
-        if (['finished', 'failed', 'stopped'].includes(task.status)) delete backgroundTasks.value[task.taskId]
-        else backgroundTasks.value[task.taskId] = task
+        if (TERMINAL_BACKGROUND_STATUSES.has(task.status)) {
+          delete backgroundTasks.value[task.taskId]
+        } else {
+          const prev = backgroundTasks.value[task.taskId]
+          backgroundTasks.value[task.taskId] = { ...prev, ...task, command: task.command || prev?.command }
+        }
         if (sessionId && !waiting.value && !backgroundTaskCount.value) callbacks.onBackgroundIdle(sessionId)
       },
       onSteering: (data, sessionId) => {
@@ -381,7 +461,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onChunk: (chunk, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
-        queueChunk(chunk)
+        queueChunk({ type: 'chunk', chunk })
       },
       onSessionTitle: (title, sessionId) => {
         if (!sessionId || !title) return
@@ -435,7 +515,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onSubagentChunk: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
-        applyRuntimeEvent({ type: 'subagent_chunk', data })
+        queueChunk({ type: 'subagent_chunk', data })
       },
       onSubagentDone: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
@@ -459,7 +539,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onThinkingChunk: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
-        applyRuntimeEvent({ type: 'thinking_chunk', data })
+        queueChunk({ type: 'thinking_chunk', data })
       },
       onThinkingDone: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
@@ -477,7 +557,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onPlanChunk: (chunk, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
-        applyRuntimeEvent({ type: 'plan_chunk', chunk })
+        queueChunk({ type: 'plan_chunk', chunk })
       },
       onPlanBody: (content, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
@@ -511,15 +591,23 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   function closeSocket() {
-    flushBufferedChunk()
+    flushBufferedChunks()
     connectionRequested = false
     ws.close()
   }
 
+  function removeBackgroundTask(taskId: string) {
+    if (!(taskId in backgroundTasks.value)) return
+    delete backgroundTasks.value[taskId]
+    const sid = currentSessionId.value
+    if (sid && !waiting.value && !backgroundTaskCount.value) callbacks.onBackgroundIdle(sid)
+  }
+
   return {
     sessionId: currentSessionId, ws, connectSocket, closeSocket,
-    messages, historyNavItems, activeTurnId, backgroundTaskCount, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
+    messages, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
     resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,
+    rollingBackMessage, historyRollbackRevision, isEditableUserMessage, rollbackMessageForEdit,
   }
 }

@@ -27,21 +27,23 @@ const todoUpdateFuncName = tools.TodoUpdateFunctionName
 
 // AgentService runs the LLM loop with tools, approvals, and MCP/skill loading.
 type AgentService struct {
-	providerFactory *llmsvc.Factory
-	mcp             *mcp.Manager
-	memory          *memorysvc.Service
-	schedule        *schedulesvc.Service
-	skillRuntime    *skillsvc.SkillRuntimeService
-	subagentHost    SubagentHost
-	toolCacheMu     sync.Mutex
-	toolCache       map[string]cachedToolDefs
-	readFilesMu     sync.Mutex
-	readFilesBySess map[string]*tools.ReadFileState
-	readFilesAt     map[string]time.Time
-	todosBySess     map[string]*tools.TodoState
-	todosAt         map[string]time.Time
-	processesBySess map[string]*tools.ProcessManager
-	processesAt     map[string]time.Time
+	providerFactory         *llmsvc.Factory
+	mcp                     *mcp.Manager
+	memory                  *memorysvc.Service
+	computer                tools.ComputerService
+	schedule                *schedulesvc.Service
+	platformDeliveryTargets domain.PlatformDeliveryTargetLister
+	skillRuntime            *skillsvc.SkillRuntimeService
+	subagentHost            SubagentHost
+	toolCacheMu             sync.Mutex
+	toolCache               map[string]cachedToolDefs
+	readFilesMu             sync.Mutex
+	readFilesBySess         map[string]*tools.ReadFileState
+	readFilesAt             map[string]time.Time
+	todosBySess             map[string]*tools.TodoState
+	todosAt                 map[string]time.Time
+	processesBySess         map[string]*tools.ProcessManager
+	processesAt             map[string]time.Time
 }
 
 // cachedToolDefs is a cached tool-definition bundle with MCP metadata.
@@ -210,8 +212,17 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	if surface != "" {
 		cacheKey += "|surface:" + surface
 	}
-	if a.skillRuntime != nil {
-		cacheKey += "|s:" + a.skillRuntime.ToolCacheKey()
+	skillRuntime := a.skillRuntime.ForCLIWorkspace(ctx)
+	specialOpts := tools.SpecialToolOptions{IncludeRunSubagent: depth == 0}
+	if skillRuntime != nil {
+		skills, err := skillRuntime.ListRuntimeSkills()
+		if err != nil {
+			return nil, nil, err
+		}
+		specialOpts.Skills = skills
+		if tools.BuildActivateSkillToolDef(skills) != nil {
+			cacheKey += "|activate_skill"
+		}
 	}
 	memoryToolsEnabled := a.memory != nil && a.memory.ToolsEnabled(ctx)
 	if a.memory != nil {
@@ -230,40 +241,27 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 		defs = filterToolDefsByToolName(defs, constants.MemoryToolName)
 	}
 	metaByFunc := make(map[string]mcp.ToolMeta)
-	specialOpts := tools.SpecialToolOptions{IncludeRunSubagent: depth == 0}
-	if a.skillRuntime != nil {
-		skills, err := a.skillRuntime.ListSkills()
+	defs = append(defs, tools.BuildSpecialToolDefs(specialOpts)...)
+
+	if a.mcp != nil && len(configs) > 0 {
+		loadStart := time.Now()
+		metas, mcpDefs, err := a.mcp.LoadTools(ctx, configs)
+		logging.Span("mcp_load_tools", loadStart)
 		if err != nil {
 			return nil, nil, err
 		}
-		specialOpts.Skills = skills
-	}
-	defs = append(defs, tools.BuildSpecialToolDefs(specialOpts)...)
-	if a.mcp == nil || len(configs) == 0 {
-		return defs, metaByFunc, nil
-	}
-
-	loadStart := time.Now()
-	metas, mcpDefs, err := a.mcp.LoadTools(ctx, configs)
-	logging.Span("mcp_load_tools", loadStart)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, def := range mcpDefs {
-		name, _ := def["name"].(string)
-		description, _ := def["description"].(string)
-		parameters, _ := def["parameters"].(map[string]any)
-		if name == "" {
-			continue
+		for _, def := range mcpDefs {
+			name, _ := def["name"].(string)
+			description, _ := def["description"].(string)
+			parameters, _ := def["parameters"].(map[string]any)
+			if name == "" {
+				continue
+			}
+			defs = append(defs, llmsvc.ToolDef{Name: name, Description: description, Parameters: parameters})
 		}
-		defs = append(defs, llmsvc.ToolDef{
-			Name:        name,
-			Description: description,
-			Parameters:  parameters,
-		})
-	}
-	for _, meta := range metas {
-		metaByFunc[meta.FuncName] = meta
+		for _, meta := range metas {
+			metaByFunc[meta.FuncName] = meta
+		}
 	}
 	for _, def := range defs {
 		nameLen := len(def.Name)
@@ -430,11 +428,8 @@ func (a *AgentService) RunAgentLoop(
 		return "", fmt.Errorf("failed to load MCP tools: %w", err)
 	}
 
-	// Plan mode: only expose read-only tools so the model cannot even attempt to call others.
-	if opts.PlanMode {
+	if opts.Depth > 0 && opts.ContextRun == nil && opts.PlanMode {
 		toolDefs = filterPlanModeToolDefs(toolDefs)
-		mcpToolMeta = filterPlanModeMCPMeta(mcpToolMeta)
-		toolDefs = append(toolDefs, tools.BuildSpecialToolDefs(tools.SpecialToolOptions{IncludePlanTools: true})...)
 	}
 	if len(opts.AllowedToolFunctions) > 0 {
 		toolDefs = filterAllowedToolDefs(toolDefs, opts.AllowedToolFunctions)
@@ -452,8 +447,16 @@ func (a *AgentService) RunAgentLoop(
 		usageScope.WorkingDirectory = sandboxpolicy.WorkingDirectoryFromContext(ctx)
 	}
 	ctx = usagesvc.WithScope(ctx, usageScope)
+	cacheScope := llmsvc.PromptCacheScopeFromContext(ctx)
+	cacheScope.RootScopeID = usageScope.RootSessionID
+	cacheScope.IsMachinePaced = opts.Depth > 0 || scope.Source == "background" ||
+		constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceScheduled
+	cacheScope.IsInteractive = !cacheScope.IsMachinePaced
 	contextRun := opts.ContextRun
 	if contextRun == nil {
+		if opts.PlanMode {
+			contextMessages = noteEphemeralPlanMode(contextMessages)
+		}
 		contextRun = contextsvc.Ephemeral(a.providerFactory, contextMessages)
 		defer contextRun.Close()
 	}
@@ -467,6 +470,14 @@ func (a *AgentService) RunAgentLoop(
 	if opts.Cooperative != nil {
 		toolDefs = append(toolDefs, cooperativeDefs()...)
 	}
+	if opts.Depth == 0 || opts.PlanMode {
+		planTools := tools.BuildPlanToolDefs()
+		if len(opts.AllowedToolFunctions) > 0 {
+			planTools = filterAllowedToolDefs(planTools, opts.AllowedToolFunctions)
+		}
+		toolDefs = append(toolDefs, planTools...)
+	}
+	toolDefs, unavailableTools := contextRun.PinTools(toolDefs)
 	var finalAnswer strings.Builder
 
 	if opts.Depth > 0 {
@@ -483,8 +494,10 @@ func (a *AgentService) RunAgentLoop(
 	dispatcher := ToolDispatcher{
 		agent: a, model: modelConfig, mcpConfigs: mcpConfigs, mcpMeta: mcpToolMeta,
 		contextRun: contextRun, contextReadAllowed: contextReadAllowed, callbacks: callbacks,
-		runtime: a.newTurnToolRuntime(sessionID, opts.SandboxPolicy, activatedSkills),
+		unavailableTools: unavailableTools,
+		runtime:          a.newTurnToolRuntime(ctx, sessionID, opts.SandboxPolicy, activatedSkills),
 	}
+	dispatcher.runtime.PlatformOrigin = opts.PlatformOrigin
 
 	appendChanges := func(changes []SteeringMessage) error {
 		for _, change := range changes {
@@ -509,12 +522,8 @@ func (a *AgentService) RunAgentLoop(
 		if err := ctx.Err(); err != nil {
 			return finalAnswer.String(), err
 		}
-		limit := opts.MaxIterations
-		if limit <= 0 {
-			limit = constants.AgentMaxIterations
-		}
-		if i >= limit {
-			return finalAnswer.String(), fmt.Errorf("agent loop reached max iterations (%d)", limit)
+		if opts.MaxIterations > 0 && i >= opts.MaxIterations {
+			return finalAnswer.String(), fmt.Errorf("agent loop reached max iterations (%d)", opts.MaxIterations)
 		}
 		if opts.Cooperative != nil {
 			relays, err := opts.Cooperative.relays(ctx, false)
@@ -591,10 +600,37 @@ func (a *AgentService) RunAgentLoop(
 				return callbacks.OnThinkingChunk(thinkingChunk, thinkingMeta)
 			},
 		}
+		// imageDegrade counts how far inline images were degraded after a provider rejected them:
+		// 0 sends them as prepared, 1..len(imageShrinkLevels) send smaller copies, the last level sends text only.
+		imageDegrade := 0
 		requestModel := func() (*llmsvc.StreamResult, error) {
-			return provider.StreamChatWithTools(ctx, modelConfig, messages, toolDefs, streamCallbacks)
+			requestCtx := llmsvc.WithPromptCacheScope(ctx, contextRun.PromptCacheScope(modelConfig, cacheScope))
+			wire := messages
+			if opts.PrepareWireMessages != nil {
+				wire = opts.PrepareWireMessages(messages)
+			}
+			if imageDegrade > 0 {
+				if degraded, ok := degradeImageParts(wire, imageDegrade); ok {
+					wire = degraded
+				}
+			}
+			return provider.StreamChatWithTools(requestCtx, modelConfig, wire, toolDefs, streamCallbacks)
 		}
 		result, err := requestModel()
+		// A provider that refuses image content gets smaller copies first and text only as the last resort.
+		for err != nil && llmsvc.IsImagePayloadRejected(err) && ctx.Err() == nil && chunkBuf.Len() == 0 && !thinkingStarted && imageDegrade < len(imageShrinkLevels)+1 {
+			imageDegrade++
+			probe := messages
+			if opts.PrepareWireMessages != nil {
+				probe = opts.PrepareWireMessages(messages)
+			}
+			if _, changed := degradeImageParts(probe, imageDegrade); !changed && imageDegrade <= len(imageShrinkLevels) {
+				// Nothing can shrink at this level (already small or undecodable); move on without a request.
+				continue
+			}
+			logging.Info("agent_image_degraded", "iteration", i+1, "agent_depth", opts.Depth, "level", imageDegrade)
+			result, err = requestModel()
+		}
 		if err != nil && llmsvc.IsContextWindowExceeded(err) && ctx.Err() == nil && chunkBuf.Len() == 0 && !thinkingStarted && overflowRecoveries < 2 {
 			recovered, recoverErr := contextRun.Prepare(ctx, modelConfig, toolDefs, true)
 			if recoverErr != nil {
@@ -612,6 +648,9 @@ func (a *AgentService) RunAgentLoop(
 				result, err = requestModel()
 			}
 		}
+		if err != nil || result == nil {
+			logAgentPromptCache(i+1, opts.Depth, contextRun.RecordPromptUsage(ctx, nil, modelConfig, messages, toolDefs))
+		}
 		if err != nil {
 			return "", fmt.Errorf("agent LLM call failed at iteration %d: %w", i+1, err)
 		}
@@ -619,9 +658,8 @@ func (a *AgentService) RunAgentLoop(
 			return "", fmt.Errorf("模型返回空响应")
 		}
 
-		if result.TokenUsage != nil {
-			contextRun.Calibrate(*result.TokenUsage, modelConfig.Provider, contextsvc.Estimate(messages, toolDefs))
-		}
+		cache := contextRun.RecordPromptUsage(ctx, result, modelConfig, messages, toolDefs)
+		logAgentPromptCache(i+1, opts.Depth, cache)
 		if result.TokenUsage != nil && !result.TokenUsage.IsZero() {
 			if opts.LatestUsage != nil {
 				*opts.LatestUsage = *result.TokenUsage
@@ -702,6 +740,14 @@ func (a *AgentService) RunAgentLoop(
 	}
 }
 
+func logAgentPromptCache(iteration, depth int, cache contextsvc.PromptCacheTelemetry) {
+	hitPct := float64(cache.CacheRead) * 100 / float64(max(1, cache.InputTokens))
+	logging.Info("agent_prompt_cache", "iteration", iteration, "agent_depth", depth,
+		"system_hash", cache.SystemHash, "tools_hash", cache.ToolsHash, "history_prefix_hash", cache.HistoryPrefixHash,
+		"cache_read", cache.CacheRead, "cache_write", cache.CacheWrite, "input_tokens", cache.InputTokens,
+		"cache_hit_pct", hitPct, "cache_break_reason", cache.Reason)
+}
+
 // isPlanModeAllowedTool returns true if the tool function name is allowed in plan mode.
 func isPlanModeAllowedTool(funcName string) bool {
 	return tools.IsPlanModeAllowedFunction(funcName)
@@ -755,17 +801,6 @@ func filterAllowedMCPMeta(meta map[string]mcp.ToolMeta, allowed map[string]struc
 
 func isSilentInternalTool(invocation resolvedToolInvocation) bool {
 	return invocation.toolName == constants.MemoryToolName && !invocation.isMCP
-}
-
-// filterPlanModeMCPMeta keeps only MCP metadata entries for read-only tools.
-func filterPlanModeMCPMeta(meta map[string]mcp.ToolMeta) map[string]mcp.ToolMeta {
-	filtered := make(map[string]mcp.ToolMeta)
-	for k, v := range meta {
-		if isPlanModeAllowedTool(k) {
-			filtered[k] = v
-		}
-	}
-	return filtered
 }
 
 // parseToolCallName parses "{tool}__{command}" function names.

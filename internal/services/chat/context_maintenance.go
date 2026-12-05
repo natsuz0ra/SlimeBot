@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
+	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
@@ -84,17 +86,19 @@ func (s *ChatService) compactContext(ctx context.Context, sessionID, modelID, re
 	seeds[latestUser].Fidelity = "exact"
 	seeds[latestUser].Messages = current
 
-	prefix, err := s.buildStableContextPrefix(ctx)
+	head, err := s.contexts.Head(ctx, sessionID)
 	if err != nil {
 		return ContextUsage{}, false, err
 	}
-	dynamic, err := s.buildDynamicContextTail(ctx, sessionID)
+	if constants.ClientSurfaceFromContext(ctx) == "" {
+		ctx = constants.WithClientSurface(ctx, contextsvc.FrozenPrefixSurface(head))
+	}
+	prefix, prefixOptions, err := s.sessionContextPrefix(ctx, sessionID, head)
 	if err != nil {
 		return ContextUsage{}, false, err
 	}
-	prefix = append(prefix, dynamic...)
 	requestID := uuid.NewString()
-	run, err := s.contexts.Begin(ctx, sessionID, requestID, prefix, seeds)
+	run, err := s.contexts.Begin(ctx, sessionID, requestID, prefix, seeds, prefixOptions)
 	if err != nil {
 		return ContextUsage{}, false, err
 	}
@@ -109,6 +113,7 @@ func (s *ChatService) compactContext(ctx context.Context, sessionID, modelID, re
 		return ContextUsage{}, false, err
 	}
 	toolDefs = append(toolDefs, contextReadToolDef())
+	toolDefs, _ = run.PinTools(toolDefs)
 	prepared, err := run.PrepareWithReason(ctx, config, toolDefs, true, strings.TrimSpace(reason))
 	if err != nil {
 		return ContextUsage{}, false, err
@@ -147,9 +152,17 @@ func (s *ChatService) maybeTriggerIdleCompaction(sessionID string, config llmsvc
 	if err != nil {
 		return
 	}
-	nearPressure := max(1, budget.Pressure-max(256, budget.Window/10))
+	nearPressure := max(1, budget.Pressure-budget.Pressure/10)
 	if usage.UsedTokens < nearPressure {
 		return
+	}
+	if usage.UsedTokens < budget.Pressure {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		fresh := s.contexts.CacheFresh(ctx, sessionID, config, time.Now())
+		cancel()
+		if fresh {
+			return
+		}
 	}
 	s.turnsMu.Lock()
 	if s.idleCompactions == nil {

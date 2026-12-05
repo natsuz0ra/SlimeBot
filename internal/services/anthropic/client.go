@@ -38,7 +38,7 @@ func (c *AnthropicClient) StreamChatWithTools(
 	if configErr != nil {
 		return nil, configErr
 	}
-	target := llmsvc.ResolveProviderEndpoint(modelConfig)
+	target := llmsvc.ResolveInferenceEndpoint(ctx, modelConfig)
 	model := modelConfig.Model
 	opts := []option.RequestOption{
 		option.WithBaseURL(strings.TrimSuffix(target.BaseURL, "/v1")),
@@ -52,30 +52,42 @@ func (c *AnthropicClient) StreamChatWithTools(
 	client := anthropic.NewClient(opts...)
 
 	cache := &llmsvc.ThinkingRefusals
-	for retries := 0; ; retries++ {
+	promptCache := llmsvc.PlanPromptCache(ctx, modelConfig, messages, toolDefs)
+	for retries := 0; ; {
 		plan := llmsvc.ResolveThinkingPlan(modelConfig, cache)
 		maxTokens := max(modelConfig.MaxOutputTokens, plan.BudgetTokens+1)
 		if maxTokens >= modelConfig.ContextSize {
 			return nil, fmt.Errorf("Anthropic output budget %d exceeds context window %d", maxTokens, modelConfig.ContextSize)
 		}
-		system, apiMessages := buildAnthropicMessages(messages, plan.ReplayDeepSeek)
+		system, apiMessages := buildCachedAnthropicMessages(messages, plan.ReplayDeepSeek, promptCache, len(toolDefs) > 0)
 		params := anthropic.MessageNewParams{
 			MaxTokens: int64(maxTokens), Model: anthropic.Model(model), Messages: apiMessages, System: system,
 		}
 		if len(toolDefs) > 0 {
 			params.Tools = buildAnthropicTools(toolDefs)
+			if promptCache.Explicit {
+				params.Tools[len(params.Tools)-1].OfTool.CacheControl = cacheMarker(promptCache.TTL)
+			}
 		}
 		applyThinkingPlan(&params, plan)
 		sawStreamEvent := false
 		result, err := streamMessages(ctx, client, params, callbacks, &sawStreamEvent)
 		if err == nil {
+			result.PromptCacheTTL = promptCache.TTL
 			return result, nil
 		}
 		var upstream *anthropic.Error
-		if sawStreamEvent || retries >= llmsvc.MaxThinkingRetries || !errors.As(err, &upstream) ||
-			!cache.Learn(modelConfig, plan, upstream.StatusCode, upstream.RawJSON()) {
-			return nil, llmsvc.ClassifyContextError(err)
+		if sawStreamEvent || !errors.As(err, &upstream) {
+			return nil, target.ClassifyError(err)
 		}
+		if promptCache.Downgrade(upstream.StatusCode, upstream.RawJSON()) {
+			continue
+		}
+		if retries >= llmsvc.MaxThinkingRetries ||
+			!cache.Learn(modelConfig, plan, upstream.StatusCode, upstream.RawJSON()) {
+			return nil, target.ClassifyError(err)
+		}
+		retries++
 	}
 }
 
@@ -276,6 +288,7 @@ func mergeAnthropicUsage(target *llmsvc.TokenUsage, inputTokens, outputTokens, c
 	if cacheReadInputTokens > 0 {
 		target.CacheReadInputTokens = int(cacheReadInputTokens)
 	}
+	target.TotalTokens = target.InputContextTokens(llmsvc.ProviderAnthropic) + target.OutputTokens
 }
 
 func nonZeroUsage(usage llmsvc.TokenUsage) *llmsvc.TokenUsage {

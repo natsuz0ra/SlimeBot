@@ -3,8 +3,10 @@ package constants
 import "context"
 
 const (
-	ClientSurfaceWeb = "web"
-	ClientSurfaceCLI = "cli"
+	ClientSurfaceWeb       = "web"
+	ClientSurfaceCLI       = "cli"
+	ClientSurfaceMessaging = "messaging"
+	ClientSurfaceScheduled = "scheduled"
 )
 
 type clientSurfaceContextKey struct{}

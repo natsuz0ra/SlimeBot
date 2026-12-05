@@ -9,7 +9,9 @@ import type { SpeechLocalModel } from '../src/types/desktopSpeech'
 test('voice settings expose only the local model directory', () => {
   const settings = readFileSync(new URL('../src/components/settings/SettingsVoiceSection.vue', import.meta.url), 'utf8')
   assert.match(settings, /<VoiceLocalModels/)
-  assert.match(settings, /payload\.model = draft\.model\.trim\(\)/)
+  assert.match(settings, /model: draft\.model\.trim\(\)/)
+  assert.match(settings, /queueVoiceSettingsSave\(/)
+  assert.doesNotMatch(settings, /type="submit"|<select\b/)
   assert.doesNotMatch(settings, /VoiceModelPicker|voiceAPI\.models|voiceAPI\.transcribe|SpeechRecognition/)
 })
 

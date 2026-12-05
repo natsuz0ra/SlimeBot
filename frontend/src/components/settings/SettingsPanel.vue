@@ -61,22 +61,34 @@ const { t } = useI18n()
 const toast = useToast()
 const { language, languageSelectOptions, savingLanguage, loadLanguage, changeLanguage } = useLanguagePreference()
 
-const settingsTabs: { key: SettingsTabKey; labelKey: string; icon: LucideIcon }[] = [
-  { key: 'basic', labelKey: 'basicSettings', icon: SlidersHorizontal },
-  { key: 'voice', labelKey: 'voiceSetting', icon: Mic },
-  { key: 'llm', labelKey: 'llmSettings', icon: Server },
-  { key: 'mcp', labelKey: 'mcpSettings', icon: Plug },
-  { key: 'acp', labelKey: 'acpSettings', icon: Terminal },
-  { key: 'computer', labelKey: 'computerUse.title', icon: Monitor },
-  { key: 'skills', labelKey: 'skillsSettings', icon: Puzzle },
-  { key: 'agents', labelKey: 'agentsSettings', icon: FileText },
-  { key: 'memory', labelKey: 'memorySettings', icon: Notebook },
-  { key: 'privacy', labelKey: 'privacySettings', icon: Shield },
-  { key: 'usage', labelKey: 'usageSettings', icon: ChartNoAxesColumn },
-  { key: 'platform', labelKey: 'messagePlatformSettings', icon: MessageSquareText },
-  { key: 'update', labelKey: 'updateSettings', icon: CircleArrowDown },
-  { key: 'about', labelKey: 'aboutSettings', icon: Info },
+type SettingsItem = { key: SettingsTabKey; labelKey: string; icon: LucideIcon }
+const settingsGroups: { labelKey: string; items: SettingsItem[] }[] = [
+  { labelKey: 'settingsGroupPreferences', items: [
+    { key: 'basic', labelKey: 'basicSettings', icon: SlidersHorizontal },
+    { key: 'voice', labelKey: 'voiceSetting', icon: Mic },
+  ] },
+  { labelKey: 'settingsGroupTools', items: [
+    { key: 'llm', labelKey: 'llmSettings', icon: Server },
+    { key: 'skills', labelKey: 'skillsSettings', icon: Puzzle },
+    { key: 'agents', labelKey: 'agentsSettings', icon: FileText },
+    { key: 'computer', labelKey: 'computerUse.title', icon: Monitor },
+  ] },
+  { labelKey: 'settingsGroupConnections', items: [
+    { key: 'mcp', labelKey: 'mcpSettings', icon: Plug },
+    { key: 'acp', labelKey: 'acpSettings', icon: Terminal },
+    { key: 'platform', labelKey: 'messagePlatformSettings', icon: MessageSquareText },
+  ] },
+  { labelKey: 'settingsGroupData', items: [
+    { key: 'memory', labelKey: 'memorySettings', icon: Notebook },
+    { key: 'privacy', labelKey: 'privacySettings', icon: Shield },
+    { key: 'usage', labelKey: 'usageSettings', icon: ChartNoAxesColumn },
+  ] },
+  { labelKey: 'settingsGroupMaintenance', items: [
+    { key: 'update', labelKey: 'updateSettings', icon: CircleArrowDown },
+    { key: 'about', labelKey: 'aboutSettings', icon: Info },
+  ] },
 ]
+const settingsTabs = settingsGroups.flatMap(group => group.items)
 
 const tab = ref<SettingsTabKey>(props.initialTab || 'basic')
 watch(() => props.initialTab, (nextInitial) => {
@@ -513,32 +525,36 @@ watch(tab, (nextTab) => {
 <template>
   <div class="h-full flex flex-col overflow-hidden settings-root">
     <div class="flex flex-1 overflow-hidden settings-body">
-      <aside class="w-44 flex-shrink-0 p-2.5 flex flex-col gap-1 overflow-y-auto settings-sidebar">
-        <button
-          v-for="item in settingsTabs"
-          :key="item.key"
-          type="button"
-          class="relative w-full shrink-0 text-left px-3.5 h-9 rounded-xl transition-colors duration-150 cursor-pointer settings-tab flex items-center gap-2"
-          :class="tab === item.key ? 'settings-tab-active' : 'settings-tab-inactive'"
-          @click="tab = item.key"
-        >
-          <span
-            v-if="tab === item.key"
-            class="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 rounded-r-full"
-            style="background: var(--sb-brand)"
-          />
-          <component :is="item.icon" :size="16" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
-          <span class="settings-tab-label">{{ t(item.labelKey) }}</span>
-          <span v-if="item.key === 'update' && hasUpdateNotice" class="update-notice-dot" aria-hidden="true" />
-        </button>
-      </aside>
+      <nav class="w-44 flex-shrink-0 p-2.5 flex flex-col gap-2 overflow-y-auto settings-sidebar" :aria-label="t('settings')">
+        <div v-for="group in settingsGroups" :key="group.labelKey" role="group" :aria-label="t(group.labelKey)">
+          <p class="settings-group-label" aria-hidden="true">{{ t(group.labelKey) }}</p>
+          <button
+            v-for="item in group.items"
+            :key="item.key"
+            type="button"
+            class="relative w-full shrink-0 text-left px-3 h-8 rounded-lg transition-colors duration-150 cursor-pointer settings-tab flex items-center gap-2"
+            :class="tab === item.key ? 'settings-tab-active' : 'settings-tab-inactive'"
+            :aria-current="tab === item.key ? 'page' : undefined"
+            @click="tab = item.key"
+          >
+            <span
+              v-if="tab === item.key"
+              class="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 rounded-r-full"
+              style="background: var(--sb-brand)"
+            />
+            <component :is="item.icon" :size="16" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+            <span class="settings-tab-label">{{ t(item.labelKey) }}</span>
+            <span v-if="item.key === 'update' && hasUpdateNotice" class="update-notice-dot" aria-hidden="true" />
+          </button>
+        </div>
+      </nav>
 
       <section
         ref="settingsContent"
         class="flex-1 min-w-0 overflow-y-auto px-5 py-5 relative settings-content"
-        :aria-labelledby="tabTitleId"
+        :aria-labelledby="tab === 'voice' ? 'settings-voice-title' : tabTitleId"
       >
-        <h2 :id="tabTitleId" class="settings-page-title">{{ tabTitle }}</h2>
+        <h2 v-if="tab !== 'voice'" :id="tabTitleId" class="settings-page-title">{{ tabTitle }}</h2>
         <div v-if="loading" class="absolute inset-0 flex items-center justify-center z-10" style="background: rgba(var(--bg-main), 0.7)">
           <LoadingSpinner />
         </div>

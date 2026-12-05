@@ -12,6 +12,7 @@ import {
   getQuestionAnswerQuestionKeyActions,
   getUpdateKeyAction,
   shouldLetQuestionAnswerViewHandleInput,
+  isTimelineScrollKey,
 } from "./useCliKeyboard.js";
 
 function key(overrides: Partial<Key> = {}): Key {
@@ -332,4 +333,15 @@ test("menu navigation supports paging, boundaries and wheel scrolling", () => {
   assert.deepEqual(getMenuNavigationAction(key({ wheelDown: true }), 30, 4), { type: "MENU_NAV", delta: 1 });
   assert.deepEqual(getMenuNavigationAction(key({ pageDown: true }), 0, 0), { type: "MENU_NAV", delta: 1 });
   assert.equal(getMenuNavigationAction(key({ return: true }), 30, 4), null);
+});
+
+test("timeline scroll keys cover paging and Alt+Arrow without stealing plain arrows", () => {
+  const base = key();
+  assert.equal(isTimelineScrollKey(base), false);
+  assert.equal(isTimelineScrollKey(key({ upArrow: true })), false);
+  assert.equal(isTimelineScrollKey(key({ downArrow: true })), false);
+  assert.equal(isTimelineScrollKey(key({ pageUp: true })), true);
+  assert.equal(isTimelineScrollKey(key({ pageDown: true })), true);
+  assert.equal(isTimelineScrollKey(key({ meta: true, upArrow: true })), true);
+  assert.equal(isTimelineScrollKey(key({ meta: true, downArrow: true })), true);
 });

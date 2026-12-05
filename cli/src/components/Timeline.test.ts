@@ -603,6 +603,33 @@ test("timeline separates tool activity from messages but keeps consecutive tools
   assert.ok(blankBefore(thanks), "blank line between a tool call and the user message");
 });
 
+test("timeline window renders only the latest rows and summarizes the hidden range", async () => {
+  const entries: TimelineEntry[] = [
+    { kind: "user", content: "First" },
+    { kind: "assistant", content: "Second" },
+    tool({ toolName: "exec", params: { command: "git status" } }),
+    { kind: "assistant", content: "Third" },
+    { kind: "user", content: "Fourth" },
+  ];
+  const { lines } = await paintTimeline(entries, 80, { maxRows: 3 });
+
+  assert.equal(lines[0], "⋯ 2 earlier rows hidden · PgUp show more · start of session");
+  const text = lines.join("\n");
+  assert.ok(!text.includes("First"));
+  assert.ok(!text.includes("Second"));
+  assert.deepEqual(lines.slice(1), ["● Ran git status ✓", "  │ Done", "", "● Third", "", "❯ Fourth"]);
+
+  const more = await paintTimeline(entries, 80, { maxRows: 3, hasMoreHistory: true });
+  assert.equal(more.lines[0], "⋯ 2 earlier rows hidden · PgUp show more");
+
+  const loading = await paintTimeline(entries, 80, { maxRows: 3, loadingOlder: true });
+  assert.equal(loading.lines[0], "⋯ Loading earlier history…");
+
+  const all = await paintTimeline(entries, 80, { maxRows: 99 });
+  assert.ok(all.lines[0]!.startsWith("❯ First"));
+  assert.ok(!all.lines.some(line => line.includes("hidden")));
+});
+
 test("timeline adds a blank line between tool activity and the streaming assistant reply", async () => {
   const entries: TimelineEntry[] = [
     { kind: "user", content: "Check the repo" },

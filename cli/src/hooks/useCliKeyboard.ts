@@ -53,6 +53,12 @@ interface UseCliKeyboardProps {
   selectMCPTemplate: (template: MCPTemplate) => void;
   canChangeProviderProtocol?: boolean;
   moveModelProvider: (current: ModelProvider, delta: number) => ModelProvider;
+  onTimelineScroll?: (direction: "up" | "down") => void;
+}
+
+/** Keys that page the chat timeline window instead of moving the input caret. */
+export function isTimelineScrollKey(key: Key): boolean {
+  return key.pageUp || key.pageDown || (key.meta && (key.upArrow || key.downArrow));
 }
 
 function cancelAnswers(state: AppState): string {
@@ -259,6 +265,7 @@ export function useCliKeyboard({
   selectMCPTemplate,
   moveModelProvider,
   canChangeProviderProtocol = true,
+  onTimelineScroll,
 }: UseCliKeyboardProps): void {
   useInput((input, key) => {
     if (key.ctrl && input === "c") {
@@ -657,6 +664,11 @@ export function useCliKeyboard({
     }
 
     if (state.view !== "chat") return;
+
+    if (isTimelineScrollKey(key)) {
+      if (!fileMentionOpen) onTimelineScroll?.(key.pageUp || key.upArrow ? "up" : "down");
+      return;
+    }
 
     if (handleStreamingChatShortcut(state, input, key, dispatch)) {
       return;

@@ -385,6 +385,9 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         timeline: action.afterReconnect
           ? [...finalizeOpenRuntimeEntries(action.entries, SOCKET_INTERRUPTION), { kind: "system", content: "WebSocket reconnected. Session history refreshed." }]
           : [...action.entries],
+        timelineExtraRows: 0,
+        historyHasMore: action.hasMore ?? false,
+        historyCursor: action.cursor,
         streaming: false,
         assistantWaiting: false,
         liveAssistant: "",
@@ -393,6 +396,18 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         ...clearTurnStats(),
         ...clearRuntimeTodos(),
       };
+    case "PREPEND_HISTORY":
+      if (action.entries.length === 0 && !action.hasMore) return state;
+      return {
+        ...state,
+        timeline: [...action.entries, ...state.timeline],
+        historyHasMore: action.hasMore,
+        historyCursor: action.cursor,
+      };
+    case "TIMELINE_WINDOW_DELTA":
+      return { ...state, timelineExtraRows: Math.max(0, state.timelineExtraRows + action.delta) };
+    case "TIMELINE_WINDOW_RESET":
+      return state.timelineExtraRows === 0 ? state : { ...state, timelineExtraRows: 0 };
     case "THINKING_START": {
       if (action.parentToolCallId && action.subagentRunId) {
         const entries = [...state.timeline];

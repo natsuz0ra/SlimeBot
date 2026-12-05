@@ -64,6 +64,12 @@ interface TimelineProps {
   planReceived: boolean;
   waitingStatsSuffix?: string;
   runtimeTodos?: RuntimeTodoItem[];
+  /** Render only the last N display rows; older rows collapse into a single hint line. */
+  maxRows?: number;
+  /** Older history is currently being fetched for the collapsed range. */
+  loadingOlder?: boolean;
+  /** More history pages exist above the loaded range. */
+  hasMoreHistory?: boolean;
 }
 
 function WaitingPrompt({ waitingStatsSuffix }: { waitingStatsSuffix?: string }): React.ReactElement {
@@ -314,8 +320,14 @@ export function Timeline({
   planReceived,
   waitingStatsSuffix,
   runtimeTodos = [],
+  maxRows,
+  loadingOlder = false,
+  hasMoreHistory = false,
 }: TimelineProps): React.ReactElement {
   const displayRows = useMemo(() => buildTimelineDisplayRows(entries), [entries]);
+  const windowStart = maxRows === undefined ? 0 : Math.max(0, displayRows.length - Math.max(1, maxRows));
+  const hiddenRows = windowStart;
+  const visibleRows = windowStart === 0 ? displayRows : displayRows.slice(windowStart);
   const entryKindAt = (index: number) => {
     const row = displayRows[index];
     if (!row) return undefined;
@@ -324,9 +336,18 @@ export function Timeline({
 
   return (
     <Box flexDirection="column">
-      {displayRows.map((row, index) => (
+      {hiddenRows > 0 && (
+        <Text color={CLI_THEME.hint} wrap="truncate">
+          {loadingOlder
+            ? "⋯ Loading earlier history…"
+            : `⋯ ${hiddenRows} earlier rows hidden · PgUp show more${hasMoreHistory ? "" : " · start of session"}`}
+        </Text>
+      )}
+      {visibleRows.map((row, offset) => {
+        const index = windowStart + offset;
+        return (
         <React.Fragment key={row.kind === "lightweight_tool_group" ? row.id : row.kind === "agent_team" ? row.team.id : `${row.entry.kind}-${row.entry.toolCallId ?? `r-${index}`}`}>
-          {needsBlankLine(entryKindAt(index - 1), entryKindAt(index)) && <Text> </Text>}
+          {!(offset === 0 && hiddenRows > 0) && needsBlankLine(entryKindAt(index - 1), entryKindAt(index)) && <Text> </Text>}
           {row.kind === "agent_team" ? (
             <Box flexDirection="column">
               {formatAgentTeamRows(row.team, maxWidth, undefined, blinkOn).map((line, lineIndex) => (
@@ -371,7 +392,8 @@ export function Timeline({
             </Box>
           ) : null}
         </React.Fragment>
-      ))}
+        );
+      })}
 
       {streaming && (
         <>

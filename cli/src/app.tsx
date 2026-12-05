@@ -38,7 +38,7 @@ import { createMemoryConsoleController } from "./controllers/memoryConsole.js";
 import { loadMessageEditItems, rollbackMessageForEdit, type MessageEditTarget } from "./controllers/messageEdit.js";
 import { createUpdateController } from "./controllers/updateController.js";
 import { createWorkspaceConsoleController } from "./controllers/workspaceConsole.js";
-import { useCliKeyboard } from "./hooks/useCliKeyboard.js";
+import { isTimelineScrollKey, useCliKeyboard } from "./hooks/useCliKeyboard.js";
 import { clampContextSize, formatContextSize, formatContextTokenCount, formatContextUsageStatus } from "./utils/contextSize.js";
 import { useCliSocket } from "./hooks/useCliSocket.js";
 import { reducer, createInitialState } from "./reducer.js";
@@ -49,7 +49,7 @@ import { mapHistoryMessages } from "./utils/history.js";
 import { buildSandboxMenuItems, type SandboxMenuAction } from "./utils/sandboxSettings.js";
 import { clearScreen, setTerminalTitle, terminalWorkspaceHeight } from "./utils/terminal.js";
 import { CLI_THEME } from "./utils/theme.js";
-import { SHOW_CLI_THINKING } from "./utils/timelineFormat.js";
+import { SHOW_CLI_THINKING, buildTimelineDisplayRows } from "./utils/timelineFormat.js";
 import { CLISocket } from "./ws/socket.js";
 import type {
   AppAction,
@@ -85,6 +85,13 @@ export function formatModelLine(config?: { providerName?: string; provider?: str
   return provider ? `${provider} · ${model}` : model;
 }
 
+/** Matches the server-side page cap for session messages. */
+const HISTORY_PAGE_SIZE = 50;
+/** Default timeline window: about two screens of rows, extended on demand with PgUp. */
+export function timelineWindowRows(terminalRows: number, extraRows: number): number {
+  return Math.max(24, terminalRows * 2) + Math.max(0, extraRows);
+}
+
 interface AppProps {
   apiURL: string;
   cliToken: string;
@@ -105,6 +112,10 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const [backgroundTaskCount, setBackgroundTaskCount] = React.useState(0);
   const [contextCompacting, setContextCompacting] = React.useState(false);
   const [messageEditError, setMessageEditError] = React.useState("");
+  const [historyLoading, setHistoryLoading] = React.useState(false);
+  const historyLoadingRef = useRef(false);
+  const terminalRowsRef = useRef(terminalRows);
+  terminalRowsRef.current = terminalRows;
   const border = "─".repeat(width);
 
   const [state, dispatch] = useReducer(
@@ -670,7 +681,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const syncSessionHistory = useCallback(async (sessionId: string, afterReconnect = false) => {
     await applySessionResponse(
       captureSessionRequest(sessionRef, sessionId),
-      () => apiRef.current.getSessionMessages(sessionId),
+      () => apiRef.current.getSessionMessages(sessionId, HISTORY_PAGE_SIZE),
       (history) => {
         const entries = mapHistoryMessages(
           history.messages,
@@ -679,12 +690,63 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           history.teamRuns || [],
           history.teamMemberRuns || [],
         );
-        dispatch({ type: "LOAD_HISTORY", entries, afterReconnect });
+        const oldest = history.messages[0];
+        dispatch({
+          type: "LOAD_HISTORY", entries, afterReconnect,
+          hasMore: Boolean(history.hasMore && oldest),
+          cursor: oldest ? { createdAt: oldest.createdAt, seq: oldest.seq ?? 0 } : undefined,
+        });
         void refreshContextUsage(sessionId, modelIdRef.current);
       },
       (error) => appendSystem(`Failed to load session history: ${(error as Error).message}`),
     );
   }, [appendSystem, refreshContextUsage]);
+
+  const loadOlderHistory = useCallback(async () => {
+    const sessionId = sessionRef.current.id;
+    const cursor = stateRef.current.historyCursor;
+    if (!sessionId || !cursor || !stateRef.current.historyHasMore || historyLoadingRef.current) return;
+    const isCurrent = captureSessionRequest(sessionRef, sessionId);
+    historyLoadingRef.current = true;
+    setHistoryLoading(true);
+    try {
+      const page = await apiRef.current.getSessionMessages(sessionId, HISTORY_PAGE_SIZE, cursor);
+      if (!isCurrent()) return;
+      const entries = mapHistoryMessages(
+        page.messages,
+        page.toolCallsByAssistantMessageId || {},
+        page.thinkingByAssistantMessageId || {},
+        page.teamRuns || [],
+        page.teamMemberRuns || [],
+      );
+      const oldest = page.messages[0];
+      dispatch({
+        type: "PREPEND_HISTORY", entries,
+        hasMore: Boolean(page.hasMore && oldest),
+        cursor: oldest ? { createdAt: oldest.createdAt, seq: oldest.seq ?? 0 } : undefined,
+      });
+    } catch (error) {
+      if (isCurrent()) appendSystem(`Failed to load earlier history: ${(error as Error).message}`);
+    } finally {
+      historyLoadingRef.current = false;
+      setHistoryLoading(false);
+    }
+  }, [appendSystem]);
+
+  const scrollTimeline = useCallback((direction: "up" | "down") => {
+    const page = Math.max(1, terminalRowsRef.current - 4);
+    if (direction === "down") {
+      dispatch({ type: "TIMELINE_WINDOW_DELTA", delta: -page });
+      return;
+    }
+    const current = stateRef.current;
+    const loadedRows = buildTimelineDisplayRows(current.timeline).length;
+    if (timelineWindowRows(terminalRowsRef.current, current.timelineExtraRows) >= loadedRows && current.historyHasMore) {
+      void loadOlderHistory();
+      return;
+    }
+    dispatch({ type: "TIMELINE_WINDOW_DELTA", delta: page });
+  }, [loadOlderHistory]);
 
   const resyncSessionHistory = useCallback((sessionId: string) => {
     invalidateSessionRequests();
@@ -1394,6 +1456,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
 
   useCliKeyboard({
     fileMentionOpen: Boolean(fileMentions.mention),
+    onTimelineScroll: scrollTimeline,
     state,
     cooperativeView,
     menuPageSize,
@@ -1477,6 +1540,9 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               thinkingActive: topLevelThinkingActive,
             }) : ""}
             runtimeTodos={state.runtimeTodos}
+            maxRows={timelineWindowRows(terminalRows, state.timelineExtraRows)}
+            loadingOlder={historyLoading}
+            hasMoreHistory={state.historyHasMore}
           />
           <Text> </Text>
         </>
@@ -1513,6 +1579,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               const value = rawValue.trim();
               if (!value) return;
               dispatch({ type: "SET_INPUT", value: "" } as AppAction);
+              dispatch({ type: "TIMELINE_WINDOW_RESET" } as AppAction);
 
               // Kept behind the display flag so hidden thinking data remains recoverable later.
               const num = parseInt(value, 10);
@@ -1554,6 +1621,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               }
             }}
             onBeforeInput={(input, key, setOffset) => {
+              if (isTimelineScrollKey(key)) return true;
               if (fileMentions.mention && !key.shift && !key.meta && !key.ctrl) {
                 const path = fileMentions.files[fileMentions.selected];
                 if (path && (key.upArrow || key.downArrow)) {

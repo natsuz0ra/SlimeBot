@@ -588,6 +588,12 @@ export interface AppState {
   modelThinking?: ThinkingCapability;
   approvalMode: ApprovalMode;
   timeline: TimelineEntry[];
+  /** Extra display rows revealed above the default timeline window (PgUp/PgDn). */
+  timelineExtraRows: number;
+  /** Older history pages that can still be fetched for the current session. */
+  historyHasMore: boolean;
+  /** Cursor of the oldest loaded message, used to fetch the previous page. */
+  historyCursor?: { createdAt: string; seq: number };
   streaming: boolean;
   assistantWaiting: boolean;
   liveAssistant: string;
@@ -773,7 +779,10 @@ export type AppAction =
   | { type: "SET_APPROVAL_MODE"; mode: ApprovalMode }
   | { type: "SET_THINKING_LEVEL"; level: ThinkingLevel }
   | { type: "SET_SUBAGENT_MODEL"; modelId: string; modelName: string }
-  | { type: "LOAD_HISTORY"; entries: TimelineEntry[]; afterReconnect?: boolean }
+  | { type: "LOAD_HISTORY"; entries: TimelineEntry[]; afterReconnect?: boolean; hasMore?: boolean; cursor?: { createdAt: string; seq: number } }
+  | { type: "PREPEND_HISTORY"; entries: TimelineEntry[]; hasMore: boolean; cursor?: { createdAt: string; seq: number } }
+  | { type: "TIMELINE_WINDOW_DELTA"; delta: number }
+  | { type: "TIMELINE_WINDOW_RESET" }
   | { type: "THINKING_START"; parentToolCallId?: string; subagentRunId?: string; startedAt?: number }
   | { type: "THINKING_CHUNK"; chunk: string; startedAt?: number; parentToolCallId?: string; subagentRunId?: string }
   | { type: "THINKING_DONE"; finishedAt?: number; parentToolCallId?: string; subagentRunId?: string }

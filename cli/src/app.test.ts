@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Key } from "ink";
-import { formatModelLine, getChatFooterHint, handleChatShortcut } from "./app";
+import { formatModelLine, getChatFooterHint, handleChatShortcut, timelineWindowRows } from "./app";
 import { mapHistoryMessages } from "./utils/history";
 import type { Message, ThinkingHistoryItem, ToolCallHistoryItem } from "./types";
 
@@ -17,6 +17,13 @@ test("formatModelLine falls back to the provider type", () => {
 test("formatModelLine shows the model alone when there is no provider", () => {
   assert.equal(formatModelLine({ providerName: " ", provider: "", model: "deepseek-v4.1-flash" }), "deepseek-v4.1-flash");
   assert.equal(formatModelLine({ provider: "openai", model: " " }), "(none)");
+});
+
+test("timelineWindowRows keeps about two screens and grows with revealed rows", () => {
+  assert.equal(timelineWindowRows(40, 0), 80);
+  assert.equal(timelineWindowRows(10, 0), 24, "short terminals still get a usable window");
+  assert.equal(timelineWindowRows(40, 36), 116);
+  assert.equal(timelineWindowRows(40, -5), 80, "negative deltas never shrink the default window");
 });
 
 test("mapHistoryMessages inserts tool calls after assistant messages in timeline order", () => {

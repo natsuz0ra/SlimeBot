@@ -8,6 +8,7 @@ import type { UpdateCheckResult } from '@/types/update'
 defineProps<{
   visible: boolean
   initialTab: SettingsTabKey
+  workingDirectory?: string
   hasUpdateNotice: boolean
   markUpdateNoticeRead: () => void
   setUpdateCheckResult: (result: UpdateCheckResult) => void
@@ -28,6 +29,7 @@ const { t } = useI18n()
       :mark-update-notice-read="markUpdateNoticeRead"
       :set-update-check-result="setUpdateCheckResult"
       :initial-tab="initialTab"
+      :working-directory="workingDirectory"
       @llm-changed="emit('refreshModelOptions')"
       @open-session="emit('openSession', $event)"
     />

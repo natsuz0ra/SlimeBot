@@ -1,0 +1,180 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import AppTextInput from '@/components/ui/AppTextInput.vue'
+import AppSelect from '@/components/ui/AppSelect.vue'
+import type { SpeechLocalModel } from '@/types/desktopSpeech'
+import { localVoiceModels } from '@/utils/voiceModels'
+import { useToast } from '@/composables/useToast'
+
+const props = defineProps<{ modelValue: string; language: string; disabled: boolean }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  catalog: [models: SpeechLocalModel[]]
+}>()
+const { t, locale } = useI18n()
+const toast = useToast()
+const speech = window.slimebotDesktop?.speech
+const models = ref<SpeechLocalModel[]>([])
+const silenceModel = ref<Pick<SpeechLocalModel, 'id' | 'state'>>()
+const version = ref('')
+const search = ref('')
+const language = ref('auto')
+const sort = ref('recommended')
+const installedOnly = ref('all')
+const loading = ref(true)
+const failed = ref(false)
+let generation = 0
+let unsubscribe: (() => void) | undefined
+const preferred = computed(() => props.language === 'auto' ? locale.value.split('-')[0]! : props.language.split('-')[0]!)
+const languages = computed(() => {
+  const names = new Intl.DisplayNames([locale.value], { type: 'language' })
+  const values = [...new Set(models.value.flatMap(model => model.languages))].map(value => ({ value, label: names.of(value) ?? value }))
+  return [{ value: 'auto', label: t('voiceModelAllLanguages') }, ...values.sort((a, b) => a.label.localeCompare(b.label))]
+})
+const sortOptions = computed(() => [
+  { value: 'recommended', label: t('voiceModelRecommended') }, { value: 'size', label: t('voiceModelSize') },
+  { value: 'accuracy', label: t('voiceModelAccuracy') }, { value: 'speed', label: t('voiceModelSpeed') },
+])
+const availabilityOptions = computed(() => [
+  { value: 'all', label: t('voiceModelAll') },
+  { value: 'installed', label: t('voiceModelDownloadedOnly') },
+])
+const listed = computed(() => {
+  const result = localVoiceModels(models.value, search.value, language.value, preferred.value, sort.value)
+  return installedOnly.value === 'installed' ? result.filter(model => model.state === 'installed') : result
+})
+const installed = computed(() => models.value.some(model => model.state === 'installed'))
+const languageLabel = computed(() => language.value === 'auto' ? preferred.value : language.value)
+
+async function refresh() {
+  if (!speech) return
+  const versionId = ++generation
+  try {
+    const catalog = await speech.catalog()
+    if (versionId !== generation) return
+    if (catalog.error !== undefined) throw new Error(catalog.error)
+    models.value = catalog.models
+    silenceModel.value = catalog.silenceModel
+    version.value = catalog.engineVersion
+    failed.value = false
+    emit('catalog', models.value)
+  } catch {
+    if (versionId === generation) failed.value = true
+  } finally {
+    if (versionId === generation) loading.value = false
+  }
+}
+
+async function operate(action: 'download' | 'cancelDownload' | 'delete' | 'file' | 'directory', id: string) {
+  if (!speech || props.disabled) return
+  try {
+    const reply = await (action === 'file' || action === 'directory' ? speech.link(id, action === 'directory') : speech[action](id))
+    if (reply.error) throw new Error(reply.error)
+    if (action === 'delete' && props.modelValue === id) {
+      const replacement = models.value.find(model => model.id !== id && model.state === 'installed')
+      emit('update:modelValue', replacement?.id ?? '')
+    }
+  } catch {
+    toast.error(t('voiceNativeOperationFailed'))
+  }
+}
+
+onMounted(() => {
+  unsubscribe = speech?.onModelChanged(() => { void refresh() })
+  void refresh()
+})
+onUnmounted(() => {
+  generation++
+  unsubscribe?.()
+})
+</script>
+
+<template>
+  <div class="mt-3">
+    <p v-if="!speech" class="settings-item-sub">{{ t('voiceLocalDesktopOnly') }}</p>
+    <p v-else-if="loading" class="settings-item-sub" role="status">{{ t('voiceModelLoading') }}</p>
+    <div v-else-if="failed" class="flex items-center gap-2" role="status">
+      <p class="settings-item-sub">{{ t('voiceLocalCatalogFailed') }}</p>
+      <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" @click="refresh">{{ t('voiceRetry') }}</button>
+    </div>
+    <template v-else>
+      <p v-if="!installed" class="settings-item-sub mb-2">{{ t('voiceLocalFirstSetup') }}</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="min-w-36 flex-1">
+          <AppTextInput v-model="search" :placeholder="t('voiceModelSearch')" :aria-label="t('voiceModelSearch')" />
+        </div>
+        <AppSelect v-model="installedOnly" :options="availabilityOptions" :aria-label="t('voiceModelAvailability')" />
+        <AppSelect v-model="language" :options="languages" :aria-label="t('voiceLanguage')" />
+        <AppSelect v-model="sort" :options="sortOptions" :aria-label="t('voiceModelSort')" />
+      </div>
+      <p v-if="!listed.length" class="settings-item-sub mt-2">{{ t('voiceModelNone') }}</p>
+      <ul v-else class="local-models mt-2" :aria-label="t('voiceLocalModels')">
+        <li v-for="model in listed" :key="model.id" class="local-model">
+          <div class="flex flex-wrap items-center gap-x-2">
+            <strong>{{ model.name }}</strong>
+            <small v-if="model.recommended && model.languages.includes(preferred)">{{ t('voiceModelRecommended') }}</small>
+            <small v-if="model.supportsStreaming">{{ t('voiceModelStreaming') }}</small>
+            <small v-if="model.linked">{{ t('voiceModelLinked') }}</small>
+          </div>
+          <p class="settings-item-sub">{{ model.description }}</p>
+          <div class="flex flex-wrap gap-x-2 settings-item-sub">
+            <span>{{ (model.size / 2 ** 20).toFixed(0) }} MiB</span>
+            <span>{{ model.languages.slice(0, 12).join(', ') }}{{ model.languages.length > 12 ? '…' : '' }}</span>
+            <span v-if="model.benchmark?.accuracy?.[languageLabel]">
+              {{ t('voiceModelBenchmarkAccuracy', model.benchmark.accuracy[languageLabel] ?? {}) }}
+            </span>
+            <span v-if="model.benchmark?.secondsPer30s?.cpu">
+              {{ t('voiceModelBenchmarkSpeed', { seconds: model.benchmark.secondsPer30s.cpu.toFixed(1) }) }}
+            </span>
+          </div>
+          <div class="mt-1 flex flex-wrap items-center gap-1">
+            <template v-if="model.state === 'installed'">
+              <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="disabled || modelValue === model.id"
+                @click="emit('update:modelValue', model.id)">{{ t(modelValue === model.id ? 'voiceModelSelected' : 'voiceModelSelect') }}</button>
+              <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1"
+                :disabled="disabled" @click="operate('delete', model.id)">{{ t('delete') }}</button>
+            </template>
+            <template v-else-if="model.state === 'downloading' || model.state === 'verifying'">
+              <progress v-if="model.state === 'downloading'" :value="model.received" :max="model.size" :aria-label="t('voiceModelDownload')" />
+              <span class="settings-item-sub" role="status">{{ t(model.state === 'verifying' ? 'voiceModelVerifying' : 'voiceModelDownloading') }}
+                {{ model.state === 'downloading' ? `${Math.floor(model.received / model.size * 100)}%` : '' }}</span>
+              <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1"
+                @click="operate('cancelDownload', model.id)">{{ t('cancel') }}</button>
+            </template>
+            <template v-else>
+              <p v-if="model.state === 'failed'" class="settings-item-sub" role="status">{{ t('voiceNativeOperationFailed') }}</p>
+              <button v-for="action in (['download', 'file', 'directory'] as const)" :key="action" type="button"
+                class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="disabled"
+                @click="operate(action, model.id)">{{ t({ download: 'voiceModelDownload', file: 'voiceModelLinkFile', directory: 'voiceModelLinkFolder' }[action]) }}</button>
+            </template>
+          </div>
+        </li>
+      </ul>
+      <div v-if="silenceModel && silenceModel.state !== 'installed'" class="mt-2 flex flex-wrap items-center gap-2">
+        <span class="settings-item-sub">{{ t('voiceSilenceModelSetup') }}</span>
+        <template v-if="silenceModel.state === 'downloading' || silenceModel.state === 'verifying'">
+          <span class="settings-item-sub" role="status">{{ t(silenceModel.state === 'downloading' ? 'voiceModelDownloading' : 'voiceModelVerifying') }}</span>
+          <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1"
+            @click="operate('cancelDownload', silenceModel.id)">{{ t('cancel') }}</button>
+        </template>
+        <template v-else>
+          <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="disabled"
+            @click="operate('download', silenceModel.id)">{{ t('voiceModelDownload') }}</button>
+          <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="disabled"
+            @click="operate('file', silenceModel.id)">{{ t('voiceModelLinkFile') }}</button>
+          <span v-if="silenceModel.state === 'failed'" class="settings-item-sub" role="status">{{ t('voiceNativeOperationFailed') }}</span>
+        </template>
+      </div>
+      <small class="settings-item-sub">{{ t('voiceEngineVersion', { version }) }}</small>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.local-models { max-height: 340px; overflow: auto; border: 1px solid var(--border-default); border-radius: 10px; }
+.local-model { padding: 8px 10px; font-size: 12px; }
+.local-model + .local-model { border-top: 1px solid var(--border-subtle); }
+.local-model small { color: var(--text-secondary); }
+.local-model progress { width: 115px; accent-color: var(--sb-brand); }
+</style>

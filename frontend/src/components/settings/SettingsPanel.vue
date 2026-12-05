@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
+import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Mic, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
 import CodeMirror from 'vue-codemirror6'
 
 import AppDialog from '@/components/ui/AppDialog.vue'
@@ -10,6 +10,7 @@ import AppPasswordInput from '@/components/ui/AppPasswordInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import SettingsBasicTab from '@/components/settings/SettingsBasicTab.vue'
+import SettingsVoiceSection from '@/components/settings/SettingsVoiceSection.vue'
 import ProviderPresetDialog from '@/components/settings/ProviderPresetDialog.vue'
 import SettingsLLMTab from '@/components/settings/SettingsLLMTab.vue'
 import SettingsMCPTab from '@/components/settings/SettingsMCPTab.vue'
@@ -53,6 +54,7 @@ const props = defineProps<{
   markUpdateNoticeRead: () => void
   setUpdateCheckResult: (result: UpdateCheckResult) => void
   initialTab?: SettingsTabKey
+  workingDirectory?: string
 }>()
 
 const { t } = useI18n()
@@ -61,6 +63,7 @@ const { language, languageSelectOptions, savingLanguage, loadLanguage, changeLan
 
 const settingsTabs: { key: SettingsTabKey; labelKey: string; icon: LucideIcon }[] = [
   { key: 'basic', labelKey: 'basicSettings', icon: SlidersHorizontal },
+  { key: 'voice', labelKey: 'voiceSetting', icon: Mic },
   { key: 'llm', labelKey: 'llmSettings', icon: Server },
   { key: 'mcp', labelKey: 'mcpSettings', icon: Plug },
   { key: 'acp', labelKey: 'acpSettings', icon: Terminal },
@@ -563,6 +566,8 @@ watch(tab, (nextTab) => {
           @save-proxy="saveProxy"
           @test-proxy="testProxy"
         />
+
+        <SettingsVoiceSection v-if="tab === 'voice'" :working-directory="workingDirectory" />
 
         <SettingsLLMTab
           v-if="tab === 'llm'"

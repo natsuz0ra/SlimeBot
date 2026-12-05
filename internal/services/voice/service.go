@@ -1,23 +1,19 @@
 package voice
 
 import (
-	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"mime"
-	"mime/multipart"
-	"net"
-	"net/http"
-	"net/textproto"
-	"net/url"
-	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 	"unicode"
 
 	"slimebot/internal/apperrors"
@@ -25,86 +21,58 @@ import (
 )
 
 const (
-	MaxAudioBytes     = 25 << 20
-	defaultBaseURL    = "https://api.openai.com/v1"
-	defaultModel      = "whisper-1"
-	transcriptionPath = "/audio/transcriptions"
-	keyEnabled        = "voice_enabled"
-	keyProvider       = "voice_provider"
-	keyBaseURL        = "voice_base_url"
-	keyAPIKey         = "voice_api_key"
-	keyModel          = "voice_model"
-	keyLanguage       = "voice_language"
+	keyEnabled  = "voice_enabled"
+	keyProvider = "voice_provider"
+	keyModel    = "voice_local_model"
+	keyLanguage = "voice_language"
+	keyOptions  = "voice_options"
 )
 
 var (
-	ErrVoiceNotConfigured  = errors.New("Voice input needs an OpenAI-compatible transcription endpoint.")
-	ErrVoiceDisabled       = errors.New("Voice input is disabled.")
-	ErrBrowserProviderOnly = errors.New("Voice input is configured to use browser speech recognition.")
-	ErrAudioTooLarge       = errors.New("Audio exceeds the 25 MiB limit.")
-	ErrEmptyAudio          = errors.New("An audio file is required.")
-	ErrUpstream            = errors.New("Voice transcription failed.")
-	settingKeys            = []string{keyEnabled, keyProvider, keyBaseURL, keyAPIKey, keyModel, keyLanguage}
+	ErrVoiceDisabled    = errors.New("Voice input is disabled.")
+	ErrSettingsChanged  = errors.New("Voice settings changed. Start a new recording.")
+	ErrLocalDesktopOnly = errors.New("Local transcription requires the SlimeBot Desktop speech engine.")
+	settingKeys         = []string{keyEnabled, keyProvider, keyModel, keyLanguage, keyOptions}
 )
 
-type LLMConfigLister interface {
-	ListLLMConfigs(context.Context) ([]domain.LLMConfig, error)
-}
-
 type Status struct {
-	Enabled           bool   `json:"enabled"`
-	Provider          string `json:"provider"`
-	BaseURL           string `json:"baseUrl"`
-	HasAPIKey         bool   `json:"hasApiKey"`
-	APIKeyPreview     string `json:"apiKeyPreview"`
-	Model             string `json:"model"`
-	Language          string `json:"language"`
-	EffectiveProvider string `json:"effectiveProvider"`
-	EffectiveBaseURL  string `json:"effectiveBaseUrl"`
-	EffectiveModel    string `json:"effectiveModel"`
-	Configured        bool   `json:"configured"`
+	Enabled           bool    `json:"enabled"`
+	Provider          string  `json:"provider"`
+	Model             string  `json:"model"`
+	Language          string  `json:"language"`
+	EffectiveProvider string  `json:"effectiveProvider"`
+	EffectiveModel    string  `json:"effectiveModel"`
+	Configured        bool    `json:"configured"`
+	Revision          string  `json:"revision"`
+	Options           Options `json:"options"`
+	ProjectVocabulary []Word  `json:"projectVocabulary"`
 }
 
 type UpdateInput struct {
-	Enabled     *bool   `json:"enabled"`
-	Provider    *string `json:"provider"`
-	BaseURL     *string `json:"baseUrl"`
-	APIKey      *string `json:"apiKey"`
-	ClearAPIKey bool    `json:"clearApiKey"`
-	Model       *string `json:"model"`
-	Language    *string `json:"language"`
-}
-
-type TranscribeInput struct {
-	Filename    string
-	ContentType string
-	Audio       []byte
-	Language    string
-}
-
-type TranscribeResult struct {
-	Text     string `json:"text"`
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+	Enabled           *bool    `json:"enabled"`
+	Provider          *string  `json:"provider"`
+	Model             *string  `json:"model"`
+	Language          *string  `json:"language"`
+	Options           *Options `json:"options"`
+	Project           string   `json:"project"`
+	ProjectVocabulary *[]Word  `json:"projectVocabulary"`
 }
 
 type Service struct {
-	store  domain.SettingsStore
-	models LLMConfigLister
-	client func() *http.Client
-	mu     sync.Mutex
+	store          domain.SettingsStore
+	revisionSecret [32]byte
+	cleanup        Cleanup
+	requests       map[uint64]context.CancelCauseFunc
+	nextRequestID  uint64
+	mu             sync.Mutex
 }
 
 type settings struct {
-	enabled                                    bool
-	provider, baseURL, apiKey, model, language string
-}
-
-type endpoint struct {
-	baseURL  *url.URL
-	apiKey   string
-	model    string
-	language string
+	enabled           bool
+	model             string
+	language          string
+	options           Options
+	projectVocabulary []Word
 }
 
 type batchSettingsStore interface {
@@ -112,21 +80,61 @@ type batchSettingsStore interface {
 	SetSettings(context.Context, map[string]string) error
 }
 
-func New(store domain.SettingsStore, models LLMConfigLister) *Service {
-	return NewWithClientFactory(store, models, nil)
+func New(store domain.SettingsStore) *Service {
+	s := &Service{store: store}
+	_, _ = rand.Read(s.revisionSecret[:])
+	return s
 }
 
-func NewWithClientFactory(store domain.SettingsStore, models LLMConfigLister, factory func() *http.Client) *Service {
-	if factory == nil {
-		// The default transport uses SlimeBot's live proxy policy.
-		factory = func() *http.Client { return &http.Client{Timeout: 60 * time.Second} }
-	}
-	return &Service{store: store, models: models, client: factory}
-}
-
-func (s *Service) loadSettings(ctx context.Context) (settings, error) {
+func (s *Service) loadSettings(ctx context.Context, project ...string) (settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	cfg, err := s.readSettings(ctx)
+	if err != nil {
+		return settings{}, err
+	}
+	if len(project) > 0 {
+		cfg.projectVocabulary, err = s.readProjectVocabulary(ctx, project[0])
+	}
+	return cfg, err
+}
+
+func projectSettingKey(project string) (string, error) {
+	project = strings.TrimSpace(project)
+	if project == "" {
+		return "", nil
+	}
+	if !validField(project, 4096) {
+		return "", fmt.Errorf("%w: invalid voice project", apperrors.ErrInvalidInput)
+	}
+	digest := sha256.Sum256([]byte(filepath.Clean(project)))
+	return "voice_project_vocabulary_" + hex.EncodeToString(digest[:]), nil
+}
+
+func (s *Service) readProjectVocabulary(ctx context.Context, project string) ([]Word, error) {
+	key, err := projectSettingKey(project)
+	if err != nil || key == "" {
+		return []Word{}, err
+	}
+	raw, err := s.store.GetSetting(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	words := []Word{}
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &words); err != nil {
+			return nil, errors.New("invalid saved project voice vocabulary")
+		}
+	}
+	options := defaultOptions()
+	options.Vocabulary = words
+	if err := validateOptions(options); err != nil {
+		return nil, errors.New("invalid saved project voice vocabulary")
+	}
+	return words, nil
+}
+
+func (s *Service) readSettings(ctx context.Context) (settings, error) {
 	var values map[string]string
 	if store, ok := s.store.(batchSettingsStore); ok {
 		var err error
@@ -144,18 +152,17 @@ func (s *Service) loadSettings(ctx context.Context) (settings, error) {
 			values[key] = value
 		}
 	}
-	cfg := settings{
-		enabled: true, provider: "auto", language: "auto",
-		baseURL: strings.TrimSpace(values[keyBaseURL]),
-		apiKey:  strings.TrimSpace(values[keyAPIKey]),
-		model:   strings.TrimSpace(values[keyModel]),
-	}
+	cfg := settings{enabled: true, language: "auto", model: strings.TrimSpace(values[keyModel]), options: defaultOptions()}
 	if enabled, err := strconv.ParseBool(values[keyEnabled]); err == nil {
 		cfg.enabled = enabled
 	}
-	switch values[keyProvider] {
-	case "browser", "openai":
-		cfg.provider = values[keyProvider]
+	if raw := values[keyOptions]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &cfg.options); err != nil {
+			return settings{}, errors.New("invalid saved voice options")
+		}
+	}
+	if cfg.options.Vocabulary == nil {
+		cfg.options.Vocabulary = []Word{}
 	}
 	if language := strings.TrimSpace(values[keyLanguage]); language != "" {
 		cfg.language = language
@@ -163,46 +170,81 @@ func (s *Service) loadSettings(ctx context.Context) (settings, error) {
 	return cfg, nil
 }
 
-func (s *Service) Status(ctx context.Context) (Status, error) {
-	cfg, err := s.loadSettings(ctx)
+func (s *Service) Status(ctx context.Context, project ...string) (Status, error) {
+	cfg, err := s.loadSettings(ctx, project...)
 	if err != nil {
 		return Status{}, err
 	}
-	baseURL, _ := parseBaseURL(cfg.baseURL)
-	status := Status{
-		Enabled: cfg.enabled, Provider: cfg.provider, BaseURL: safeURL(baseURL, cfg.apiKey),
-		HasAPIKey: cfg.apiKey != "", APIKeyPreview: maskAPIKey(cfg.apiKey),
-		Model: cfg.model, Language: cfg.language,
+	return Status{
+		Enabled: cfg.enabled, Provider: "local", Model: cfg.model, Language: cfg.language,
+		EffectiveProvider: "local", EffectiveModel: cfg.model, Configured: cfg.model != "",
+		Revision: s.revision(cfg), Options: cfg.options, ProjectVocabulary: cfg.projectVocabulary,
+	}, nil
+}
+
+func effectiveVocabulary(cfg settings) []Word {
+	words := make([]Word, 0, len(cfg.projectVocabulary)+len(cfg.options.Vocabulary))
+	seen := map[string]bool{}
+	for _, word := range append(append([]Word{}, cfg.projectVocabulary...), cfg.options.Vocabulary...) {
+		key := strings.ToLower(strings.TrimSpace(word.Term))
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		words = append(words, word)
+		if len(words) == 128 {
+			break
+		}
 	}
-	if cfg.provider == "browser" {
-		status.Configured, status.EffectiveProvider = true, "browser"
-		return status, nil
-	}
-	dest, err := s.resolve(ctx, cfg)
-	if dest.baseURL != nil {
-		status.Configured, status.EffectiveProvider = true, "openai"
-		status.EffectiveBaseURL, status.EffectiveModel = safeURL(dest.baseURL, dest.apiKey), dest.model
-	}
-	return status, err
+	return words
 }
 
 func (s *Service) UpdateSettings(ctx context.Context, input UpdateInput) error {
+	projectKey, err := projectSettingKey(input.Project)
+	if err != nil {
+		return err
+	}
 	values := make(map[string]string)
+	if input.ProjectVocabulary != nil {
+		if projectKey == "" {
+			return fmt.Errorf("%w: project vocabulary requires a project", apperrors.ErrInvalidInput)
+		}
+		options := defaultOptions()
+		options.Vocabulary = *input.ProjectVocabulary
+		if err := validateOptions(options); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(*input.ProjectVocabulary)
+		if err != nil {
+			return err
+		}
+		values[projectKey] = string(raw)
+	}
 	if input.Enabled != nil {
 		values[keyEnabled] = strconv.FormatBool(*input.Enabled)
+	}
+	if input.Provider != nil && strings.TrimSpace(*input.Provider) != "local" {
+		return fmt.Errorf("%w: voice recognition is local only", apperrors.ErrInvalidInput)
+	}
+	if input.Options != nil {
+		if err := validateOptions(*input.Options); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(input.Options)
+		if err != nil {
+			return err
+		}
+		values[keyOptions] = string(raw)
 	}
 	for _, field := range []struct {
 		key, name string
 		value     *string
 		max       int
 	}{
-		{keyProvider, "provider", input.Provider, 16},
-		{keyBaseURL, "base URL", input.BaseURL, 2048},
-		{keyAPIKey, "API key", input.APIKey, 2048},
 		{keyModel, "model", input.Model, 128},
 		{keyLanguage, "language", input.Language, 16},
 	} {
-		if field.value == nil || (field.key == keyAPIKey && input.ClearAPIKey) {
+		if field.value == nil {
 			continue
 		}
 		value := strings.TrimSpace(*field.value)
@@ -211,281 +253,65 @@ func (s *Service) UpdateSettings(ctx context.Context, input UpdateInput) error {
 		}
 		values[field.key] = value
 	}
-	if provider, ok := values[keyProvider]; ok && provider != "auto" && provider != "openai" && provider != "browser" {
-		return fmt.Errorf("%w: invalid voice provider", apperrors.ErrInvalidInput)
-	}
-	if baseURL := values[keyBaseURL]; baseURL != "" {
-		if _, err := parseBaseURL(baseURL); err != nil {
-			return err
-		}
-	}
-	if input.ClearAPIKey {
-		values[keyAPIKey] = ""
-	} else if values[keyAPIKey] == "" {
-		delete(values, keyAPIKey)
-	}
 	if len(values) == 0 {
 		return nil
 	}
+	values[keyProvider] = "local"
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if store, ok := s.store.(batchSettingsStore); ok {
-		return store.SetSettings(ctx, values)
-	}
-	for _, key := range settingKeys {
-		if value, ok := values[key]; ok {
+		if err := store.SetSettings(ctx, values); err != nil {
+			return err
+		}
+	} else {
+		for key, value := range values {
 			if err := s.store.SetSetting(ctx, key, value); err != nil {
 				return err
 			}
 		}
 	}
+	for _, cancel := range s.requests {
+		cancel(ErrSettingsChanged)
+	}
 	return nil
 }
 
-func (s *Service) resolve(ctx context.Context, cfg settings) (endpoint, error) {
-	dest := endpoint{language: cfg.language, model: cfg.model}
-	if dest.model == "" {
-		dest.model = defaultModel
-	}
-	if cfg.baseURL != "" || cfg.apiKey != "" {
-		baseURL := cfg.baseURL
-		if baseURL == "" {
-			baseURL = defaultBaseURL
-		}
-		dest.baseURL, _ = parseBaseURL(baseURL)
-		dest.apiKey = cfg.apiKey
-		return dest, nil
-	}
-	if s.models == nil {
-		return dest, nil
-	}
-	configs, err := s.models.ListLLMConfigs(ctx)
-	if err != nil {
-		return endpoint{}, err
-	}
-	for _, model := range configs {
-		switch strings.ToLower(strings.TrimSpace(model.Provider)) {
-		case "", "openai", "openai_responses", "openai-responses", "openai_compatible", "openai-compatible":
-		default:
-			continue
-		}
-		key, baseURL := strings.TrimSpace(model.APIKey), strings.TrimSpace(model.BaseURL)
-		if !validField(key, 2048) {
-			continue
-		}
-		if baseURL == "" && key != "" {
-			baseURL = defaultBaseURL
-		}
-		parsed, err := parseBaseURL(baseURL)
-		if err != nil || (key == "" && !isLocalHost(parsed.Hostname())) {
-			continue
-		}
-		for _, suffix := range []string{"/chat/completions", "/responses"} {
-			if strings.HasSuffix(strings.TrimRight(parsed.Path, "/"), suffix) {
-				parsed.Path = strings.TrimSuffix(strings.TrimRight(parsed.Path, "/"), suffix)
-				parsed.RawPath = ""
-				break
-			}
-		}
-		dest.baseURL, dest.apiKey = parsed, key
-		break
-	}
-	return dest, nil
+func (s *Service) revision(cfg settings) string {
+	fingerprint, _ := json.Marshal([]any{cfg.enabled, cfg.model, cfg.language, cfg.options, cfg.projectVocabulary})
+	hash := hmac.New(sha256.New, s.revisionSecret[:])
+	_, _ = hash.Write(fingerprint)
+	return base64.RawURLEncoding.EncodeToString(hash.Sum(nil))
 }
 
-func (s *Service) Transcribe(ctx context.Context, input TranscribeInput) (TranscribeResult, error) {
-	switch {
-	case len(input.Audio) == 0:
-		return TranscribeResult{}, ErrEmptyAudio
-	case len(input.Audio) > MaxAudioBytes:
-		return TranscribeResult{}, ErrAudioTooLarge
-	case !validField(input.Language, 16):
-		return TranscribeResult{}, fmt.Errorf("%w: invalid voice language", apperrors.ErrInvalidInput)
+func (s *Service) startRequest(ctx context.Context, revision string, project ...string) (context.Context, func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.readSettings(ctx)
+	if err == nil && len(project) > 0 {
+		cfg.projectVocabulary, err = s.readProjectVocabulary(ctx, project[0])
 	}
-	cfg, err := s.loadSettings(ctx)
 	if err != nil {
-		return TranscribeResult{}, err
+		return nil, nil, err
 	}
-	if !cfg.enabled {
-		return TranscribeResult{}, ErrVoiceDisabled
+	if revision != s.revision(cfg) {
+		return nil, nil, ErrSettingsChanged
 	}
-	if cfg.provider == "browser" {
-		return TranscribeResult{}, ErrBrowserProviderOnly
+	request, cancel := context.WithCancelCause(ctx)
+	if s.requests == nil {
+		s.requests = make(map[uint64]context.CancelCauseFunc)
 	}
-	dest, err := s.resolve(ctx, cfg)
-	if err != nil {
-		return TranscribeResult{}, err
-	}
-	if dest.baseURL == nil {
-		return TranscribeResult{}, ErrVoiceNotConfigured
-	}
-	if language := strings.TrimSpace(input.Language); language != "" {
-		dest.language = language
-	}
-	req, err := transcriptionRequest(ctx, dest, input)
-	if err != nil {
-		return TranscribeResult{}, err
-	}
-	client := *s.client()
-	// Keep the recording and credentials on the configured endpoint.
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := client.Do(req)
-	if err != nil {
-		return TranscribeResult{}, ErrUpstream
-	}
-	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
-	if err != nil || len(raw) > 1<<20 {
-		return TranscribeResult{}, ErrUpstream
-	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return TranscribeResult{}, upstreamError(res.StatusCode, raw, dest.apiKey)
-	}
-	var result struct {
-		Text *string `json:"text"`
-	}
-	if json.Unmarshal(raw, &result) == nil && result.Text != nil {
-		return TranscribeResult{strings.TrimSpace(*result.Text), "openai", dest.model}, nil
-	}
-	if mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type")); mediaType == "text/plain" {
-		return TranscribeResult{strings.TrimSpace(string(raw)), "openai", dest.model}, nil
-	}
-	return TranscribeResult{}, ErrUpstream
-}
-
-func transcriptionRequest(ctx context.Context, dest endpoint, input TranscribeInput) (*http.Request, error) {
-	baseURL := *dest.baseURL
-	endpointPath := strings.TrimRight(baseURL.EscapedPath(), "/")
-	if !strings.HasSuffix(endpointPath, transcriptionPath) {
-		endpointPath += transcriptionPath
-	}
-	baseURL.RawPath = endpointPath
-	baseURL.Path, _ = url.PathUnescape(endpointPath)
-
-	mediaType, _, _ := mime.ParseMediaType(input.ContentType)
-	if !strings.HasPrefix(mediaType, "audio/") {
-		mediaType = "application/octet-stream"
-	}
-	name := path.Base(strings.ReplaceAll(strings.TrimSpace(input.Filename), "\\", "/"))
-	if name == "." || name == ".." || name == "/" || !validField(name, 255) {
-		name = "recording"
-	}
-	if ext := path.Ext(name); ext == "" || ext == "." {
-		extension := map[string]string{
-			"audio/webm": ".webm", "audio/ogg": ".ogg", "audio/mp4": ".mp4",
-			"audio/wav": ".wav", "audio/x-wav": ".wav", "audio/mpeg": ".mp3",
-			"audio/aac": ".aac", "audio/flac": ".flac", "audio/x-m4a": ".m4a",
-		}[mediaType]
-		if extension == "" {
-			extension = ".webm"
-		}
-		name = strings.TrimSuffix(name, ".") + extension
-	}
-	body := bytes.NewBuffer(make([]byte, 0, len(input.Audio)+1024))
-	form := multipart.NewWriter(body)
-	headers := make(textproto.MIMEHeader)
-	headers.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{"name": "file", "filename": name}))
-	headers.Set("Content-Type", mediaType)
-	file, err := form.CreatePart(headers)
-	if err != nil {
-		return nil, ErrUpstream
-	}
-	if _, err := file.Write(input.Audio); err != nil {
-		return nil, ErrUpstream
-	}
-	if err := form.WriteField("model", dest.model); err != nil {
-		return nil, ErrUpstream
-	}
-	if dest.language != "" && !strings.EqualFold(dest.language, "auto") {
-		if err := form.WriteField("language", dest.language); err != nil {
-			return nil, ErrUpstream
-		}
-	}
-	if err := form.Close(); err != nil {
-		return nil, ErrUpstream
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL.String(), body)
-	if err != nil {
-		return nil, ErrUpstream
-	}
-	req.Header.Set("Content-Type", form.FormDataContentType())
-	if dest.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+dest.apiKey)
-	}
-	return req, nil
-}
-
-func parseBaseURL(raw string) (*url.URL, error) {
-	parsed, err := url.Parse(raw)
-	if err != nil || !validField(raw, 2048) || parsed.Hostname() == "" || parsed.User != nil ||
-		(parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, fmt.Errorf("%w: voice base URL must be an HTTP or HTTPS URL", apperrors.ErrInvalidInput)
-	}
-	return parsed, nil
-}
-
-func isLocalHost(host string) bool {
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
-	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	return !strings.Contains(host, ".") || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local")
+	s.nextRequestID++
+	id := s.nextRequestID
+	s.requests[id] = cancel
+	return request, func() {
+		s.mu.Lock()
+		delete(s.requests, id)
+		s.mu.Unlock()
+		cancel(nil)
+	}, nil
 }
 
 func validField(value string, maxLength int) bool {
 	return len(value) <= maxLength && strings.IndexFunc(value, unicode.IsControl) == -1
-}
-
-func safeURL(parsed *url.URL, key string) string {
-	if parsed == nil {
-		return ""
-	}
-	safe := *parsed
-	safe.RawQuery, safe.Fragment, safe.RawFragment, safe.ForceQuery = "", "", "", false
-	return redactKey(safe.String(), key)
-}
-
-func maskAPIKey(key string) string {
-	chars := []rune(key)
-	if len(chars) == 0 {
-		return ""
-	}
-	if len(chars) <= 7 {
-		return "••••"
-	}
-	preview := "••••" + string(chars[len(chars)-4:])
-	if strings.HasPrefix(key, "sk-") {
-		preview = "sk-..." + string(chars[len(chars)-4:])
-	}
-	return preview
-}
-
-func redactKey(value, key string) string {
-	if key != "" {
-		for _, variant := range []string{key, url.QueryEscape(key), url.PathEscape(key)} {
-			value = strings.ReplaceAll(value, variant, "[redacted]")
-		}
-	}
-	return value
-}
-
-func upstreamError(status int, raw []byte, key string) error {
-	var payload struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if json.Unmarshal(raw, &payload) == nil && payload.Error.Message != "" {
-		message := redactKey(payload.Error.Message, key)
-		message = strings.Join(strings.FieldsFunc(message, func(r rune) bool {
-			return unicode.IsControl(r) || unicode.IsSpace(r)
-		}), " ")
-		if chars := []rune(message); len(chars) > 240 {
-			message = string(chars[:240]) + "…"
-		}
-		if message != "" {
-			return fmt.Errorf("%w (HTTP %d): %s", ErrUpstream, status, message)
-		}
-	}
-	return fmt.Errorf("%w (HTTP %d)", ErrUpstream, status)
 }

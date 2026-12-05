@@ -108,7 +108,7 @@ internal/
 │  ├─ terminal/              # Interactive PTY sessions, replay, and process lifecycle
 │  ├─ team/                  # Legacy Agent Team history and compatibility records
 │  ├─ usage/                 # Provider-reported token accounting and usage summaries
-│  ├─ voice/                 # Dictation settings and OpenAI-compatible audio transcription
+│  ├─ voice/                 # Local dictation settings, scoped dictionaries, and text cleanup
 │  └─ workspace/             # Session file previews, Git status/diffs, and local branch switching
 ├─ tools/                    # Tool implementations
 ├─ updater/                  # Release update checking/apply helper
@@ -161,6 +161,7 @@ desktop/
 ├─ main.cjs                   # Electron process, tray, Go host, and updater
 ├─ browser.cjs                # Isolated web session and per-chat WebContentsView lifecycle
 ├─ browser-{automation,bridge}.cjs # Session browser commands, snapshots, and authenticated loopback requests
+├─ speech*.cjs                # Local model store, trusted IPC, and isolated native transcribe.cpp worker
 ├─ preload.cjs                # Narrow IPC bridge for trusted desktop renderer
 ├─ electron-builder.config.cjs # macOS/Windows installer configuration
 ├─ resources/                 # App and tray icons derived from the project logo
@@ -177,7 +178,7 @@ Quick index (feature -> first place to inspect):
 - WebSocket server flow: `internal/server/ws/`
 - Shared chat wire contract and history timeline: `internal/server/ws/events.go`, `shared/chat-protocol/` (Vue and CLI decoding, projection, and cross-surface golden fixtures)
 - Integrated terminal: `internal/services/terminal/`, `internal/server/controller/terminal.go`, `internal/server/ws/terminal.go`, `frontend/src/components/chat/TerminalDrawer.vue`
-- Voice dictation: `internal/services/voice/`, `internal/server/controller/voice.go`, `frontend/src/composables/chat/useVoiceInput.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/settings/SettingsBasicTab.vue`
+- Voice dictation: `internal/services/voice/`, `internal/server/controller/voice.go`, `desktop/speech.cjs`, `desktop/speech-catalog.json`, `frontend/src/composables/chat/useVoiceInput.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/settings/SettingsVoiceSection.vue`
 - Read-only workspace browser: `internal/services/workspace/`, `internal/server/controller/workspace.go`, `frontend/src/components/chat/WorkspaceDrawer.vue`
 - Workspace branch switching: `internal/services/workspace/branches.go`, `internal/server/controller/workspace.go`, `frontend/src/components/home/WorkspaceBranchPicker.vue`
 - System prompt and built-in SlimeBot skill: `prompts/system_prompt.md`, `internal/services/chat/service_context.go`, `internal/services/skill/builtin/slimebot/SKILL.md`

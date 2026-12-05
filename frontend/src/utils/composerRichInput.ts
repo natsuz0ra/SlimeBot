@@ -209,6 +209,7 @@ export function replaceSerializedRangeWithText(
   startOffset: number,
   endOffset: number,
   replacement: string,
+  caretOffset = replacement.length,
 ) {
   const length = serializeComposerNodes(root).length
   const start = Math.max(0, Math.min(startOffset, length))
@@ -230,7 +231,7 @@ export function replaceSerializedRangeWithText(
   const text = document.createTextNode(replacement)
   range.insertNode(text)
   ensureTrailingBreak(root, text)
-  applyCaret(document, { node: text, offset: replacement.length })
+  applyCaret(document, { node: text, offset: caretOffset })
 }
 
 function insertionRange(root: HTMLElement): Range {

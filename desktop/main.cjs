@@ -2,6 +2,7 @@ const { app, BrowserWindow, WebContentsView, Tray, Menu, dialog, ipcMain, native
 const { autoUpdater } = require('electron-updater')
 const { createBrowserHost, createBrowserSession } = require('./browser.cjs')
 const { startBrowserBridge, isSessionId } = require('./browser-bridge.cjs')
+const { registerSpeech } = require('./speech.cjs')
 const { spawn } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
 const path = require('node:path')
@@ -23,6 +24,7 @@ const previewReleaseCache = { release: null, api: null, checkedAt: 0, rateLimite
 let window
 let browserHost
 let browserBridge
+let speech
 let tray
 let backend
 let backendToken = ''
@@ -308,13 +310,16 @@ function makeWindow(origin) {
   hostWindow.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
     if (isMainFrame && !isSameDocument) {
       host.dispose()
+      speech?.cancel()
     }
   })
   hostWindow.webContents.on('render-process-gone', () => {
     host.dispose()
+    speech?.cancel()
   })
   hostWindow.once('closed', () => {
     host.dispose()
+    speech?.cancel()
     if (window === hostWindow) {
       window = undefined
       browserHost = undefined
@@ -558,6 +563,7 @@ async function requestQuit(force = false) {
   }
   quitting = true
   browserBridge?.close()
+  speech?.close()
   await stopBackend()
   await devServer?.close()
   app.quit()
@@ -897,6 +903,7 @@ if (!app.requestSingleInstanceLock()) {
     chinese = app.getLocale().toLowerCase().startsWith('zh')
     if (process.platform === 'win32') app.setAppUserModelId('com.natsuzora.slimebot.desktop')
     registerSecurity()
+    speech = registerSpeech({ app, dialog, ipcMain, verifySender, currentWindow: () => window })
     registerUpdates()
     makeTray()
     Menu.setApplicationMenu(Menu.buildFromTemplate([

@@ -51,10 +51,9 @@ var settingFields = map[string]settingField{
 	"terminal_default_shell":                         {"terminal", "defaultShell", settingString},
 	"voice_enabled":                                  {"voice", "enabled", settingBool},
 	"voice_provider":                                 {"voice", "provider", settingString},
-	"voice_base_url":                                 {"voice", "baseUrl", settingString},
-	"voice_api_key":                                  {"voice", "apiKey", settingString},
-	"voice_model":                                    {"voice", "model", settingString},
 	"voice_language":                                 {"voice", "language", settingString},
+	"voice_options":                                  {"voice", "options", settingObject},
+	"voice_local_model":                              {"voice", "localModel", settingString},
 	"privacy.config":                                 {"", "privacy", settingObject},
 }
 

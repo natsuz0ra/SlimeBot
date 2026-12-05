@@ -38,6 +38,30 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
       return () => ipcRenderer.removeListener('desktop:browser-state', listener)
     },
   }),
+  speech: Object.freeze({
+    catalog: () => ipcRenderer.invoke('desktop:speech-catalog'),
+    devices: () => ipcRenderer.invoke('desktop:speech-devices'),
+    diagnostics: () => ipcRenderer.invoke('desktop:speech-diagnostics'),
+    configure: options => ipcRenderer.invoke('desktop:speech-configure', options),
+    download: id => ipcRenderer.invoke('desktop:speech-download', id),
+    cancelDownload: id => ipcRenderer.invoke('desktop:speech-cancel-download', id),
+    link: (id, directory) => ipcRenderer.invoke('desktop:speech-link', id, directory),
+    delete: id => ipcRenderer.invoke('desktop:speech-delete', id),
+    begin: (id, options) => ipcRenderer.invoke('desktop:speech-begin', id, options),
+    feed: (id, pcm) => ipcRenderer.invoke('desktop:speech-feed', id, pcm),
+    finish: id => ipcRenderer.invoke('desktop:speech-finish', id),
+    cancel: id => ipcRenderer.invoke('desktop:speech-cancel', id),
+    onModelChanged: callback => {
+      const listener = (_event, id) => callback(id)
+      ipcRenderer.on('desktop:speech-model-changed', listener)
+      return () => ipcRenderer.removeListener('desktop:speech-model-changed', listener)
+    },
+    onState: callback => {
+      const listener = (_event, state) => callback(state)
+      ipcRenderer.on('desktop:speech-state', listener)
+      return () => ipcRenderer.removeListener('desktop:speech-state', listener)
+    },
+  }),
   getCloseBehavior: () => ipcRenderer.invoke('desktop:get-close-behavior'),
   setCloseBehavior: behavior => ipcRenderer.invoke('desktop:set-close-behavior', behavior),
   respondClose: payload => ipcRenderer.invoke('desktop:respond-close', payload),

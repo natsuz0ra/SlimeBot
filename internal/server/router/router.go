@@ -123,7 +123,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Delete("/terminal/sessions/{id}", adapt(httpController.DeleteTerminal))
 			api.Get("/voice/status", adapt(httpController.GetVoiceStatus))
 			api.Put("/voice/settings", adapt(httpController.UpdateVoiceSettings))
-			api.Post("/voice/transcribe", adapt(httpController.TranscribeVoice))
+			api.Post("/voice/finalize", adapt(httpController.FinalizeVoiceText))
 			api.Post("/settings/proxy/test", adapt(httpController.TestProxyConnection))
 			api.Get("/scheduled-tasks", adapt(httpController.ListScheduledTasks))
 			api.Get("/scheduled-tasks/delivery-targets", adapt(httpController.ListScheduledTaskDeliveryTargets))

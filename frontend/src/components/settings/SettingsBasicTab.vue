@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTheme, type ThemePreference } from '@/composables/useTheme'
 import LanguageSwitcher from '@/components/ui/LanguageSwitcher.vue'
@@ -7,14 +7,11 @@ import AppSelect from '@/components/ui/AppSelect.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
-import { CircleAlert, CircleCheck, Globe, Mic } from 'lucide-vue-next'
+import { CircleAlert, CircleCheck, Globe } from 'lucide-vue-next'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import type { LanguageCode } from '@/composables/useLanguagePreference'
 import type { ProxyTestResult, SandboxMode } from '@/types/settings'
 import { getTerminalStatus, updateTerminalSettings, type TerminalStatus } from '@/api/terminal'
-import { voiceAPI, voiceSettingsChanged, type UpdateVoiceSettingsPayload, type VoiceProvider, type VoiceStatus } from '@/api/voice'
-import { resolveBrowserVoice } from '@/composables/chat/useVoiceInput'
-import { VOICE_INPUT_ENABLED } from '@/utils/voiceInput'
 import { useTerminalStore } from '@/stores/terminal'
 import { useToast } from '@/composables/useToast'
 
@@ -117,87 +114,9 @@ async function saveTerminal(enabled?: boolean) {
   }
 }
 
-const voice = ref<VoiceStatus>()
-const voiceDraft = reactive({ provider: 'auto' as VoiceProvider, baseUrl: '', apiKey: '', model: '', language: 'auto' })
-const savingVoice = ref(false)
-const voiceLoadFailed = ref(false)
-const voiceProviders = computed<SelectOption[]>(() => [
-  { value: 'auto', label: t('voiceProviderAuto') },
-  { value: 'openai', label: t('voiceProviderOpenAI') },
-  { value: 'browser', label: t('voiceProviderBrowser') },
-])
-const voiceLanguages = computed<SelectOption[]>(() => {
-  const browserMode = voiceDraft.provider === 'browser' ||
-    (voiceDraft.provider === 'auto' && voice.value?.provider === 'auto' && resolveBrowserVoice(voice.value))
-  const options = [
-    { value: 'auto', label: t(browserMode ? 'voiceLanguageBrowserDefault' : 'voiceLanguageAuto') },
-    { value: 'zh', label: t('voiceLanguageChinese') },
-    { value: 'en', label: t('voiceLanguageEnglish') },
-    { value: 'ja', label: t('voiceLanguageJapanese') },
-  ]
-  if (!options.some(option => option.value === voiceDraft.language)) {
-    options.push({ value: voiceDraft.language, label: voiceDraft.language })
-  }
-  return options
-})
-const voiceReady = computed(() => Boolean(voice.value?.enabled && (
-  voice.value.effectiveProvider === 'openai' || resolveBrowserVoice(voice.value)
-)))
-const voiceBadge = computed(() => {
-  const status = voice.value
-  if (!status?.enabled) return t('voiceDisabled')
-  if (status.effectiveProvider === 'openai') return t('voiceReadyModel', { model: status.effectiveModel })
-  if (resolveBrowserVoice(status)) return t('voiceReadyBrowser')
-  return t(status.provider === 'browser' ? 'voiceSpeechUnavailable' : 'voiceUnconfigured')
-})
-const voiceChanges = computed<UpdateVoiceSettingsPayload>(() => {
-  const status = voice.value
-  if (!status) return {}
-  const data: UpdateVoiceSettingsPayload = {}
-  if (voiceDraft.provider !== status.provider) data.provider = voiceDraft.provider
-  if (voiceDraft.language !== status.language) data.language = voiceDraft.language
-  if (voiceDraft.provider !== 'browser') {
-    if (voiceDraft.baseUrl.trim() !== status.baseUrl) data.baseUrl = voiceDraft.baseUrl.trim()
-    if (voiceDraft.model.trim() !== status.model) data.model = voiceDraft.model.trim()
-    if (voiceDraft.apiKey.trim()) data.apiKey = voiceDraft.apiKey.trim()
-  }
-  return data
-})
-
-function syncVoiceDraft(status: VoiceStatus) {
-  const { provider, baseUrl, model, language } = status
-  Object.assign(voiceDraft, { provider, baseUrl, model, language, apiKey: '' })
-}
-
-async function loadVoice() {
-  voiceLoadFailed.value = false
-  try {
-    voice.value = await voiceAPI.status()
-    syncVoiceDraft(voice.value)
-  } catch {
-    voiceLoadFailed.value = true
-  }
-}
-
-async function saveVoice(settings: UpdateVoiceSettingsPayload, syncDraft = false) {
-  if (savingVoice.value) return
-  savingVoice.value = true
-  try {
-    voice.value = await voiceAPI.updateSettings(settings)
-    if (syncDraft) syncVoiceDraft(voice.value)
-    if (settings.clearApiKey) voiceDraft.apiKey = ''
-    window.dispatchEvent(new Event(voiceSettingsChanged))
-  } catch {
-    toast.error(t('voiceSettingsSaveFailed'))
-  } finally {
-    savingVoice.value = false
-  }
-}
-
 onMounted(() => {
   void loadTerminal().catch(() => toast.error(t('terminalError')))
   void loadCloseBehavior()
-  if (VOICE_INPUT_ENABLED) void loadVoice()
 })
 </script>
 
@@ -333,80 +252,6 @@ onMounted(() => {
           @keydown.enter="saveTerminal()"
         />
         <button type="button" class="proxy-save min-w-[72px] flex-shrink-0 px-4 rounded-xl cursor-pointer transition-colors duration-200" :disabled="savingTerminal || shellDraft === terminalSettings.defaultShell" @click="saveTerminal()">{{ t('save') }}</button>
-      </div>
-    </section>
-    <section v-if="VOICE_INPUT_ENABLED" class="settings-card px-4 py-3.5 rounded-xl mt-2" aria-labelledby="settings-voice-title">
-      <div class="flex items-start justify-between gap-3">
-        <div class="flex items-start gap-3 min-w-0">
-          <span class="settings-icon-tile size-[34px]"><Mic :size="18" :stroke-width="1.75" aria-hidden="true" /></span>
-          <div class="min-w-0">
-            <h3 id="settings-voice-title" class="settings-field-label">{{ t('voiceSetting') }}</h3>
-            <p class="settings-item-sub mt-0.5">{{ t('voiceSettingsHint') }}</p>
-          </div>
-        </div>
-        <ToggleSwitch
-          v-if="voice"
-          :model-value="voice.enabled"
-          :aria-label="t('voiceEnable')"
-          role="switch"
-          :aria-checked="voice.enabled"
-          :disabled="savingVoice"
-          @update:model-value="saveVoice({ enabled: $event })"
-        />
-      </div>
-      <form v-if="voice" class="mt-4" @submit.prevent="saveVoice(voiceChanges, true)">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <span id="settings-voice-provider" class="settings-dialog-label">{{ t('voiceProvider') }}</span>
-          <div class="flex min-w-0 flex-wrap items-center gap-2">
-            <span class="proxy-status max-w-full break-all" :class="{ 'proxy-status-on': voiceReady }" role="status">{{ voiceBadge }}</span>
-            <AppSelect
-              v-model="voiceDraft.provider"
-              :options="voiceProviders"
-              :disabled="savingVoice"
-              aria-labelledby="settings-voice-provider"
-            />
-          </div>
-        </div>
-        <template v-if="voiceDraft.provider !== 'browser'">
-          <div class="mt-3">
-            <label for="settings-voice-url" class="settings-dialog-label block mb-1.5">{{ t('voiceBaseUrl') }}</label>
-            <AppTextInput id="settings-voice-url" v-model="voiceDraft.baseUrl" :disabled="savingVoice" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" maxlength="2048" />
-          </div>
-          <div class="mt-3">
-            <div class="mb-1.5 flex items-center justify-between gap-2">
-              <label for="settings-voice-key" class="settings-dialog-label">{{ t('voiceApiKey') }}</label>
-              <button
-                v-if="voice.hasApiKey"
-                type="button"
-                class="settings-action-text account-edit-btn rounded-md px-2 py-0.5 cursor-pointer"
-                :disabled="savingVoice"
-                @click="saveVoice({ clearApiKey: true })"
-              >{{ t('voiceClearApiKey') }}</button>
-            </div>
-            <AppTextInput
-              id="settings-voice-key" v-model="voiceDraft.apiKey" type="password" autocomplete="new-password"
-              :disabled="savingVoice" :placeholder="voice.apiKeyPreview || t(voiceDraft.baseUrl.trim() ? 'voiceOptionalApiKey' : 'voiceReuseApiKey')"
-              maxlength="2048"
-            />
-          </div>
-          <div class="mt-3">
-            <label for="settings-voice-model" class="settings-dialog-label block mb-1.5">{{ t('voiceModel') }}</label>
-            <AppTextInput id="settings-voice-model" v-model="voiceDraft.model" :disabled="savingVoice" placeholder="whisper-1" autocomplete="off" spellcheck="false" maxlength="128" />
-          </div>
-        </template>
-        <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <span id="settings-voice-language" class="settings-dialog-label">{{ t('voiceLanguage') }}</span>
-          <AppSelect v-model="voiceDraft.language" :options="voiceLanguages" :disabled="savingVoice" aria-labelledby="settings-voice-language" />
-        </div>
-        <div class="mt-3 flex justify-end">
-          <button type="submit" class="proxy-save min-w-[72px] px-4 rounded-xl cursor-pointer transition-colors duration-200" :disabled="savingVoice || !Object.keys(voiceChanges).length">
-            {{ t(savingVoice ? 'saving' : 'save') }}
-          </button>
-        </div>
-      </form>
-      <div v-else-if="voiceLoadFailed" class="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <p class="settings-item-sub" role="status">{{ t('voiceStatusFailed') }}</p>
-        <button type="button" class="account-edit-btn settings-action-text rounded-lg px-3 py-1.5 cursor-pointer" @click="loadVoice">{{ t('voiceRetry') }}</button>
       </div>
     </section>
     <div class="settings-card px-4 py-3.5 rounded-xl mt-2">

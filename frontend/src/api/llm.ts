@@ -1,7 +1,7 @@
 import { apiClient } from './client'
 import type { DiscoveredModel, LLMConfig, LLMProvider, ProviderForm, ProviderPresetCatalog } from '@/types/settings'
 
-type ModelPayload = { providerId: string; name: string; model: string; contextSize: number; contextSizeSource: 'auto' | 'detected' | 'fallback' | 'manual' }
+type ModelPayload = { providerId: string; name: string; model: string; contextSize: number; contextSizeSource: 'auto' | 'detected' | 'fallback' | 'manual'; supportsVision: boolean }
 
 export const llmAPI = {
   list: async () => (await apiClient.get<LLMConfig[]>('/api/llm-configs')).data,

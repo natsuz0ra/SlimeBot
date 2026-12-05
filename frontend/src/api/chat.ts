@@ -58,6 +58,8 @@ export interface MessageAttachmentItem {
   category?: string
   iconType: string
   previewUrl?: string
+  /** sha256 of the retained bytes; identifies the file independently of its name. */
+  contentHash?: string
 }
 
 export interface UploadedAttachmentItem extends MessageAttachmentItem {

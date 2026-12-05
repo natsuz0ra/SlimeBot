@@ -82,6 +82,8 @@ export interface LLMConfig {
   model: string
   contextSize?: number
   contextSizeSource?: 'detected' | 'fallback' | 'manual'
+  /** Undefined means the default: images are sent inline to the model. */
+  supportsVision?: boolean
 }
 
 export interface LLMProvider {

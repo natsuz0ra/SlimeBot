@@ -8,6 +8,7 @@ import AppDialog from '@/components/ui/AppDialog.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import AppPasswordInput from '@/components/ui/AppPasswordInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import SettingsBasicTab from '@/components/settings/SettingsBasicTab.vue'
 import ProviderPresetDialog from '@/components/settings/ProviderPresetDialog.vue'
 import SettingsLLMTab from '@/components/settings/SettingsLLMTab.vue'
@@ -80,6 +81,7 @@ watch(() => props.initialTab, (nextInitial) => {
 })
 const tabTitle = computed(() => t(settingsTabs.find(item => item.key === tab.value)!.labelKey))
 const tabTitleId = useId()
+const modelVisionLabelId = useId()
 const settingsContent = ref<HTMLElement | null>(null)
 const hasUpdateNotice = computed(() => props.hasUpdateNotice)
 const llmList = ref<LLMConfig[]>([])
@@ -743,6 +745,13 @@ watch(tab, (nextTab) => {
           <span class="settings-item-meta">tokens</span>
         </div>
         <span v-else class="settings-item-meta">{{ t('contextSizeAutoHint') }}</span>
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-col gap-1">
+          <label :id="modelVisionLabelId" class="settings-dialog-label">{{ t('modelVision') }}</label>
+          <span class="settings-item-meta">{{ t('modelVisionHint') }}</span>
+        </div>
+        <ToggleSwitch v-model="modelForm.supportsVision" role="switch" :aria-checked="modelForm.supportsVision" :aria-labelledby="modelVisionLabelId" />
       </div>
     </div>
   </AppDialog>

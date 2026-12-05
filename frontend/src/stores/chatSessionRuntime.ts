@@ -9,6 +9,7 @@ import { buildReplyBatchesFromHistory, type AssistantReplyBatch } from '@/utils/
 import { describeChatWSDiagnostic } from '../../../shared/chat-protocol/events.js'
 import { getBatchApprovalToolCallIds } from '@/utils/toolApprovals'
 import { materializeStoppedMessages } from '@/utils/chatMessages'
+import { withAttachmentPreviews } from '@/utils/attachmentPreviews'
 import { canEditUserMessage, findLatestEditableUserMessageId, rollbackMessagesFromUserMessage } from '@/utils/messageEditing'
 import { createClientId } from '@/utils/uuid'
 import { useToast } from '@/composables/useToast'
@@ -176,7 +177,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         // The target may be the first item of a paginated history window.
         const history = await sessionAPI.history(sessionId).catch(() => null)
         if (history && messages.value.length === 0) {
-          messages.value = materializeMessages(history.messages)
+          messages.value = withAttachmentPreviews(sessionId, materializeMessages(history.messages))
           hasMoreHistory.value = history.hasMore
           rebuildReplyBatchesFromHistory(sessionId, history)
         }

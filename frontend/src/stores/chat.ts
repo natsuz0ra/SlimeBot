@@ -5,6 +5,7 @@ import { isMessagePlatformSessionId, isRoutedPlatformSessionId } from '@/utils/m
 import { i18n } from '@/i18n'
 import { createClientId } from '@/utils/uuid'
 import { isImageFile } from '@/utils/chatAttachments'
+import { withAttachmentPreviews } from '@/utils/attachmentPreviews'
 import { reconcilePersistedUserMessages } from '@/utils/messageEditing'
 import { markToolApprovalDecision } from '@/utils/toolApprovals'
 import { acpAgentIdFromEngine } from '@/utils/acp'
@@ -206,6 +207,9 @@ export const useChatStore = defineStore('chat', () => {
   const toggleTodoPanel = (...args: Parameters<ReturnType<typeof createSessionRuntime>['toggleTodoPanel']>) => activeRuntime.value.toggleTodoPanel(...args)
   const resetHistoryState = (...args: Parameters<ReturnType<typeof createSessionRuntime>['resetHistoryState']>) => activeRuntime.value.resetHistoryState(...args)
   const materializeMessages = (...args: Parameters<ReturnType<typeof createSessionRuntime>['materializeMessages']>) => activeRuntime.value.materializeMessages(...args)
+  // History attachments only carry metadata; point their images at the retained bytes.
+  const materializeHistory = (sessionId: string, items: Parameters<ReturnType<typeof createSessionRuntime>['materializeMessages']>[0]) =>
+    withAttachmentPreviews(sessionId, materializeMessages(items))
   const rebuildReplyBatchesFromHistory = (...args: Parameters<ReturnType<typeof createSessionRuntime>['rebuildReplyBatchesFromHistory']>) => activeRuntime.value.rebuildReplyBatchesFromHistory(...args)
   const mergeReplyBatchesFromHistory = (...args: Parameters<ReturnType<typeof createSessionRuntime>['mergeReplyBatchesFromHistory']>) => activeRuntime.value.mergeReplyBatchesFromHistory(...args)
   const isStreamingMessage = (...args: Parameters<ReturnType<typeof createSessionRuntime>['isStreamingMessage']>) => activeRuntime.value.isStreamingMessage(...args)
@@ -351,10 +355,10 @@ export const useChatStore = defineStore('chat', () => {
       currentSessionId.value = id
       // Search may load an older page while the live reply continues. Keep its runtime intact.
       if (preserveRuntime() && cached) {
-        prependUniqueMessages(materializeMessages(history.messages))
+        prependUniqueMessages(materializeHistory(id, history.messages))
         mergeReplyBatchesFromHistory(id, history, 'prepend')
         if (newer) {
-          prependUniqueMessages(materializeMessages(newer.messages))
+          prependUniqueMessages(materializeHistory(id, newer.messages))
           mergeReplyBatchesFromHistory(id, newer, 'prepend')
         }
         hasMoreHistory.value = history.hasMore
@@ -364,7 +368,7 @@ export const useChatStore = defineStore('chat', () => {
         markSessionRead(id)
         return
       }
-      messages.value = materializeMessages(history.messages)
+      messages.value = materializeHistory(id, history.messages)
       clearContextUsage()
       resetHistoryState()
       hasMoreHistory.value = history.hasMore
@@ -377,7 +381,7 @@ export const useChatStore = defineStore('chat', () => {
       markSessionRead(id)
       void refreshHistoryNav(id)
       if (newer) {
-        appendUniqueMessages(materializeMessages(newer.messages))
+        appendUniqueMessages(materializeHistory(id, newer.messages))
         mergeReplyBatchesFromHistory(id, newer, 'append')
       }
     } catch (error) {
@@ -413,7 +417,7 @@ export const useChatStore = defineStore('chat', () => {
         beforeSeq: first.seq,
       })
       if (currentSessionId.value !== sessionId || generation !== historyGeneration || revision !== runtime.historyRollbackRevision.value || messages.value[0]?.id !== first.id) return false
-      prependUniqueMessages(materializeMessages(history.messages))
+      prependUniqueMessages(materializeHistory(sessionId, history.messages))
       hasMoreHistory.value = history.hasMore
       mergeReplyBatchesFromHistory(sessionId, history, 'prepend')
       return messages.value[0]?.id !== first.id
@@ -440,7 +444,7 @@ export const useChatStore = defineStore('chat', () => {
       if (currentSessionId.value !== sessionId || generation !== historyGeneration || revision !== runtime.historyRollbackRevision.value) return false
       if (fromBackgroundSnapshot && (activeRuntime.value.waiting.value || messages.value[messages.value.length - 1]?.id !== latest.id)) return false
       hasNewerHistory.value = history.hasMore
-      appendUniqueMessages(materializeMessages(history.messages))
+      appendUniqueMessages(materializeHistory(sessionId, history.messages))
       mergeReplyBatchesFromHistory(sessionId, history, 'append')
       void refreshHistoryNav(sessionId)
       return history.messages.length > 0

@@ -15,7 +15,7 @@ import {
 } from '@mdi/js'
 import { computed, nextTick, ref, unref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { MessageItem } from '@/api/chat'
+import type { MessageAttachmentItem, MessageItem } from '@/api/chat'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import AssistantMessageBody from '@/components/chat/AssistantMessageBody.vue'
@@ -52,6 +52,17 @@ const userMessageContentRef = ref<HTMLElement | null>(null)
 const userMessageContentId = useId()
 const measuredCollapsible = ref<boolean | null>(null)
 const isExpanded = ref(false)
+// Preview URLs whose bytes are gone (deleted or changed on disk) fall back to the placeholder card.
+const failedPreviewUrls = ref(new Set<string>())
+
+function hasPreview(file: MessageAttachmentItem): boolean {
+  return !!file.previewUrl && !failedPreviewUrls.value.has(file.previewUrl)
+}
+
+function markPreviewFailed(file: MessageAttachmentItem): void {
+  if (!file.previewUrl || failedPreviewUrls.value.has(file.previewUrl)) return
+  failedPreviewUrls.value = new Set(failedPreviewUrls.value).add(file.previewUrl)
+}
 
 const canEdit = computed(() => ctx.canEditUserMessage(props.item))
 const openReferencedFile = computed(() =>
@@ -210,14 +221,14 @@ function onEditMessage() {
                 :key="`${file.name}-${idx}`"
               >
                 <button
-                  v-if="file.previewUrl"
+                  v-if="hasPreview(file)"
                   type="button"
                   class="user-attachment-image-btn"
                   v-tooltip="file.name"
                   :aria-label="file.name"
-                  @click="openImageLightbox({ src: file.previewUrl, alt: file.name })"
+                  @click="openImageLightbox({ src: file.previewUrl!, alt: file.name })"
                 >
-                  <img :src="file.previewUrl" :alt="file.name" class="user-attachment-image" loading="lazy" />
+                  <img :src="file.previewUrl" :alt="file.name" class="user-attachment-image" loading="lazy" @error="markPreviewFailed(file)" />
                 </button>
                 <div
                   v-else

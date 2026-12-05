@@ -70,14 +70,15 @@ function forget(id: string) {
 </template>
 
 <style scoped>
-.microphone-priority { margin-block: 6px; }
-ul { border: 1px solid var(--border-default); border-radius: 9px; overflow: hidden; }
-li { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 7px; font-size: 12px; }
+.microphone-priority { margin-block: 8px; }
+ul { border: 1px solid var(--card-border); border-radius: 10px; overflow: hidden; background: var(--glass-card); }
+li { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 7px 10px; font-size: 13px; line-height: 20px; transition: background-color 150ms ease, opacity 150ms ease; }
+li:hover { background: var(--bg-hover); }
 li + li { border-top: 1px solid var(--border-subtle); }
 li.dragging { opacity: .45; }
 li.disconnected .microphone-name { color: var(--text-secondary); }
 .microphone-name { flex: 1; min-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.microphone-action { display: inline-flex; align-items: center; justify-content: center; width: 25px; height: 25px; border-radius: 6px; color: var(--text-secondary); }
+.microphone-action { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 7px; color: var(--text-secondary); transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease; }
 .microphone-action:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
 .microphone-action:disabled { opacity: .3; }
 </style>

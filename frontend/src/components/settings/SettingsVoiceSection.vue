@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, proxyRefs, reactive, ref, shallowRef, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AudioLines, ChevronDown, Cpu, Mic, Play } from 'lucide-vue-next'
+import { AudioLines, ChevronDown, Cpu, Play } from 'lucide-vue-next'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
@@ -324,9 +324,8 @@ onBeforeUnmount(() => {
 <template>
   <section class="voice-settings" aria-labelledby="settings-voice-title">
     <header class="voice-settings-header">
-      <span class="settings-icon-tile"><Mic :size="20" :stroke-width="1.75" aria-hidden="true" /></span>
       <div class="min-w-0 flex-1">
-        <h2 id="settings-voice-title" class="voice-settings-title">{{ t('voiceSetting') }}</h2>
+        <h2 id="settings-voice-title" class="settings-page-title voice-settings-title">{{ t('voiceSetting') }}</h2>
         <p class="settings-item-sub">{{ t('voiceSettingsHint') }}</p>
       </div>
       <div v-if="voice" class="voice-enable">
@@ -348,7 +347,7 @@ onBeforeUnmount(() => {
         <button type="button" class="voice-button" @click="flushSave">{{ t('voiceRetry') }}</button>
       </div>
 
-      <div v-show="activeTab === 'input'" :id="tabsId + '-panel-input'" class="voice-panel" role="tabpanel" :aria-labelledby="tabsId + '-tab-input'">
+      <div v-show="activeTab === 'input'" :id="tabsId + '-panel-input'" class="voice-panel" :class="{ 'voice-panel-active': activeTab === 'input' }" role="tabpanel" :aria-labelledby="tabsId + '-tab-input'">
         <h3>{{ t('voiceSectionTranscription') }}</h3>
         <div class="voice-card">
           <div class="voice-model-row">
@@ -364,7 +363,7 @@ onBeforeUnmount(() => {
               <p>{{ t('voiceLanguage') }}</p>
               <p v-if="languageHint" class="settings-item-sub">{{ languageHint }}</p>
             </div>
-            <AppSelect v-model="draft.language" size="xs" :options="languages" :aria-label="t('voiceLanguage')" />
+            <AppSelect v-model="draft.language" :options="languages" :aria-label="t('voiceLanguage')" />
           </div>
           <div v-if="model?.supportsTranslation" class="voice-setting-row">
             <span>{{ t('voiceTranslateEnglish') }}</span>
@@ -381,22 +380,28 @@ onBeforeUnmount(() => {
             </div>
             <button type="button" class="voice-button" :aria-expanded="devicesOpen" :aria-controls="tabsId + '-devices'"
               @click="devicesOpen = !devicesOpen">
-              {{ t('voiceMicrophonePriority') }} <ChevronDown :size="13" :class="{ 'rotate-180': devicesOpen }" aria-hidden="true" />
+              {{ t('voiceMicrophonePriority') }}
+              <ChevronDown :size="14" class="voice-chevron" :class="{ 'voice-chevron-open': devicesOpen }" aria-hidden="true" />
             </button>
           </div>
-          <div v-show="devicesOpen" :id="tabsId + '-devices'" class="voice-device-details">
-            <VoiceMicrophoneList v-model="options.microphonePriority" :devices="microphones" />
-            <div class="flex flex-wrap items-center gap-2 mb-3">
-              <button type="button" class="voice-button" @click="refreshMicrophones(true)">{{ t('voiceRefreshMicrophones') }}</button>
-              <span v-if="microphoneError" class="settings-item-sub" role="status">{{ t('voiceMicrophoneListFailed') }}</span>
+          <div :id="tabsId + '-devices'" class="voice-device-collapse" :class="{ 'voice-device-collapse-open': devicesOpen }"
+            :aria-hidden="!devicesOpen" :inert="!devicesOpen">
+            <div class="voice-device-collapse-inner">
+              <div class="voice-device-details">
+                <VoiceMicrophoneList v-model="options.microphonePriority" :devices="microphones" />
+                <div class="flex flex-wrap items-center gap-2 mb-4">
+                  <button type="button" class="voice-button" @click="refreshMicrophones(true)">{{ t('voiceRefreshMicrophones') }}</button>
+                  <span v-if="microphoneError" class="settings-item-sub" role="status">{{ t('voiceMicrophoneListFailed') }}</span>
+                </div>
+                <p class="font-medium">{{ t('voiceMicrophoneTest') }}</p>
+                <p class="settings-item-sub">{{ t('voiceMicrophoneTestHint') }}</p>
+                <VoiceMicrophoneTest v-if="devicesOpen" :device-id="selectedMicrophone" />
+              </div>
             </div>
-            <p class="font-medium">{{ t('voiceMicrophoneTest') }}</p>
-            <p class="settings-item-sub">{{ t('voiceMicrophoneTestHint') }}</p>
-            <VoiceMicrophoneTest v-if="devicesOpen" :device-id="selectedMicrophone" />
           </div>
           <div class="voice-setting-row">
             <span>{{ t('voiceGesture') }}</span>
-            <AppSelect v-model="options.gesture" size="xs" :options="gestureOptions" :aria-label="t('voiceGesture')" />
+            <AppSelect v-model="options.gesture" :options="gestureOptions" :aria-label="t('voiceGesture')" />
           </div>
           <div class="voice-setting-row">
             <span>{{ t('voiceShortcut') }}</span>
@@ -413,24 +418,26 @@ onBeforeUnmount(() => {
               <button v-if="test.state !== 'idle'" type="button" class="voice-button" @click="test.cancel">{{ t('cancel') }}</button>
             </div>
           </div>
-          <div v-if="test.state !== 'idle' || testResult || (dirty && !saveFailed)" class="voice-test-result" role="status">
-            <template v-if="test.state === 'recording'">
-              {{ test.interimTranscript || t('voiceTestRecording', { seconds: test.elapsedSeconds }) }}
-            </template>
-            <template v-else-if="test.state === 'transcribing'">{{ t('voiceTranscribing') }}</template>
-            <template v-else-if="testResult">{{ t('voiceRawTestResult') }}: {{ testResult }}</template>
-            <template v-else>{{ t('voiceTestSave') }}</template>
-          </div>
+          <Transition name="voice-reveal">
+            <div v-if="test.state !== 'idle' || testResult || (dirty && !saveFailed)" class="voice-test-result" role="status">
+              <template v-if="test.state === 'recording'">
+                {{ test.interimTranscript || t('voiceTestRecording', { seconds: test.elapsedSeconds }) }}
+              </template>
+              <template v-else-if="test.state === 'transcribing'">{{ t('voiceTranscribing') }}</template>
+              <template v-else-if="testResult">{{ t('voiceRawTestResult') }}: {{ testResult }}</template>
+              <template v-else>{{ t('voiceTestSave') }}</template>
+            </div>
+          </Transition>
         </div>
       </div>
 
-      <div v-show="activeTab === 'models'" :id="tabsId + '-panel-models'" class="voice-panel" role="tabpanel" :aria-labelledby="tabsId + '-tab-models'">
+      <div v-show="activeTab === 'models'" :id="tabsId + '-panel-models'" class="voice-panel" :class="{ 'voice-panel-active': activeTab === 'models' }" role="tabpanel" :aria-labelledby="tabsId + '-tab-models'">
         <h3>{{ t('voiceLocalModels') }}</h3>
         <VoiceLocalModels :model-value="draft.model" :language="draft.language" :disabled="false"
           @update:model-value="selectModel" @catalog="localCatalog = $event" />
       </div>
 
-      <div v-show="activeTab === 'dictionary'" :id="tabsId + '-panel-dictionary'" class="voice-panel" role="tabpanel" :aria-labelledby="tabsId + '-tab-dictionary'">
+      <div v-show="activeTab === 'dictionary'" :id="tabsId + '-panel-dictionary'" class="voice-panel" :class="{ 'voice-panel-active': activeTab === 'dictionary' }" role="tabpanel" :aria-labelledby="tabsId + '-tab-dictionary'">
         <h3>{{ t('voiceSectionDictionary') }}</h3>
         <div class="voice-card voice-fields">
           <label class="voice-field">
@@ -449,7 +456,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-show="activeTab === 'advanced'" :id="tabsId + '-panel-advanced'" class="voice-panel" role="tabpanel" :aria-labelledby="tabsId + '-tab-advanced'">
+      <div v-show="activeTab === 'advanced'" :id="tabsId + '-panel-advanced'" class="voice-panel" :class="{ 'voice-panel-active': activeTab === 'advanced' }" role="tabpanel" :aria-labelledby="tabsId + '-tab-advanced'">
         <h3>{{ t('voiceSectionCleanup') }}</h3>
         <div class="voice-card">
           <div class="voice-setting-row">
@@ -463,34 +470,36 @@ onBeforeUnmount(() => {
             </div>
             <ToggleSwitch v-model="options.cleanupEnabled" :aria-label="t('voiceCleanupEnable')" />
           </div>
-          <template v-if="options.cleanupEnabled">
-            <div class="voice-setting-row">
-              <span>{{ t('voiceCleanupModel') }}</span>
-              <AppSelect v-model="options.cleanupModel" size="xs" :options="cleanupOptions" :aria-label="t('voiceCleanupModel')" />
+          <Transition name="voice-reveal">
+            <div v-if="options.cleanupEnabled" class="voice-cleanup-fields">
+              <div class="voice-setting-row">
+                <span>{{ t('voiceCleanupModel') }}</span>
+                <AppSelect v-model="options.cleanupModel" :options="cleanupOptions" :aria-label="t('voiceCleanupModel')" />
+              </div>
+              <div class="voice-fields">
+                <p v-if="cleanupModelsError" role="status" class="settings-item-sub">{{ t('voiceCleanupModelsFailed') }}</p>
+                <label class="voice-field">
+                  <span>{{ t('voiceCleanupInstructions') }}</span>
+                  <textarea v-model="options.cleanupInstructions" maxlength="2000" rows="2" :placeholder="t('voiceCleanupDefaultPrompt')" />
+                </label>
+                <label class="voice-field">
+                  <span>{{ t('voiceCorrectionCue') }}</span>
+                  <AppTextInput v-model="options.correctionCue" maxlength="128" />
+                </label>
+              </div>
             </div>
-            <div class="voice-fields">
-              <p v-if="cleanupModelsError" role="status" class="settings-item-sub">{{ t('voiceCleanupModelsFailed') }}</p>
-              <label class="voice-field">
-                <span>{{ t('voiceCleanupInstructions') }}</span>
-                <textarea v-model="options.cleanupInstructions" maxlength="2000" rows="2" :placeholder="t('voiceCleanupDefaultPrompt')" />
-              </label>
-              <label class="voice-field">
-                <span>{{ t('voiceCorrectionCue') }}</span>
-                <AppTextInput v-model="options.correctionCue" maxlength="128" />
-              </label>
-            </div>
-          </template>
+          </Transition>
         </div>
 
         <h3>{{ t('voiceSectionAdvanced') }}</h3>
         <div class="voice-card">
           <div class="voice-setting-row">
             <span>{{ t('voiceAcceleration') }}</span>
-            <AppSelect v-model="options.acceleration" size="xs" :options="acceleratorOptions" :aria-label="t('voiceAcceleration')" />
+            <AppSelect v-model="options.acceleration" :options="acceleratorOptions" :aria-label="t('voiceAcceleration')" />
           </div>
           <div class="voice-setting-row">
             <span>{{ t('voiceUnload') }}</span>
-            <AppSelect v-model="options.idle" size="xs" :options="idleOptions" :aria-label="t('voiceUnload')" />
+            <AppSelect v-model="options.idle" :options="idleOptions" :aria-label="t('voiceUnload')" />
           </div>
           <div class="voice-setting-row">
             <span>{{ t('voiceFilterSilence') }}</span>
@@ -505,7 +514,9 @@ onBeforeUnmount(() => {
               <AudioLines :size="14" aria-hidden="true" /> {{ t('voiceDiagnostics') }}
             </button>
           </div>
-          <pre v-if="diagnosticsLoaded" class="voice-diagnostics" role="status">{{ nativeDiagnostics || t('voiceDiagnosticsEmpty') }}</pre>
+          <Transition name="voice-reveal">
+            <pre v-if="diagnosticsLoaded" class="voice-diagnostics" role="status">{{ nativeDiagnostics || t('voiceDiagnosticsEmpty') }}</pre>
+          </Transition>
         </div>
       </div>
     </template>
@@ -518,36 +529,51 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.voice-settings { font-size: 13px; }
-.voice-settings-header { display: flex; align-items: center; gap: 11px; padding: 2px 0 14px; }
-.voice-settings-header .settings-icon-tile { width: 40px; height: 40px; flex-shrink: 0; }
-.voice-settings-title { margin: 0 0 3px; font-size: 20px; line-height: 1.25; font-weight: 650; color: var(--text-primary); }
-.voice-enable { display: inline-flex; align-items: center; gap: 7px; color: var(--text-secondary); font-size: 12px; }
-.voice-tabs { display: flex; gap: 16px; overflow-x: auto; border-bottom: 1px solid var(--border-subtle); }
-.voice-tabs button { flex-shrink: 0; padding: 8px 1px; border-bottom: 2px solid transparent; color: var(--text-secondary); font-size: 12px; }
+.voice-settings { font-size: 14px; line-height: 20px; }
+.voice-settings-header { display: flex; align-items: flex-start; gap: 16px; padding: 0 0 16px; }
+.voice-settings-title { margin: 0 0 4px; }
+.voice-enable { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--text-secondary); font-size: 13px; white-space: nowrap; }
+.voice-tabs { display: flex; gap: 22px; overflow-x: auto; border-bottom: 1px solid var(--border-subtle); }
+.voice-tabs button { flex-shrink: 0; padding: 10px 1px 9px; border-bottom: 2px solid transparent; color: var(--text-secondary); font-size: 13px; line-height: 20px; transition: color 160ms ease, border-color 160ms ease; }
 .voice-tabs button:hover { color: var(--text-primary); }
 .voice-tabs button[aria-selected="true"] { border-color: var(--sb-brand); color: var(--sb-brand); font-weight: 650; }
 .voice-tabs button:focus-visible { outline-offset: -2px; }
-.voice-panel { padding-top: 12px; }
-.voice-panel h3 { margin: 0 0 7px; font-size: 12px; color: var(--text-secondary); font-weight: 600; }
-.voice-card + h3 { margin-top: 16px; }
-.voice-card { border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--card-bg); }
-.voice-model-row { display: flex; align-items: center; gap: 10px; padding: 11px; border-radius: 9px 9px 0 0; background: var(--bg-subtle); }
-.voice-model-icon { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--border-subtle); border-radius: 7px; color: var(--sb-brand); background: var(--card-bg); flex-shrink: 0; }
-.voice-model-ready { display: flex; align-items: center; gap: 5px; color: var(--color-success); }
-.voice-model-ready::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.voice-setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 39px; padding: 6px 11px; }
-.voice-card > * + * { border-top: 1px solid var(--border-subtle); }
-.voice-device-details, .voice-fields { padding: 10px 11px; }
-.voice-fields { display: grid; gap: 10px; }
-.voice-field { display: grid; gap: 5px; font-size: 12px; }
-.voice-field textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--text-primary); resize: vertical; }
+.voice-panel { padding-top: 20px; }
+.voice-panel-active { animation: voice-panel-in 200ms var(--ease-out-expo, ease-out); }
+.voice-panel h3 { margin: 0 0 10px; font-size: 15px; line-height: 22px; color: var(--text-primary); font-weight: 600; }
+.voice-card + h3 { margin-top: 24px; }
+.voice-card { overflow: hidden; border: 1px solid var(--card-border); border-radius: 12px; background: var(--glass-card); box-shadow: var(--glass-rim); }
+.voice-model-row { display: flex; align-items: center; gap: 12px; padding: 16px; background: var(--bg-subtle); }
+.voice-model-icon { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--border-subtle); border-radius: 9px; color: var(--sb-brand); background: var(--card-bg); flex-shrink: 0; }
+.voice-model-ready { display: flex; align-items: center; gap: 6px; color: var(--color-success); }
+.voice-model-ready::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.voice-setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; min-height: 56px; padding: 13px 16px; }
+.voice-setting-row > :first-child { min-width: 0; }
+.voice-card > * + *, .voice-cleanup-fields > * + * { border-top: 1px solid var(--border-subtle); }
+.voice-device-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; border-top-color: transparent !important; transition: grid-template-rows 240ms var(--ease-out-expo, ease-out), opacity 180ms ease, border-color 180ms ease; }
+.voice-device-collapse-open { grid-template-rows: 1fr; opacity: 1; border-top-color: var(--border-subtle) !important; }
+.voice-device-collapse-inner { min-height: 0; overflow: hidden; visibility: hidden; transition: visibility 0s linear 240ms; }
+.voice-device-collapse-open .voice-device-collapse-inner { visibility: visible; transition-delay: 0s; }
+.voice-device-details, .voice-fields { padding: 16px; }
+.voice-fields { display: grid; gap: 16px; }
+.voice-field { display: grid; gap: 7px; font-size: 14px; line-height: 20px; }
+.voice-field textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: var(--text-primary); font-size: 13px; line-height: 20px; resize: vertical; transition: border-color 150ms ease, box-shadow 150ms ease; }
 .voice-field textarea:focus { outline: none; border-color: var(--sb-brand); box-shadow: var(--focus-ring-shadow); }
-.voice-button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; border: 1px solid var(--border-default); border-radius: 7px; padding: 3px 8px; font-size: 12px; color: var(--text-primary); }
+.voice-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; border: 1px solid var(--border-default); border-radius: 8px; padding: 0 12px; font-size: 13px; line-height: 18px; color: var(--text-primary); transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease; }
 .voice-button:hover:not(:disabled) { background: var(--bg-hover); }
 .voice-button:disabled { opacity: .45; }
-.voice-save-error { display: flex; align-items: center; gap: 8px; margin-top: 9px; color: var(--color-danger); font-size: 12px; }
-.voice-test-result { padding: 8px 11px; background: var(--bg-subtle); border-radius: 0 0 9px 9px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.voice-diagnostics { max-height: 130px; overflow: auto; padding: 8px 11px; color: var(--text-secondary); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.voice-chevron { flex-shrink: 0; transition: transform 220ms var(--ease-out-expo, ease-out); }
+.voice-chevron-open { transform: rotate(180deg); }
+.voice-save-error { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--color-danger); font-size: 13px; }
+.voice-test-result { padding: 12px 16px; background: var(--bg-subtle); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.voice-diagnostics { max-height: 160px; overflow: auto; padding: 12px 16px; color: var(--text-secondary); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.voice-reveal-enter-active, .voice-reveal-leave-active { transition: opacity 180ms ease, transform 220ms var(--ease-out-expo, ease-out); }
+.voice-reveal-enter-from, .voice-reveal-leave-to { opacity: 0; transform: translateY(-4px); }
+@keyframes voice-panel-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @media (max-width: 620px) { .voice-enable > span { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .voice-panel-active { animation: none; }
+  .voice-device-collapse, .voice-device-collapse-inner, .voice-chevron, .voice-button, .voice-tabs button,
+  .voice-reveal-enter-active, .voice-reveal-leave-active { transition: none; }
+}
 </style>

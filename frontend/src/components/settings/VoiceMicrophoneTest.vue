@@ -124,9 +124,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.microphone-test { display: grid; gap: 7px; margin-top: 7px; }
-.voice-button { border: 1px solid var(--border-default); border-radius: 7px; padding: 3px 8px; font-size: 12px; color: var(--text-primary); }
+.microphone-test { display: grid; gap: 10px; margin-top: 10px; }
+.voice-button { min-height: 32px; border: 1px solid var(--border-default); border-radius: 8px; padding: 0 12px; font-size: 13px; color: var(--text-primary); transition: background-color 150ms ease, opacity 150ms ease; }
 .voice-button:hover:not(:disabled) { background: var(--bg-hover); }
 .voice-button:disabled { opacity: .45; }
-.microphone-playback { width: 100%; height: 34px; }
+.microphone-playback { width: 100%; height: 40px; }
 </style>

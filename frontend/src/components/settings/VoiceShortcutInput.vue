@@ -35,9 +35,9 @@ function capture(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.voice-shortcut { display: grid; grid-template-columns: minmax(100px, 150px) auto; gap: 6px; align-items: center; }
-.voice-shortcut :deep(.app-input) { min-width: 0; padding: 4px 8px; border-radius: 7px; font-size: 12px; }
-.voice-shortcut-reset { padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 7px; color: var(--text-primary); font-size: 12px; }
+.voice-shortcut { display: grid; grid-template-columns: minmax(120px, 180px) auto; gap: 8px; align-items: center; }
+.voice-shortcut :deep(.app-input) { min-width: 0; padding: 6px 10px; border-radius: 8px; font-size: 13px; }
+.voice-shortcut-reset { min-height: 32px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: 8px; color: var(--text-primary); font-size: 13px; transition: background-color 150ms ease, opacity 150ms ease; }
 .voice-shortcut-reset:hover:not(:disabled) { background: var(--bg-hover); }
 .voice-shortcut button:disabled, .voice-shortcut input:disabled { opacity: .45; }
 </style>

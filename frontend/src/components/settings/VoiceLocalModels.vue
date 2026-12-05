@@ -172,9 +172,11 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.local-models { max-height: 340px; overflow: auto; border: 1px solid var(--border-default); border-radius: 10px; }
-.local-model { padding: 8px 10px; font-size: 12px; }
+.local-models { max-height: 420px; overflow: auto; border: 1px solid var(--card-border); border-radius: 12px; background: var(--glass-card); box-shadow: var(--glass-rim); }
+.local-model { padding: 14px 16px; font-size: 13px; line-height: 20px; transition: background-color 150ms ease; }
+.local-model:hover { background: var(--bg-hover); }
 .local-model + .local-model { border-top: 1px solid var(--border-subtle); }
-.local-model small { color: var(--text-secondary); }
-.local-model progress { width: 115px; accent-color: var(--sb-brand); }
+.local-model strong { font-size: 14px; font-weight: 600; }
+.local-model small { color: var(--text-secondary); font-size: 12px; }
+.local-model progress { width: 140px; accent-color: var(--sb-brand); }
 </style>

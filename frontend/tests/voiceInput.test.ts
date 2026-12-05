@@ -69,6 +69,10 @@ test('enables dictation and settings, with a cancellation control during transcr
   assert.doesNotMatch(composer, /voiceSetupAction|composer-voice-preview/)
   assert.match(settings, /<section [^>]*aria-labelledby="settings-voice-title"/)
   assert.match(settings, /onMounted\(\(\) => \{[^}]*void loadVoice\(\)/)
+  assert.doesNotMatch(settings, /<Mic\b/)
+  assert.match(settings, /grid-template-rows: 0fr[\s\S]*?transition: grid-template-rows 240ms/)
+  assert.match(settings, /voice-device-collapse-open[\s\S]*?grid-template-rows: 1fr/)
+  assert.match(settings, /@media \(prefers-reduced-motion: reduce\)/)
 })
 
 test('desktop grants media permission to the trusted renderer for audio capture only', () => {

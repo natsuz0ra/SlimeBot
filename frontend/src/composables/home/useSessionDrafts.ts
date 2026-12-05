@@ -54,6 +54,8 @@ export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFile
     Object.fromEntries(Object.entries(readStoredDrafts()).map(([id, text]) => [id, { text, files: [] }])),
   )
   const ownerId = ref(NEW_SESSION_DRAFT_ID)
+  // A draft is only flagged in the sidebar once the user leaves its session, not while they are still typing in it.
+  const markedIds = reactive(new Set<string>())
 
   function save(id: string): void {
     if (isDraftContent(inputValue.value, pendingFiles.value)) {
@@ -68,13 +70,17 @@ export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFile
   function switchTo(id: string): void {
     if (id === ownerId.value) return
     save(ownerId.value)
+    const leaving = ownerId.value
     ownerId.value = id
+    if (leaving !== NEW_SESSION_DRAFT_ID && hasDraft(leaving)) markedIds.add(leaving)
+    markedIds.delete(id)
     const draft = drafts[id]
     inputValue.value = draft?.text ?? ''
     pendingFiles.value = draft ? [...draft.files] : []
   }
 
   function clear(id: string): void {
+    markedIds.delete(id)
     if (!(id in drafts)) return
     delete drafts[id]
     writeStoredDrafts(drafts)
@@ -92,13 +98,14 @@ export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFile
     for (const id of Object.keys(drafts)) {
       if (id === NEW_SESSION_DRAFT_ID || valid.has(id)) continue
       delete drafts[id]
+      markedIds.delete(id)
       changed = true
     }
     if (changed) writeStoredDrafts(drafts)
   }
 
   // The new-chat bucket has no sidebar row, so it never appears in the marked ids.
-  const draftSessionIds = computed(() => Object.keys(drafts).filter(id => id !== NEW_SESSION_DRAFT_ID && hasDraft(id)))
+  const draftSessionIds = computed(() => [...markedIds].filter(id => id !== NEW_SESSION_DRAFT_ID && hasDraft(id)))
 
   watch([inputValue, pendingFiles], () => save(ownerId.value), { deep: true })
 

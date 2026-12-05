@@ -33,14 +33,15 @@ test('switching sessions keeps unsent text with its session and restores it on r
   drafts.switchTo('a')
   inputValue.value = 'half written question'
   await nextTick()
-  assert.deepEqual(drafts.draftSessionIds.value, ['a'])
+  assert.deepEqual(drafts.draftSessionIds.value, [], 'no marker while the user is still in the session')
 
   drafts.switchTo('b')
   assert.equal(inputValue.value, '')
-  assert.deepEqual(drafts.draftSessionIds.value, ['a'])
+  assert.deepEqual(drafts.draftSessionIds.value, ['a'], 'leaving the session raises the marker')
 
   drafts.switchTo('a')
   assert.equal(inputValue.value, 'half written question')
+  assert.deepEqual(drafts.draftSessionIds.value, [], 'returning to the session clears its marker')
 })
 
 test('attachments alone count as a draft and travel with their session', async () => {
@@ -63,6 +64,7 @@ test('deleting the text or sending clears the draft marker', async () => {
   inputValue.value = 'draft'
   await nextTick()
   assert.equal(drafts.hasDraft('a'), true)
+  assert.deepEqual(drafts.draftSessionIds.value, [])
 
   inputValue.value = '   '
   await nextTick()
@@ -71,8 +73,11 @@ test('deleting the text or sending clears the draft marker', async () => {
 
   inputValue.value = 'again'
   await nextTick()
+  drafts.switchTo('b')
+  assert.deepEqual(drafts.draftSessionIds.value, ['a'])
   drafts.clear('a')
   assert.equal(drafts.hasDraft('a'), false)
+  assert.deepEqual(drafts.draftSessionIds.value, [])
 })
 
 test('drafts persist their text, prune deleted sessions and never expose the new-chat bucket', async () => {
@@ -94,12 +99,13 @@ test('drafts persist their text, prune deleted sessions and never expose the new
   assert.deepEqual(JSON.parse(storage.getItem(SESSION_DRAFTS_STORAGE_KEY) || '{}'), { [NEW_SESSION_DRAFT_ID]: 'new chat text' })
 })
 
-test('stored text drafts are restored on the next page load', () => {
+test('stored text drafts are restored on the next page load without a marker until the session is left', () => {
   const storage = memoryStorage()
   storage.setItem(SESSION_DRAFTS_STORAGE_KEY, JSON.stringify({ a: 'from last time', b: '   ', c: 7 }))
   ;(globalThis as { localStorage?: unknown }).localStorage = storage
   const drafts = useSessionDrafts({ inputValue: ref(''), pendingFiles: ref<File[]>([]) })
-  assert.deepEqual(drafts.draftSessionIds.value, ['a'])
+  assert.deepEqual(drafts.draftSessionIds.value, [])
+  assert.equal(drafts.hasDraft('a'), true)
   assert.equal(drafts.hasDraft('b'), false)
   assert.equal(drafts.hasDraft('c'), false)
 })

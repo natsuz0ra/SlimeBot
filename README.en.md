@@ -41,7 +41,7 @@ Configure and run **26 messaging platforms** from one gateway with per-platform 
 
 ## Screenshots
 
-Captured from the v2.0.0 desktop app with sample data.
+Captured from the v2.1.0 desktop app with sample data.
 
 ### New Chat & Working Directory
 
@@ -49,7 +49,7 @@ Captured from the v2.0.0 desktop app with sample data.
 
 ### Chat Workbench, Todo Progress & Prompt Suggestions
 
-![Chat workbench with right utility rail, todo progress, and composer prompt suggestion](assets/chat-navigation-preview.png)
+![Chat workbench with image attachment, right utility rail, todo progress, and composer prompt suggestion](assets/chat-navigation-preview.png)
 
 ### Workspace Diff Inspector & File Browser
 

@@ -41,7 +41,7 @@ SlimeBot 是一个本地优先的 AI Agent 桌面工作台与终端助手，采�
 
 ## UI 预览
 
-以下截图基于 v2.0.0 桌面端与示例数据采集。
+以下截图基于 v2.1.0 桌面端与示例数据采集。
 
 ### 新对话与工作目录
 
@@ -49,7 +49,7 @@ SlimeBot 是一个本地优先的 AI Agent 桌面工作台与终端助手，采�
 
 ### 对话工作台、任务清单与提示词建议
 
-![对话工作台、右侧工作区功能卡与输入框提示词建议](assets/chat-navigation-preview.png)
+![对话工作台、图片附件、右侧工作区功能卡、任务清单与输入框提示词建议](assets/chat-navigation-preview.png)
 
 ### 工作区差异检查与文件浏览
 
@@ -61,7 +61,7 @@ SlimeBot 是一个本地优先的 AI Agent 桌面工作台与终端助手，采�
 
 ### 多平台消息网关
 
-![设置页中的多平台消息网关配置与连接状态](assets/platforms-settings-preview.png)
+![设置页中的多平台消息网关配置](assets/platforms-settings-preview.png)
 
 ### 隐私与本地脱敏
 

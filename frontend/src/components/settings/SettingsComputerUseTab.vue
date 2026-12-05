@@ -187,9 +187,9 @@ onUnmounted(() => {
           <h3>{{ headline }}</h3>
           <p>{{ description }}</p>
         </div>
-        <span class="computer-pill" :data-tone="hero.tone">
+        <span class="computer-pill computer-status" :data-tone="hero.tone">
           <component :is="statusIcons[hero.tone]" :size="15" aria-hidden="true" />
-          {{ t(`computerUse.labels.${hero.label}`) }}
+          <span class="computer-status-label">{{ t(`computerUse.labels.${hero.label}`) }}</span>
         </span>
       </div>
 
@@ -220,13 +220,13 @@ onUnmounted(() => {
             <Stethoscope v-else :size="15" aria-hidden="true" />
             {{ t(diagnosing ? 'computerUse.diagnosing' : 'computerUse.runDoctor') }}
           </button>
+          <button
+            v-if="status?.installed && status.source === 'managed' && !install?.active"
+            type="button" class="computer-button computer-danger" :disabled="working || diagnosing" @click="confirmUninstall = true"
+          >
+            <Trash2 :size="15" aria-hidden="true" />{{ t('computerUse.uninstall') }}
+          </button>
         </div>
-        <button
-          v-if="status?.installed && status.source === 'managed' && !install?.active"
-          type="button" class="computer-button computer-danger" :disabled="working || diagnosing" @click="confirmUninstall = true"
-        >
-          <Trash2 :size="15" aria-hidden="true" />{{ t('computerUse.uninstall') }}
-        </button>
       </div>
     </section>
 
@@ -360,9 +360,48 @@ onUnmounted(() => {
   background: var(--primary-alpha-08);
   border-color: var(--primary-alpha-15);
 }
-.computer-pill[data-tone="success"], [data-status="pass"] { color: var(--sb-success, #16a34a); }
-.computer-pill[data-tone="danger"], [data-status="fail"], .computer-danger { color: var(--sb-danger, #dc2626); }
-.computer-pill[data-tone="warning"], [data-status="warn"] { color: var(--sb-warning, #a16207); }
+.computer-status {
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px 0 5px;
+  gap: 7px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
+}
+.computer-status > svg {
+  box-sizing: content-box;
+  flex-shrink: 0;
+  padding: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.computer-status-label {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  line-height: 20px;
+}
+.computer-status[data-tone="success"] {
+  color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 9%, var(--card-bg));
+  border-color: color-mix(in srgb, var(--color-success) 30%, transparent);
+}
+.computer-status[data-tone="danger"] {
+  color: var(--sb-danger, #dc2626);
+  background: color-mix(in srgb, var(--sb-danger, #dc2626) 9%, var(--card-bg));
+  border-color: color-mix(in srgb, var(--sb-danger, #dc2626) 30%, transparent);
+}
+.computer-status[data-tone="warning"] {
+  color: var(--sb-warning, #a16207);
+  background: color-mix(in srgb, var(--sb-warning, #a16207) 9%, var(--card-bg));
+  border-color: color-mix(in srgb, var(--sb-warning, #a16207) 30%, transparent);
+}
+.computer-pill:not(.computer-status)[data-tone="success"], [data-status="pass"] { color: var(--sb-success, #16a34a); }
+.computer-pill:not(.computer-status)[data-tone="danger"], [data-status="fail"] { color: var(--sb-danger, #dc2626); }
+.computer-pill:not(.computer-status)[data-tone="warning"], [data-status="warn"] { color: var(--sb-warning, #a16207); }
 [data-status="skip"] { color: var(--text-muted); }
 .computer-progress {
   display: grid;
@@ -411,6 +450,7 @@ onUnmounted(() => {
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease, opacity 150ms ease;
 }
 .computer-button:hover:not(:disabled), .computer-icon-button:hover { background: var(--bg-hover); }
 .computer-button:disabled {
@@ -423,9 +463,13 @@ onUnmounted(() => {
   color: white;
 }
 .computer-danger {
-  border-color: transparent;
-  background: transparent;
+  border-color: color-mix(in srgb, var(--sb-danger, #dc2626) 30%, var(--card-border));
+  background: color-mix(in srgb, var(--sb-danger, #dc2626) 7%, var(--card-bg));
   color: var(--sb-danger, #dc2626);
+}
+.computer-danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--sb-danger, #dc2626) 48%, var(--card-border));
+  background: color-mix(in srgb, var(--sb-danger, #dc2626) 13%, var(--card-bg));
 }
 .computer-error, .computer-hint {
   padding: 8px 10px;
@@ -544,5 +588,8 @@ onUnmounted(() => {
 .computer-options:disabled { opacity: .65; }
 @media (max-width: 640px) {
   .computer-metadata-grid { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .computer-button, .computer-icon-button, .computer-status { transition: none; }
 }
 </style>

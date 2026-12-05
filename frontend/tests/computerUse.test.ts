@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { computerDoctorSummary, computerHeroState, computerProgress, formatComputerBytes } from '../src/utils/computerUse'
 import type { ComputerUseStatus } from '../src/types/computerUse'
@@ -26,6 +27,18 @@ test('reports byte progress and uses an indeterminate bar until download size is
   assert.equal(computerProgress({ ...missing.install, stage: 'downloading', downloadedBytes: 25, totalBytes: 100 }), 25)
   assert.equal(computerProgress({ ...missing.install, stage: 'validating' }), 100)
   assert.equal(formatComputerBytes(1536), '1.5 KiB')
+})
+
+test('keeps uninstall beside doctor and centers the installed status label', () => {
+  const view = readFileSync(new URL('../src/components/settings/SettingsComputerUseTab.vue', import.meta.url), 'utf8')
+  const actions = view.match(/<div class="computer-action-group">([\s\S]*?)<\/div>/)?.[1] ?? ''
+  const doctor = actions.indexOf('@click="runDoctor"')
+  const uninstall = actions.indexOf('@click="confirmUninstall = true"')
+  assert.ok(doctor >= 0 && uninstall > doctor)
+  assert.match(view, /class="computer-pill computer-status"/)
+  assert.match(view, /class="computer-status-label"/)
+  assert.match(view, /\.computer-status \{[\s\S]*?height: 32px;[\s\S]*?line-height: 1;/)
+  assert.match(view, /\.computer-status-label \{[\s\S]*?height: 20px;[\s\S]*?line-height: 20px;/)
 })
 
 test('excludes skipped diagnostics from the actionable total', () => {

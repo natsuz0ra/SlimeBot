@@ -157,6 +157,21 @@ onUnmounted(() => {
         @click.self="closeImageLightbox"
         @wheel.prevent="handleWheel"
       >
+        <div class="image-lightbox-stage" @click.self="closeImageLightbox">
+          <img
+            :src="imageLightboxState.src"
+            :alt="imageLightboxState.alt"
+            class="image-lightbox-img"
+            :style="imageStyle"
+            draggable="false"
+            referrerpolicy="no-referrer"
+            @dblclick="handleDoubleClick"
+            @pointerdown="handlePointerDown"
+            @pointermove="handlePointerMove"
+            @pointerup="handlePointerUp"
+            @pointercancel="handlePointerUp"
+          />
+        </div>
         <div class="image-lightbox-toolbar" @click.stop>
           <span v-if="imageLightboxState.alt" class="image-lightbox-caption" v-tooltip="imageLightboxState.alt">
             {{ imageLightboxState.alt }}
@@ -194,21 +209,6 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="image-lightbox-stage" @click.self="closeImageLightbox">
-          <img
-            :src="imageLightboxState.src"
-            :alt="imageLightboxState.alt"
-            class="image-lightbox-img"
-            :style="imageStyle"
-            draggable="false"
-            referrerpolicy="no-referrer"
-            @dblclick="handleDoubleClick"
-            @pointerdown="handlePointerDown"
-            @pointermove="handlePointerMove"
-            @pointerup="handlePointerUp"
-            @pointercancel="handlePointerUp"
-          />
-        </div>
       </div>
     </Transition>
   </Teleport>
@@ -227,6 +227,7 @@ onUnmounted(() => {
   user-select: none;
 }
 
+/* Controls sit below the image so they never collide with the desktop window buttons in the top-right corner. */
 .image-lightbox-toolbar {
   position: relative;
   z-index: 2;
@@ -234,7 +235,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
-  padding: 14px 18px;
+  padding: 0 18px 18px;
 }
 
 .image-lightbox-caption {
@@ -304,7 +305,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   min-height: 0;
-  padding: 0 24px 28px;
+  padding: 24px 24px 0;
   overflow: hidden;
 }
 

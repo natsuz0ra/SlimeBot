@@ -6,7 +6,8 @@ import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import PlanBlock from '@/components/chat/PlanBlock.vue'
 import TypingDots from '@/components/chat/TypingDots.vue'
 import AgentTeamBlock from '@/components/chat/AgentTeamBlock.vue'
-import { renderMarkdown } from '@/utils/markdown'
+import MessageImagePreviews from '@/components/chat/MessageImagePreviews.vue'
+import { getAssistantMessageImages, renderMarkdown } from '@/utils/markdown'
 import { formatMessageTime } from '@/utils/messageTime'
 import type { MessageItem, ToolCallItem } from '@/api/chat'
 import { useChatContext } from '@/composables/chat/useChatContext'
@@ -75,6 +76,10 @@ const renderedRows = computed(() => {
     return { ...row, segmentKind: kind, spacing }
   })
 })
+const assistantImages = computed(() => getAssistantMessageImages(
+  renderedRows.value.flatMap(row => row.visible && row.kind === 'entry' && row.entry.kind === 'text' ? [row.entry.content] : []),
+  props.item.sessionId,
+))
 const pendingApprovalIds = computed(() => fullTimeline.value
   .filter((entry) => entry.kind === 'tool_start')
   .map((entry) => entry.kind === 'tool_start' ? ctx.getReplyToolItem(props.item.id, entry.toolCallId) : undefined)
@@ -239,6 +244,7 @@ onUnmounted(() => {
         </div>
       </Transition>
     </div>
+    <MessageImagePreviews :key="item.id" :images="assistantImages" />
 
     <div v-if="showBatchApprovalActions" class="reply-approval-actions">
       <button type="button" class="reply-approval-btn reply-approval-btn--approve" @click="ctx.approveAllPendingToolCalls()">

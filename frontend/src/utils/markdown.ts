@@ -128,6 +128,11 @@ const md = new MarkdownIt({
 const defaultValidateLink = md.validateLink
 md.validateLink = url => defaultValidateLink(url) || (/^file:\/\//i.test(url) && !!parseLocalFileLink(url))
 
+const imagePreviewMarkdown = new MarkdownIt({ html: false })
+imagePreviewMarkdown.validateLink = md.validateLink
+const MESSAGE_IMAGE_LIMIT = 8
+const BARE_IMAGE_CANDIDATE_RE = /"([^"\n]+)"|'([^'\n]+)'|[^\s"'<>()[\]{},，。；！？、（）【】“”‘’]+/g
+
 type LinkifyMatch = NonNullable<ReturnType<typeof md.linkify.match>>[number]
 
 // linkify-it accepts CJK punctuation in URL paths. Treat prose punctuation as a
@@ -327,6 +332,58 @@ function preprocessCJKEmphasis(text: string): string {
   return text
     .replace(/([\u2e80-\u9fff\uff00-\uffef])(\*{1,3})/g, '$1\u200B$2')
     .replace(/(\*{1,3})([\u2e80-\u9fff\uff00-\uffef])/g, '$1\u200B$2')
+}
+
+export function collectMessageImages(
+  paths: Iterable<string>,
+  sessionId?: string,
+  renderedImages: ReadonlySet<string> = new Set(),
+): ResolvedMarkdownImage[] {
+  const seen = new Set(renderedImages)
+  const images: ResolvedMarkdownImage[] = []
+  for (const rawPath of paths) {
+    if (seen.size >= MESSAGE_IMAGE_LIMIT) break
+    const path = rawPath.trim()
+    if (/^(?:file:|data:|\/\/)/i.test(path)) continue
+    const image = resolveMarkdownImageSrc(path, sessionId)
+    if (!image || seen.has(image.src)) continue
+    seen.add(image.src)
+    images.push(image)
+  }
+  return images
+}
+
+export function getAssistantMessageImages(parts: readonly string[], sessionId?: string): ResolvedMarkdownImage[] {
+  const paths: string[] = []
+  const renderedImages = new Set<string>()
+  for (const part of parts) {
+    const markdown = preprocessCJKEmphasis(preprocessMarkdownPaths(part))
+    for (const block of imagePreviewMarkdown.parse(markdown, {})) {
+      let linkDepth = 0
+      for (const token of block.children ?? []) {
+        if (token.type === 'link_open') linkDepth++
+        else if (token.type === 'link_close') linkDepth--
+        else if (token.type === 'image') {
+          const image = resolveMarkdownImageSrc(token.attrGet('src') ?? '', sessionId)
+          if (image) renderedImages.add(image.src)
+        } else if (token.type === 'text' && linkDepth === 0) {
+          for (const match of token.content.matchAll(BARE_IMAGE_CANDIDATE_RE)) {
+            const path = (match[1] ?? match[2] ?? match[0]).replace(/[.!;:…]+$/, '')
+            let pathname = path
+            if (/^https?:\/\//i.test(path)) {
+              try {
+                pathname = new URL(path).pathname
+              } catch {
+                // Preserve the original candidate when it cannot be parsed.
+              }
+            }
+            if (RASTER_IMAGE_EXT_RE.test(pathname)) paths.push(path)
+          }
+        }
+      }
+    }
+  }
+  return collectMessageImages(paths, sessionId, renderedImages)
 }
 
 function sanitizeHtml(raw: string): string {

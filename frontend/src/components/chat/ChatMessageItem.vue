@@ -20,8 +20,10 @@ import MdiIcon from '@/components/ui/MdiIcon.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import AssistantMessageBody from '@/components/chat/AssistantMessageBody.vue'
 import FileReferenceText from '@/components/chat/FileReferenceText.vue'
+import MessageImagePreviews from '@/components/chat/MessageImagePreviews.vue'
 import { formatSize } from '@/utils/format'
 import { formatMessageTime } from '@/utils/messageTime'
+import { getUserMessageImages } from '@/utils/messageFileReferences'
 import { useChatContext } from '@/composables/chat/useChatContext'
 import { useToast } from '@/composables/useToast'
 import { openImageLightbox } from '@/composables/useImageLightbox'
@@ -55,6 +57,7 @@ const canEdit = computed(() => ctx.canEditUserMessage(props.item))
 const openReferencedFile = computed(() =>
   typeof props.item.seq === 'number' && !ctx.isFailedUserMessage(props.item.id) ? ctx.openWorkspaceFile : undefined,
 )
+const userImages = computed(() => getUserMessageImages(props.item.content, props.item.sessionId))
 const isCollapsible = computed(() =>
   props.item.role === 'user' && props.item.content !== ''
   && (measuredCollapsible.value ?? isLikelyLongUserMessage(props.item.content)),
@@ -259,6 +262,7 @@ function onEditMessage() {
               </button>
             </template>
             <div v-else class="user-message-content user-message-content--empty" />
+            <MessageImagePreviews :key="item.id" :images="userImages" />
           </div>
         </template>
       </div>

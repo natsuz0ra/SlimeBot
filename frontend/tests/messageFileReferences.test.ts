@@ -2,7 +2,23 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-import { splitMessageFileReferences } from '../src/utils/messageFileReferences'
+import { getUserMessageImages, splitMessageFileReferences } from '../src/utils/messageFileReferences'
+
+test('user message previews use the session image route or the original remote URL', () => {
+  const content = '@"charts/my plot.PNG" @README.md @https://images.example.test/photo?id=1 @ftp://images.example.test/chart.png @file:///tmp/chart.png'
+  assert.deepEqual(getUserMessageImages(content, 'session 1').map(({ src }) => src), [
+    '/api/sessions/session%201/workspace/image?path=charts%2Fmy%20plot.PNG',
+    'https://images.example.test/photo?id=1',
+  ])
+})
+
+test('user message previews deduplicate resolved sources and stop at eight', () => {
+  const content = '@charts\\a.png @charts/a.png ' + Array.from({ length: 9 }, (_, i) => '@chart' + i + '.png').join(' ')
+  const images = getUserMessageImages(content, 'session')
+  assert.deepEqual(images.map(({ originalSrc }) => originalSrc), [
+    'charts/a.png', 'chart0.png', 'chart1.png', 'chart2.png', 'chart3.png', 'chart4.png', 'chart5.png', 'chart6.png',
+  ])
+})
 
 test('message text renders simple and quoted file mentions as rich reference segments', () => {
   assert.deepEqual(splitMessageFileReferences('Review @docs/a.txt and @"docs/meeting notes.md" now'), [

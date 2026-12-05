@@ -5,6 +5,7 @@ import { canManageSession, isMessagePlatformSessionId, platformSessionTitle } fr
 import { isACPEngine } from '@/utils/acp'
 import { useToast } from '@/composables/useToast'
 import { useChatStore } from '@/stores/chat'
+import { NEW_SESSION_DRAFT_ID, useSessionDrafts } from '@/composables/home/useSessionDrafts'
 
 type UiState = {
   drawerOpen: Ref<boolean>
@@ -50,6 +51,7 @@ export function useHomeSessionActions(options: {
   const messagePlatformPollingTimer = ref<number | null>(null)
   const MESSAGE_PLATFORM_POLLING_INTERVAL_MS = 5000
 
+  const drafts = useSessionDrafts({ inputValue: uiState.inputValue, pendingFiles: uiState.pendingFiles })
   const isMessagePlatformSession = computed(() => isMessagePlatformSessionId(store.currentSessionId))
   const currentSession = computed(() => {
     const id = store.currentSessionId
@@ -151,6 +153,7 @@ export function useHomeSessionActions(options: {
     try {
       const isDeletingCurrent = uiState.deleteTargetId.value === store.currentSessionId
       await sessionAPI.remove(uiState.deleteTargetId.value)
+      drafts.clear(uiState.deleteTargetId.value)
       store.forgetSession(uiState.deleteTargetId.value)
       await store.loadSessions(true)
       if (isDeletingCurrent) {
@@ -165,14 +168,12 @@ export function useHomeSessionActions(options: {
   }
 
   async function pickSession(id: string) {
-    uiState.pendingFiles.value = []
     await store.selectSession(id)
     await nextTick()
     scrollState.scrollMessagesToBottom(true)
   }
 
   async function pickSearchResult(hit: ChatSearchHit) {
-    uiState.pendingFiles.value = []
     await store.selectSession(hit.sessionId, hit)
     await nextTick()
     if (hit.messageId) await scrollState.scrollToMessage(hit.messageId)
@@ -180,7 +181,6 @@ export function useHomeSessionActions(options: {
   }
 
   async function createSession(workingDirectory?: string) {
-    uiState.pendingFiles.value = []
     store.resetToNewSession(workingDirectory)
     if (window.matchMedia('(width < 48rem)').matches) uiState.drawerOpen.value = false
     scrollState.autoStickToBottom.value = true
@@ -206,6 +206,7 @@ export function useHomeSessionActions(options: {
     }
     uiState.inputValue.value = ''
     uiState.pendingFiles.value = []
+    drafts.clear(drafts.ownerId.value)
     void store.loadSessions()
   }
 
@@ -241,6 +242,12 @@ export function useHomeSessionActions(options: {
   }
 
   watch(() => route.name, (name) => store.setChatViewActive(name === 'chat'), { immediate: true })
+
+  // The composer always belongs to the session the store is showing; drafts follow that switch.
+  watch(() => store.currentSessionId, (id) => drafts.switchTo(id || NEW_SESSION_DRAFT_ID), { immediate: true })
+  watch(() => store.sessions.map(session => session.id), (ids) => {
+    drafts.prune(ids)
+  }, { deep: true })
 
   onMounted(() => {
     document.addEventListener('visibilitychange', onVisibilityChange)
@@ -292,6 +299,7 @@ export function useHomeSessionActions(options: {
     currentSession,
     isMessagePlatformSession,
     canManageCurrentSession,
+    draftSessionIds: drafts.draftSessionIds,
     openRename,
     confirmRename,
     removeSession,

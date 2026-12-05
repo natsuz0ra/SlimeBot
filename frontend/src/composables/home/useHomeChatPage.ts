@@ -157,6 +157,7 @@ export function useHomeChatPage() {
     currentSession: sessionActions.currentSession,
     activeSessionMenu: uiState.activeSessionMenu,
     canManageCurrentSession: sessionActions.canManageCurrentSession,
+    draftSessionIds: sessionActions.draftSessionIds,
     isMessagePlatformSession: sessionActions.isMessagePlatformSession,
     setSidebarListRef: scrollState.setSidebarListRef,
     openRename: sessionActions.openRename,

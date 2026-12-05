@@ -868,6 +868,7 @@ onUnmounted(() => {
           :update-available="hasUpdateAvailable"
           :update-latest-version="updateLatestVersion"
           :set-sidebar-list-ref="sessions.setSidebarListRef"
+          :draft-session-ids="sessions.draftSessionIds"
           @create-session="createSession"
           @pick-session="pickChat"
           @toggle-session-menu="ui.toggleSessionMenu"

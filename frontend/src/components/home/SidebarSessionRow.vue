@@ -8,7 +8,7 @@ import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import { useChatStore } from '@/stores/chat'
 import { canManageSession } from '@/utils/messagePlatformSessions'
 
-const props = defineProps<{ item: SessionItem; active: boolean }>()
+const props = defineProps<{ item: SessionItem; active: boolean; hasDraft?: boolean }>()
 const emit = defineEmits<{ pick: []; menu: [event: MouseEvent] }>()
 const { t } = useI18n()
 const store = useChatStore()
@@ -16,6 +16,7 @@ const hasMenu = computed(() => canManageSession(props.item.id))
 const running = computed(() => store.runningSessionIds.has(props.item.id))
 const unread = computed(() => store.unreadSessionIds.has(props.item.id))
 const hasIndicator = computed(() => running.value || unread.value || props.item.isPinned)
+const draftLabel = computed(() => (props.hasDraft ? t('sessionHasDraft') : ''))
 
 function openContextMenu(event: MouseEvent) {
   if (!hasMenu.value) return
@@ -28,7 +29,8 @@ function openContextMenu(event: MouseEvent) {
 <template>
   <div
     class="workspace-session-row group group/tip relative flex h-9 min-w-0 items-center rounded-lg"
-    :class="{ 'workspace-session-row-active': active, 'workspace-session-row--with-menu': hasMenu }"
+    :class="{ 'workspace-session-row-active': active, 'workspace-session-row--with-menu': hasMenu, 'workspace-session-row--draft': hasDraft }"
+    :data-has-draft="hasDraft ? 'true' : undefined"
     @contextmenu="openContextMenu"
   >
     <button
@@ -36,6 +38,7 @@ function openContextMenu(event: MouseEvent) {
       class="workspace-session-main relative flex h-full min-w-0 flex-1 items-center rounded-lg pl-2 text-left cursor-pointer"
       :class="[hasIndicator ? 'pr-7' : 'pr-2', hasMenu && 'group-hover:pr-8 group-focus-within:pr-8']"
       :aria-current="active ? 'page' : undefined"
+      :aria-description="draftLabel || undefined"
       @click="emit('pick')"
     >
       <span v-if="active" class="session-active-indicator absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full" />

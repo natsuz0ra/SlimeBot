@@ -1,0 +1,106 @@
+import { computed, reactive, ref, watch, type Ref } from 'vue'
+
+/** Draft bucket for the composer before a session exists. */
+export const NEW_SESSION_DRAFT_ID = '__new__'
+export const SESSION_DRAFTS_STORAGE_KEY = 'slimebot:drafts:v1'
+
+export interface SessionDraft {
+  text: string
+  files: File[]
+}
+
+export function isDraftContent(text: string, files: readonly File[]): boolean {
+  return text.trim() !== '' || files.length > 0
+}
+
+function readStoredDrafts(): Record<string, string> {
+  if (typeof localStorage === 'undefined') return {}
+  try {
+    const raw = localStorage.getItem(SESSION_DRAFTS_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const stored: Record<string, string> = {}
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'string' && value.trim() !== '') stored[id] = value
+    }
+    return stored
+  } catch {
+    // Ignore unreadable or malformed storage.
+    return {}
+  }
+}
+
+function writeStoredDrafts(drafts: Record<string, SessionDraft>): void {
+  if (typeof localStorage === 'undefined') return
+  try {
+    const textOnly: Record<string, string> = {}
+    for (const [id, draft] of Object.entries(drafts)) {
+      if (draft.text.trim() !== '') textOnly[id] = draft.text
+    }
+    localStorage.setItem(SESSION_DRAFTS_STORAGE_KEY, JSON.stringify(textOnly))
+  } catch {
+    // Ignore storage quota errors; drafts stay in memory for this tab.
+  }
+}
+
+/**
+ * Keeps unsent composer content per session so switching chats never carries text into the wrong one,
+ * and exposes which sessions still hold a draft for the sidebar marker.
+ */
+export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFiles: Ref<File[]> }) {
+  const { inputValue, pendingFiles } = options
+  const drafts = reactive<Record<string, SessionDraft>>(
+    Object.fromEntries(Object.entries(readStoredDrafts()).map(([id, text]) => [id, { text, files: [] }])),
+  )
+  const ownerId = ref(NEW_SESSION_DRAFT_ID)
+
+  function save(id: string): void {
+    if (isDraftContent(inputValue.value, pendingFiles.value)) {
+      drafts[id] = { text: inputValue.value, files: [...pendingFiles.value] }
+    } else if (id in drafts) {
+      delete drafts[id]
+    }
+    writeStoredDrafts(drafts)
+  }
+
+  /** Moves the composer to another session: stores the current content and restores that session's draft. */
+  function switchTo(id: string): void {
+    if (id === ownerId.value) return
+    save(ownerId.value)
+    ownerId.value = id
+    const draft = drafts[id]
+    inputValue.value = draft?.text ?? ''
+    pendingFiles.value = draft ? [...draft.files] : []
+  }
+
+  function clear(id: string): void {
+    if (!(id in drafts)) return
+    delete drafts[id]
+    writeStoredDrafts(drafts)
+  }
+
+  function hasDraft(id: string): boolean {
+    const draft = drafts[id]
+    return !!draft && isDraftContent(draft.text, draft.files)
+  }
+
+  /** Drops drafts of sessions that no longer exist. */
+  function prune(validIds: Iterable<string>): void {
+    const valid = new Set(validIds)
+    let changed = false
+    for (const id of Object.keys(drafts)) {
+      if (id === NEW_SESSION_DRAFT_ID || valid.has(id)) continue
+      delete drafts[id]
+      changed = true
+    }
+    if (changed) writeStoredDrafts(drafts)
+  }
+
+  // The new-chat bucket has no sidebar row, so it never appears in the marked ids.
+  const draftSessionIds = computed(() => Object.keys(drafts).filter(id => id !== NEW_SESSION_DRAFT_ID && hasDraft(id)))
+
+  watch([inputValue, pendingFiles], () => save(ownerId.value), { deep: true })
+
+  return { drafts, ownerId, draftSessionIds, hasDraft, switchTo, clear, prune }
+}

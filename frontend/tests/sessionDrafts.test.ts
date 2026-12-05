@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { nextTick, ref } from 'vue'
+import {
+  NEW_SESSION_DRAFT_ID,
+  SESSION_DRAFTS_STORAGE_KEY,
+  isDraftContent,
+  useSessionDrafts,
+} from '../src/composables/home/useSessionDrafts'
+import { buildSidebarSessionGroups, sortDraftsFirst } from '../src/utils/sessionGroups'
+
+function memoryStorage() {
+  const values = new Map<string, string>()
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value) },
+    removeItem: (key: string) => { values.delete(key) },
+    values,
+  }
+}
+
+function setup() {
+  const storage = memoryStorage()
+  ;(globalThis as { localStorage?: unknown }).localStorage = storage
+  const inputValue = ref('')
+  const pendingFiles = ref<File[]>([])
+  const drafts = useSessionDrafts({ inputValue, pendingFiles })
+  return { storage, inputValue, pendingFiles, drafts }
+}
+
+test('switching sessions keeps unsent text with its session and restores it on return', async () => {
+  const { inputValue, drafts } = setup()
+  drafts.switchTo('a')
+  inputValue.value = 'half written question'
+  await nextTick()
+  assert.deepEqual(drafts.draftSessionIds.value, ['a'])
+
+  drafts.switchTo('b')
+  assert.equal(inputValue.value, '')
+  assert.deepEqual(drafts.draftSessionIds.value, ['a'])
+
+  drafts.switchTo('a')
+  assert.equal(inputValue.value, 'half written question')
+})
+
+test('attachments alone count as a draft and travel with their session', async () => {
+  const { inputValue, pendingFiles, drafts } = setup()
+  drafts.switchTo('a')
+  const file = { name: 'shot.png' } as File
+  pendingFiles.value = [file]
+  await nextTick()
+
+  drafts.switchTo('b')
+  assert.deepEqual(pendingFiles.value, [])
+  drafts.switchTo('a')
+  assert.deepEqual(pendingFiles.value, [file])
+  assert.equal(inputValue.value, '')
+})
+
+test('deleting the text or sending clears the draft marker', async () => {
+  const { inputValue, drafts } = setup()
+  drafts.switchTo('a')
+  inputValue.value = 'draft'
+  await nextTick()
+  assert.equal(drafts.hasDraft('a'), true)
+
+  inputValue.value = '   '
+  await nextTick()
+  assert.equal(drafts.hasDraft('a'), false)
+  assert.deepEqual(drafts.draftSessionIds.value, [])
+
+  inputValue.value = 'again'
+  await nextTick()
+  drafts.clear('a')
+  assert.equal(drafts.hasDraft('a'), false)
+})
+
+test('drafts persist their text, prune deleted sessions and never expose the new-chat bucket', async () => {
+  const { storage, inputValue, drafts } = setup()
+  drafts.switchTo('a')
+  inputValue.value = 'keep me'
+  await nextTick()
+  drafts.switchTo(NEW_SESSION_DRAFT_ID)
+  inputValue.value = 'new chat text'
+  await nextTick()
+
+  const stored = JSON.parse(storage.getItem(SESSION_DRAFTS_STORAGE_KEY) || '{}')
+  assert.deepEqual(stored, { a: 'keep me', [NEW_SESSION_DRAFT_ID]: 'new chat text' })
+  assert.deepEqual(drafts.draftSessionIds.value, ['a'])
+
+  drafts.prune(['b'])
+  assert.equal(drafts.hasDraft('a'), false)
+  assert.equal(drafts.hasDraft(NEW_SESSION_DRAFT_ID), true)
+  assert.deepEqual(JSON.parse(storage.getItem(SESSION_DRAFTS_STORAGE_KEY) || '{}'), { [NEW_SESSION_DRAFT_ID]: 'new chat text' })
+})
+
+test('stored text drafts are restored on the next page load', () => {
+  const storage = memoryStorage()
+  storage.setItem(SESSION_DRAFTS_STORAGE_KEY, JSON.stringify({ a: 'from last time', b: '   ', c: 7 }))
+  ;(globalThis as { localStorage?: unknown }).localStorage = storage
+  const drafts = useSessionDrafts({ inputValue: ref(''), pendingFiles: ref<File[]>([]) })
+  assert.deepEqual(drafts.draftSessionIds.value, ['a'])
+  assert.equal(drafts.hasDraft('b'), false)
+  assert.equal(drafts.hasDraft('c'), false)
+})
+
+test('draft content ignores whitespace-only text', () => {
+  assert.equal(isDraftContent('', []), false)
+  assert.equal(isDraftContent(' \n\t ', []), false)
+  assert.equal(isDraftContent('x', []), true)
+  assert.equal(isDraftContent('', [{} as File]), true)
+})
+
+test('sidebar groups float draft sessions to the top of their project without reordering the rest', () => {
+  const sessions = [
+    { id: 'a', name: 'a', updatedAt: '2026-12-05', workingDirectory: '/one' },
+    { id: 'b', name: 'b', updatedAt: '2026-12-04', workingDirectory: '/one' },
+    { id: 'c', name: 'c', updatedAt: '2026-12-03', workingDirectory: '/one' },
+    { id: 'd', name: 'd', updatedAt: '2026-12-02', workingDirectory: '/two' },
+    { id: 'p', name: 'p', updatedAt: '2026-12-01', workingDirectory: '/one', isPinned: true, pinnedAt: '2026-12-01' },
+  ]
+  const hasDraft = (id: string) => id === 'c' || id === 'd'
+  const groups = buildSidebarSessionGroups(sessions, 'Other', undefined, hasDraft)
+  assert.deepEqual(groups.directoryGroups.map(group => group.sessions.map(session => session.id)), [['c', 'a', 'b'], ['d']])
+  assert.deepEqual(groups.pinnedSessions.map(session => session.id), ['p'])
+  assert.deepEqual(groups.directories.map(group => group.sessions.map(session => session.id)), [['a', 'b', 'c', 'p'], ['d']])
+  assert.deepEqual(sortDraftsFirst(sessions, hasDraft).map(session => session.id), ['c', 'd', 'a', 'b', 'p'])
+  assert.deepEqual(sortDraftsFirst(sessions).map(session => session.id), ['a', 'b', 'c', 'd', 'p'])
+})

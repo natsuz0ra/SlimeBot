@@ -25,6 +25,7 @@ const props = defineProps<{
   updateAvailable?: boolean
   updateLatestVersion?: string
   setSidebarListRef: (el: unknown) => void
+  draftSessionIds?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -58,10 +59,12 @@ const pinnedCollapsed = ref(false)
 const directoryFilter = ref('all')
 const filteredDirectory = computed(() => directoryFilter.value.startsWith('dir:') ? directoryFilter.value.slice(4) : undefined)
 const nonPlatformSessions = computed(() => props.sessions.filter(session => !isMessagePlatformSessionId(session.id)))
+const hasDraft = (id: string) => (props.draftSessionIds ?? []).includes(id)
 const sidebarGroups = computed(() => buildSidebarSessionGroups(
   nonPlatformSessions.value,
   t('workspaceUnclassified'),
   filteredDirectory.value,
+  hasDraft,
 ))
 const directoryOptions = computed<DirectoryFilterOption[]>(() => [
   { value: 'all', label: t('sessionAllDirectories'), count: nonPlatformSessions.value.length, isAll: true },
@@ -209,7 +212,7 @@ function togglePlatformSessions(platform: string) {
         <div class="desktop-accordion" :data-collapsed="pinnedCollapsed" :inert="pinnedCollapsed">
           <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
           <SidebarSessionRow
-            v-for="item in sidebarGroups.pinnedSessions" :key="item.id" :item="item" :active="item.id === currentSessionId"
+            v-for="item in sidebarGroups.pinnedSessions" :key="item.id" :item="item" :active="item.id === currentSessionId" :has-draft="hasDraft(item.id)"
             @pick="emit('pickSession', item.id)" @menu="emit('toggleSessionMenu', item.id, $event)"
           />
           </div>
@@ -240,7 +243,7 @@ function togglePlatformSessions(platform: string) {
         <div class="desktop-accordion" :data-collapsed="!isGroupExpanded(group.path)" :inert="!isGroupExpanded(group.path)">
           <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
           <SidebarSessionRow
-            v-for="item in visibleSessions(group)" :key="item.id" :item="item" :active="item.id === currentSessionId"
+            v-for="item in visibleSessions(group)" :key="item.id" :item="item" :active="item.id === currentSessionId" :has-draft="hasDraft(item.id)"
             @pick="emit('pickSession', item.id)" @menu="emit('toggleSessionMenu', item.id, $event)"
           />
           <div v-if="group.sessions.length > INITIAL_GROUP_SESSION_COUNT" class="workspace-session-actions w-full">
@@ -457,6 +460,10 @@ function togglePlatformSessions(platform: string) {
 .workspace-session-row { color: var(--text-secondary); border: 1px solid transparent; transition: background 150ms ease, color 150ms ease, border-color 150ms ease; }
 .workspace-session-row:hover, .workspace-session-row:focus-within { color: var(--text-primary); background: var(--bg-hover); }
 .workspace-session-row-active { color: var(--sb-brand); background: var(--primary-alpha-08); border-color: var(--primary-alpha-18); }
+.workspace-session-row--draft { background: var(--warning-alpha-12); }
+.workspace-session-row--draft:hover, .workspace-session-row--draft:focus-within { background: var(--warning-alpha-20); }
+.workspace-session-row--draft::before { content: ''; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; transform: translateY(-50%); border-radius: 0 999px 999px 0; background: var(--color-warning); pointer-events: none; }
+.workspace-session-row--draft .session-active-indicator { background: var(--color-warning); }
 .workspace-session-row-active:hover, .workspace-session-row-active:focus-within { color: var(--sb-brand); background: var(--primary-alpha-10); }
 .session-running-spinner.loading-spinner-accent { color: var(--text-muted); }
 .session-unread-dot { background: var(--sb-brand); }

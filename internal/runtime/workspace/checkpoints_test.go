@@ -55,6 +55,71 @@ func captureCheckpoint(t *testing.T, m *CheckpointManager, root string, edit fun
 	return items[0]
 }
 
+func TestCheckpointDropsUnchangedTurn(t *testing.T) {
+	ctx := context.Background()
+	m, root := checkpointFixture(t)
+	checkpointWrite(t, root, "notes.txt", "unchanged")
+	capture, err := m.BeginCapture(ctx, "session", root, "unchanged", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := capture.Finish(ctx, root, false); err != nil {
+		t.Fatal(err)
+	}
+	items, err := m.List("session")
+	if err != nil || len(items) != 0 {
+		t.Fatalf("unexpected history: %+v / %v", items, err)
+	}
+	entries, err := os.ReadDir(m.sessionPath("session"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("checkpoint artifacts: %v / %v", entries, err)
+	}
+}
+
+func TestCheckpointRollbackAcrossUnchangedTurn(t *testing.T) {
+	ctx := context.Background()
+	m, root := checkpointFixture(t)
+	checkpointWrite(t, root, "notes.txt", "original")
+	first := captureCheckpoint(t, m, root, func() { checkpointWrite(t, root, "notes.txt", "first") })
+	capture, err := m.BeginCapture(ctx, "session", root, "unchanged", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := capture.Finish(ctx, root, false); err != nil {
+		t.Fatal(err)
+	}
+	second := captureCheckpoint(t, m, root, func() { checkpointWrite(t, root, "notes.txt", "second") })
+	if err := m.Rollback(ctx, "session", root, second.ID, "undo", nil); err != nil {
+		t.Fatal(err)
+	}
+	assertCheckpointFile(t, root, "notes.txt", "first")
+	captureCheckpoint(t, m, root, func() { checkpointWrite(t, root, "notes.txt", "third") })
+	if err := m.Rollback(ctx, "session", root, first.ID, "restore", nil); err != nil {
+		t.Fatal(err)
+	}
+	assertCheckpointFile(t, root, "notes.txt", "first")
+}
+
+func TestCheckpointKeepsUnavailableUnchangedTurn(t *testing.T) {
+	ctx := context.Background()
+	m, root := checkpointFixture(t)
+	first := captureCheckpoint(t, m, root, func() { checkpointWrite(t, root, "notes.txt", "first") })
+	capture, err := m.BeginCapture(ctx, "session", root, "background", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := capture.Finish(ctx, root, false); err != nil {
+		t.Fatal(err)
+	}
+	items, err := m.List("session")
+	if err != nil || len(items) != 2 || !items[0].Unavailable || items[0].FileCount != 0 {
+		t.Fatalf("missing history gap: %+v / %v", items, err)
+	}
+	if err := m.Rollback(ctx, "session", root, first.ID, "restore", nil); !errors.Is(err, ErrCheckpointConflict) {
+		t.Fatalf("restored across a gap: %v", err)
+	}
+}
+
 func TestCheckpointDiffUndoAndRestoreAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	m, root := checkpointFixture(t)

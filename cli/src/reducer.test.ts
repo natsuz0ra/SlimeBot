@@ -60,7 +60,9 @@ test("socket disconnect settles active chat, thinking, tools, and approval UI", 
   assert.equal(state.timeline[0].thinkingDone, true);
   assert.equal(state.timeline[1].subagentThinkings?.at(-1)?.thinkingDone, true);
   assert.equal(state.timeline[1].status, "error");
-  assert.deepEqual(state.timeline[2], { kind: "assistant", content: "partial answer" });
+  assert.equal(state.timeline[2]?.kind, "assistant");
+  assert.equal(state.timeline[2]?.content, "partial answer");
+  assert.equal(state.timeline[2]?.isInterrupted, true);
   assert.match(state.timeline[3].content, /connection interrupted/i);
 
   state = reduce(state, {
@@ -653,12 +655,12 @@ test("STREAM_START initializes current turn stats", () => {
 	const state = reduce(initState(), { type: "STREAM_START", startedAt: 1_000 });
 
 	assert.equal(state.turnStartedAt, 1_000);
-	assert.equal(state.turnElapsedMs, 0);
+	assert.equal(state.turnTimelineStart, 0);
 	assert.equal(state.turnTokenEstimate, 0);
 	assert.equal(state.turnThoughtDurationMs, undefined);
 });
 
-test("TODO_UPDATE replaces runtime todos and clears on turn/session boundaries", () => {
+test("TODO_UPDATE survives completion until it is replaced or the session changes", () => {
 	let state = reduce(initState(), {
 		type: "TODO_UPDATE",
 		items: [
@@ -674,13 +676,16 @@ test("TODO_UPDATE replaces runtime todos and clears on turn/session boundaries",
 	assert.deepEqual(state.runtimeTodos.map((item) => item.status), ["completed", "in_progress"]);
 
 	state = reduce(state, { type: "STREAM_START", startedAt: 2_000 });
-	assert.deepEqual(state.runtimeTodos, []);
+	assert.equal(state.runtimeTodos.length, 2);
 
 	state = reduce(state, {
 		type: "TODO_UPDATE",
 		items: [{ id: "c", content: "Verify", status: "pending" }],
 	});
 	state = reduce(state, { type: "STREAM_DONE", error: null });
+	assert.deepEqual(state.runtimeTodos.map(item => item.id), ["c"]);
+	assert.equal(state.runtimeTodosNote, "");
+	state = reduce(state, { type: "SET_SESSION", sessionId: "other" });
 	assert.deepEqual(state.runtimeTodos, []);
 
 	state = reduce(state, {
@@ -691,21 +696,62 @@ test("TODO_UPDATE replaces runtime todos and clears on turn/session boundaries",
 	assert.deepEqual(state.runtimeTodos, []);
 });
 
-test("TURN_STATS_TICK updates elapsed while streaming", () => {
+test("completed assistant replies keep server duration and interruption metadata", () => {
 	let state = reduce(initState(), { type: "STREAM_START", startedAt: 1_000 });
+	state = reduce(state, { type: "STREAM_CHUNK", chunk: "partial answer" });
+	state = reduce(state, { type: "STREAM_DONE", error: null, finishedAt: 3_750, durationMs: 2_700, isInterrupted: true });
+	assert.deepEqual(state.timeline.at(-1), {
+		kind: "assistant", content: "partial answer", isInterrupted: true, durationMs: 2_700,
+		createdAt: new Date(3_750).toISOString(),
+	});
+});
 
-	state = reduce(state, { type: "TURN_STATS_TICK", now: 3_750 });
+test("token estimates account for current-turn changes without reading old message text", () => {
+	const history = { kind: "assistant" as const, get content(): string { throw Error("old text was tokenized"); } };
+	let state = reduce(initState(), { type: "LOAD_HISTORY", entries: [history] });
+	state = reduce(state, { type: "STREAM_START", startedAt: 1_000, prompt: "ask" });
+	assert.equal(state.turnTokenEstimate, 1);
+	state = reduce(state, { type: "STREAM_START", startedAt: 1_100 });
+	assert.equal(state.turnStartedAt, 1_000);
+	state = reduce(state, { type: "THINKING_START" });
+	state = reduce(state, { type: "THINKING_CHUNK", chunk: "why" });
+	state = reduce(state, { type: "THINKING_DONE" });
+	assert.equal(state.turnTokenEstimate, 2);
+	const tool = { kind: "tool" as const, toolCallId: "a", content: "", toolName: "exec", status: "executing" as const };
+	state = reduce(state, { type: "UPSERT_TOOL_ENTRY", entry: tool });
+	const running = state.turnTokenEstimate;
+	assert.ok(running > 2);
+	state = reduce(state, { type: "PREPEND_HISTORY", entries: [history], hasMore: false });
+	const completed = { ...tool, content: "ok", status: "completed" as const };
+	state = reduce(state, { type: "UPSERT_TOOL_ENTRY", entry: completed });
+	assert.ok(state.turnTokenEstimate > running);
+	const estimate = state.turnTokenEstimate;
+	state = reduce(state, { type: "UPSERT_TOOL_ENTRY", entry: completed });
+	assert.equal(state.turnTokenEstimate, estimate);
+	state = reduce(state, { type: "STREAM_CHUNK", chunk: "reply" });
+	const afterReply = state.turnTokenEstimate;
+	state = reduce(state, { type: "FLUSH_AND_WAIT" });
+	assert.equal(state.turnTokenEstimate, afterReply);
+});
 
-	assert.equal(state.turnElapsedMs, 2_750);
+test("TOGGLE_THINKING toggles inline reasoning and session reset collapses it", () => {
+	let state = initState();
+	assert.equal(state.thinkingExpanded, false);
+	state = reduce(state, { type: "TOGGLE_THINKING" });
+	assert.equal(state.thinkingExpanded, true);
+	state = reduce(state, { type: "TOGGLE_THINKING" });
+	assert.equal(state.thinkingExpanded, false);
+	state = reduce(reduce(state, { type: "TOGGLE_THINKING" }), { type: "RESET_SESSION" });
+	assert.equal(state.thinkingExpanded, false);
 });
 
 test("STREAM_DONE and RESET_SESSION clear current turn stats", () => {
 	let state = reduce(initState(), { type: "STREAM_START", startedAt: 1_000 });
-	state = reduce(state, { type: "TURN_STATS_TICK", now: 3_000 });
+	state = reduce(state, { type: "STREAM_CHUNK", chunk: "answer" });
 	state = reduce(state, { type: "STREAM_DONE", error: null });
 
 	assert.equal(state.turnStartedAt, undefined);
-	assert.equal(state.turnElapsedMs, 0);
+	assert.equal(state.turnTimelineStart, 0);
 	assert.equal(state.turnTokenEstimate, 0);
 	assert.equal(state.turnThoughtDurationMs, undefined);
 
@@ -713,7 +759,7 @@ test("STREAM_DONE and RESET_SESSION clear current turn stats", () => {
 	state = reduce(state, { type: "RESET_SESSION" });
 
 	assert.equal(state.turnStartedAt, undefined);
-	assert.equal(state.turnElapsedMs, 0);
+	assert.equal(state.turnTimelineStart, 0);
 	assert.equal(state.turnTokenEstimate, 0);
 	assert.equal(state.turnThoughtDurationMs, undefined);
 });

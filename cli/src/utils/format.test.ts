@@ -1,3 +1,4 @@
+import { getCliShortcuts } from "./shortcuts.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolve } from "node:path";
@@ -45,7 +46,7 @@ test("formatCollapsedLines collapses long text when not expanded", () => {
   assert.equal(result.totalLines, 10);
   assert.equal(result.lines.length, 6);
   assert.ok(result.lines[5]!.includes("+5 more lines"));
-  assert.ok(result.lines[5]!.includes("ctrl+o to expand"));
+  assert.ok(result.lines[5]!.includes(getCliShortcuts().tools + " to expand"));
 });
 
 test("formatCollapsedLines shows all lines with hint when expanded", () => {
@@ -54,7 +55,7 @@ test("formatCollapsedLines shows all lines with hint when expanded", () => {
   const result = formatCollapsedLines(text, 5, true);
   assert.equal(result.totalLines, 10);
   assert.equal(result.lines.length, 11);
-  assert.ok(result.lines[10]!.includes("ctrl+o to collapse"));
+  assert.ok(result.lines[10]!.includes(getCliShortcuts().tools + " to collapse"));
 });
 
 test("formatCollapsedLines handles empty text", () => {
@@ -406,13 +407,13 @@ test("formatToolExecutionCompactOutput prints compact exec summary with expand h
     duration_ms: 18,
   }));
   assert.match(text, /duration_ms: 18/);
-  assert.match(text, /\(ctrl\+o to expand\)/);
+  assert.ok(text.includes("(" + getCliShortcuts().tools + " to expand)"));
 });
 
 test("formatToolExecutionCompactOutput keeps expand hint for non-JSON exec failure text", () => {
   const text = formatToolExecutionCompactOutput("exec", "run", "permission denied");
   assert.match(text, /permission denied/);
-  assert.match(text, /\(ctrl\+o to expand\)/);
+  assert.ok(text.includes("(" + getCliShortcuts().tools + " to expand)"));
 });
 
 test("parseWebExtractOutput extracts url title and content", () => {
@@ -444,7 +445,7 @@ test("formatWebExtractCompactOutput collapses content with expand hint", () => {
   assert.match(text, /Title: Example Article/);
   assert.match(text, /Content: word1 word2/);
   assert.match(text, /\.\.\.\[truncated\]/);
-  assert.match(text, /\(ctrl\+o to expand\)/);
+  assert.ok(text.includes("(" + getCliShortcuts().tools + " to expand)"));
 });
 
 test("formatWebExtractCompactOutput omits missing title", () => {
@@ -463,7 +464,7 @@ test("formatWebExtractCompactOutput safely falls back for unknown output", () =>
   const text = formatWebExtractCompactOutput("unexpected output");
 
   assert.match(text, /unexpected output/);
-  assert.match(text, /\(ctrl\+o to expand\)/);
+  assert.ok(text.includes("(" + getCliShortcuts().tools + " to expand)"));
 });
 
 test("formatTurnDuration formats seconds, minutes, and hours", () => {

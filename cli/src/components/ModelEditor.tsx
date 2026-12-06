@@ -1,3 +1,4 @@
+import { formatControlKey } from "../utils/shortcuts.js";
 import React from "react";
 import { Box, Text, useStdout } from "ink";
 import { TextInput } from "./TextInput.js";
@@ -73,7 +74,7 @@ export function ModelEditor({ name, model, contextSize, contextSizeSource, focus
         <Box width={LABEL_WIDTH}><Text color={focusIndex === 2 ? "white" : "gray"}>{focusIndex === 2 ? "> " : "  "}Context</Text></Box>
         <Text color={CLI_ACCENT_COLOR}>{contextText}</Text>
       </Box>
-      {focusIndex === 2 && <Box marginLeft={LABEL_WIDTH}><TextInput value={auto ? "" : contextSize} onChange={onContextSizeChange} focus columns={Math.max(10, valueColumns - 18)} multiline={false} enableCtrlShortcuts={false} /><Text color="gray"> {"  type to override · Ctrl+A auto"}</Text></Box>}
+      {focusIndex === 2 && <Box marginLeft={LABEL_WIDTH}><TextInput value={auto ? "" : contextSize} onChange={onContextSizeChange} focus columns={Math.max(10, valueColumns - 18)} multiline={false} enableCtrlShortcuts={false} /><Text color="gray"> {`  type to override · ${formatControlKey("a")} auto`}</Text></Box>}
     </Box>
   );
 }

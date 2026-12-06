@@ -2,29 +2,37 @@ import type React from "react";
 import type { Key } from "ink";
 import type { AppAction, AppState } from "../types.js";
 
-/** Handles terminals that emit raw Ctrl+A-Z bytes without setting Ink's ctrl flag. */
-function isCtrlKey(input: string, key: Key, letter: string): boolean {
-  if (key.ctrl && input === letter) return true;
-  const expected = letter.charCodeAt(0) - 96;
-  return input.charCodeAt(0) === expected;
-}
+import { stringWidth } from "../utils/stringWidth.js";
+import { getChatShortcutAction, getCliShortcuts } from "../utils/shortcuts.js";
 
 export function handleChatShortcut(input: string, key: Key, dispatch: React.Dispatch<AppAction>): boolean {
-  if (isCtrlKey(input, key, "k")) {
-    dispatch({ type: "TOGGLE_COMPACT" });
-    return true;
-  }
-  if (isCtrlKey(input, key, "o")) {
-    dispatch({ type: "TOGGLE_TOOL_OUTPUT" });
-    return true;
-  }
-  return false;
+  const type = getChatShortcutAction(input, key);
+  if (!type) return false;
+  dispatch({ type });
+  return true;
 }
 
-export function getChatFooterHint(planMode: boolean, approvalMode: AppState["approvalMode"]): string {
-  return planMode || approvalMode === "auto" || approvalMode === "auto_review"
-    ? "/ for commands · Shift+Tab toggle · Esc cancel"
-    : "/ for commands · Shift+Tab plan · Esc cancel";
+export function getChatFooterHint(
+  planMode: boolean,
+  approvalMode: AppState["approvalMode"],
+  width = 80,
+  streaming = false,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const keys = getCliShortcuts(platform);
+  const plan = planMode || approvalMode === "auto" || approvalMode === "auto_review" ? "mode" : "plan";
+  const toggles = [keys.tools + " tools", keys.thinking + " think", keys.compact + " compact"];
+  const full = [...toggles, keys.scroll, keys.plan + " " + plan, keys.cancel + (streaming ? " stop" : " clear")];
+  const short = [keys.tools, keys.thinking, keys.compact];
+  const variants = [
+    [streaming ? "Type to steer" : "/ commands", ...full].join(" · "),
+    full.join(" · "),
+    [...toggles, keys.plan, keys.cancel].join(" · "),
+    [...short, keys.scroll, keys.plan, keys.cancel].join(" "),
+    [...short, keys.cancel].join(" "),
+    short.join(" "),
+  ];
+  return variants.find(hint => stringWidth(hint) <= width) ?? short.join(" ");
 }
 
 export interface CliCommandHandlers {

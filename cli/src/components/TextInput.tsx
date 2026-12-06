@@ -16,6 +16,7 @@ export interface TextInputProps {
   placeholder?: string;
   multiline?: boolean;
   maxVisibleLines?: number;
+  getPromptHistory?: () => readonly string[];
   enableCtrlShortcuts?: boolean;
   mask?: string;
   cursorChar?: string;
@@ -35,6 +36,7 @@ export function TextInput({
   placeholder,
   multiline = true,
   maxVisibleLines,
+  getPromptHistory,
   enableCtrlShortcuts = true,
   mask,
   cursorChar: cursorCharProp,
@@ -50,6 +52,7 @@ export function TextInput({
     onEscape,
     multiline,
     maxVisibleLines,
+    getPromptHistory,
     enableCtrlShortcuts,
     mask: mask ?? "",
     cursorChar: cursorCharProp ?? (focus ? " " : ""),

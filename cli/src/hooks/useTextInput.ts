@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import stripAnsi from "strip-ansi";
 import type { Key } from "ink";
+import { rawControlLetter } from "../utils/shortcuts.js";
 import {
   Cursor,
   getLastKill,
@@ -17,21 +18,30 @@ type InputHandler = (input: string) => MaybeCursor;
 type InputMapper = (input: string) => MaybeCursor;
 const NOOP_HANDLER: InputHandler = () => {};
 
-/** Returns true when input is a raw control character (0x01-0x1A) that
- *  Ink failed to flag with `key.ctrl`. Prevents accidental text insertion. */
-function isRawControlChar(input: string): boolean {
-  const code = input.charCodeAt(0);
-  return code >= 1 && code <= 26;
-}
-
 function isRawNewlineInput(input: string): boolean {
   return input === "\n";
 }
 
-function rawControlToLetter(input: string): string {
-  const code = input.charCodeAt(0);
-  if (code < 1 || code > 26) return "";
-  return String.fromCharCode(code + 96);
+interface PromptHistory {
+  index: number;
+  draft: string;
+  draftOffset: number;
+}
+
+export function navigatePromptHistory(
+  prompts: readonly string[], previous: PromptHistory | undefined, direction: -1 | 1, value: string, offset: number,
+): { history?: PromptHistory; value: string; offset: number } | undefined {
+  const index = (previous?.index ?? prompts.length) + direction;
+  if (index < 0 || index > prompts.length || (!previous && index === prompts.length)) return;
+  if (index === prompts.length && previous) return { value: previous.draft, offset: previous.draftOffset };
+
+  const prompt = prompts[index];
+  if (prompt === undefined) return;
+  return {
+    history: { index, draft: previous?.draft ?? value, draftOffset: previous?.draftOffset ?? offset },
+    value: prompt,
+    offset: prompt.length,
+  };
 }
 
 export function shouldInsertNewlineOnEnter(
@@ -69,6 +79,7 @@ export interface UseTextInputProps {
   invert: (text: string) => string;
   columns: number;
   maxVisibleLines?: number;
+  getPromptHistory?: () => readonly string[];
   onUnhandledInput?: (input: string, key: Key) => void;
 }
 
@@ -94,11 +105,15 @@ export function useTextInput({
   invert,
   columns,
   maxVisibleLines,
+  getPromptHistory,
   onUnhandledInput,
 }: UseTextInputProps): TextInputState {
   const [offset, setOffset] = useState(() => value.length);
+  const historyRef = useRef<PromptHistory | undefined>(undefined);
+  const recalledValue = useRef<string | undefined>(undefined);
 
   useEffect(() => {
+    if (value !== recalledValue.current) historyRef.current = undefined;
     setOffset((current) => Math.max(0, Math.min(value.length, current)));
   }, [value]);
 
@@ -149,38 +164,31 @@ export function useTextInput({
     return Cursor.fromText(newText, columns, newOffset);
   }
 
-  function upOrHistoryUp(): Cursor {
-    const byWrappedLine = cursor.up();
-    if (!byWrappedLine.equals(cursor)) {
-      return byWrappedLine;
-    }
+  function moveVertically(direction: -1 | 1): Cursor {
+    const byWrappedLine = direction === -1 ? cursor.up() : cursor.down();
+    if (!byWrappedLine.equals(cursor)) return byWrappedLine;
     if (multiline) {
-      const byLogicalLine = cursor.upLogicalLine();
-      if (!byLogicalLine.equals(cursor)) {
-        return byLogicalLine;
-      }
+      const byLogicalLine = direction === -1 ? cursor.upLogicalLine() : cursor.downLogicalLine();
+      if (!byLogicalLine.equals(cursor)) return byLogicalLine;
     }
     return cursor;
   }
 
-  function downOrHistoryDown(): Cursor {
-    const byWrappedLine = cursor.down();
-    if (!byWrappedLine.equals(cursor)) {
-      return byWrappedLine;
-    }
-    if (multiline) {
-      const byLogicalLine = cursor.downLogicalLine();
-      if (!byLogicalLine.equals(cursor)) {
-        return byLogicalLine;
-      }
-    }
-    return cursor;
+  function verticalOrHistory(direction: -1 | 1): Cursor {
+    const nextCursor = moveVertically(direction);
+    if (!nextCursor.equals(cursor) || !getPromptHistory) return nextCursor;
+    const next = navigatePromptHistory(getPromptHistory(), historyRef.current, direction, value, offset);
+    if (!next) return cursor;
+    historyRef.current = next.history;
+    recalledValue.current = next.value;
+    return Cursor.fromText(next.value, columns, next.offset);
   }
 
   function handleEnter(key: Key, input: string): MaybeCursor {
     if (shouldInsertNewlineOnEnter(multiline, Boolean(onSubmit), key, input)) {
       return cursor.insert("\n");
     }
+    historyRef.current = undefined;
     onSubmit?.(value);
     return cursor;
   }
@@ -193,8 +201,8 @@ export function useTextInput({
     ["f", () => cursor.right()],
     ["h", () => cursor.deleteTokenBefore() ?? cursor.backspace()],
     ["k", killToLineEnd],
-    ["n", downOrHistoryDown],
-    ["p", upOrHistoryUp],
+    ["n", () => moveVertically(1)],
+    ["p", () => moveVertically(-1)],
     ["u", killToLineStart],
     ["w", killWordBefore],
     ["y", yank],
@@ -211,6 +219,7 @@ export function useTextInput({
     switch (true) {
       case key.escape:
         return () => {
+          historyRef.current = undefined;
           onEscape?.();
           return cursor;
         };
@@ -233,7 +242,7 @@ export function useTextInput({
       case key.return:
         return () => handleEnter(key, input);
       case key.ctrl:
-        return enableCtrlShortcuts ? handleCtrl : () => cursor;
+        return enableCtrlShortcuts ? value => handleCtrl(rawControlLetter(value) || value.toLowerCase()) : () => cursor;
       case key.meta:
         return handleMeta;
       case key.tab:
@@ -245,19 +254,19 @@ export function useTextInput({
           return Cursor.fromText(next, columns, next.length);
         };
       case key.upArrow && !key.shift:
-        return upOrHistoryUp;
+        return () => verticalOrHistory(-1);
       case key.downArrow && !key.shift:
-        return downOrHistoryDown;
+        return () => verticalOrHistory(1);
       case key.leftArrow:
         return () => cursor.left();
       case key.rightArrow:
         return () => cursor.right();
-      case isRawControlChar(input):
+      case Boolean(rawControlLetter(input)):
         if (isRawNewlineInput(input)) {
           return () => handleEnter(key, input);
         }
         if (enableCtrlShortcuts) {
-          const letter = rawControlToLetter(input);
+          const letter = rawControlLetter(input);
           if (letter) {
             return () => handleCtrl(letter);
           }
@@ -303,6 +312,7 @@ export function useTextInput({
     }
 
     if (cursor.text !== nextCursor.text) {
+      if (nextCursor.text !== recalledValue.current) historyRef.current = undefined;
       onChange(nextCursor.text);
     }
     if (offset !== nextCursor.offset) {

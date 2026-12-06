@@ -6,14 +6,15 @@
 import React from "react";
 import { Box, Text } from "ink";
 import { CLI_THEME } from "../utils/theme.js";
-import { shortenHomePath } from "../utils/terminal.js";
+import { fitTerminalLine, stringWidth } from "../utils/stringWidth.js";
+import { fitWorkspacePath, shortenHomePath } from "../utils/terminal.js";
 
 interface BannerProps {
   version: string;
   modelName: string;
   cwd: string;
   sessionName?: string;
-  approvalMode?: string;
+  width?: number;
   thinkingLevel?: string;
   updateAvailable?: boolean;
 }
@@ -23,12 +24,47 @@ export function Banner({
   modelName,
   cwd,
   sessionName,
-  approvalMode,
+  width = 80,
   thinkingLevel,
   updateAvailable,
 }: BannerProps): React.ReactElement {
   const shortCwd = shortenHomePath(cwd);
-  const trimmedSession = sessionName?.trim();
+  const session = sessionName?.trim() || "";
+  const model = modelName || "(none)";
+  const compact = width < 76;
+  const heading = compact ? "SlimeBot" : "SlimeBot CLI";
+  const versionLabel = compact && width < 42 ? "" : " " + version;
+  const update = updateAvailable ? " [new]" : "";
+  const title = (
+    <>
+      <Text bold>{heading}</Text>
+      <Text color={CLI_THEME.secondary}>{versionLabel}</Text>
+      {update && <Text color={CLI_THEME.warning}>{update}</Text>}
+    </>
+  );
+
+  if (compact) {
+    const sessionWidth = width - stringWidth(heading + versionLabel + update) - 3;
+    const path = shortCwd || cwd;
+    const modelWidth = path ? Math.min(stringWidth(model), Math.max(1, Math.floor((width - 3) * 0.55))) : width;
+    return (
+      <Box flexDirection="column">
+        <Text wrap="truncate">
+          {title}
+          {session && sessionWidth > 0 && <Text color={CLI_THEME.hint}>{" · " + fitTerminalLine(session, sessionWidth)}</Text>}
+        </Text>
+        <Text wrap="truncate">
+          <Text>{fitTerminalLine(model, modelWidth)}</Text>
+          {path && <Text color={CLI_THEME.hint}>{" · " + fitWorkspacePath(path, width - modelWidth - 3)}</Text>}
+        </Text>
+      </Box>
+    );
+  }
+
+  const think = thinkingLevel && thinkingLevel !== "off" ? " [think:" + thinkingLevel + "]" : "";
+  const metadataWidth = width - 12 - stringWidth(think);
+  const modelWidth = session ? Math.min(stringWidth(model), Math.floor((metadataWidth - 3) * 0.65)) : metadataWidth;
+  const sessionWidth = metadataWidth - modelWidth - 3;
 
   return (
     <Box flexDirection="row">
@@ -49,22 +85,14 @@ export function Banner({
       </Box>
 
       <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+        <Text wrap="truncate">{title}</Text>
         <Text wrap="truncate">
-          <Text bold>SlimeBot CLI </Text>
-          <Text color={CLI_THEME.secondary}>{version}</Text>
-          {updateAvailable && <Text color={CLI_THEME.warning}> [new]</Text>}
-          {approvalMode === "auto_review" && <Text color={CLI_THEME.warning}> [auto review]</Text>}
-          {approvalMode === "auto" && <Text color={CLI_THEME.warning}> [auto]</Text>}
-        </Text>
-        <Text wrap="truncate">
-          <Text color={CLI_THEME.secondary}>{modelName || "(none)"}</Text>
-          {thinkingLevel && thinkingLevel !== "off" ? (
-            <Text color={CLI_THEME.accent}> [think:{thinkingLevel}]</Text>
-          ) : null}
-          {trimmedSession ? <Text color={CLI_THEME.hint}> · {trimmedSession}</Text> : null}
+          <Text>{fitTerminalLine(model, modelWidth)}</Text>
+          {think && <Text color={CLI_THEME.accent}>{think}</Text>}
+          {session && <Text color={CLI_THEME.hint}>{" · " + fitTerminalLine(session, sessionWidth)}</Text>}
         </Text>
         <Text color={CLI_THEME.hint} wrap="truncate">
-          {shortCwd || cwd}
+          {fitWorkspacePath(shortCwd || cwd, width - 12)}
         </Text>
       </Box>
     </Box>

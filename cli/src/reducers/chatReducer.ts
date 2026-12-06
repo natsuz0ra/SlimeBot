@@ -11,7 +11,7 @@ import { getSubagentThinkings, withSubagentThinkings } from "../utils/subagentTh
 const SOCKET_INTERRUPTION = "WebSocket connection interrupted.";
 
 function clearTurnStats() {
-  return { turnStartedAt: undefined, turnElapsedMs: 0, turnTokenEstimate: 0, turnThoughtDurationMs: undefined };
+  return { turnStartedAt: undefined, turnTimelineStart: 0, turnTokenEstimate: 0, turnThoughtDurationMs: undefined };
 }
 
 function clearRuntimeTodos() {
@@ -45,11 +45,12 @@ function clearQuestionAnswer() {
   };
 }
 
-function entryTokenText(entry: TimelineEntry): string {
+function entryTokenText(entry?: TimelineEntry): string {
+  if (!entry || entry.kind === "system") return "";
   return [
     entry.content,
-    entry.output,
-    entry.error,
+    entry.output !== entry.content ? entry.output : "",
+    entry.error !== entry.content ? entry.error : "",
     entry.subagentStream,
     ...getSubagentThinkings(entry).map(thinking => thinking.content),
     entry.toolName,
@@ -60,12 +61,9 @@ function entryTokenText(entry: TimelineEntry): string {
   ].filter(Boolean).join("\n");
 }
 
-function estimateTimelineTokens(entries: TimelineEntry[], liveAssistant = ""): number {
-  return estimateTokens([...entries.map(entryTokenText), liveAssistant].filter(Boolean).join("\n"));
-}
-
-function estimateTurnTokens(state: AppState, entries = state.timeline, liveAssistant = state.liveAssistant): number {
-  return estimateTimelineTokens(entries, liveAssistant);
+function estimateTurnTokens(state: AppState, entry?: TimelineEntry, previous?: TimelineEntry): number {
+  if (!state.streaming) return state.turnTokenEstimate;
+  return Math.max(0, state.turnTokenEstimate + estimateTokens(entryTokenText(entry)) - estimateTokens(entryTokenText(previous)));
 }
 
 function addTokenEstimate(state: AppState, chunk: string): number {
@@ -127,19 +125,12 @@ function finalizeOpenRuntimeEntries(entries: TimelineEntry[], error = "Execution
   });
 }
 
-function finalizeSubagentEntry(entries: TimelineEntry[], parentToolCallId: string, error?: string, finishedAt = Date.now()): TimelineEntry[] {
-  return entries.map(entry => {
-    if (entry.kind !== "tool" || entry.toolCallId !== parentToolCallId) return entry;
-    const finished = finishThinkingEntry(entry, finishedAt);
-    if (!error || !isOpenToolStatus(finished.status)) return finished;
-    return { ...finished, status: "error", error, content: finished.content || error };
-  });
-}
-
 /** Streaming chat, tools, subagents, approvals, Q&A, plans, and Team state. */
 export function chatReducer(state: AppState, action: AppAction): AppState | null {
   switch (action.type) {
-    case "STREAM_START":
+    case "STREAM_START": {
+      // The server acknowledges a locally started turn with a second start event.
+      if (state.streaming) return state;
       return {
         ...state,
         streaming: true,
@@ -147,11 +138,11 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         liveAssistant: "",
         planReceived: false,
         turnStartedAt: action.startedAt ?? Date.now(),
-        turnElapsedMs: 0,
-        turnTokenEstimate: estimateTurnTokens(state, state.timeline, ""),
+        turnTimelineStart: state.timeline.length,
+        turnTokenEstimate: estimateTokens(action.prompt ?? ""),
         turnThoughtDurationMs: undefined,
-        ...clearRuntimeTodos(),
       };
+    }
     case "STREAM_CHUNK": {
       const liveAssistant = state.liveAssistant + action.chunk;
       return {
@@ -174,10 +165,22 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
     case "STREAM_DONE": {
       const disconnected = action.type === "SOCKET_DISCONNECTED";
       const error = disconnected ? SOCKET_INTERRUPTION : action.error;
-      const entries = finalizeOpenRuntimeEntries(state.timeline, error || "Execution cancelled.");
+      const finishedAt = action.type === "STREAM_DONE" ? action.finishedAt ?? Date.now() : Date.now();
+      const durationMs = (action.type === "STREAM_DONE" ? action.durationMs : undefined)
+        ?? (state.turnStartedAt === undefined ? undefined : Math.max(0, finishedAt - state.turnStartedAt));
+      const isInterrupted = Boolean(error || (action.type === "STREAM_DONE" && action.isInterrupted));
+      const entries = finalizeOpenRuntimeEntries(state.timeline, error || "Execution cancelled.", finishedAt);
       // PLAN_BODY already flushed narration and cleared liveAssistant. Any remaining text
       // therefore belongs to the post-plan execution response, not to the plan itself.
-      if (state.liveAssistant.trim()) entries.push({ kind: "assistant", content: state.liveAssistant });
+      const metadata = { durationMs, isInterrupted, createdAt: new Date(finishedAt).toISOString() };
+      if (state.liveAssistant.trim()) entries.push({ kind: "assistant", content: state.liveAssistant, ...metadata });
+      else if (state.streaming) {
+        let lastReply = entries.length - 1;
+        while (lastReply >= state.turnTimelineStart && entries[lastReply]?.kind !== "assistant") lastReply--;
+        if (lastReply < state.turnTimelineStart) lastReply = -1;
+        if (lastReply !== -1) entries[lastReply] = { ...entries[lastReply]!, ...metadata };
+        else if (isInterrupted) entries.push({ kind: "assistant", content: "", ...metadata });
+      }
       if (error) entries.push({ kind: "system", content: `Error: ${error}` });
       return {
         ...state,
@@ -188,7 +191,6 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         planGenerating: false,
         planReceived: false,
         ...clearTurnStats(),
-        ...clearRuntimeTodos(),
         ...(disconnected ? {
           ...clearPendingApprovals(),
           ...clearQuestionAnswer(),
@@ -196,15 +198,11 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         } : {}),
       };
     }
-    case "TURN_STATS_TICK": {
-      if (!state.streaming || state.turnStartedAt === undefined) return state;
-      return { ...state, turnElapsedMs: Math.max(0, (action.now ?? Date.now()) - state.turnStartedAt) };
-    }
     case "UPSERT_TOOL_ENTRY": {
       const nextEntry: TimelineEntry = { ...action.entry, kind: "tool" };
       if (!nextEntry.toolCallId) {
         const timeline = [...state.timeline, nextEntry];
-        return { ...state, timeline, turnTokenEstimate: state.streaming ? estimateTurnTokens(state, timeline) : state.turnTokenEstimate };
+        return { ...state, timeline, turnTokenEstimate: estimateTurnTokens(state, nextEntry) };
       }
       const entries = [...state.timeline];
       const index = entries.findIndex(entry => entry.kind === "tool" && entry.toolCallId === nextEntry.toolCallId);
@@ -218,15 +216,27 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
           subagentThinkings: nextEntry.subagentThinkings ?? previous.subagentThinkings,
         };
       }
-      return { ...state, timeline: entries, turnTokenEstimate: state.streaming ? estimateTurnTokens(state, entries) : state.turnTokenEstimate };
+      const previous = index === -1 ? undefined : state.timeline[index];
+      return {
+        ...state, timeline: entries,
+        turnTokenEstimate: index === -1 || index >= state.turnTimelineStart
+          ? estimateTurnTokens(state, index === -1 ? nextEntry : entries[index], previous)
+          : state.turnTokenEstimate,
+      };
     }
-    case "UPSERT_TEAM_RUN": {
-      const timeline = upsertAgentTeamRun(state.timeline, action.run);
-      return { ...state, timeline, turnTokenEstimate: state.streaming ? estimateTurnTokens(state, timeline) : state.turnTokenEstimate };
-    }
+    case "UPSERT_TEAM_RUN":
     case "UPSERT_TEAM_MEMBER": {
-      const timeline = upsertAgentTeamMember(state.timeline, action.member);
-      return { ...state, timeline, turnTokenEstimate: state.streaming ? estimateTurnTokens(state, timeline) : state.turnTokenEstimate };
+      const id = action.type === "UPSERT_TEAM_RUN" ? action.run.id : action.member.teamRunId;
+      const index = state.timeline.findIndex(entry => entry.teamRun?.id === id);
+      const timeline = action.type === "UPSERT_TEAM_RUN"
+        ? upsertAgentTeamRun(state.timeline, action.run)
+        : upsertAgentTeamMember(state.timeline, action.member);
+      return {
+        ...state, timeline,
+        turnTokenEstimate: index === -1 || index >= state.turnTimelineStart
+          ? estimateTurnTokens(state, index === -1 ? timeline.at(-1) : timeline[index], state.timeline[index])
+          : state.turnTokenEstimate,
+      };
     }
     case "OPEN_TEAM_DETAIL": {
       const runs = getAgentTeamRuns(state.timeline);
@@ -264,15 +274,34 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
       return {
         ...state,
         timeline: entries,
-        turnTokenEstimate: state.streaming ? addTokenEstimate(state, action.content) : state.turnTokenEstimate,
+        turnTokenEstimate: state.streaming && index >= state.turnTimelineStart ? addTokenEstimate(state, action.content) : state.turnTokenEstimate,
       };
     }
     case "SUBAGENT_DONE": {
-      const entries = finalizeSubagentEntry(state.timeline, action.parentToolCallId, action.error, action.finishedAt ?? Date.now());
-      return { ...state, timeline: entries, turnTokenEstimate: state.streaming ? estimateTurnTokens(state, entries) : state.turnTokenEstimate };
+      const index = state.timeline.findIndex(entry => entry.kind === "tool" && entry.toolCallId === action.parentToolCallId);
+      if (index === -1) return state;
+      const previous = state.timeline[index]!;
+      const finished = finishThinkingEntry(previous, action.finishedAt ?? Date.now());
+      const entry: TimelineEntry = action.error && isOpenToolStatus(finished.status)
+        ? { ...finished, status: "error", error: action.error, content: finished.content || action.error }
+        : finished;
+      const timeline = [...state.timeline];
+      timeline[index] = entry;
+      return {
+        ...state, timeline,
+        turnTokenEstimate: index >= state.turnTimelineStart ? estimateTurnTokens(state, entry, previous) : state.turnTokenEstimate,
+      };
     }
-    case "APPEND_ENTRY":
-      return { ...state, timeline: [...state.timeline, { ...action.entry } as TimelineEntry] };
+    case "APPEND_ENTRY": {
+      const entry = { ...action.entry };
+      const flush = entry.kind === "steering" && state.liveAssistant.trim();
+      return {
+        ...state,
+        timeline: [...state.timeline, ...(flush ? [{ kind: "assistant" as const, content: state.liveAssistant }] : []), entry],
+        liveAssistant: flush ? "" : state.liveAssistant,
+        turnTokenEstimate: estimateTurnTokens(state, entry),
+      };
+    }
     case "RESET_SESSION":
       return {
         ...state,
@@ -283,6 +312,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         streaming: false,
         assistantWaiting: false,
         toolOutputExpanded: false,
+        thinkingExpanded: false,
         planMode: false,
         planGenerating: false,
         planReceived: false,
@@ -292,7 +322,6 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         updateApplying: false,
         updateConfirming: false,
         contextUsage: null,
-        thinkingDetailContent: "",
         teamRunCursor: 0,
         teamMemberCursor: 0,
         view: "chat",
@@ -305,7 +334,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         menuCursor: 0,
       };
     case "CLEAR_TIMELINE":
-      return { ...state, timeline: [] };
+      return { ...state, timeline: [], turnTimelineStart: 0 };
     case "SET_APPROVAL":
       return {
         ...state,
@@ -394,13 +423,13 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         planGenerating: false,
         planReceived: false,
         ...clearTurnStats(),
-        ...clearRuntimeTodos(),
       };
     case "PREPEND_HISTORY":
       if (action.entries.length === 0 && !action.hasMore) return state;
       return {
         ...state,
         timeline: [...action.entries, ...state.timeline],
+        turnTimelineStart: state.turnTimelineStart + action.entries.length,
         historyHasMore: action.hasMore,
         historyCursor: action.cursor,
       };
@@ -417,7 +446,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         entries[index] = withSubagentThinkings(previous, [...getSubagentThinkings(previous), {
           content: "", thinkingDone: false, thinkingStartedAt: action.startedAt ?? Date.now(),
         }]);
-        return { ...state, timeline: entries, turnTokenEstimate: state.streaming ? estimateTurnTokens(state, entries) : state.turnTokenEstimate };
+        return { ...state, timeline: entries };
       }
       const entries = [...state.timeline];
       if (state.liveAssistant.trim()) entries.push({ kind: "assistant", content: state.liveAssistant });
@@ -426,7 +455,6 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         ...state,
         timeline: entries,
         liveAssistant: "",
-        turnTokenEstimate: state.streaming ? estimateTurnTokens(state, entries, "") : state.turnTokenEstimate,
       };
     }
     case "THINKING_CHUNK": {
@@ -440,16 +468,16 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         entries[index] = withSubagentThinkings(previous, latest && !latest.thinkingDone
           ? [...segments.slice(0, -1), { ...latest, content: latest.content + action.chunk }]
           : [...segments, { content: action.chunk, thinkingDone: false, thinkingStartedAt: action.startedAt ?? Date.now() }]);
-        return { ...state, timeline: entries, turnTokenEstimate: state.streaming ? addTokenEstimate(state, action.chunk) : state.turnTokenEstimate };
+        return { ...state, timeline: entries, turnTokenEstimate: state.streaming && index >= state.turnTimelineStart ? addTokenEstimate(state, action.chunk) : state.turnTokenEstimate };
       }
       const entries = [...state.timeline];
       for (let index = entries.length - 1; index >= 0; index--) {
         if (entries[index].kind === "thinking" && !entries[index].thinkingDone) {
           entries[index] = { ...entries[index], content: entries[index].content + action.chunk };
-          break;
+          return { ...state, timeline: entries, turnTokenEstimate: state.streaming && index >= state.turnTimelineStart ? addTokenEstimate(state, action.chunk) : state.turnTokenEstimate };
         }
       }
-      return { ...state, timeline: entries, turnTokenEstimate: state.streaming ? addTokenEstimate(state, action.chunk) : state.turnTokenEstimate };
+      return state;
     }
     case "THINKING_DONE": {
       if (action.parentToolCallId && action.subagentRunId) {
@@ -463,7 +491,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         entries[index] = withSubagentThinkings(previous, [
           ...segments.slice(0, -1), finishSubagentSegment(thinking, action.finishedAt ?? Date.now()),
         ]);
-        return { ...state, timeline: entries, turnTokenEstimate: state.streaming ? estimateTurnTokens(state, entries) : state.turnTokenEstimate };
+        return { ...state, timeline: entries };
       }
       const entries = [...state.timeline];
       for (let index = entries.length - 1; index >= 0; index--) {
@@ -479,8 +507,6 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
       }
       return { ...state, timeline: entries };
     }
-    case "VIEW_THINKING_DETAIL":
-      return { ...state, view: "thinking-detail", thinkingDetailContent: action.content };
     case "TOGGLE_PLAN_MODE":
       return { ...state, planMode: !state.planMode };
     case "SET_PLAN_CONFIRMATION":
@@ -506,7 +532,6 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         timeline: entries,
         liveAssistant: "",
         planGenerating: true,
-        turnTokenEstimate: state.streaming ? estimateTurnTokens(state, entries, "") : state.turnTokenEstimate,
       };
     }
     case "TODO_UPDATE":
@@ -526,20 +551,20 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         liveAssistant: "",
         planGenerating: true,
         planReceived: false,
-        turnTokenEstimate: state.streaming ? estimateTurnTokens(state, entries, "") : state.turnTokenEstimate,
       };
     }
     case "PLAN_BODY": {
       const entries = [...state.timeline];
       if (state.liveAssistant.trim()) entries.push({ kind: "assistant", content: state.liveAssistant });
-      entries.push({ kind: "plan", content: action.planBody });
+      const plan: TimelineEntry = { kind: "plan", content: action.planBody };
+      entries.push(plan);
       return {
         ...state,
         timeline: entries,
         liveAssistant: "",
         planGenerating: false,
         planReceived: true,
-        turnTokenEstimate: state.streaming ? estimateTurnTokens(state, entries, "") : state.turnTokenEstimate,
+        turnTokenEstimate: estimateTurnTokens(state, plan),
       };
     }
     case "SET_QA":
@@ -616,7 +641,6 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         assistantWaiting: true,
         liveAssistant: "",
         timeline: entries,
-        turnTokenEstimate: state.streaming ? estimateTurnTokens(state, entries, "") : state.turnTokenEstimate,
       };
     }
     default:

@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { basename, extname } from "node:path";
-import hljs from "highlight.js";
+import { highlightTerminalCode } from "../utils/syntaxHighlight.js";
 import type { FileDiffLine } from "../utils/fileToolDisplay.js";
 import { stringWidth } from "../utils/stringWidth.js";
 import { stripAnsi } from "../utils/terminal.js";
@@ -31,8 +31,10 @@ let nativeModule: NativeColorDiffModule | null = null;
 const RESET = "\x1b[0m";
 const FG_DIM = "\x1b[38;5;244m";
 const FG_ADD = "\x1b[38;5;114m";
+const GUTTER_ADD = "\x1b[32m";
 const FG_DEL = "\x1b[38;5;203m";
-const FG_CONTEXT = "\x1b[38;5;250m";
+const GUTTER_DEL = "\x1b[31m";
+const FG_CONTEXT = "\x1b[39m";
 const BG_ADD = "\x1b[48;5;22m";
 const BG_DEL = "\x1b[48;5;52m";
 
@@ -85,7 +87,12 @@ export function renderColorDiffRows(input: RenderColorDiffInput): RenderedColorD
   if (renderJson) {
     try {
       const parsed = JSON.parse(renderJson(JSON.stringify(input)));
-      if (isRenderedRows(parsed)) return parsed;
+      if (isRenderedRows(parsed)) {
+        return parsed.map((row, index) => ({
+          gutter: row.gutter.replace(FG_ADD, GUTTER_ADD).replace(FG_DEL, GUTTER_DEL),
+          content: input.lines[index]?.kind === "context" ? stripAnsi(row.content) : row.content,
+        }));
+      }
     } catch {
       // Fall through to the TypeScript renderer.
     }
@@ -102,7 +109,7 @@ function renderColorDiffRowsFallback(input: RenderColorDiffInput): RenderedColor
     const marker = markerForKind(line.kind);
     const lineNo = line.kind === "added" ? line.newLine : line.oldLine ?? line.newLine;
     const gutterText = `${marker} ${lineNo === undefined ? "" : String(lineNo).padStart(gutterWidth - 2, " ")}`;
-    const markerColor = line.kind === "added" ? FG_ADD : line.kind === "removed" ? FG_DEL : FG_DIM;
+    const markerColor = line.kind === "added" ? GUTTER_ADD : line.kind === "removed" ? GUTTER_DEL : FG_DIM;
     const bg = line.kind === "added" ? BG_ADD : line.kind === "removed" ? BG_DEL : "";
     const content = highlightLine(line.text || " ", language, line.kind);
     return {
@@ -163,62 +170,8 @@ function languageForFile(filePath: string): string | undefined {
 
 function highlightLine(text: string, language: string | undefined, kind: ColorDiffLine["kind"]): string {
   const fallbackColor = kind === "added" ? FG_ADD : kind === "removed" ? FG_DEL : FG_CONTEXT;
-  if (!language || !hljs.getLanguage(language)) return `${fallbackColor}${escapeAnsiText(text)}`;
-
-  try {
-    const html = hljs.highlight(text, { language, ignoreIllegals: true }).value;
-    const highlighted = htmlToAnsi(html, fallbackColor);
-    return highlighted || `${fallbackColor}${escapeAnsiText(text)}`;
-  } catch {
-    return `${fallbackColor}${escapeAnsiText(text)}`;
-  }
-}
-
-function htmlToAnsi(html: string, fallbackColor: string): string {
-  let out = fallbackColor;
-  const stack: string[] = [fallbackColor];
-  const tokenPattern = /<span class="([^"]+)">|<\/span>|&(?:amp|lt|gt|quot|#39);|[^<&]+/g;
-  for (const match of html.matchAll(tokenPattern)) {
-    const [token, className] = match;
-    if (className) {
-      const color = colorForClass(className) || stack[stack.length - 1] || fallbackColor;
-      stack.push(color);
-      out += color;
-      continue;
-    }
-    if (token === "</span>") {
-      stack.pop();
-      out += stack[stack.length - 1] || fallbackColor;
-      continue;
-    }
-    out += decodeHtmlEntity(token);
-  }
-  return out;
-}
-
-function colorForClass(className: string): string | undefined {
-  const scopes = className
-    .split(/\s+/)
-    .map((item) => item.replace(/^hljs-/, ""))
-    .filter(Boolean);
-  for (let i = scopes.length; i > 0; i--) {
-    const key = scopes.slice(0, i).join(".");
-    if (SCOPE_COLORS[key]) return SCOPE_COLORS[key];
-  }
-  return scopes.map((scope) => SCOPE_COLORS[scope]).find(Boolean);
-}
-
-function decodeHtmlEntity(token: string): string {
-  return token
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, "\"")
-    .replace(/&#39;/g, "'");
-}
-
-function escapeAnsiText(text: string): string {
-  return text.replace(/\x1b/g, "");
+  // Context has the terminal background. Added and removed lines have a controlled dark background.
+  return highlightTerminalCode(text, language, scope => kind === "context" ? undefined : SCOPE_COLORS[scope], fallbackColor);
 }
 
 function truncateAnsi(input: string, maxWidth: number): string {

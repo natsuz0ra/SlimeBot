@@ -6,7 +6,7 @@ import {
   getApprovalKeyAction,
   getTeamDetailKeyAction,
   getMenuNavigationAction,
-  handleStreamingChatShortcut,
+  handleChatViewShortcut,
   getModelEditorFieldNavigationAction,
   getQuestionAnswerConfirmEnterAction,
   getQuestionAnswerQuestionKeyActions,
@@ -190,9 +190,12 @@ test("streaming chat handles Ctrl+O and raw Ctrl+O globally", () => {
     return action as any;
   };
 
-  assert.equal(handleStreamingChatShortcut(state, "o", key({ ctrl: true }), dispatch as any), true);
-  assert.equal(handleStreamingChatShortcut(state, String.fromCharCode(15), key(), dispatch as any), true);
-  assert.equal(actions.filter((action) => action === "TOGGLE_TOOL_OUTPUT").length, 2);
+  assert.equal(handleChatViewShortcut(state, "o", key({ ctrl: true }), dispatch as any), true);
+  assert.equal(handleChatViewShortcut(state, String.fromCharCode(15), key(), dispatch as any), true);
+  assert.equal(handleChatViewShortcut(state, "T", key({ ctrl: true }), dispatch as any), true);
+  assert.equal(handleChatViewShortcut(state, String.fromCharCode(11), key(), dispatch as any), true);
+  assert.equal(handleChatViewShortcut({ ...state, view: "model-editor" }, "T", key({ ctrl: true }), dispatch as any), false);
+  assert.deepEqual(actions, ["TOGGLE_TOOL_OUTPUT", "TOGGLE_TOOL_OUTPUT", "TOGGLE_THINKING", "TOGGLE_COMPACT"]);
 });
 
 test("streaming chat shortcut does not grab Ctrl+C stop handling", () => {
@@ -207,7 +210,7 @@ test("streaming chat shortcut does not grab Ctrl+C stop handling", () => {
     return action as any;
   };
 
-  assert.equal(handleStreamingChatShortcut(state, "c", key({ ctrl: true }), dispatch as any), false);
+  assert.equal(handleChatViewShortcut(state, "c", key({ ctrl: true }), dispatch as any), false);
   assert.deepEqual(actions, []);
 });
 

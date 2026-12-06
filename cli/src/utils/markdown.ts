@@ -4,8 +4,8 @@
  */
 
 import chalk from "chalk";
-import { marked, type Token, type Tokens } from "marked";
-import { CLI_ACCENT_COLOR, stripAnsi } from "./terminal.js";
+import { marked, type Token } from "marked";
+import { CLI_ACCENT_COLOR } from "./terminal.js";
 
 const EOL = "\n";
 let configured = false;
@@ -19,23 +19,6 @@ export function configureMarked(): void {
   });
 }
 
-function alignText(
-  content: string,
-  targetWidth: number,
-  align: "left" | "center" | "right" | null | undefined,
-): string {
-  const visible = stripAnsi(content).length;
-  const padding = Math.max(0, targetWidth - visible);
-  if (align === "center") {
-    const left = Math.floor(padding / 2);
-    return `${" ".repeat(left)}${content}${" ".repeat(padding - left)}`;
-  }
-  if (align === "right") {
-    return `${" ".repeat(padding)}${content}`;
-  }
-  return `${content}${" ".repeat(padding)}`;
-}
-
 export function formatToken(
   token: Token,
   listDepth = 0,
@@ -43,7 +26,6 @@ export function formatToken(
   parent: Token | null = null,
   compact = false,
 ): string {
-  const blockBreak = compact ? EOL : `${EOL}${EOL}`;
   switch (token.type) {
     case "heading": {
       const content = (token.tokens ?? [])
@@ -105,49 +87,22 @@ export function formatToken(
         .join("");
     case "text":
       if (parent?.type === "list_item") {
-        const marker = orderedListNumber === null ? "-" : `${orderedListNumber}.`;
+        const bullet = orderedListNumber === null ? "-" : orderedListNumber + ".";
+        const marker = parent.task ? bullet + " " + (parent.checked ? "[x]" : "[ ]") : bullet;
         const inner = token.tokens
           ? token.tokens.map((child) => formatToken(child, listDepth, orderedListNumber, token, compact)).join("")
           : token.text;
         return `${marker} ${inner}${EOL}`;
       }
       return token.text;
-    case "table": {
-      const table = token as Tokens.Table;
-      const widths = table.header.map((header, index) => {
-        let max = stripAnsi(
-          (header.tokens ?? []).map((child) => formatToken(child, 0, null, token, compact)).join(""),
-        ).length;
-        for (const row of table.rows) {
-          const current = stripAnsi(
-            (row[index]?.tokens ?? []).map((child) => formatToken(child, 0, null, token, compact)).join(""),
-          ).length;
-          max = Math.max(max, current);
-        }
-        return Math.max(3, max);
-      });
-
-      const headerLine = `| ${table.header.map((header, index) => {
-        const content = (header.tokens ?? [])
-          .map((child) => formatToken(child, 0, null, token, compact))
-          .join("");
-        return alignText(content, widths[index] || 3, table.align?.[index]);
-      }).join(" | ")} |`;
-      const separator = `|${widths.map((w) => "-".repeat(w + 2)).join("|")}|`;
-      const rows = table.rows.map((row) => `| ${row.map((cell, index) => {
-        const content = (cell.tokens ?? [])
-          .map((child) => formatToken(child, 0, null, token, compact))
-          .join("");
-        return alignText(content, widths[index] || 3, table.align?.[index]);
-      }).join(" | ")} |`).join(EOL);
-      return `${headerLine}${EOL}${separator}${EOL}${rows}${EOL}${EOL}`;
-    }
     case "link": {
       const textContent = (token.tokens ?? [])
         .map((child) => formatToken(child, listDepth, orderedListNumber, token, compact))
         .join("")
         .trim();
-      return textContent || token.href;
+      return textContent && token.text !== token.href
+        ? chalk.underline(textContent) + " (" + token.href + ")"
+        : chalk.underline(textContent || token.href);
     }
     case "br":
       return EOL;
@@ -155,25 +110,16 @@ export function formatToken(
       return compact ? "" : EOL;
     case "escape":
       return token.text;
-    case "def":
     case "del":
+      return chalk.strikethrough((token.tokens ?? []).map(
+        child => formatToken(child, listDepth, orderedListNumber, token, compact),
+      ).join(""));
+    case "hr":
+      return chalk.gray("────") + EOL;
+    case "def":
     case "html":
       return "";
     default:
       return "";
-  }
-}
-
-/** Renders Markdown text as terminal-friendly ANSI output */
-export function renderMarkdown(text: string, _width = 80, compact = false): string {
-  configureMarked();
-  try {
-    return marked
-      .lexer(text)
-      .map((token) => formatToken(token, 0, null, null, compact))
-      .join("")
-      .trim();
-  } catch {
-    return text;
   }
 }

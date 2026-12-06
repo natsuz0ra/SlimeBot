@@ -385,7 +385,7 @@ export interface UsageSummary {
 
 // ===== UI state types =====
 
-export type ViewMode = "chat" | "menu" | "mcp-editor" | "mcp-template" | "mcp-tools" | "model-editor" | "provider-editor" | "approval" | "thinking-detail" | "plan-confirm" | "question-answer" | "update" | "memory-console" | "team-detail" | "checkpoint" | "usage" | "context";
+export type ViewMode = "chat" | "menu" | "mcp-editor" | "mcp-template" | "mcp-tools" | "model-editor" | "provider-editor" | "approval" | "plan-confirm" | "question-answer" | "update" | "memory-console" | "team-detail" | "checkpoint" | "usage" | "context";
 
 export type MenuKind =
   | "session"
@@ -448,8 +448,12 @@ export interface SubagentThinking {
 }
 
 export interface TimelineEntry {
-  kind: "user" | "assistant" | "system" | "tool" | "thinking" | "plan" | "team";
+  kind: "user" | "assistant" | "system" | "tool" | "thinking" | "plan" | "team" | "steering";
   content: string;
+  messageId?: string;
+  createdAt?: string;
+  durationMs?: number;
+  isInterrupted?: boolean;
   toolCallId?: string;
   toolName?: string;
   command?: string;
@@ -597,14 +601,14 @@ export interface AppState {
   streaming: boolean;
   assistantWaiting: boolean;
   liveAssistant: string;
-  blinkOn: boolean;
   compact: boolean;
   toolOutputExpanded: boolean;
+  thinkingExpanded: boolean;
   planMode: boolean;
   planGenerating: boolean;
   planReceived: boolean;
   turnStartedAt?: number;
-  turnElapsedMs: number;
+  turnTimelineStart: number;
   turnTokenEstimate: number;
   turnThoughtDurationMs?: number;
   contextUsage: ContextUsage | null;
@@ -632,7 +636,6 @@ export interface AppState {
   teamMemberCursor: number;
 
   // Thinking detail view
-  thinkingDetailContent: string;
 
   // Input
   inputValue: string;
@@ -721,15 +724,15 @@ export type AppAction =
   | { type: "SET_SESSION_NAME"; sessionName: string }
   | { type: "APPLY_SESSION_TITLE"; sessionId?: string; title: string }
   | { type: "SET_MODEL"; modelId: string; modelName: string; thinking?: ThinkingCapability }
-  | { type: "STREAM_START"; startedAt?: number }
+  | { type: "STREAM_START"; startedAt?: number; prompt?: string }
   | { type: "STREAM_CHUNK"; chunk: string }
-  | { type: "STREAM_DONE"; error: string | null }
+  | { type: "STREAM_DONE"; error: string | null; finishedAt?: number; durationMs?: number; isInterrupted?: boolean }
   | { type: "SOCKET_DISCONNECTED" }
   | { type: "CONTEXT_USAGE"; usage: ContextUsage }
   | { type: "CONTEXT_COMPACTED"; usage: ContextUsage }
-  | { type: "TURN_STATS_TICK"; now?: number }
   | { type: "TOGGLE_COMPACT" }
   | { type: "TOGGLE_TOOL_OUTPUT" }
+  | { type: "TOGGLE_THINKING" }
   | { type: "UPSERT_TOOL_ENTRY"; entry: TimelineEntry }
   | { type: "UPSERT_TEAM_RUN"; run: Omit<AgentTeamRun, "members"> & { members?: AgentTeamMemberRun[] } }
   | { type: "UPSERT_TEAM_MEMBER"; member: AgentTeamMemberRun }
@@ -740,7 +743,6 @@ export type AppAction =
   | { type: "SUBAGENT_DONE"; parentToolCallId: string; error?: string; finishedAt?: number }
   | { type: "APPEND_ENTRY"; entry: TimelineEntry }
   | { type: "RESET_SESSION" }
-  | { type: "BLINK_TOGGLE" }
   | { type: "CLEAR_TIMELINE" }
   | { type: "SET_MENU"; kind: MenuKind; title: string; items: MenuItem[]; hint: string }
   | { type: "MENU_NAV"; delta: number }
@@ -803,7 +805,6 @@ export type AppAction =
   | { type: "MEMORY_CONSOLE_SET_DRAFT"; draft: string }
   | { type: "MEMORY_CONSOLE_VIEW_TARGET"; target: MemoryTarget }
   | { type: "MEMORY_CONSOLE_MESSAGE"; message: string }
-  | { type: "VIEW_THINKING_DETAIL"; content: string }
   | { type: "SET_QA"; toolCallId: string; questions: QAQuestion[] }
   | { type: "QA_NAV"; delta: number }
   | { type: "QA_NAV_TO"; cursor: number }

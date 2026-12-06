@@ -17,6 +17,9 @@ export function navigationReducer(state: AppState, action: AppAction): AppState 
           ? action.sessionName
           : (action.sessionId !== state.sessionId ? "" : state.sessionName),
         contextUsage: action.sessionId !== state.sessionId ? null : state.contextUsage,
+        ...(action.sessionId !== state.sessionId
+          ? { runtimeTodos: [], runtimeTodosNote: "", runtimeTodosUpdatedAt: undefined }
+          : {}),
       };
     case "SET_SESSION_NAME":
       return { ...state, sessionName: action.sessionName };
@@ -27,8 +30,8 @@ export function navigationReducer(state: AppState, action: AppAction): AppState 
       return { ...state, compact: !state.compact };
     case "TOGGLE_TOOL_OUTPUT":
       return { ...state, toolOutputExpanded: !state.toolOutputExpanded };
-    case "BLINK_TOGGLE":
-      return { ...state, blinkOn: !state.blinkOn };
+    case "TOGGLE_THINKING":
+      return { ...state, thinkingExpanded: !state.thinkingExpanded };
     case "SET_MENU":
       return {
         ...state,

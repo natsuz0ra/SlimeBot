@@ -47,6 +47,3 @@ export const CLI_SYMBOLS = {
   assistant: "●",
   border: "│",
 } as const;
-
-export const CLI_SHIMMER_BASE = { r: 129, g: 140, b: 248 } as const;
-export const CLI_SHIMMER_HIGHLIGHT = { r: 199, g: 210, b: 254 } as const;

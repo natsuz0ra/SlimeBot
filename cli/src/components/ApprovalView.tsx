@@ -192,12 +192,12 @@ export function buildApprovalDetailLines(item: ApprovalItem | undefined): string
   return lines;
 }
 
-function detailLineColor(line: string): string {
+function detailLineColor(line: string): string | undefined {
   if (line === "Selected details" || line === "Command" || line === "Params" || line === "Diff preview:") return CLI_ACCENT_COLOR;
   if (line.startsWith("+ ")) return "green";
   if (line.startsWith("- ")) return "red";
   if (line.startsWith("... ") || line === "(no pending tool call)") return "gray";
-  return "white";
+  return undefined;
 }
 
 function reviewItemsFromApprovals(items: ApprovalItem[], reviewItems: ApprovalReviewItem[] | undefined): ApprovalReviewItem[] {
@@ -221,7 +221,7 @@ function riskDescription(item: ApprovalItem): string {
 }
 
 type DetailLine =
-  | { kind: "field"; key: string; value: string; color?: "gray" | "white" }
+  | { kind: "field"; key: string; value: string; color?: string }
   | { kind: "diff"; gutter: string; content: string }
   | { kind: "hint"; value: string }
   | { kind: "rule"; value: string };
@@ -323,7 +323,7 @@ export function ApprovalView({
           <Text>
             <Text color={currentRisk.riskColor}>{currentRisk.riskLabel}</Text>
             <Text> </Text>
-            <Text bold color="white">{toolLabel(currentItem)}</Text>
+            <Text bold>{toolLabel(currentItem)}</Text>
           </Text>
           <Text color="gray">{riskDescription(currentItem)}</Text>
           <Text> </Text>
@@ -343,7 +343,7 @@ export function ApprovalView({
             return (
               <Text key={`field-${index}-${line.key}-${line.value}`}>
                 <Text color="gray">{line.key}:{ " ".repeat(Math.max(1, labelWidth - line.key.length + 1))}</Text>
-                <Text color={line.color || "white"}>{line.value}</Text>
+                <Text color={line.color}>{line.value}</Text>
               </Text>
             );
           })}

@@ -3,7 +3,7 @@ import { Text } from "ink";
 import { CLI_THEME } from "../utils/theme.js";
 
 const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-const FRAME_INTERVAL = 80;
+const FRAME_INTERVAL = 160;
 
 export function Spinner(): React.ReactElement {
   const [frame, setFrame] = useState(0);

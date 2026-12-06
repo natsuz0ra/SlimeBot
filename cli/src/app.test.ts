@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import type { Key } from "ink";
-import { formatModelLine, getChatFooterHint, handleChatShortcut, timelineWindowRows } from "./app";
-import { mapHistoryMessages } from "./utils/history";
+import { PassThrough } from "node:stream";
+import React from "react";
+import { forceRedraw, renderSync, type Key } from "ink";
+import stripAnsi from "strip-ansi";
+import { APIClient } from "./api/client.js";
+import { CLISocket, type WSHandlers } from "./ws/socket.js";
+import { App, formatModelLine, getChatFooterHint, handleChatShortcut, timelineWindowRows } from "./app";
+import { getSessionPromptHistory, mapHistoryMessages } from "./utils/history";
 import type { Message, ThinkingHistoryItem, ToolCallHistoryItem } from "./types";
 
 test("formatModelLine uses the configured provider name", () => {
@@ -74,10 +79,11 @@ test("mapHistoryMessages inserts tool calls after assistant messages in timeline
   const entries = mapHistoryMessages(messages, toolCallsByMsgId);
 
   assert.deepEqual(entries, [
-    { kind: "user", content: "hello" },
+    { kind: "user", content: "hello", messageId: "u1", createdAt: "2026-01-01T00:00:00Z" },
     {
       kind: "tool",
       content: "result",
+      createdAt: "2026-01-01T00:00:01Z",
       toolCallId: "tc1",
       toolName: "web_search",
       command: "search",
@@ -87,7 +93,7 @@ test("mapHistoryMessages inserts tool calls after assistant messages in timeline
       error: undefined,
       metadata: undefined,
     },
-    { kind: "assistant", content: "running tool" },
+    { kind: "assistant", content: "running tool", messageId: "a1", createdAt: "2026-01-01T00:00:01Z" },
   ]);
 });
 
@@ -108,25 +114,19 @@ test("mapHistoryMessages restores only explicit Agent Team history", () => {
   assert.equal(mapHistoryMessages(messages, {}, {}).some((entry) => entry.kind === "team"), false);
 });
 
-test("getChatFooterHint returns toggle hint in plan mode", () => {
-  assert.equal(
-    getChatFooterHint(true, "standard"),
-    "/ for commands · Shift+Tab toggle · Esc cancel",
-  );
-});
-
-test("getChatFooterHint returns toggle hint in auto mode", () => {
-  assert.equal(
-    getChatFooterHint(false, "auto"),
-    "/ for commands · Shift+Tab toggle · Esc cancel",
-  );
-});
-
-test("getChatFooterHint returns toggle hint in auto review mode", () => {
-  assert.equal(
-    getChatFooterHint(false, "auto_review"),
-    "/ for commands · Shift+Tab toggle · Esc cancel",
-  );
+test("getChatFooterHint shows shared controls for streaming and idle chat on each platform", () => {
+  for (const platform of ["win32", "linux", "darwin"] as const) {
+    const prefix = platform === "darwin" ? "^" : "Ctrl+";
+    const idle = getChatFooterHint(false, "standard", 108, false, platform);
+    const busy = getChatFooterHint(false, "auto_review", 108, true, platform);
+    for (const key of ["O", "K", "T"]) {
+      assert.ok(idle.includes(prefix + key));
+      assert.ok(busy.includes(prefix + key));
+    }
+    assert.match(idle, /Shift\+Tab plan.*Esc clear/);
+    assert.match(busy, /Type to steer.*Shift\+Tab mode.*Esc stop/);
+    if (platform !== "darwin") assert.doesNotMatch(busy + idle, /\^[OKT]/);
+  }
 });
 
 // Memory console behavior is covered by controllers/memoryConsole.test.ts.
@@ -140,13 +140,6 @@ test("Agent Team command opens a dedicated compact detail view", () => {
   assert.match(source, /teamRunCursor/);
   assert.match(source, /teamMemberCursor/);
   assert.match(source, /←\/→ Team · ↑\/↓ member · Esc back/);
-});
-
-test("getChatFooterHint returns default hint in standard mode", () => {
-  assert.equal(
-    getChatFooterHint(false, "standard"),
-    "/ for commands · Shift+Tab plan · Esc cancel",
-  );
 });
 
 test("app footer operation hints use the shared slate hint color", () => {
@@ -422,7 +415,7 @@ test("mapHistoryMessages restores thinking entries from history markers", () => 
       thinkingDurationMs: 1000,
       thinkingStartedAt: Date.parse("2026-01-01T00:00:00Z"),
     },
-    { kind: "assistant", content: "Done" },
+    { kind: "assistant", content: "Done", messageId: "a1", createdAt: "2026-01-01T00:00:01Z" },
   ]);
 });
 
@@ -609,4 +602,84 @@ test("handleChatShortcut handles Ctrl+O and raw Ctrl+O", () => {
   assert.equal(handledNormal, true);
   assert.equal(handledRaw, true);
   assert.equal(actions.filter((x) => x === "TOGGLE_TOOL_OUTPUT").length, 2);
+});
+
+test("session history places steering inside its owning reply, preserving timestamps and interruption", () => {
+  const createdAt = "2026-12-06T10:11:00Z";
+  const base = { sessionId: "chat", createdAt };
+  const entries = mapHistoryMessages([
+    { ...base, id: "start", seq: 1, role: "user", content: "Start" },
+    { ...base, id: "guide", seq: 2, role: "user", content: "Change direction" },
+    { ...base, id: "answer", seq: 3, role: "assistant", content: "Before\n<!-- STEERING:guide -->\nAfter", isInterrupted: true },
+  ], {});
+  assert.deepEqual(entries.map(entry => [entry.kind, entry.content]), [
+    ["user", "Start"], ["assistant", "Before"], ["steering", "Change direction"], ["assistant", "After"],
+  ]);
+  assert.equal(entries[2]?.messageId, "guide");
+  assert.equal(entries[2]?.createdAt, createdAt);
+  assert.equal(entries.at(-1)?.isInterrupted, true);
+  assert.deepEqual(getSessionPromptHistory(entries), ["Start", "Change direction"]);
+});
+
+test("Ink composer preserves its draft when toggling views and recalls sent prompts with arrow keys", async (t) => {
+  const session = { id: "chat", name: "Ink test", updatedAt: "2026-12-06T10:11:00Z" };
+  t.mock.method(APIClient.prototype, "getSettings", async () => ({ defaultModel: "model" }));
+  t.mock.method(APIClient.prototype, "listLLMConfigs", async () => [{ id: "model", model: "test-model", provider: "openai" }]);
+  t.mock.method(APIClient.prototype, "getUpdateCheck", async () => ({}));
+  t.mock.method(APIClient.prototype, "createSession", async () => session);
+  t.mock.method(APIClient.prototype, "listSessions", async () => ({ sessions: [session], total: 1 }));
+  let socketHandlers: WSHandlers | undefined;
+  const sent: string[] = [];
+  t.mock.method(CLISocket.prototype, "connect", (_url: string, _token: string, handlers: WSHandlers) => {
+    socketHandlers = handlers;
+  });
+  t.mock.method(CLISocket.prototype, "send", (content: string) => {
+    sent.push(content);
+    socketHandlers?.onChunk?.("Test reply");
+    socketHandlers?.onDone?.(session.id, undefined, { durationMs: 2400 });
+    return true;
+  });
+
+  const stdout = Object.assign(new PassThrough(), { isTTY: true, columns: 80, rows: 24, getWindowSize: () => [80, 24] });
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const stderr = new PassThrough();
+  let output = "";
+  stdout.on("data", chunk => { output += chunk.toString(); });
+  const instance = renderSync(React.createElement(App, { apiURL: "http://localhost", cliToken: "test", version: "2.2.0" }),
+    { stdout: stdout as never, stdin: stdin as never, stderr: stderr as never, exitOnCtrlC: false, patchConsole: false });
+  async function press(key: string) {
+    stdin.write(key);
+    await new Promise(resolve => setTimeout(resolve, 60));
+  }
+  function paintedFrame() {
+    const offset = output.length;
+    forceRedraw(stdout as never);
+    return stripAnsi(output.slice(offset)).replace(/\s/g, "");
+  }
+  try {
+    await press("first prompt");
+    await press("\r");
+    assert.deepEqual(sent, ["first prompt"]);
+    await press("unsent draft");
+    await press("\x1b[D");
+    await press("\x0b");
+    await press("\x0f");
+    await press("\x14");
+    const toggled = paintedFrame();
+    assert.match(toggled, /❯unsentdraft/);
+    assert.match(toggled, /Tools\+/);
+    assert.match(toggled, /Thinking/);
+    assert.doesNotMatch(toggled, /Compact/);
+    await press("\x1b[A");
+    assert.match(paintedFrame(), /❯firstprompt/);
+    await press("\x1b[B");
+    assert.match(paintedFrame(), /❯unsentdraft/);
+    assert.deepEqual(sent, ["first prompt"]);
+  } finally {
+    instance.unmount();
+    instance.cleanup();
+    stdin.destroy();
+    stdout.destroy();
+    stderr.destroy();
+  }
 });

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   acpAgentIdFromEngine,
   acpEngineId,
@@ -11,6 +12,15 @@ import {
 } from '../src/utils/acp.ts'
 import type { ACPConfig } from '../src/api/acp.ts'
 import type { SelectOption } from '../src/components/ui/AppSelect.vue'
+
+test('ACP dialogs use the shared visibility transition', () => {
+  const source = readFileSync(new URL('../src/components/settings/SettingsACPTab.vue', import.meta.url), 'utf8')
+  const dialogs = [...source.matchAll(/<AppDialog\b[^>]*>/g)].map(([tag]) => tag)
+  assert.equal(dialogs.length, 2)
+  assert.match(dialogs[0]!, /:visible="Boolean\(draft\)"/)
+  assert.match(dialogs[1]!, /:visible="Boolean\(deleting\)"/)
+  for (const dialog of dialogs) assert.doesNotMatch(dialog, /\bv-if=/)
+})
 
 const localOptions: SelectOption[] = [
   { value: 'a1', label: 'Prime', group: 'Alpha' },

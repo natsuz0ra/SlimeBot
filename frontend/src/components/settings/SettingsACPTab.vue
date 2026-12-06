@@ -194,8 +194,8 @@ function capabilities(result?: ACPConnectionTest) {
     </section>
   </div>
 
-  <AppDialog v-if="draft" :visible="true" :title="formTitle" width="520px" :confirm-text="t('save')" :confirm-loading="saving" :close-on-esc="!saving" :close-on-mask="!saving" :show-close="!saving" :show-cancel="!saving" @confirm="save" @cancel="draft = undefined">
-    <div class="acp-form">
+  <AppDialog :visible="Boolean(draft)" :title="formTitle" width="520px" :confirm-text="t('save')" :confirm-loading="saving" :close-on-esc="!saving" :close-on-mask="!saving" :show-close="!saving" :show-cancel="!saving" @confirm="save" @cancel="draft = undefined">
+    <div v-if="draft" class="acp-form">
       <label for="acp-name">{{ t('acpName') }}</label><AppTextInput id="acp-name" v-model="draft.name" maxlength="128" />
       <label for="acp-command">{{ t('acpCommand') }}</label><AppTextInput id="acp-command" v-model="draft.command" maxlength="512" placeholder="npx" spellcheck="false" />
       <label for="acp-args">{{ t('acpArguments') }}</label><textarea id="acp-args" v-model="draft.args" rows="3" :placeholder="t('acpArgumentsHint')" spellcheck="false" />
@@ -210,8 +210,8 @@ function capabilities(result?: ACPConnectionTest) {
       <p v-if="dialogError" class="acp-error" role="alert">{{ dialogError }}</p>
     </div>
   </AppDialog>
-  <AppDialog v-if="deleting" :visible="true" :title="t('acpDelete')" :confirm-text="t('delete')" confirm-danger :confirm-loading="saving" :close-on-esc="!saving" :close-on-mask="!saving" :show-close="!saving" :show-cancel="!saving" @confirm="remove" @cancel="deleting = undefined">
-    <p class="sb-text-primary text-sm">{{ t('acpDeleteQuestion', { name: deleting.name }) }}</p>
+  <AppDialog :visible="Boolean(deleting)" :title="t('acpDelete')" :confirm-text="t('delete')" confirm-danger :confirm-loading="saving" :close-on-esc="!saving" :close-on-mask="!saving" :show-close="!saving" :show-cancel="!saving" @confirm="remove" @cancel="deleting = undefined">
+    <p v-if="deleting" class="sb-text-primary text-sm">{{ t('acpDeleteQuestion', { name: deleting.name }) }}</p>
     <p v-if="dialogError" class="acp-error mt-2" role="alert">{{ dialogError }}</p>
   </AppDialog>
 </template>

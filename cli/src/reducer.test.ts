@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createInitialState, reducer } from "./reducer";
 import type { AppAction, AppState, MemorySnapshot } from "./types";
+import { WAITING_PHRASES } from "./utils/waitingPhrases";
 
 function initState() {
 	return createInitialState(
@@ -658,6 +659,28 @@ test("STREAM_START initializes current turn stats", () => {
 	assert.equal(state.turnTimelineStart, 0);
 	assert.equal(state.turnTokenEstimate, 0);
 	assert.equal(state.turnThoughtDurationMs, undefined);
+});
+
+test("STREAM_START selects a waiting phrase once per turn and excludes the preceding phrase", (t) => {
+	const random = t.mock.method(Math, "random", () => 0);
+	let state = reduce(initState(), { type: "STREAM_START", startedAt: 1_000 });
+	const first = state.turnWaitingPhraseIndex!;
+	assert.equal(WAITING_PHRASES[first], "Bubbling up ideas…");
+	assert.equal(state.lastWaitingPhraseIndex, first);
+	state = reduce(state, { type: "STREAM_START", startedAt: 1_100 });
+	state = reduce(state, { type: "STREAM_CHUNK", chunk: "Partial" });
+	state = reduce(state, { type: "FLUSH_AND_WAIT" });
+	assert.equal(state.turnWaitingPhraseIndex, first);
+	assert.equal(random.mock.callCount(), 1);
+	state = reduce(state, { type: "STREAM_DONE", error: null });
+	assert.equal(state.turnWaitingPhraseIndex, undefined);
+	assert.equal(state.lastWaitingPhraseIndex, first);
+	state = reduce(state, { type: "STREAM_START", startedAt: 2_000 });
+	assert.equal(WAITING_PHRASES[state.turnWaitingPhraseIndex!], "Wiggling into gear…");
+	assert.equal(random.mock.callCount(), 2);
+	state = reduce(state, { type: "RESET_SESSION" });
+	assert.equal(state.turnWaitingPhraseIndex, undefined);
+	assert.equal(state.lastWaitingPhraseIndex, 1);
 });
 
 test("TODO_UPDATE survives completion until it is replaced or the session changes", () => {

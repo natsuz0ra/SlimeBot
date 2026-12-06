@@ -608,6 +608,8 @@ export interface AppState {
   planGenerating: boolean;
   planReceived: boolean;
   turnStartedAt?: number;
+  turnWaitingPhraseIndex?: number;
+  lastWaitingPhraseIndex?: number;
   turnTimelineStart: number;
   turnTokenEstimate: number;
   turnThoughtDurationMs?: number;

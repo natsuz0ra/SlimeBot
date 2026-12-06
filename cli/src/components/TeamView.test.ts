@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { PassThrough } from "node:stream";
 import test from "node:test";
-import type React from "react";
+import { renderSync } from "ink";
+import React from "react";
+import stripAnsi from "strip-ansi";
 import type { AgentTeamRun, TimelineEntry } from "../types";
+import { stringWidth } from "../utils/stringWidth";
 
 function textContent(node: React.ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -97,4 +102,40 @@ test("TeamView renders selected member details without nested execution data", a
   assert.match(text, /Error: Layout check failed\./);
   assert.match(text, /Tools: 1 tool/);
   assert.doesNotMatch(text, /private chain of thought|secret params|hidden tool output|Thinking|Params/);
+});
+
+test("TeamView renders one header row with the team index and a responsive status summary", async () => {
+  const TeamView = await loadTeamView();
+  const fixture = teamRun();
+  const run: AgentTeamRun = {
+    ...fixture,
+    status: "succeeded",
+    finishedAt: "2026-07-29T00:01:50Z",
+    members: Array.from({ length: 7 }, (_, i) => ({ ...fixture.members[0]!, id: `member-${i}` })),
+  };
+
+  for (const [columns, expected] of [
+    [80, "Agent Team 1/1 · ✓ Completed · 7/7 · 1m 50s"],
+    [36, "Agent Team 1/1 · ✓ Completed · 7/7"],
+    [20, "Agent Team 1/1 · ✓"],
+  ] as const) {
+    const stdout = Object.assign(new PassThrough(), { columns, rows: 24 });
+    const frame = once(stdout, "data");
+    const instance = renderSync(React.createElement(TeamView, {
+      runs: [run], entries: [], teamCursor: 0, memberCursor: 0, columns,
+    }), { stdout: stdout as never, patchConsole: false });
+    try {
+      const [chunk] = await frame;
+      const output = stripAnsi(chunk.toString());
+      const [header, gap] = output.split("\n");
+      assert.equal(header?.trim(), expected);
+      assert.equal(gap, "");
+      assert.ok(stringWidth(header!) <= columns);
+      assert.equal(output.match(/Agent Team/g)?.length, 1);
+    } finally {
+      instance.unmount();
+      instance.cleanup();
+      stdout.destroy();
+    }
+  }
 });

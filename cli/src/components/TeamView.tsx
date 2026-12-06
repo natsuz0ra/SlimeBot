@@ -5,9 +5,10 @@ import {
   agentTeamStatusColor,
   agentTeamStatusSymbol,
   clampAgentTeamCursor,
+  formatAgentTeamHeaderStatus,
   formatAgentTeamMemberDetail,
-  formatAgentTeamRows,
 } from "../utils/agentTeam.js";
+import { fitTerminalLine, stringWidth } from "../utils/stringWidth.js";
 import { CLI_ACCENT_COLOR } from "../utils/terminal.js";
 import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
 
@@ -43,7 +44,10 @@ export default function TeamView({
   const run = runs[safeTeamCursor]!;
   const safeMemberCursor = clampAgentTeamCursor(memberCursor, run.members.length);
   const selectedMember = run.members[safeMemberCursor];
-  const teamSummary = formatAgentTeamRows(run, Math.max(10, width - 2), now)[0];
+  const headerWidth = width - 2;
+  const title = fitTerminalLine(`Agent Team ${safeTeamCursor + 1}/${runs.length}`, headerWidth);
+  const separator = " · ";
+  const teamSummary = formatAgentTeamHeaderStatus(run, headerWidth - stringWidth(title + separator), now);
   const childTools = selectedMember
     ? entries.filter((entry) => entry.kind === "tool" && entry.parentToolCallId === selectedMember.toolCallId)
     : [];
@@ -53,10 +57,15 @@ export default function TeamView({
 
   return (
     <Box flexDirection="column" paddingX={1} width={width}>
-      <Text bold color={CLI_ACCENT_COLOR}>Agent Team {safeTeamCursor + 1}/{runs.length}</Text>
-      {teamSummary && (
-        <Text color={teamSummary.color}>{teamSummary.text}</Text>
-      )}
+      <Text wrap="truncate">
+        <Text bold color={CLI_ACCENT_COLOR}>{title}</Text>
+        {teamSummary && (
+          <>
+            <Text color={CLI_THEME.hint}>{separator}</Text>
+            <Text color={agentTeamStatusColor(run.status)}>{teamSummary}</Text>
+          </>
+        )}
+      </Text>
 
       <Box flexDirection="column" marginTop={1}>
         {run.members.length === 0 ? (

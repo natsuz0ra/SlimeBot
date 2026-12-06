@@ -36,6 +36,8 @@ export function createInitialState(
     planGenerating: false,
     planReceived: false,
     turnStartedAt: undefined,
+    turnWaitingPhraseIndex: undefined,
+    lastWaitingPhraseIndex: undefined,
     turnTimelineStart: 0,
     turnTokenEstimate: 0,
     turnThoughtDurationMs: undefined,

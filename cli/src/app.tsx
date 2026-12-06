@@ -1473,13 +1473,12 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     ...(backgroundTaskCount > 0 ? [{ label: "BG " + backgroundTaskCount, color: CLI_THEME.hint }] : []),
   ];
   const tagsWidth = stringWidth(statusTags.map(tag => tag.label).join(" · "));
-  const stackStatus = Boolean(state.contextUsage && tagsWidth + 20 > width);
+  const stackStatus = Boolean(state.contextUsage && tagsWidth + 21 > width);
   const contextWidth = stackStatus || !statusTags.length ? width : width - tagsWidth - 1;
-  const isFullSubview = state.view === "menu"
-    || state.view === "checkpoint"
-    || state.view === "usage"
-    || state.view === "context"
-    || (state.view === "team-detail" && cooperativeView);
+  const isFullSubview = state.view !== "chat"
+    && state.view !== "approval"
+    && state.view !== "plan-confirm"
+    && state.view !== "question-answer";
 
   return (
     <Box flexDirection="column" minHeight={state.view === "chat" && stdout?.isTTY ? Math.max(0, terminalRows - 1) : undefined}>
@@ -1505,7 +1504,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       {state.view === "chat" && state.timeline.length === 0 && !state.streaming && (
         <EmptySessionView cwd={state.cwd} modelReady={Boolean(state.modelId)} width={width} terminalRows={terminalRows} />
       )}
-      {!isFullSubview && state.view !== "team-detail" && (state.timeline.length > 0 || state.streaming || state.runtimeTodos.length > 0) && (
+      {!isFullSubview && (state.timeline.length > 0 || state.streaming || state.runtimeTodos.length > 0) && (
         <>
           <Timeline
             entries={state.timeline}
@@ -1517,6 +1516,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
             planGenerating={state.planGenerating}
             planReceived={state.planReceived}
             turnStartedAt={state.turnStartedAt}
+            turnWaitingPhraseIndex={state.turnWaitingPhraseIndex}
             turnTimelineStart={state.turnTimelineStart}
             turnTokenEstimate={state.turnTokenEstimate}
             turnThoughtDurationMs={state.turnThoughtDurationMs}
@@ -1531,23 +1531,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         </>
       )}
       {state.view === "chat" && <Box flexGrow={1} />}
-      {(state.contextUsage || (state.view === "chat" && statusTags.length > 0)) && (
-        <Box flexDirection={stackStatus ? "column" : "row"} justifyContent="space-between">
-          {state.contextUsage && (
-            <Text wrap="truncate" color={state.contextUsage.usedPercent >= 90 ? CLI_THEME.error : state.contextUsage.usedPercent >= 70 ? CLI_THEME.warning : CLI_THEME.success}>
-              {formatContextUsageStatus(state.contextUsage, state.view === "chat" ? contextWidth : width, true)}
-            </Text>
-          )}
-          {state.view === "chat" && statusTags.length > 0 && (
-            <Text>{statusTags.map((tag, index) => (
-              <React.Fragment key={tag.label}>
-                {index > 0 && <Text color={CLI_THEME.hint}>{" · "}</Text>}
-                <Text color={tag.color} bold>{tag.label}</Text>
-              </React.Fragment>
-            ))}</Text>
-          )}
-        </Box>
-      )}
       <Text color={CLI_THEME.border}>{border}</Text>
 
       {state.view === "chat" && (
@@ -1953,6 +1936,24 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         <Text color={CLI_HINT_COLOR} wrap="truncate">
           Tab switch · {shortcuts.save} save · Esc back{state.modelEditorFocusIndex === 1 ? " · Enter protocol" : ""}
         </Text>
+      )}
+
+      {state.view === "chat" && (state.contextUsage || statusTags.length > 0) && (
+        <Box flexDirection={stackStatus ? "column" : "row"} justifyContent="space-between">
+          {state.contextUsage && (
+            <Text wrap="truncate" color={state.contextUsage.usedPercent >= 90 ? CLI_THEME.error : state.contextUsage.usedPercent >= 70 ? CLI_THEME.warning : CLI_THEME.success}>
+              {formatContextUsageStatus(state.contextUsage, contextWidth, true)}
+            </Text>
+          )}
+          {statusTags.length > 0 && (
+            <Text wrap="truncate">{statusTags.map((tag, index) => (
+              <React.Fragment key={tag.label}>
+                {index > 0 && <Text color={CLI_THEME.hint}>{" · "}</Text>}
+                <Text color={tag.color} bold>{tag.label}</Text>
+              </React.Fragment>
+            ))}</Text>
+          )}
+        </Box>
       )}
     </Box>
   );

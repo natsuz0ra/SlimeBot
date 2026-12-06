@@ -7,6 +7,7 @@ import chalk from "chalk";
 import { Box, Text } from "ink";
 import type { TimelineEntry } from "../types";
 import { Timeline } from "./Timeline";
+import { getSpinnerFrame, type SpinnerVariant } from "./Spinner";
 import {
   PLAN_GOLD,
   WAITING_STATS_COLOR,
@@ -28,6 +29,7 @@ import { stringWidth } from "../utils/stringWidth";
 import { DOT, stripAnsi } from "../utils/terminal";
 import { getCliShortcuts } from "../utils/shortcuts.js";
 import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme";
+import { WAITING_PHRASES } from "../utils/waitingPhrases";
 
 const shortcuts = getCliShortcuts();
 
@@ -409,8 +411,8 @@ test("streaming groups show the active target and accurate phase", async () => {
   assert.match(lines[1]!, /Searched latest/);
   assert.doesNotMatch(lines.slice(0, 2).join("\n"), /first|second/);
   assert.equal(lines[2]!.trim(), "", "a blank line separates the tool group from the streaming status");
-  assert.match(lines[3]!, /^⠋ Running tools/);
-  assert.doesNotMatch(lines.join("\n"), /Waiting for response/);
+  assert.match(lines[3]!, /^⣾⣽ Running tools/);
+  assert.ok(WAITING_PHRASES.every(phrase => !lines.some(line => line.includes(phrase))));
 });
 
 test("failed tool groups show failure count and a single error first line", async () => {
@@ -670,16 +672,88 @@ test("waiting phase is limited to receiving no text or active work", async () =>
   assert.equal(shouldShowWaitingPrompt(false, false, "partial"), false);
   assert.equal(shouldShowWaitingPrompt(false, false, "", true), false);
 
-  const waiting = await paintTimeline([], 60, { streaming: true, turnTokenEstimate: 42 });
-  assert.match(waiting.lines.join("\n"), /Waiting for response.*42 tokens/);
+  const waiting = await paintTimeline([], 60, { streaming: true, turnWaitingPhraseIndex: 5, turnTokenEstimate: 42 });
+  assert.equal(waiting.lines[0], "· Gathering the threads… (0s · ↑ 42 tokens)");
+  const narrow = await paintTimeline([], 10, { streaming: true, turnWaitingPhraseIndex: 5 });
+  assert.deepEqual(narrow.lines, ["· Gatheri…"]);
   const partial = await paintTimeline([], 60, { streaming: true, liveAssistant: "partial answer" });
   assert.deepEqual(partial.lines, ["● partial answer"]);
   const planning = await paintTimeline([], 60, { streaming: true, planGenerating: true });
-  assert.match(planning.lines.join("\n"), /Planning/);
-  assert.doesNotMatch(planning.lines.join("\n"), /Waiting/);
+  assert.match(planning.lines[0]!, /^◇ Planning…/);
   const approval = await paintTimeline([tool({ toolName: "exec", status: "pending" })], 60, { streaming: true });
-  assert.match(approval.lines.join("\n"), /Tool approval required/);
-  assert.doesNotMatch(approval.lines.join("\n"), /Waiting|Running tools/);
+  assert.match(approval.lines.at(-1)!, /^▲ Tool approval required/);
+});
+
+test("streaming spinner cycles through the phase-specific frames", () => {
+  const frames: Record<SpinnerVariant, string[]> = {
+    waiting: ["·", "✧", "✦", "✶", "✷", "✸", "✷", "✶", "✦", "✧"],
+    thinking: ["·", "✧", "✦", "✶", "✷", "✸", "✷", "✶", "✦", "✧"],
+    tool: ["⣾⣽", "⣻⢿", "⡿⣟", "⣯⣷"],
+    planning: ["◇", "◈", "◆", "◈"],
+    approval: ["▲"],
+  };
+  for (const variant of Object.keys(frames) as SpinnerVariant[]) {
+    const expected = frames[variant];
+    assert.deepEqual(expected.map((_, phase) => getSpinnerFrame(variant, phase)), expected);
+    assert.equal(getSpinnerFrame(variant, expected.length), expected[0]);
+    assert.ok(expected.every(frame => stringWidth(frame) === (variant === "tool" ? 2 : 1)));
+  }
+});
+
+test("streaming status uses one local timer and approval only updates elapsed time", async (t) => {
+  const intervals = t.mock.method(globalThis, "setInterval");
+  const cleared = t.mock.method(globalThis, "clearInterval");
+  const approval = [tool({ status: "pending" })];
+  const turnStartedAt = Date.now();
+
+  await paintTimeline([], 60, { streaming: true, turnStartedAt });
+  await paintTimeline(approval, 60, { streaming: true, turnStartedAt });
+  await paintTimeline(approval, 60, { streaming: true });
+
+  assert.deepEqual(intervals.mock.calls.map(call => call.arguments[1]), [90, 1000]);
+  assert.deepEqual(cleared.mock.calls.map(call => call.arguments[0]), intervals.mock.calls.map(call => call.result));
+});
+
+test("Timeline uses a color wave in each active phase and a uniform warning for approval", async (t) => {
+  const previousColorLevel = chalk.level;
+  const colorEnv = { NO_COLOR: process.env.NO_COLOR, FORCE_COLOR: process.env.FORCE_COLOR };
+  chalk.level = 3;
+  for (const key of Object.keys(colorEnv)) delete process.env[key];
+  t.after(() => {
+    chalk.level = previousColorLevel;
+    for (const [key, value] of Object.entries(colorEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const phases = [
+    { entries: [], prefix: "· ", label: WAITING_PHRASES[0] },
+    { entries: [{ kind: "thinking", content: "", thinkingDone: false }], prefix: "· ", label: "Thinking…" },
+    { entries: [], prefix: "◇ ", label: "Planning…", planGenerating: true },
+    { entries: [tool({ status: "executing" })], prefix: "⣾⣽ ", label: "Running tools…" },
+    { entries: [tool({ status: "reviewing" })], prefix: "⣾⣽ ", label: "Reviewing tool…" },
+    { entries: [tool({ status: "pending" })], prefix: "▲ ", label: "Tool approval required" },
+  ] satisfies { entries: TimelineEntry[]; prefix: string; label: string; planGenerating?: boolean }[];
+
+  for (const { entries, prefix, label, planGenerating } of phases) {
+    const { lines, cell } = await paintTimeline(entries, 60, { streaming: true, planGenerating });
+    const y = lines.length - 1;
+    assert.equal(lines[y], `${prefix}${label} (0s · ↑ 0 tokens)`);
+    const labelStart = stringWidth(prefix);
+    const labelEnd = labelStart + stringWidth(label);
+    const first = cell(labelStart, y)?.styleId;
+    const last = cell(labelEnd - 1, y)?.styleId;
+    if (prefix === "▲ ") assert.equal(first, last, label);
+    else assert.notEqual(first, last, label);
+    assert.notEqual(first, cell(labelEnd + 1, y)?.styleId, `${label} stats color`);
+  }
+
+  process.env.NO_COLOR = "";
+  const { cell } = await paintTimeline([], 60, { streaming: true });
+  assert.equal(cell(0, 0)?.styleId, 0);
+  assert.equal(cell(2, 0)?.styleId, 0);
+  assert.equal(cell(20, 0)?.styleId, 0);
 });
 
 test("WAITING_STATS_COLOR matches the chat footer hint color", () => {

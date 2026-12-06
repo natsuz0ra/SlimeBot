@@ -7,11 +7,18 @@ import {
   upsertAgentTeamRun,
 } from "../utils/agentTeam.js";
 import { getSubagentThinkings, withSubagentThinkings } from "../utils/subagentThinking.js";
+import { pickWaitingPhraseIndex } from "../utils/waitingPhrases.js";
 
 const SOCKET_INTERRUPTION = "WebSocket connection interrupted.";
 
 function clearTurnStats() {
-  return { turnStartedAt: undefined, turnTimelineStart: 0, turnTokenEstimate: 0, turnThoughtDurationMs: undefined };
+  return {
+    turnStartedAt: undefined,
+    turnWaitingPhraseIndex: undefined,
+    turnTimelineStart: 0,
+    turnTokenEstimate: 0,
+    turnThoughtDurationMs: undefined,
+  };
 }
 
 function clearRuntimeTodos() {
@@ -131,6 +138,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
     case "STREAM_START": {
       // The server acknowledges a locally started turn with a second start event.
       if (state.streaming) return state;
+      const waitingPhraseIndex = pickWaitingPhraseIndex(state.lastWaitingPhraseIndex);
       return {
         ...state,
         streaming: true,
@@ -138,6 +146,8 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         liveAssistant: "",
         planReceived: false,
         turnStartedAt: action.startedAt ?? Date.now(),
+        turnWaitingPhraseIndex: waitingPhraseIndex,
+        lastWaitingPhraseIndex: waitingPhraseIndex,
         turnTimelineStart: state.timeline.length,
         turnTokenEstimate: estimateTokens(action.prompt ?? ""),
         turnThoughtDurationMs: undefined,

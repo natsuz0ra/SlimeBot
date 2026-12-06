@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Box, Text } from "ink";
 import { splitMessageFileReferences } from "../../../shared/chat-protocol/messageFileReferences.js";
 import { DOT, trimLeadingBlankLines } from "../utils/terminal.js";
-import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
+import { CLI_STATUS_COLORS, CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
 import { fitTerminalLine, stringWidth } from "../utils/stringWidth.js";
 import { buildFileToolDisplays } from "../utils/fileToolDisplay.js";
 import type { RuntimeTodoItem, TimelineEntry, ToolCallStatus } from "../types.js";
@@ -47,9 +47,11 @@ import {
   todoStatusSymbol,
 } from "../utils/timelineFormat.js";
 import { getCliShortcuts } from "../utils/shortcuts.js";
+import { getWaitingPhrase } from "../utils/waitingPhrases.js";
 import { FileToolDiffBlock } from "./FileToolDiffBlock.js";
 import { Markdown, StreamingMarkdown } from "./Markdown.js";
-import { Spinner } from "./Spinner.js";
+import { getSpinnerFrame, SPINNER_FRAME_INTERVAL, Spinner, type SpinnerVariant } from "./Spinner.js";
+import { getStatusColorLevel, WaveText } from "./WaveText.js";
 import { formatAgentTeamRows } from "../utils/agentTeam.js";
 
 interface TimelineProps {
@@ -63,6 +65,7 @@ interface TimelineProps {
   planGenerating: boolean;
   planReceived: boolean;
   turnStartedAt?: number;
+  turnWaitingPhraseIndex?: number;
   turnTimelineStart?: number;
   turnTokenEstimate?: number;
   turnThoughtDurationMs?: number;
@@ -79,31 +82,53 @@ interface TimelineProps {
 
 interface StreamingStatusProps {
   label: string;
+  variant: SpinnerVariant;
+  maxWidth: number;
   startedAt?: number;
   tokenEstimate: number;
   thoughtDurationMs?: number;
 }
 
-function StreamingStatus({ label, startedAt, tokenEstimate, thoughtDurationMs }: StreamingStatusProps): React.ReactElement {
-  const elapsed = () => startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt);
-  const [elapsedMs, setElapsedMs] = useState(elapsed);
+function StreamingStatus({ label, variant, maxWidth, startedAt, tokenEstimate, thoughtDurationMs }: StreamingStatusProps): React.ReactElement {
+  const [phase, setPhase] = useState(0);
+  const interval = variant === "approval" ? (startedAt === undefined ? 0 : 1000) : SPINNER_FRAME_INTERVAL;
   useEffect(() => {
-    if (startedAt === undefined) return;
-    const tick = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
-    tick();
-    const timer = setInterval(tick, 1000);
+    if (!interval) return;
+    const timer = setInterval(() => setPhase(current => current + 1), interval);
     return () => clearInterval(timer);
-  }, [startedAt]);
+  }, [interval]);
+
+  const colorLevel = getStatusColorLevel();
+  const colors = CLI_STATUS_COLORS[variant];
+  const elapsedMs = startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt);
   const suffix = formatWaitingStatsSuffix({ elapsedMs, tokenEstimate, thoughtDurationMs });
+  const labelWidth = maxWidth - stringWidth(getSpinnerFrame(variant, phase)) - 1;
+  const statsWidth = labelWidth - stringWidth(label) - 1;
   return (
-    <Box>
-      <Spinner />
-      <Box minWidth={0} flexShrink={1}>
-        <Text wrap="truncate" color={WAITING_STATS_COLOR}>{" " + label + (suffix ? " " + suffix : "")}</Text>
-      </Box>
+    <Box columnGap={1}>
+      <Spinner phase={phase} variant={variant} colorLevel={colorLevel} />
+      {labelWidth > 0 && (
+        <WaveText
+          text={label}
+          phase={phase}
+          palette={colors.wave}
+          fallbackColor={colors.fallback}
+          colorLevel={colorLevel}
+          maxWidth={labelWidth}
+        />
+      )}
+      {statsWidth > 0 && <Text color={colorLevel > 0 ? WAITING_STATS_COLOR : undefined}>{fitTerminalLine(suffix, statsWidth)}</Text>}
     </Box>
   );
 }
+
+const STATUS_LABELS = {
+  planning: "Planning…",
+  thinking: "Thinking…",
+  tool: "Running tools…",
+  approval: "Tool approval required",
+  review: "Reviewing tool…",
+} as const;
 
 function TodoList({ items, note, maxWidth }: { items: RuntimeTodoItem[]; note: string; maxWidth: number }): React.ReactElement {
   const completed = items.filter(item => item.status === "completed").length;
@@ -365,6 +390,7 @@ export const Timeline = React.memo(function Timeline({
   planGenerating,
   planReceived,
   turnStartedAt,
+  turnWaitingPhraseIndex,
   turnTimelineStart = 0,
   turnTokenEstimate = 0,
   turnThoughtDurationMs,
@@ -384,14 +410,10 @@ export const Timeline = React.memo(function Timeline({
     }
     return -1;
   }, [displayRows]);
-  const statusLabel = !streaming ? "" :
-    planGenerating && !planReceived ? "Planning…" :
-    liveAssistant.trim() ? "" :
-    activeWork === "thinking" ? "Thinking…" :
-    activeWork === "tool" ? "Running tools…" :
-    activeWork === "approval" ? "Tool approval required" :
-    activeWork === "review" ? "Reviewing tool…" :
-    shouldShowWaitingPrompt(planGenerating, planReceived, liveAssistant, Boolean(activeWork)) ? "Waiting for response..." : "";
+  const status = !streaming ? undefined :
+    planGenerating && !planReceived ? "planning" :
+    liveAssistant.trim() ? undefined :
+    activeWork ?? (shouldShowWaitingPrompt(planGenerating, planReceived) ? "waiting" : undefined);
   const windowStart = maxRows === undefined ? 0 : Math.max(0, displayRows.length - Math.max(1, maxRows));
   const hiddenRows = windowStart;
   const visibleRows = windowStart === 0 ? displayRows : displayRows.slice(windowStart);
@@ -463,11 +485,13 @@ export const Timeline = React.memo(function Timeline({
 
       {streaming && (
         <>
-          {(liveAssistant.trim() || statusLabel) && needsBlankLine(entryKindAt(displayRows.length - 1), "assistant") && <Text> </Text>}
+          {(liveAssistant.trim() || status) && needsBlankLine(entryKindAt(displayRows.length - 1), "assistant") && <Text> </Text>}
           {liveAssistant.trim() && <AssistantBlock content={liveAssistant} maxWidth={maxWidth} compact={compact} />}
-          {statusLabel && (
+          {status && (
             <StreamingStatus
-              label={statusLabel}
+              label={status === "waiting" ? getWaitingPhrase(turnWaitingPhraseIndex) : STATUS_LABELS[status]}
+              variant={status === "review" ? "tool" : status}
+              maxWidth={maxWidth}
               startedAt={turnStartedAt}
               tokenEstimate={turnTokenEstimate}
               thoughtDurationMs={activeWork === "thinking" ? undefined : turnThoughtDurationMs}

@@ -5,9 +5,13 @@ const windows = process.platform === 'win32'
 module.exports = {
   appId: 'com.natsuzora.slimebot.desktop',
   productName: 'SlimeBot',
-  extraMetadata: { slimebotSigned: process.platform === 'win32' && Boolean(process.env.CSC_LINK) },
+  extraMetadata: {
+    slimebotAutoUpdate: process.platform === 'win32' || process.platform === 'darwin',
+    slimebotSigned: Boolean(process.env.CSC_LINK),
+  },
   directories: { output: 'dist' },
   files: ['main.cjs', 'preload.cjs', 'host-client.cjs', 'browser.cjs', 'browser-automation.cjs', 'browser-bridge.cjs',
+    'mac-cli.cjs', 'mac-updater.cjs',
     'speech.cjs', 'speech-audio.cjs', 'speech-catalog.json', 'speech-engine.cjs', 'speech-models.cjs', 'speech-worker.cjs',
     'package.json', 'resources/icon.png', 'resources/tray.png', 'resources/trayTemplate.png', 'resources/trayTemplate@2x.png', 'resources/tray-*.png'],
   asarUnpack: ['speech-worker.cjs', 'speech-audio.cjs', 'node_modules/transcribe-cpp/**', 'node_modules/@transcribe-cpp/**',
@@ -39,7 +43,7 @@ module.exports = {
     },
     singleArchFiles: 'node_modules/{@transcribe-cpp,@koromix}/**',
     x64ArchFiles: 'Contents/Resources/{bin/vendor/ripgrep/**,app.asar.unpacked/node_modules/{@transcribe-cpp,@koromix,koffi,transcribe-cpp}/**}',
-    target: ['dmg'],
+    target: ['dmg', 'zip'],
   },
   win: {
     icon: 'resources/icon.ico',

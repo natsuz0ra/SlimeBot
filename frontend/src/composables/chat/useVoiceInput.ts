@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { voiceAPI, voiceOptions, voiceSettingsChanged, voiceTranscriptionTimeoutMs, type VoiceStatus } from '@/api/voice'
 import { useToast } from '@/composables/useToast'
-import { classifyVoicePressAction } from '@/utils/voiceInput'
+import { classifyVoicePressAction, openVoiceMicrophone } from '@/utils/voiceInput'
 
 type VoiceState = 'idle' | 'recording' | 'transcribing'
 
@@ -174,9 +174,13 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
     const text = transcript.trim()
     cancel()
     if (run.sessionId !== sessionId()) return
-    completionRevision.value++
-    if (text) onTranscript(text)
-    else report('voiceNoSpeech', 'warning')
+    if (text) {
+      onTranscript(text)
+      completionRevision.value++
+    } else {
+      failureRevision.value++
+      report('voiceNoSpeech', 'warning')
+    }
   }
 
   function startTimer(run: Recording) {
@@ -196,26 +200,11 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
   async function acquireAudio(run: Recording) {
     const preferences = run.status?.options
     const priority = preferences?.microphonePriority?.length ? preferences.microphonePriority : preferences?.microphoneId ? [preferences.microphoneId] : []
-    let device = priority[0] ?? ''
-    if (priority.length > 1) {
-      try {
-        const connected = new Set((await navigator.mediaDevices.enumerateDevices()).filter(item => item.kind === 'audioinput').map(item => item.deviceId))
-        device = priority.find(id => connected.has(id)) ?? ''
-      } catch {
-        // getUserMedia below still reports permission and device failures.
-      }
-    }
-    let stream: MediaStream
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: device ? { deviceId: { exact: device } } : true })
-    } catch (error) {
-      const name = error instanceof Error ? error.name : ''
-      if (!device || (name !== 'OverconstrainedError' && name !== 'NotFoundError')) throw error
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    }
+    const stream = await openVoiceMicrophone(navigator.mediaDevices, priority, () => active === run && state.value === 'recording')
+    if (!stream) return
     if (active !== run || state.value !== 'recording') {
       stream.getTracks().forEach(track => track.stop())
-      return undefined
+      return
     }
     run.stream = stream
     for (const track of stream.getAudioTracks?.() ?? stream.getTracks()) {
@@ -327,6 +316,7 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
           if (active !== run) return
           const result = await speech.finish(id)
           if (result.error !== undefined) throw new Error(result.error)
+          run.nativeId = undefined
           await completeCapturedText(run, result.text)
         }).catch(nativeFailure)
         return

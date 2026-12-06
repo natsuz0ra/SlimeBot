@@ -13,6 +13,7 @@ import { llmAPI } from '@/api/llm'
 import { voiceAPI, voiceOptions, voiceSettingsChanged, type VoiceOptions, type VoiceStatus } from '@/api/voice'
 import { useVoiceInput } from '@/composables/chat/useVoiceInput'
 import { useToast } from '@/composables/useToast'
+import { maxVoiceMicrophones, maxVoiceVocabulary, openVoiceMicrophone, validVoiceText } from '@/utils/voiceInput'
 import type { SpeechLocalModel } from '@/types/desktopSpeech'
 import type { LLMConfig } from '@/types/settings'
 import { queueVoiceSettingsSave, voiceSettingsChanges, waitForVoiceSettingsSaves, type VoiceSettingsSnapshot } from '@/utils/voiceSettingsAutosave'
@@ -74,7 +75,10 @@ const languages = computed(() => {
     ...valid.map(value => ({ value, label: /^[a-z]{2,3}$/i.test(value) ? names.of(value) ?? value : value })),
   ]
 })
-const selectedMicrophone = computed(() => options.value.microphonePriority[0] ?? '')
+const microphonePriority = computed(() => options.value.microphonePriority.length
+  ? options.value.microphonePriority : [options.value.microphoneId])
+const selectedMicrophone = computed(() => microphonePriority.value.find(id =>
+  microphones.value.some(device => device.deviceId === id)) ?? '')
 const languageHint = computed(() => {
   const selected = model.value
   if (!selected) return ''
@@ -112,7 +116,7 @@ const cleanupOptions = computed(() => [
 function parseWords(value: string): VoiceOptions['vocabulary'] {
   return value.split(/\r?\n/).flatMap(line => {
     const [term, aliasText] = line.split('=>', 2).map(part => part.trim())
-    const aliases = aliasText ? [...new Set(aliasText.split('|').map(part => part.trim()).filter(Boolean))].slice(0, 8) : []
+    const aliases = aliasText ? [...new Set(aliasText.split('|').map(part => part.trim()).filter(Boolean))] : []
     return term ? [{ term, ...(aliases.length ? { aliases } : {}) }] : []
   })
 }
@@ -124,22 +128,42 @@ function normalizeWords(vocabulary: VoiceOptions['vocabulary']): VoiceOptions['v
   })
 }
 
-function snapshot(project: string): VoiceSettingsSnapshot {
+const sharedVocabulary = computed(() => parseWords(words.value))
+const projectVocabulary = computed(() => parseWords(projectWords.value))
+function vocabularyError(vocabulary: VoiceOptions['vocabulary']) {
+  if (vocabulary.length > maxVoiceVocabulary) return t('voiceVocabularyCountLimit', { max: maxVoiceVocabulary })
+  const invalid = vocabulary.some(word => !validVoiceText(word.term, 128) ||
+    (word.aliases?.length ?? 0) > 8 || word.aliases?.some(alias => !validVoiceText(alias, 128)))
+  return invalid ? t('voiceVocabularyEntryLimit') : ''
+}
+
+const sharedVocabularyError = computed(() => vocabularyError(sharedVocabulary.value))
+const projectVocabularyError = computed(() => vocabularyError(projectVocabulary.value))
+const promptInvalid = computed(() => !validVoiceText(options.value.prompt, 2000, true))
+const cleanupInvalid = computed(() => !validVoiceText(options.value.cleanupInstructions, 2000, true))
+const cueInvalid = computed(() => !validVoiceText(options.value.correctionCue, 128))
+
+function snapshot(project: string, previous?: VoiceSettingsSnapshot): VoiceSettingsSnapshot {
   return {
     ...draft,
     model: draft.model.trim(),
     options: {
       ...options.value,
       microphoneId: options.value.microphonePriority[0] ?? '',
-      microphonePriority: [...options.value.microphonePriority],
-      vocabulary: parseWords(words.value),
+      microphonePriority: options.value.microphonePriority.slice(0, maxVoiceMicrophones),
+      prompt: promptInvalid.value && previous ? previous.options.prompt : options.value.prompt,
+      cleanupInstructions: cleanupInvalid.value && previous ? previous.options.cleanupInstructions : options.value.cleanupInstructions,
+      correctionCue: cueInvalid.value && previous ? previous.options.correctionCue : options.value.correctionCue,
+      vocabulary: sharedVocabularyError.value && previous ? previous.options.vocabulary : sharedVocabulary.value,
     },
-    projectVocabulary: project.trim() ? parseWords(projectWords.value) : undefined,
+    projectVocabulary: project.trim()
+      ? projectVocabularyError.value && previous ? previous.projectVocabulary : projectVocabulary.value
+      : undefined,
   }
 }
 
 const dirty = computed(() => Boolean(savedSnapshot.value &&
-  Object.keys(voiceSettingsChanges(savedSnapshot.value, snapshot(props.workingDirectory ?? ''))).length))
+  Object.keys(voiceSettingsChanges(savedSnapshot.value, snapshot(props.workingDirectory ?? '', savedSnapshot.value))).length))
 
 function formatWords(vocabulary: VoiceOptions['vocabulary']) {
   return normalizeWords(vocabulary).map(word => {
@@ -181,7 +205,7 @@ function flushSave() {
   saveTimer = undefined
   const savingScope = scope
   if (!savingScope) return
-  const next = snapshot(savingScope.project)
+  const next = snapshot(savingScope.project, savingScope.lastQueued ?? savingScope.saved)
   if (JSON.stringify(next) === JSON.stringify(savingScope.lastQueued ?? savingScope.saved)) return
   savingScope.lastQueued = next
   saving.value++
@@ -262,8 +286,8 @@ async function refreshMicrophones(requestLabels = false) {
   microphoneError.value = false
   try {
     if (requestLabels) {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      stream.getTracks().forEach(track => track.stop())
+      const stream = await openVoiceMicrophone(navigator.mediaDevices, microphonePriority.value)
+      stream?.getTracks().forEach(track => track.stop())
     }
     microphones.value = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === 'audioinput' && device.deviceId)
   } catch { microphoneError.value = true }
@@ -432,7 +456,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-show="activeTab === 'models'" :id="tabsId + '-panel-models'" class="voice-panel" :class="{ 'voice-panel-active': activeTab === 'models' }" role="tabpanel" :aria-labelledby="tabsId + '-tab-models'">
-        <VoiceLocalModels :model-value="draft.model" :language="draft.language" :disabled="false"
+        <VoiceLocalModels :model-value="draft.model" :language="draft.language"
           @update:model-value="selectModel" @catalog="localCatalog = $event" />
       </div>
 
@@ -441,16 +465,20 @@ onBeforeUnmount(() => {
         <div class="voice-card voice-fields">
           <label class="voice-field">
             <span>{{ t('voiceSharedDictionary') }}</span>
-            <textarea v-model="words" maxlength="16000" rows="3" :placeholder="t('voiceDictionaryHint')" />
+            <textarea v-model="words" rows="3" :placeholder="t('voiceDictionaryHint')" :aria-invalid="Boolean(sharedVocabularyError)" />
+            <span v-if="sharedVocabularyError" class="voice-field-error" role="status">{{ sharedVocabularyError }}</span>
           </label>
           <label v-if="workingDirectory?.trim()" class="voice-field">
             <span>{{ t('voiceProjectDictionary') }}</span>
             <span class="settings-item-sub break-all">{{ t('voiceProjectDictionaryHint', { project: workingDirectory }) }}</span>
-            <textarea v-model="projectWords" maxlength="16000" rows="3" :placeholder="t('voiceDictionaryHint')" />
+            <textarea v-model="projectWords" rows="3" :placeholder="t('voiceDictionaryHint')"
+              :aria-invalid="Boolean(projectVocabularyError)" />
+            <span v-if="projectVocabularyError" class="voice-field-error" role="status">{{ projectVocabularyError }}</span>
           </label>
           <label class="voice-field">
             <span>{{ t('voiceRecognitionPrompt') }}</span>
-            <textarea v-model="options.prompt" maxlength="2000" rows="2" />
+            <textarea v-model="options.prompt" rows="2" :aria-invalid="promptInvalid" />
+            <span v-if="promptInvalid" class="voice-field-error" role="status">{{ t('voiceTextByteLimit', { max: 2000 }) }}</span>
           </label>
         </div>
       </div>
@@ -479,11 +507,16 @@ onBeforeUnmount(() => {
                 <p v-if="cleanupModelsError" role="status" class="settings-item-sub">{{ t('voiceCleanupModelsFailed') }}</p>
                 <label class="voice-field">
                   <span>{{ t('voiceCleanupInstructions') }}</span>
-                  <textarea v-model="options.cleanupInstructions" maxlength="2000" rows="2" :placeholder="t('voiceCleanupDefaultPrompt')" />
+                  <textarea v-model="options.cleanupInstructions" rows="2" :placeholder="t('voiceCleanupDefaultPrompt')"
+                    :aria-invalid="cleanupInvalid" />
+                  <span v-if="cleanupInvalid" class="voice-field-error" role="status">
+                    {{ t('voiceTextByteLimit', { max: 2000 }) }}
+                  </span>
                 </label>
                 <label class="voice-field">
                   <span>{{ t('voiceCorrectionCue') }}</span>
-                  <AppTextInput v-model="options.correctionCue" maxlength="128" />
+                  <AppTextInput v-model="options.correctionCue" :aria-invalid="cueInvalid" />
+                  <span v-if="cueInvalid" class="voice-field-error" role="status">{{ t('voiceTextByteLimit', { max: 128 }) }}</span>
                 </label>
               </div>
             </div>
@@ -528,6 +561,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.voice-field-error {
+  color: var(--color-danger);
+  font-size: 12px;
+}
 .voice-settings { font-size: 14px; line-height: 20px; }
 .voice-settings-header { display: flex; align-items: flex-start; gap: 16px; padding: 0 0 16px; }
 .voice-settings-title { margin: 0 0 4px; }

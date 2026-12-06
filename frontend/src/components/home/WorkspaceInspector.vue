@@ -34,6 +34,8 @@ const {
   },
 })
 
+defineExpose({ inspectorResizing })
+
 function onResizePointerDown(event: PointerEvent) {
   startInspectorResize(event, panel.value?.offsetWidth)
 }
@@ -85,7 +87,10 @@ function onKey(event: KeyboardEvent) {
     ref="panel"
     tabindex="-1"
     class="inspector"
-    :class="{ 'inspector-open': tab, 'inspector-wide': wide && tab, 'inspector-resizing': inspectorResizing }"
+    :class="{
+      'inspector-open': tab, 'inspector-wide': wide && tab,
+      'inspector-resizing': inspectorResizing, 'inspector-browser': tab === 'browser',
+    }"
     :style="tab && !wide ? { flexBasis: `${inspectorWidth}px` } : undefined"
     :inert="!tab"
     :aria-label="t('desktopOpenInspector')"
@@ -143,8 +148,9 @@ function onKey(event: KeyboardEvent) {
 .inspector { position: relative; display: flex; flex-direction: column; flex: 0 0 0; min-width: 0; overflow: hidden; opacity: 0; outline: none; background: var(--glass-inspector); backdrop-filter: var(--glass-blur-l1); box-shadow: var(--glass-rim); transition: flex-basis 220ms var(--ease-out-expo), opacity 170ms ease; }
 .inspector-open { flex-basis: clamp(305px, 30vw, 385px); border-left: 1px solid var(--border-default); opacity: 1; }
 .inspector-wide { flex-basis: min(55%, 680px); }
+.inspector-browser { anchor-name: --workspace-browser; }
 .inspector-resizing { transition: none !important; }
-.inspector-resize-handle { position: absolute; top: 0; left: 0; bottom: 0; width: 6px; z-index: 30; cursor: col-resize; }
+.inspector-resize-handle { position: absolute; top: 0; left: 0; bottom: 0; width: 6px; z-index: 30; cursor: col-resize; touch-action: none; }
 .inspector-resize-handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: transparent; transition: background 140ms ease; }
 .inspector-resize-handle:hover::after, .inspector-resize-handle.is-resizing::after { background: var(--primary-alpha-38); }
 .inspector-header { height: 36px; padding: 0 7px; display: flex; justify-content: space-between; align-items: center; gap: 4px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }

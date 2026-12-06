@@ -2,6 +2,7 @@
 import { onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from '@/composables/useToast'
+import { openVoiceMicrophone } from '@/utils/voiceInput'
 
 const props = defineProps<{ deviceId: string; disabled?: boolean }>()
 const { t } = useI18n()
@@ -46,13 +47,16 @@ async function start() {
   replaceUrl('')
   elapsed.value = 0
   requesting.value = true
+  let openingMicrophone = true
   try {
-    const acquired = await navigator.mediaDevices.getUserMedia({ audio: props.deviceId ? { deviceId: { exact: props.deviceId } } : true })
+    const acquired = await openVoiceMicrophone(navigator.mediaDevices, [props.deviceId], () => current === generation)
+    if (!acquired) return
     if (current !== generation) {
       acquired.getTracks().forEach(track => track.stop())
       return
     }
     stream = acquired
+    openingMicrophone = false
     const chunks: Blob[] = []
     const capture = new MediaRecorder(acquired)
     recorder = capture
@@ -84,7 +88,10 @@ async function start() {
     if (current !== generation) return
     release()
     const name = error instanceof Error ? error.name : ''
-    toast.error(t(name === 'NotAllowedError' || name === 'SecurityError' ? 'voicePermissionDenied' : 'voiceMicrophoneMissing'))
+    const key = !openingMicrophone ? 'voiceRecordingFailed'
+      : name === 'NotAllowedError' || name === 'SecurityError' ? 'voicePermissionDenied'
+        : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'voiceMicrophoneMissing' : 'voiceRecordingFailed'
+    toast.error(t(key))
   } finally {
     requesting.value = false
   }

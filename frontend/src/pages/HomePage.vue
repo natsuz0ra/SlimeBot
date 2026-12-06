@@ -177,10 +177,11 @@ const {
 const inspectorTab = ref<InspectorTab | null>(readLayoutInspectorTab())
 const inspectorWide = ref(inspectorTab.value !== null && readLayoutBoolean(INSPECTOR_WIDE_STORAGE_KEY, false))
 const browser = window.slimebotDesktop?.browser
+const inspectorRef = ref<InstanceType<typeof WorkspaceInspector> | null>(null)
 const browserSessionId = computed(() => store.currentSessionId || 'new_chat')
 let unsubscribeBrowserReveal: (() => void) | undefined
 onMounted(() => {
-  unsubscribeBrowserReveal = subscribeBrowserReveal(browser, () => store.currentSessionId ?? '', () => openInspector('browser'))
+  unsubscribeBrowserReveal = subscribeBrowserReveal(browser, () => isTasksWorkspace.value ? '' : store.currentSessionId ?? '', () => openInspector('browser'))
 })
 onUnmounted(() => unsubscribeBrowserReveal?.())
 watch(railVisible, (value) => writeLayoutItem(RAIL_VISIBLE_STORAGE_KEY, String(value)))
@@ -749,7 +750,8 @@ const hasModalOpen = computed(() => Boolean(
   || props.desktopCloseDialogVisible
   || imageLightboxState.visible,
 ))
-const browserObscured = computed(() => hasModalOpen.value || ui.topMenuVisible || Boolean(sessions.activeSessionMenu))
+const browserObscured = computed(() => hasModalOpen.value || ui.topMenuVisible || Boolean(sessions.activeSessionMenu) ||
+  utilityRailResizing.value || Boolean(inspectorRef.value?.inspectorResizing || composerRef.value?.menuOpen))
 const { isMac, isDesktop } = useHomeShortcuts({
   hasModalOpen: () => hasModalOpen.value,
   searchVisible: () => searchVisible.value,
@@ -1016,6 +1018,7 @@ onUnmounted(() => {
                   :subagent-model-select-options="models.subagentModelSelectOptions"
                   :model-options-count="models.engineCount"
                   :send-disabled="composer.sendDisabled"
+                  :send-blocked="composer.sendBlocked"
                   :stop-disabled="composer.stopDisabled"
                   :is-streaming="store.waiting"
                   :background-tasks="store.backgroundTasks"
@@ -1036,8 +1039,8 @@ onUnmounted(() => {
                   @open-file="openWorkspaceFile"
                   @send="composer.sendMessage"
                   @stop="composer.stopMessage"
-                  @stop-background="store.stopBackgroundTasks"
-                  @stop-background-task="store.stopBackgroundTask"
+                  :stop-background-tasks="store.stopBackgroundTasks"
+                  :stop-background-task="store.stopBackgroundTask"
                   @compact-context="store.compactContext(models.selectedModelId)"
                   @files-change="composer.onSelectFiles"
                   @remove-file="composer.removePendingFile"
@@ -1094,6 +1097,7 @@ onUnmounted(() => {
                 :subagent-model-select-options="models.subagentModelSelectOptions"
                 :model-options-count="models.engineCount"
                 :send-disabled="composer.sendDisabled"
+                :send-blocked="composer.sendBlocked"
                 :stop-disabled="composer.stopDisabled"
                 :is-streaming="store.waiting"
                 :background-tasks="store.backgroundTasks"
@@ -1116,8 +1120,8 @@ onUnmounted(() => {
                 @dismiss-prompt-suggestion="composer.clearPromptSuggestion"
                 @send="composer.sendMessage"
                 @stop="composer.stopMessage"
-                @stop-background="store.stopBackgroundTasks"
-                @stop-background-task="store.stopBackgroundTask"
+                :stop-background-tasks="store.stopBackgroundTasks"
+                :stop-background-task="store.stopBackgroundTask"
                 @compact-context="store.compactContext(models.selectedModelId)"
                 @files-change="composer.onSelectFiles"
                 @remove-file="composer.removePendingFile"
@@ -1162,7 +1166,7 @@ onUnmounted(() => {
               </template>
             </WorkspaceUtilityRail>
           </Transition>
-          <WorkspaceInspector :tab="inspectorTab" :wide="inspectorWide" :changes="gitStatus?.changes.length"
+          <WorkspaceInspector ref="inspectorRef" :tab="inspectorTab" :wide="inspectorWide" :changes="gitStatus?.changes.length"
             :truncated="gitStatus?.truncated" :active-agents="agentSummary.active" :pending-approvals="agentSummary.approvals"
             :can-checkpoint="Boolean(checkpointSession)" :browser-available="Boolean(browser)"
             @select="openInspector" @widen="inspectorWide = !inspectorWide" @custom-resize="inspectorWide = false" @close="closeInspector()">

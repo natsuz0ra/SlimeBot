@@ -141,7 +141,10 @@ export function useHomeScroll(options: {
     messagesResizeObserver = new ResizeObserver(() => {
       if (prependAnchor) restorePrependAnchor()
       else if (isFollowingLatest()) scrollMessagesToBottom()
-      else if (performance.now() > scrollInputUntil) previousGeometry = geometry(el)
+      else if (performance.now() > scrollInputUntil) {
+        const { height, viewport } = geometry(el)
+        previousGeometry = { top: previousGeometry.top, height, viewport }
+      }
     })
     messagesResizeObserver.observe(el)
     const content = el.querySelector('.chat-messages-body')
@@ -272,7 +275,7 @@ export function useHomeScroll(options: {
       const follows = followAfterChatScroll(isFollowingLatest(), previousGeometry, current, userScroll)
       if (follows && !autoStickToBottom.value) store.focusedMessageId = ''
       autoStickToBottom.value = follows
-      if (userScroll && upwardDistance !== 0) scrollInputUntil = now + 180
+      if (userScroll && upwardDistance !== 0) scrollInputUntil = Math.max(scrollInputUntil, now + 180)
     }
     previousGeometry = current
     if (upwardDistance !== 0) {
@@ -306,7 +309,7 @@ export function useHomeScroll(options: {
     const recordInput = (target: EventTarget | null, up: boolean) => {
       if (innerScrollerHandles(target, el, up)) return
       clearPrependAnchor()
-      scrollInputUntil = performance.now() + 180
+      scrollInputUntil = Math.max(scrollInputUntil, performance.now() + 180)
       if (up && el.scrollTop > 1) autoStickToBottom.value = false
       if (!up && !store.hasNewerHistory && !isFollowingLatest() && isChatAtBottom(geometry(el))) {
         store.focusedMessageId = ''
@@ -330,18 +333,38 @@ export function useHomeScroll(options: {
       const up = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)
       if (up || ['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) recordInput(event.target, up)
     }
-    const onPointerDown = () => { if (prependAnchor) clearPrependAnchor() }
+    let scrollbarPointer: number | undefined
+    const onPointerDown = (event: PointerEvent) => {
+      if (prependAnchor) clearPrependAnchor()
+      if (event.button !== 0 || event.target !== el || el.scrollHeight <= el.clientHeight) return
+      const rect = el.getBoundingClientRect()
+      const scrollbarWidth = Math.max(12, el.offsetWidth - el.clientWidth)
+      const scrollbarDistance = getComputedStyle(el).direction === 'rtl'
+        ? event.clientX - rect.left : rect.right - event.clientX
+      if (scrollbarDistance > scrollbarWidth) return
+      scrollbarPointer = event.pointerId
+      scrollInputUntil = Infinity
+    }
+    const onPointerEnd = (event: PointerEvent) => {
+      if (scrollbarPointer !== event.pointerId) return
+      scrollbarPointer = undefined
+      scrollInputUntil = performance.now() + 180
+    }
     el.addEventListener('wheel', onWheel, { passive: true })
     el.addEventListener('touchstart', onTouchStart, { passive: true })
     el.addEventListener('touchmove', onTouchMove, { passive: true })
     el.addEventListener('keydown', onKeyDown)
     el.addEventListener('pointerdown', onPointerDown, { passive: true })
+    window.addEventListener('pointerup', onPointerEnd, true)
+    window.addEventListener('pointercancel', onPointerEnd, true)
     return () => {
       el.removeEventListener('wheel', onWheel)
       el.removeEventListener('touchstart', onTouchStart)
       el.removeEventListener('touchmove', onTouchMove)
       el.removeEventListener('keydown', onKeyDown)
       el.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointerup', onPointerEnd, true)
+      window.removeEventListener('pointercancel', onPointerEnd, true)
     }
   }
 

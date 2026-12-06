@@ -15,6 +15,8 @@ function onClick() {
 <template>
   <button
     type="button"
+    role="switch"
+    :aria-checked="modelValue"
     class="relative w-9 h-5 rounded-full transition-all duration-200 cursor-pointer flex-shrink-0 toggle-switch"
     :class="modelValue ? 'toggle-switch-on' : 'toggle-switch-off'"
     @click="onClick"

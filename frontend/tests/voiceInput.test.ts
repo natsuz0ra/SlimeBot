@@ -46,6 +46,17 @@ test('captures and matches cross-platform dictation shortcuts', () => {
   assert.equal(voiceShortcutFromEvent({ ...event, ctrlKey: false }), undefined)
 })
 
+test('matches both canonical and legacy shortcuts for the plus key', () => {
+  const event = { key: '+', code: 'Equal', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true } as KeyboardEvent
+  assert.equal(voiceShortcutFromEvent(event), 'mod+shift+plus')
+  assert.equal(matchesVoiceShortcut('mod+shift+plus', event), true)
+  assert.equal(matchesVoiceShortcut('mod+shift++', event), true)
+  assert.equal(matchesVoiceShortcut('mod+shift+plus', { ...event, key: '=', shiftKey: false }), false)
+  const numpad = { ...event, code: 'NumpadAdd', shiftKey: false }
+  assert.equal(matchesVoiceShortcut('mod+plus', numpad), true)
+  assert.equal(voiceShortcutFromEvent(numpad), 'mod+plus')
+})
+
 test('renders the mic between model selection and the primary action, outside plan confirmation', () => {
   const composer = readFileSync(new URL('../src/components/chat/ChatComposer.vue', import.meta.url), 'utf8')
   const plan = composer.indexOf('v-if="planConfirmationVisible"')
@@ -66,7 +77,8 @@ test('enables dictation and settings, with a cancellation control during transcr
   assert.match(composer, /<span class="composer-voice-transcribing" role="status">[\s\S]*?voiceTranscribing/)
   assert.match(composer, /aria-disabled="voiceInput\.blockedReason \? true : undefined"/)
   assert.match(composer, /voiceUnavailable \? mdiMicrophoneOff/)
-  assert.doesNotMatch(composer, /voiceSetupAction|composer-voice-preview/)
+  assert.doesNotMatch(composer, /voiceSetupAction/)
+  assert.match(composer, /v-if="voiceInput.interimTranscript" class="composer-voice-preview" role="status"/)
   assert.match(settings, /<section [^>]*aria-labelledby="settings-voice-title"/)
   assert.match(settings, /onMounted\(\(\) => \{[^}]*void loadVoice\(\)/)
   assert.doesNotMatch(settings, /<Mic\b/)

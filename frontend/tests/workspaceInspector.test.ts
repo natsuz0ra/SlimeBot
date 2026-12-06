@@ -54,7 +54,7 @@ test('background task bar uses its original tint while the popover matches the c
     assert.ok(popover.includes(rule))
     assert.ok(composer.includes(rule))
   }
-  assert.doesNotMatch(popover, /box-shadow/)
+  assert.match(popover, /box-shadow: 0 5px 16px rgb\(0 0 0 \/ 12%\)/)
   assert.match(tasks, /:focus-visible\s*\{/)
   assert.match(tasks, /v-if="open"\s+class="bg-tasks-popover/)
 })

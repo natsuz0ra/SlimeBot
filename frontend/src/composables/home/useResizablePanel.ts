@@ -47,8 +47,9 @@ export function useResizablePanel(options: ResizablePanelOptions) {
   let cleanupListeners: (() => void) | null = null
 
   function stopResize() {
-    cleanupListeners?.()
+    const cleanup = cleanupListeners
     cleanupListeners = null
+    cleanup?.()
   }
 
   function startResize(event: PointerEvent, currentRenderedWidth?: number) {
@@ -56,6 +57,9 @@ export function useResizablePanel(options: ResizablePanelOptions) {
     event.preventDefault()
     stopResize()
 
+    const handle = event.currentTarget instanceof Element ? event.currentTarget : null
+    const pointerId = event.pointerId
+    handle?.setPointerCapture(pointerId)
     const startX = event.clientX
     const baseWidth = typeof currentRenderedWidth === 'number' && currentRenderedWidth > 0
       ? currentRenderedWidth
@@ -70,27 +74,33 @@ export function useResizablePanel(options: ResizablePanelOptions) {
     document.body.style.userSelect = 'none'
 
     const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return
       const delta = options.edge === 'right'
         ? moveEvent.clientX - startX
         : startX - moveEvent.clientX
       width.value = clampWidth(baseWidth + delta, options.minWidth, options.maxWidth())
     }
 
-    const onEnd = () => {
-      stopResize()
+    const endPointer = (endEvent: PointerEvent) => {
+      if (endEvent.pointerId === pointerId) stopResize()
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', endPointer)
+    window.addEventListener('pointercancel', endPointer)
+    window.addEventListener('blur', stopResize)
+    handle?.addEventListener('lostpointercapture', stopResize)
+    cleanupListeners = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', endPointer)
+      window.removeEventListener('pointercancel', endPointer)
+      window.removeEventListener('blur', stopResize)
+      handle?.removeEventListener('lostpointercapture', stopResize)
+      if (handle?.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId)
       resizing.value = false
       document.body.style.cursor = prevCursor
       document.body.style.userSelect = prevUserSelect
       writeStoredWidth(options.storageKey, width.value)
-    }
-
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onEnd)
-    window.addEventListener('pointercancel', onEnd)
-    cleanupListeners = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onEnd)
-      window.removeEventListener('pointercancel', onEnd)
     }
   }
 

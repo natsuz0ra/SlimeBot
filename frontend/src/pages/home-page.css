@@ -39,7 +39,6 @@
 
 .messages-section {
   background: var(--bg-main);
-  overflow-anchor: none;
   scrollbar-gutter: stable both-edges;
 }
 

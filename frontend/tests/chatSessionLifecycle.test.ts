@@ -713,15 +713,19 @@ test('creating the first session adopts its draft browser before selecting the n
 test('switching history while draft adoption is pending does not install a stale session', async t => {
   const store = useChatStore()
   t.after(() => store.disconnectSocket())
-  let finishAdoption!: () => void
+  const { promise: adoptionStarted, resolve: startAdoption } = Promise.withResolvers<void>()
+  const { promise: adoption, resolve: finishAdoption } = Promise.withResolvers<void>()
+  const close = t.mock.fn(async (_id: string) => {})
   window.slimebotDesktop = { browser: {
-    adoptDraft: () => new Promise<void>(resolve => { finishAdoption = resolve }),
+    adoptDraft: () => { startAdoption(); return adoption },
+    close,
   } }
   const creating = store.createSession()
-  await new Promise(resolve => setImmediate(resolve))
+  await adoptionStarted
   store.resetToNewSession()
   finishAdoption()
   assert.equal(await creating, undefined)
+  assert.deepEqual(close.mock.calls.map(call => call.arguments), [['new']])
   assert.equal(store.currentSessionId, undefined)
   assert.equal(store.creatingSession, false)
 })

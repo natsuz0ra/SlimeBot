@@ -44,7 +44,7 @@ import { filterSlashCommands, slashQuery, type SlashCommand, type WorkspaceComma
 import { composerModelTriggerLabels } from '@/utils/composerModelMenu'
 import { normalizePromptSuggestion, shouldShowPromptSuggestion } from '@/utils/promptSuggestion'
 import { useVoiceInput } from '@/composables/chat/useVoiceInput'
-import { formatRecordingDuration, insertTranscriptAtCursor, matchesVoiceShortcut, voicePressThreshold, voiceShortcutKey } from '@/utils/voiceInput'
+import { formatRecordingDuration, insertTranscriptAtCursor, matchesVoiceShortcut, voicePressThreshold, voiceShortcutReleased } from '@/utils/voiceInput'
 
 const props = defineProps<{
   modelValue: string
@@ -57,10 +57,13 @@ const props = defineProps<{
   subagentModelSelectOptions: SelectOption[]
   modelOptionsCount: number
   sendDisabled: boolean
+  sendBlocked: boolean
   stopDisabled: boolean
   isStreaming: boolean
   backgroundTasks?: BackgroundTaskData[]
   backgroundTaskCount?: number
+  stopBackgroundTask: (taskId: string) => Promise<boolean>
+  stopBackgroundTasks: () => boolean
   pendingFiles: File[]
   placeholder: string
   sessionId: string
@@ -80,8 +83,6 @@ const emit = defineEmits<{
   'update:modelValue': [value: string]
   send: []
   stop: []
-  stopBackground: []
-  stopBackgroundTask: [taskId: string]
   filesChange: [files: File[]]
   removeFile: [index: number]
   modelChange: [modelId: string]
@@ -188,14 +189,16 @@ function onVoiceCancelClick() {
   void nextTick(() => voiceButtonRef.value?.focus())
 }
 
-const showStopAction = computed(() => props.isStreaming && props.sendDisabled)
+const showStopAction = computed(() => props.isStreaming &&
+  (props.sendBlocked || (voiceInput.state === 'idle' && props.sendDisabled)))
 const primaryActionDisabled = computed(() => showStopAction.value ? props.stopDisabled :
-  voiceInput.state === 'idle' ? props.sendDisabled : false)
+  props.sendBlocked || (voiceInput.state === 'idle' && props.sendDisabled))
 const primaryActionLabel = computed(() => {
   if (showStopAction.value) return t('shortcutStopStream')
   return props.isStreaming ? t('steerSend') : t('send')
 })
 function requestSend() {
+  if (props.sendBlocked) return
   if (voiceInput.state === 'recording') {
     sendAfterDictation.value = true
     voiceInput.finish()
@@ -218,9 +221,10 @@ watch(() => voiceInput.failureRevision, () => {
 watch(() => voiceInput.cancellationRevision, () => {
   sendAfterDictation.value = false
 })
-let shortcutPress: { key: string; startedAt: number; startedRecording: boolean } | undefined
+let shortcutPress: { event: KeyboardEvent; startedAt: number; startedRecording: boolean } | undefined
 function onDictationShortcut(event: KeyboardEvent) {
-  if (props.planConfirmationVisible || voiceInput.blockedReason || event.isComposing ||
+  if (props.planConfirmationVisible || document.querySelector('[role="dialog"]') ||
+    voiceInput.blockedReason || event.isComposing ||
     !matchesVoiceShortcut(voiceInput.voiceStatus?.options?.shortcut ?? 'mod+shift+d', event)) return
   event.preventDefault()
   event.stopPropagation()
@@ -232,13 +236,13 @@ function onDictationShortcut(event: KeyboardEvent) {
     return
   }
   const startedRecording = voiceInput.state === 'idle'
-  shortcutPress = { key: voiceShortcutKey(event.key), startedAt: performance.now(), startedRecording }
+  shortcutPress = { event, startedAt: performance.now(), startedRecording }
   if (startedRecording) voiceInput.toggle()
   else if (voiceInput.state === 'recording') voiceInput.finish()
 }
 function onDictationShortcutUp(event: KeyboardEvent) {
   const press = shortcutPress
-  if (!press || event.isComposing || voiceShortcutKey(event.key) !== press.key) return
+  if (!press || event.isComposing || !voiceShortcutReleased(press.event, event)) return
   event.preventDefault()
   event.stopPropagation()
   shortcutPress = undefined
@@ -247,7 +251,8 @@ function onDictationShortcutUp(event: KeyboardEvent) {
 function onWindowBlur() {
   const press = shortcutPress
   shortcutPress = undefined
-  if (press?.startedRecording) voiceInput.finish()
+  if (press?.startedRecording && (voiceInput.voiceStatus?.options?.gesture === 'hold' ||
+    performance.now() - press.startedAt >= voicePressThreshold)) voiceInput.finish()
 }
 function onPrimaryAction() {
   if (showStopAction.value) {
@@ -622,7 +627,6 @@ function focusAtEnd() {
   syncCaret()
 }
 
-defineExpose({ focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences })
 
 function getFileExt(name: string) {
   const parts = name.split('.')
@@ -631,6 +635,7 @@ function getFileExt(name: string) {
 }
 
 const menuOpen = ref(false)
+defineExpose({ focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences, menuOpen })
 const menuTriggerRef = ref<HTMLButtonElement | null>(null)
 const modelMenuId = useId()
 const currentModel = computed(() => props.modelSelectOptions.find(option => option.value === props.selectedModelId))
@@ -681,8 +686,8 @@ onUnmounted(() => {
   <BackgroundTasksBar
     v-else-if="backgroundTasks && backgroundTasks.length > 0"
     :tasks="backgroundTasks"
-    @stop-task="emit('stopBackgroundTask', $event)"
-    @stop-all="emit('stopBackground')"
+    :stop-task="stopBackgroundTask"
+    :stop-all="stopBackgroundTasks"
   />
   <div class="input-container glass-card focus-ring rounded-xl">
     <FileMentionMenu
@@ -843,8 +848,11 @@ onUnmounted(() => {
           </button>
           <template v-if="voiceInput.state === 'recording'">
             <span class="composer-voice-dot" aria-hidden="true" />
+            <span v-if="voiceInput.interimTranscript" class="composer-voice-preview" role="status">
+              {{ voiceInput.interimTranscript }}
+            </span>
             <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(voiceInput.elapsedSeconds) }}</span>
-            <span class="composer-voice-wave" aria-hidden="true" v-tooltip="voiceInput.interimTranscript || undefined">
+            <span class="composer-voice-wave" aria-hidden="true">
               <span v-for="(level, index) in voiceInput.audioLevels" :key="index" :style="{ transform: `scaleY(${0.18 + level * 0.82})` }" />
             </span>
           </template>
@@ -1095,6 +1103,15 @@ onUnmounted(() => {
   border-radius: 2px;
   background: currentColor;
   opacity: .7;
+}
+
+.composer-voice-preview {
+  max-width: min(22vw, 180px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
 .composer-voice-timer {

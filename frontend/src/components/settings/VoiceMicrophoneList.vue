@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { ArrowDown, ArrowUp, X } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
+import { maxVoiceMicrophones } from '@/utils/voiceInput'
 
 const props = defineProps<{
   modelValue: string[]
@@ -11,6 +12,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
 const { t } = useI18n()
 const dragging = ref('')
+const reachedLimit = ref(false)
 
 const entries = computed(() => {
   const connected = new Map(props.devices.map(device => [device.deviceId, device]))
@@ -34,7 +36,8 @@ function reorder(source: string, target: string) {
   if (from < 0 || to < 0) return
   ids.splice(from, 1)
   ids.splice(to, 0, source)
-  emit('update:modelValue', ids)
+  reachedLimit.value = ids.length > maxVoiceMicrophones
+  emit('update:modelValue', ids.slice(0, maxVoiceMicrophones))
 }
 
 function move(id: string, offset: number) {
@@ -44,6 +47,7 @@ function move(id: string, offset: number) {
 }
 
 function forget(id: string) {
+  reachedLimit.value = false
   emit('update:modelValue', props.modelValue.filter(value => value !== id))
 }
 </script>
@@ -51,6 +55,9 @@ function forget(id: string) {
 <template>
   <div class="microphone-priority">
     <p class="settings-item-sub mb-1">{{ t('voiceMicrophonePriorityHint') }}</p>
+    <p v-if="reachedLimit" class="microphone-limit settings-item-sub" role="status">
+      {{ t('voiceMicrophoneCountLimit', { max: maxVoiceMicrophones }) }}
+    </p>
     <p v-if="!entries.length" class="settings-item-sub">{{ t('voiceMicrophoneMissing') }}</p>
     <ul v-else :aria-label="t('voiceMicrophonePriority')">
       <li v-for="(entry, index) in entries" :key="entry.id" :class="{ dragging: dragging === entry.id, disconnected: !entry.connected }"
@@ -70,6 +77,7 @@ function forget(id: string) {
 </template>
 
 <style scoped>
+.microphone-limit { color: var(--color-danger); }
 .microphone-priority { margin-block: 8px; }
 ul { border: 1px solid var(--card-border); border-radius: 10px; overflow: hidden; background: var(--glass-card); }
 li { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 7px 10px; font-size: 13px; line-height: 20px; transition: background-color 150ms ease, opacity 150ms ease; }

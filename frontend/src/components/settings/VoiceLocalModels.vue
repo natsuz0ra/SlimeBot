@@ -7,7 +7,7 @@ import type { SpeechLocalModel } from '@/types/desktopSpeech'
 import { localVoiceModels } from '@/utils/voiceModels'
 import { useToast } from '@/composables/useToast'
 
-const props = defineProps<{ modelValue: string; language: string; disabled: boolean }>()
+const props = defineProps<{ modelValue: string; language: string }>()
 const emit = defineEmits<{
   'update:modelValue': [value: string]
   catalog: [models: SpeechLocalModel[]]
@@ -24,12 +24,17 @@ const sort = ref('recommended')
 const installedOnly = ref('all')
 const loading = ref(true)
 const failed = ref(false)
+const busy = ref(new Set<string>())
 let generation = 0
 let unsubscribe: (() => void) | undefined
 const preferred = computed(() => props.language === 'auto' ? locale.value.split('-')[0]! : props.language.split('-')[0]!)
 const languages = computed(() => {
   const names = new Intl.DisplayNames([locale.value], { type: 'language' })
-  const values = [...new Set(models.value.flatMap(model => model.languages))].map(value => ({ value, label: names.of(value) ?? value }))
+  const values = [...new Set(models.value.flatMap(model => model.languages))].map(value => {
+    let label = value
+    try { label = names.of(value) ?? value } catch { /* Keep the catalog label for invalid tags. */ }
+    return { value, label }
+  })
   return [{ value: 'auto', label: t('voiceModelAllLanguages') }, ...values.sort((a, b) => a.label.localeCompare(b.label))]
 })
 const sortOptions = computed(() => [
@@ -66,8 +71,14 @@ async function refresh() {
   }
 }
 
+function progress(model: SpeechLocalModel) {
+  return model.size > 0 && Number.isFinite(model.received)
+    ? Math.floor(Math.max(0, Math.min(100, model.received / model.size * 100))) : 0
+}
+
 async function operate(action: 'download' | 'cancelDownload' | 'delete' | 'file' | 'directory', id: string) {
-  if (!speech || props.disabled) return
+  if (!speech || busy.value.has(id)) return
+  busy.value.add(id)
   try {
     const reply = await (action === 'file' || action === 'directory' ? speech.link(id, action === 'directory') : speech[action](id))
     if (reply.error) throw new Error(reply.error)
@@ -77,6 +88,8 @@ async function operate(action: 'download' | 'cancelDownload' | 'delete' | 'file'
     }
   } catch {
     toast.error(t('voiceNativeOperationFailed'))
+  } finally {
+    busy.value.delete(id)
   }
 }
 
@@ -134,22 +147,22 @@ onUnmounted(() => {
           </div>
           <div class="mt-1 flex flex-wrap items-center gap-1">
             <template v-if="model.state === 'installed'">
-              <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="disabled || modelValue === model.id"
+              <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="busy.has(model.id) || modelValue === model.id"
                 @click="emit('update:modelValue', model.id)">{{ t(modelValue === model.id ? 'voiceModelSelected' : 'voiceModelSelect') }}</button>
               <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1"
-                :disabled="disabled" @click="operate('delete', model.id)">{{ t('delete') }}</button>
+                :disabled="busy.has(model.id)" @click="operate('delete', model.id)">{{ t('delete') }}</button>
             </template>
             <template v-else-if="model.state === 'downloading' || model.state === 'verifying'">
-              <progress v-if="model.state === 'downloading'" :value="model.received" :max="model.size" :aria-label="t('voiceModelDownload')" />
+              <progress v-if="model.state === 'downloading'" :value="progress(model)" max="100" :aria-label="t('voiceModelDownload')" />
               <span class="settings-item-sub" role="status">{{ t(model.state === 'verifying' ? 'voiceModelVerifying' : 'voiceModelDownloading') }}
-                {{ model.state === 'downloading' ? `${Math.floor(model.received / model.size * 100)}%` : '' }}</span>
+                {{ model.state === 'downloading' ? `${progress(model)}%` : '' }}</span>
               <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1"
-                @click="operate('cancelDownload', model.id)">{{ t('cancel') }}</button>
+                :disabled="busy.has(model.id)" @click="operate('cancelDownload', model.id)">{{ t('cancel') }}</button>
             </template>
             <template v-else>
               <p v-if="model.state === 'failed'" class="settings-item-sub" role="status">{{ t('voiceNativeOperationFailed') }}</p>
               <button v-for="action in (['download', 'file', 'directory'] as const)" :key="action" type="button"
-                class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="disabled"
+                class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="busy.has(model.id)"
                 @click="operate(action, model.id)">{{ t({ download: 'voiceModelDownload', file: 'voiceModelLinkFile', directory: 'voiceModelLinkFolder' }[action]) }}</button>
             </template>
           </div>
@@ -160,12 +173,12 @@ onUnmounted(() => {
         <template v-if="silenceModel.state === 'downloading' || silenceModel.state === 'verifying'">
           <span class="settings-item-sub" role="status">{{ t(silenceModel.state === 'downloading' ? 'voiceModelDownloading' : 'voiceModelVerifying') }}</span>
           <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1"
-            @click="operate('cancelDownload', silenceModel.id)">{{ t('cancel') }}</button>
+            :disabled="busy.has(silenceModel.id)" @click="operate('cancelDownload', silenceModel.id)">{{ t('cancel') }}</button>
         </template>
         <template v-else>
-          <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="disabled"
+          <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="busy.has(silenceModel.id)"
             @click="operate('download', silenceModel.id)">{{ t('voiceModelDownload') }}</button>
-          <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="disabled"
+          <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="busy.has(silenceModel.id)"
             @click="operate('file', silenceModel.id)">{{ t('voiceModelLinkFile') }}</button>
           <span v-if="silenceModel.state === 'failed'" class="settings-item-sub" role="status">{{ t('voiceNativeOperationFailed') }}</span>
         </template>

@@ -350,7 +350,7 @@ onUnmounted(() => {
   padding: 5px 8px;
   border: 1px solid var(--card-border);
   border-radius: 999px;
-  background: var(--hover-bg);
+  background: var(--bg-hover);
   color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.25;
@@ -390,18 +390,18 @@ onUnmounted(() => {
   border-color: color-mix(in srgb, var(--color-success) 30%, transparent);
 }
 .computer-status[data-tone="danger"] {
-  color: var(--sb-danger, #dc2626);
-  background: color-mix(in srgb, var(--sb-danger, #dc2626) 9%, var(--card-bg));
-  border-color: color-mix(in srgb, var(--sb-danger, #dc2626) 30%, transparent);
+  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 9%, var(--card-bg));
+  border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
 }
 .computer-status[data-tone="warning"] {
-  color: var(--sb-warning, #a16207);
-  background: color-mix(in srgb, var(--sb-warning, #a16207) 9%, var(--card-bg));
-  border-color: color-mix(in srgb, var(--sb-warning, #a16207) 30%, transparent);
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 9%, var(--card-bg));
+  border-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
 }
-.computer-pill:not(.computer-status)[data-tone="success"], [data-status="pass"] { color: var(--sb-success, #16a34a); }
-.computer-pill:not(.computer-status)[data-tone="danger"], [data-status="fail"] { color: var(--sb-danger, #dc2626); }
-.computer-pill:not(.computer-status)[data-tone="warning"], [data-status="warn"] { color: var(--sb-warning, #a16207); }
+.computer-pill:not(.computer-status)[data-tone="success"], [data-status="pass"] { color: var(--color-success); }
+.computer-pill:not(.computer-status)[data-tone="danger"], [data-status="fail"] { color: var(--color-danger); }
+.computer-pill:not(.computer-status)[data-tone="warning"], [data-status="warn"] { color: var(--color-warning); }
 [data-status="skip"] { color: var(--text-muted); }
 .computer-progress {
   display: grid;
@@ -463,13 +463,13 @@ onUnmounted(() => {
   color: white;
 }
 .computer-danger {
-  border-color: color-mix(in srgb, var(--sb-danger, #dc2626) 30%, var(--card-border));
-  background: color-mix(in srgb, var(--sb-danger, #dc2626) 7%, var(--card-bg));
-  color: var(--sb-danger, #dc2626);
+  border-color: color-mix(in srgb, var(--color-danger) 30%, var(--card-border));
+  background: color-mix(in srgb, var(--color-danger) 7%, var(--card-bg));
+  color: var(--color-danger);
 }
 .computer-danger:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--sb-danger, #dc2626) 48%, var(--card-border));
-  background: color-mix(in srgb, var(--sb-danger, #dc2626) 13%, var(--card-bg));
+  border-color: color-mix(in srgb, var(--color-danger) 48%, var(--card-border));
+  background: color-mix(in srgb, var(--color-danger) 13%, var(--card-bg));
 }
 .computer-error, .computer-hint {
   padding: 8px 10px;
@@ -482,7 +482,7 @@ onUnmounted(() => {
   gap: 7px;
   align-items: flex-start;
   background: rgba(239, 68, 68, .09);
-  color: var(--sb-danger, #dc2626);
+  color: var(--color-danger);
 }
 .computer-error svg { flex-shrink: 0; }
 .computer-metadata {
@@ -499,7 +499,7 @@ onUnmounted(() => {
   padding: 9px 10px;
   border: 1px solid var(--card-border);
   border-radius: 9px;
-  background: var(--hover-bg);
+  background: var(--bg-hover);
 }
 .computer-metadata-grid dt {
   color: var(--text-muted);

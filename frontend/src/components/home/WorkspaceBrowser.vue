@@ -18,17 +18,18 @@ const errorMessages = {
 } as const
 
 let frame = 0
+let revealTimer: number | undefined
 let editing = false
 let observer: ResizeObserver | undefined
 let unsubscribe: (() => void) | undefined
 
 function applyState(next: BrowserState) {
   state.value = next
-  if (!editing && !next.error) address.value = next.url
+  if (!editing) address.value = next.url
 }
 
 function updateBounds() {
-  if (frame) return
+  if (frame || props.obscured || revealTimer !== undefined) return
   frame = window.requestAnimationFrame(() => {
     frame = 0
     const rect = viewport.value?.getBoundingClientRect()
@@ -40,12 +41,23 @@ function updateBounds() {
 function run(action: BrowserAction, value?: string) {
   editing = false
   void browser?.action(props.sessionId, action, value).catch(() => {
-    state.value = { ...state.value, loading: false, error: 'loadFailed' }
+    applyState({ ...state.value, loading: false, error: 'loadFailed' })
   })
 }
 
 function editAddress() {
   editing = true
+}
+
+function resetAddress() {
+  editing = false
+  address.value = state.value.url
+}
+
+function hideBrowser() {
+  window.cancelAnimationFrame(frame)
+  frame = 0
+  void browser?.setBounds(props.sessionId, null).catch(() => {})
 }
 
 onMounted(() => {
@@ -65,15 +77,26 @@ onMounted(() => {
   updateBounds()
 })
 
-watch(() => props.obscured, updateBounds, { flush: 'post' })
+watch(() => props.obscured, (obscured) => {
+  window.clearTimeout(revealTimer)
+  revealTimer = undefined
+  if (obscured) {
+    hideBrowser()
+  } else {
+    revealTimer = window.setTimeout(() => {
+      revealTimer = undefined
+      updateBounds()
+    }, 190)
+  }
+}, { flush: 'sync' })
 
 onBeforeUnmount(() => {
   unsubscribe?.()
   unsubscribe = undefined
   observer?.disconnect()
   window.removeEventListener('resize', updateBounds)
-  window.cancelAnimationFrame(frame)
-  void browser?.setBounds(props.sessionId, null).catch(() => {})
+  window.clearTimeout(revealTimer)
+  hideBrowser()
 })
 </script>
 
@@ -90,7 +113,8 @@ onBeforeUnmount(() => {
         <component :is="state.loading ? X : RotateCw" :size="15" aria-hidden="true" />
       </button>
       <input v-model="address" type="text" inputmode="url" autocomplete="off" spellcheck="false"
-        class="browser-address" :placeholder="t('browserAddress')" :aria-label="t('browserAddress')" @input="editAddress" />
+        class="browser-address" :placeholder="t('browserAddress')" :aria-label="t('browserAddress')"
+        @input="editAddress" @blur="resetAddress" @keydown.escape.stop.prevent="resetAddress" />
       <button type="button" class="desktop-icon" :aria-label="t('browserClose')" v-tooltip="t('browserClose')"
         @click="emit('close')"><X :size="16" aria-hidden="true" /></button>
     </form>
@@ -106,7 +130,17 @@ onBeforeUnmount(() => {
 .browser-toolbar { display: flex; align-items: center; gap: 3px; padding: 5px 7px; border-bottom: 1px solid var(--border-subtle); }
 .browser-toolbar button { flex-shrink: 0; }
 .browser-toolbar button:disabled { opacity: .38; pointer-events: none; }
-.browser-address { width: 100%; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--border-subtle); border-radius: 7px; background: var(--bg-subtle); color: var(--text-primary); font-size: 12px; }
+.browser-address {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+}
 .browser-address:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
 .browser-viewport { display: grid; flex: 1; min-height: 0; place-items: center; margin-inline-start: 6px; }
 .browser-message { margin: 16px; color: var(--text-muted); font-size: 13px; text-align: center; text-wrap: pretty; }

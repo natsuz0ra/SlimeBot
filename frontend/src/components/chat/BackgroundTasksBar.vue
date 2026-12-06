@@ -6,11 +6,8 @@ import type { BackgroundTaskData } from '@/api/chatSocket'
 
 const props = defineProps<{
   tasks: BackgroundTaskData[]
-}>()
-
-const emit = defineEmits<{
-  stopTask: [taskId: string]
-  stopAll: []
+  stopTask: (taskId: string) => Promise<boolean>
+  stopAll: () => boolean
 }>()
 
 const { t } = useI18n()
@@ -43,17 +40,20 @@ function taskTitle(task: BackgroundTaskData) {
   return task.processId || task.taskId
 }
 
-function stopOne(taskId: string) {
+async function stopOne(taskId: string) {
   if (stoppingIds.value.has(taskId)) return
   stoppingIds.value.add(taskId)
-  emit('stopTask', taskId)
+  try {
+    if (await props.stopTask(taskId)) return
+  } catch {
+    // A failed request leaves the task available to stop again.
+  }
+  stoppingIds.value.delete(taskId)
 }
 
-function stopAll() {
-  for (const task of props.tasks) {
-    stoppingIds.value.add(task.taskId)
-  }
-  emit('stopAll')
+function stopAllTasks() {
+  if (!props.stopAll()) return
+  for (const task of props.tasks) stoppingIds.value.add(task.taskId)
 }
 
 function onGlobalClick(e: MouseEvent) {
@@ -64,7 +64,9 @@ function onGlobalClick(e: MouseEvent) {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && open.value) {
+  if (e.key === 'Escape' && open.value && !e.defaultPrevented) {
+    e.preventDefault()
+    e.stopPropagation()
     open.value = false
   }
 }
@@ -113,12 +115,12 @@ onUnmounted(() => {
             v-if="tasks.length > 1"
             type="button"
             class="bg-tasks-stop-all rounded-md px-2 py-0.5 text-[11px] font-medium cursor-pointer"
-            @click="stopAll"
+            @click="stopAllTasks"
           >
             {{ t('backgroundTaskStopAll') }}
           </button>
         </div>
-        <div class="bg-tasks-list sb-scrollbar max-h-[220px] overflow-y-auto p-1.5">
+        <div class="bg-tasks-list sb-scrollbar max-h-[min(220px,36dvh)] overflow-y-auto p-1.5">
           <div
             v-for="task in tasks"
             :key="task.taskId"
@@ -168,8 +170,8 @@ onUnmounted(() => {
 }
 .bg-tasks-trigger:focus-visible {
   outline: none;
+  box-shadow: inset 0 0 0 2px var(--sb-brand);
 }
-.bg-tasks-trigger:focus-visible,
 .bg-tasks-kill:focus-visible,
 .bg-tasks-stop-all:focus-visible {
   box-shadow: 0 0 0 2px var(--sb-brand);
@@ -190,6 +192,7 @@ onUnmounted(() => {
   background: var(--glass-composer);
   backdrop-filter: blur(20px) saturate(125%);
   border: 1px solid var(--input-border);
+  box-shadow: 0 5px 16px rgb(0 0 0 / 12%);
 }
 .bg-tasks-popover-header {
   color: var(--text-primary);
@@ -221,7 +224,7 @@ onUnmounted(() => {
 }
 .bg-tasks-kill:hover:not(:disabled) {
   background: rgba(239, 68, 68, 0.14);
-  color: #dc2626;
+  color: var(--color-danger);
 }
 .bg-tasks-pop-enter-active,
 .bg-tasks-pop-leave-active {

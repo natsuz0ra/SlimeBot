@@ -2,22 +2,23 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
-import { voiceShortcutFromEvent } from '@/utils/voiceInput'
+import { splitVoiceShortcut, voiceShortcutFromEvent } from '@/utils/voiceInput'
 
 const props = defineProps<{ modelValue: string; disabled?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const { t } = useI18n()
 const isMac = /Mac/i.test(navigator.platform)
-const keyLabels: Record<string, string> = { mod: isMac ? '⌘' : 'Ctrl', shift: 'Shift', alt: isMac ? 'Option' : 'Alt', space: 'Space' }
+const keyLabels: Record<string, string> = { mod: isMac ? '⌘' : 'Ctrl', shift: 'Shift', alt: isMac ? 'Option' : 'Alt', space: 'Space', plus: '+' }
 const shortcutLabel = computed(() => props.modelValue
-  ? props.modelValue.split('+').map(key => keyLabels[key] ?? key.toUpperCase()).join(' + ')
+  ? splitVoiceShortcut(props.modelValue).map(key => keyLabels[key] ?? key.toUpperCase()).join(' + ')
   : '')
 
 function capture(event: KeyboardEvent) {
-  if (props.disabled || event.isComposing) return
+  const hasChordModifier = event.ctrlKey || event.metaKey || event.altKey
+  if (props.disabled || event.isComposing || event.key === 'Tab' || (event.key === 'Escape' && !hasChordModifier)) return
   event.preventDefault()
   event.stopPropagation()
-  if ((event.key === 'Backspace' || event.key === 'Delete') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+  if ((event.key === 'Backspace' || event.key === 'Delete') && !hasChordModifier && !event.shiftKey) {
     emit('update:modelValue', '')
     return
   }

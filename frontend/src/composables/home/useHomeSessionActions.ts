@@ -187,7 +187,8 @@ export function useHomeSessionActions(options: {
 
   async function sendMessage() {
     if (sendDisabled.value) return
-    if (!store.waiting) {
+    const wasWaiting = store.waiting
+    if (!wasWaiting) {
       store.focusedMessageId = ''
       scrollState.queueScrollMessagesToBottom(true)
     }
@@ -202,6 +203,7 @@ export function useHomeSessionActions(options: {
       showWarning(t('sendBlockedOffline'))
       return
     }
+    if (!wasWaiting) scrollState.queueScrollMessagesToBottom(true)
     uiState.inputValue.value = ''
     uiState.pendingFiles.value = []
     drafts.clear(drafts.ownerId.value)

@@ -30,13 +30,17 @@ const { t } = useI18n()
 const learningLabel = useId()
 const learningHint = useId()
 const list = ref<HTMLElement>()
+let lastFocusedSkillId: string | undefined
 
 watch([list, () => props.focusedSkillId, () => props.skillsRows], ([el, skillId]) => {
-  if (!el || !skillId) return
+  if (!skillId) lastFocusedSkillId = undefined
+  if (!el || !skillId || skillId === lastFocusedSkillId) return
   const row = Array.from(el.querySelectorAll<HTMLElement>('[data-skill-id]'))
     .find(item => item.dataset.skillId === skillId)
-  row?.focus({ preventScroll: true })
-  row?.scrollIntoView({ block: 'nearest' })
+  if (!row) return
+  lastFocusedSkillId = skillId
+  row.focus({ preventScroll: true })
+  row.scrollIntoView({ block: 'nearest' })
 }, { flush: 'post' })
 
 function readChecked(event: Event) {

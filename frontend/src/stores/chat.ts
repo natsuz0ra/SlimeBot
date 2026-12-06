@@ -308,7 +308,10 @@ export const useChatStore = defineStore('chat', () => {
       const browser = window.slimebotDesktop?.browser
       if (browser?.adoptDraft) {
         await browser.adoptDraft(item.id).catch(() => {})
-        if (generation !== historyGeneration) return undefined
+        if (generation !== historyGeneration) {
+          if (currentSessionId.value !== item.id) void browser.close(item.id).catch(() => {})
+          return undefined
+        }
       }
       runtime.sessionId.value = item.id
       sessionRuntimes.set(item.id, runtime)

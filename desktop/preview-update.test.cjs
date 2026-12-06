@@ -12,18 +12,39 @@ const ttl = 15 * 60 * 1000
 const mainSource = readFileSync(join(__dirname, 'main.cjs'), 'utf8')
 const preloadSource = readFileSync(join(__dirname, 'preload.cjs'), 'utf8')
 
-function setupDesktop(t, { version = '2.0.9', env = {}, signed = false, backendProcess } = {}) {
+function setupDesktop(t, {
+  version = '2.0.9',
+  env = {},
+  signed = false,
+  autoUpdate = false,
+  isPackaged = true,
+  platform = 'win32',
+  backendConnection,
+  macUpdater,
+  reconnectRenderer,
+  updateResources = {},
+} = {}) {
   let now = Date.parse('2026-12-05T00:00:00Z')
   const origin = 'http://127.0.0.1:1234'
   const sender = { mainFrame: { url: `${origin}/` } }
   const handlers = new Map()
   const autoUpdater = new EventEmitter()
+  autoUpdater.checkForUpdates = t.mock.fn(async () => null)
+  autoUpdater.downloadUpdate = t.mock.fn(async () => [])
   autoUpdater.quitAndInstall = t.mock.fn()
   const showMessageBox = t.mock.fn(async () => ({ response: 1 }))
   const scheduleTimeout = t.mock.fn()
+  const hideWindow = t.mock.fn()
+  const loadURL = t.mock.fn()
+  const exit = t.mock.fn()
+  const installMacUpdate = t.mock.fn(async () => {})
+  const createMacUpdater = t.mock.fn(() => macUpdater)
+  const cliStatus = t.mock.fn(() => ({ supported: platform === 'darwin', status: 'not_installed' }))
+  const installCLI = t.mock.fn(() => ({ supported: true, status: 'installed' }))
+  const uninstallCLI = t.mock.fn(() => ({ supported: true, status: 'not_installed' }))
   let desktop
   const electron = {
-    app: { getVersion: () => version, requestSingleInstanceLock: () => false, quit() {} },
+    app: { isPackaged, getVersion: () => version, getPath: name => `/test/${name}`, requestSingleInstanceLock: () => false, quit() {}, exit },
     dialog: { showMessageBox },
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
     ipcRenderer: { invoke: (channel, ...args) => handlers.get(channel)({ sender, senderFrame: sender.mainFrame }, ...args) },
@@ -34,24 +55,39 @@ function setupDesktop(t, { version = '2.0.9', env = {}, signed = false, backendP
     require: name => {
       if (name === 'electron') return electron
       if (name === 'electron-updater') return { autoUpdater }
-      if (name === './package.json') return { slimebotSigned: signed }
+      if (name === './package.json') return { slimebotSigned: signed, slimebotAutoUpdate: autoUpdate }
+      if (name === './mac-updater.cjs') return { createMacUpdater, installAndRestart: installMacUpdate }
+      if (name === './mac-cli.cjs') return {
+        inspectMacCLI: cliStatus, installMacCLI: installCLI, uninstallMacCLI: uninstallCLI, readMacLoginPath: async () => '/bin',
+      }
       return require(name)
     },
-    process: { env, platform: 'win32' },
+    process: { env, platform, pid: 123, execPath: '/Applications/SlimeBot.app/Contents/MacOS/SlimeBot' },
     Date: class extends Date { static now() { return now } },
-    AbortSignal, URL, fetch, origin, sender, backendProcess, setTimeout: scheduleTimeout,
+    AbortSignal, URL, fetch, origin, sender, backendConnection, hideWindow, loadURL, reconnectRenderer, updateResources,
+    setTimeout: scheduleTimeout,
   }
   runInNewContext(`${mainSource}
-    window = { webContents: sender }
-    backend = backendProcess
+    window = { webContents: sender, hide: hideWindow, loadURL }
+    backend = backendConnection
     backendOrigin = rendererOrigin = origin
+    browserHost = updateResources.browserHost
+    browserBridge = updateResources.browserBridge
+    speech = updateResources.speech
+    if (reconnectRenderer) startRenderer = async () => {
+      rendererOrigin = backendOrigin = await reconnectRenderer()
+      return rendererOrigin
+    }
     registerUpdates()
+    registerMacCLI()
   `, context, { filename: 'main.cjs' })
   runInNewContext(preloadSource, context, { filename: 'preload.cjs' })
   return {
     check: desktop.updateCheck,
+    job: desktop.updateJob,
     apply: desktop.updateApply,
-    autoUpdater, showMessageBox, scheduleTimeout,
+    autoUpdater, createMacUpdater, installMacUpdate, showMessageBox, scheduleTimeout, hideWindow, loadURL, exit,
+    cli: desktop.cli, handlers, cliStatus, installCLI, uninstallCLI,
     fetch,
     now: () => now,
     advance: ms => { now += ms },
@@ -117,13 +153,13 @@ test('API rate limiting resolves the web release and skips the API until reset',
     latest: 'v2.1.0',
     updateAvailable: true,
     canApply: false,
-    reason: 'Unsigned preview: download the installer from Releases',
+    reason: 'In-app updates are unavailable on this platform; download the installer from Releases',
     releaseName: 'v2.1.0',
     releaseNotes: '',
     releaseUrl: `https://github.com${tagPath}%762.1.0`,
     publishedAt: '',
     assetName: '',
-    manualHint: 'Unsigned preview: download the installer from Releases',
+    manualHint: 'In-app updates are unavailable on this platform; download the installer from Releases',
   })
   assert.equal(app.headers(0).Authorization, 'Bearer gh-token')
   assert.deepEqual(app.headers(1), { 'User-Agent': 'SlimeBot-Desktop' })
@@ -193,29 +229,190 @@ test('preview check compares stable version components numerically', async t => 
   }
 })
 
-test('signed desktop confirms a ready update and stops the backend before silent install and restart', async t => {
-  const child = new EventEmitter()
-  child.exitCode = null
-  child.stdin = { end: t.mock.fn(() => child.emit('stopping')) }
-  const app = setupDesktop(t, { signed: true, backendProcess: child })
-  app.autoUpdater.emit('update-downloaded')
+test('unsigned Windows desktop enables in-app download progress and silent install over local host', async t => {
+  const events = []
+  let finishShutdown
+  const backendConnection = {
+    detach: t.mock.fn(async () => { events.push('detach') }),
+    shutdown: t.mock.fn(() => new Promise(resolve => {
+      events.push('shutdown')
+      finishShutdown = resolve
+    })),
+  }
+  let finishDownload
+  const app = setupDesktop(t, { version: '2.2.0', autoUpdate: true, signed: false, backendConnection })
+  app.autoUpdater.checkForUpdates.mock.mockImplementationOnce(async () => {
+    const info = {
+      version: '2.2.1',
+      releaseDate: '2026-12-06T08:00:00Z',
+      releaseNotes: '<ul><li><strong>Fix</strong>: enable updates</li></ul><hr><ul><li><strong>修复</strong>：启用更新</li></ul>',
+    }
+    app.autoUpdater.emit('update-available', info)
+    return { updateInfo: info }
+  })
+  app.fetch.mock.mockImplementationOnce(() => apiRelease('v2.2.1'))
+  const checked = await app.check(true)
+  assert.equal(checked.canApply, true)
+  assert.equal(checked.updateAvailable, true)
+  assert.equal(checked.latest, 'v2.2.1')
+  assert.equal(checked.releaseNotes, 'Release notes')
 
-  const stopping = once(child, 'stopping')
+  app.autoUpdater.downloadUpdate.mock.mockImplementationOnce(() => new Promise(resolve => { finishDownload = resolve }))
+  const started = await app.apply()
+  assert.equal(started.phase, 'downloading')
+  assert.equal(started.target, 'v2.2.1')
+  assert.equal(app.autoUpdater.downloadUpdate.mock.callCount(), 1)
+  assert.equal((await app.apply()).phase, 'downloading')
+  assert.equal(app.autoUpdater.downloadUpdate.mock.callCount(), 1)
+
+  app.autoUpdater.emit('download-progress', { transferred: 50, total: 100, percent: 50.9 })
+  assert.equal((await app.job()).progressPercent, 50)
+
+  finishDownload([])
+  app.autoUpdater.emit('update-downloaded')
+  assert.equal((await app.job()).phase, 'ready')
+
   const applying = app.apply()
-  await stopping
+  await new Promise(resolve => setImmediate(resolve))
   assert.equal(app.showMessageBox.mock.callCount(), 1)
   assert.equal(app.showMessageBox.mock.calls[0].arguments[1].message, 'Install update and restart?')
-  assert.equal(child.stdin.end.mock.callCount(), 1)
-  assert.deepEqual(app.scheduleTimeout.mock.calls.map(call => call.arguments[1]), [6000])
+  assert.deepEqual(events, ['detach', 'shutdown'])
   assert.equal(app.autoUpdater.quitAndInstall.mock.callCount(), 0)
 
-  child.exitCode = 0
-  child.emit('exit', 0)
+  finishShutdown()
   assert.equal((await applying).phase, 'installing')
-  assert.deepEqual(app.scheduleTimeout.mock.calls.map(call => call.arguments[1]), [6000, 100])
-  assert.equal(app.autoUpdater.quitAndInstall.mock.callCount(), 0)
-
-  const [install] = app.scheduleTimeout.mock.calls[1].arguments
+  assert.deepEqual(app.scheduleTimeout.mock.calls.map(call => call.arguments[1]), [100])
+  const [install] = app.scheduleTimeout.mock.calls[0].arguments
   install()
   assert.deepEqual(app.autoUpdater.quitAndInstall.mock.calls.map(call => [...call.arguments]), [[true, true]])
+})
+
+test('auto-update falls back to formatted updater HTML notes when GitHub API fails', async t => {
+  const app = setupDesktop(t, { version: '2.2.0', autoUpdate: true, signed: false })
+  app.autoUpdater.checkForUpdates.mock.mockImplementationOnce(async () => {
+    const info = {
+      version: '2.2.1',
+      releaseNotes: '<ul><li><strong>Fix</strong>: <code>updater</code></li></ul><hr><ul><li><strong>修复</strong>：自动更新</li></ul>',
+    }
+    app.autoUpdater.emit('update-available', info)
+    return { updateInfo: info }
+  })
+  app.fetch.mock.mockImplementationOnce(() => new Response('Unavailable', { status: 503 }))
+  const checked = await app.check(true)
+  assert.equal(checked.canApply, true)
+  assert.match(checked.releaseNotes, /- \*\*Fix\*\*: `updater`/)
+  assert.match(checked.releaseNotes, /------/)
+  assert.match(checked.releaseNotes, /- \*\*修复\*\*：自动更新/)
+})
+
+test('development mode and older unsigned macOS builds keep the manual fallback', async t => {
+  const devApp = setupDesktop(t, { version: '2.2.0', autoUpdate: true, signed: true, platform: 'darwin', isPackaged: false })
+  devApp.fetch.mock.mockImplementationOnce(() => apiRelease('v2.2.1'))
+  const devCheck = await devApp.check(true)
+  assert.equal(devCheck.canApply, false)
+  assert.match(devCheck.reason, /development mode/)
+
+  const macApp = setupDesktop(t, { version: '2.2.0', platform: 'darwin' })
+  macApp.fetch.mock.mockImplementationOnce(() => apiRelease('v2.2.1'))
+  const macCheck = await macApp.check(true)
+  assert.equal(macCheck.canApply, false)
+  assert.match(macCheck.reason, /unavailable on this platform/)
+  for (const app of [devApp, macApp]) {
+    assert.equal(app.createMacUpdater.mock.callCount(), 0)
+    assert.equal(app.autoUpdater.checkForUpdates.mock.callCount(), 0)
+  }
+})
+
+test('signed macOS uses electron-updater', async t => {
+  const app = setupDesktop(t, { version: '2.2.0', signed: true, platform: 'darwin' })
+  app.autoUpdater.checkForUpdates.mock.mockImplementationOnce(async () => {
+    const info = { version: '2.2.1' }
+    app.autoUpdater.emit('update-available', info)
+    return { updateInfo: info }
+  })
+  app.fetch.mock.mockImplementationOnce(() => apiRelease('v2.2.1'))
+  assert.equal((await app.check()).canApply, true)
+  assert.equal(app.createMacUpdater.mock.callCount(), 0)
+  assert.equal((await app.apply()).phase, 'downloading')
+  assert.equal(app.autoUpdater.downloadUpdate.mock.callCount(), 1)
+})
+
+test('unsigned macOS downloads and installs through the self-updater', async t => {
+  const events = []
+  const staged = { appPath: '/Applications/SlimeBot.app', stagingDir: '/test/temp/stage', stagedAppPath: '/test/temp/stage/extracted/SlimeBot.app' }
+  const macUpdater = {
+    check: t.mock.fn(async () => ({ latest: 'v2.2.1', canApply: true })),
+    download: t.mock.fn(onProgress => new Promise(resolve => {
+      onProgress({ transferred: 12, total: 25, percent: 48 })
+      finishDownload = () => resolve(staged)
+    })),
+  }
+  let finishDownload
+  const app = setupDesktop(t, {
+    version: '2.2.0', autoUpdate: true, platform: 'darwin', macUpdater,
+    backendConnection: { detach: async () => { events.push('detach') }, shutdown: async () => { events.push('shutdown') } },
+    updateResources: {
+      browserHost: { dispose: () => { events.push('dispose') } }, browserBridge: { close: () => { events.push('close bridge') } },
+      speech: { close: async () => { events.push('close speech') } },
+    },
+  })
+  app.installMacUpdate.mock.mockImplementationOnce(async () => { events.push('launch helper') })
+  assert.equal((await app.check()).latest, 'v2.2.1')
+  const [{ releaseNotes }] = app.createMacUpdater.mock.calls[0].arguments
+  app.fetch.mock.mockImplementationOnce(() => apiRelease('v2.2.1'))
+  assert.equal(await releaseNotes('v2.2.1'), 'Release notes')
+  assert.equal((await app.apply()).phase, 'downloading')
+  assert.equal((await app.job()).progressPercent, 48)
+  assert.equal((await app.apply()).phase, 'downloading')
+  assert.equal(macUpdater.download.mock.callCount(), 1)
+  assert.equal(app.autoUpdater.checkForUpdates.mock.callCount(), 0)
+  assert.equal(app.autoUpdater.downloadUpdate.mock.callCount(), 0)
+  finishDownload()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal((await app.job()).phase, 'ready')
+  assert.equal((await app.apply()).phase, 'installing')
+  assert.deepEqual(events, ['detach', 'shutdown', 'dispose', 'close bridge', 'close speech', 'launch helper'])
+  assert.deepEqual({ ...app.installMacUpdate.mock.calls[0].arguments[0] }, { ...staged, pid: 123 })
+  assert.equal(app.exit.mock.callCount(), 0)
+  app.scheduleTimeout.mock.calls[0].arguments[0]()
+  assert.deepEqual([...app.exit.mock.calls[0].arguments], [0])
+  assert.equal(app.autoUpdater.quitAndInstall.mock.callCount(), 0)
+})
+
+test('macOS update recovery reconnects after backend or elevation failures and allows retrying the same staged app', async t => {
+  const reconnectRenderer = t.mock.fn(async () => 'http://127.0.0.1:1234')
+  const shutdown = t.mock.fn(async () => { throw new Error('backend shutdown failed') })
+  const macUpdater = { check: async () => ({ latest: 'v2.2.1', canApply: true }), download: t.mock.fn(async () => ({})) }
+  const app = setupDesktop(t, {
+    autoUpdate: true, platform: 'darwin', macUpdater, reconnectRenderer,
+    backendConnection: { detach: async () => {}, shutdown },
+  })
+  await app.check()
+  await app.apply()
+  await new Promise(resolve => setImmediate(resolve))
+  const backendFailure = await app.apply()
+  assert.equal(backendFailure.phase, 'ready')
+  assert.equal(backendFailure.error, 'backend shutdown failed')
+  assert.equal(app.installMacUpdate.mock.callCount(), 0)
+  app.installMacUpdate.mock.mockImplementationOnce(async () => { throw new Error('Administrator authorization was canceled') })
+  const elevationFailure = await app.apply()
+  assert.equal(elevationFailure.phase, 'ready')
+  assert.match(elevationFailure.error, /canceled/)
+  assert.equal(reconnectRenderer.mock.callCount(), 2)
+  assert.equal(app.scheduleTimeout.mock.callCount(), 0)
+  assert.match(app.showMessageBox.mock.calls.at(-1).arguments[1].detail, /canceled/)
+  assert.equal((await app.apply()).phase, 'installing')
+  assert.equal(macUpdater.download.mock.callCount(), 1)
+})
+
+test('macOS CLI preload methods use verified desktop IPC handlers', async t => {
+  const app = setupDesktop(t, { platform: 'darwin' })
+  assert.equal(Object.isFrozen(app.cli), true)
+  for (const [action, spy] of [['status', app.cliStatus], ['install', app.installCLI], ['uninstall', app.uninstallCLI]]) {
+    await assert.rejects(app.handlers.get(`desktop:cli-${action}`)({ sender: {} }), /Untrusted desktop request/)
+    assert.equal(spy.mock.callCount(), 0)
+    await app.cli[action]()
+    assert.equal(spy.mock.callCount(), 1)
+    assert.equal(spy.mock.calls[0].arguments[0].loginPath, '/bin')
+  }
 })

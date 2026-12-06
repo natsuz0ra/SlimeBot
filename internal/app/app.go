@@ -135,6 +135,7 @@ func newApp(cfg config.Config, mode, desktopToken string, browser *browserBridge
 	}
 	if host != nil {
 		httpController.SetDaemonDBPath(cfg.DBPath)
+		host.core = core
 		host.cliToken = cliToken
 		host.desktopToken = desktopToken
 		core.ChatService.SetBrowserService(&host.browser)

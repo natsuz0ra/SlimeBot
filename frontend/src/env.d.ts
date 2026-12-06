@@ -17,6 +17,7 @@ interface Window {
     updateCheck: (force?: boolean) => Promise<import('@/types/update').UpdateCheckResult>
     updateJob: () => Promise<import('@/types/update').UpdateJobStatus>
     updateApply: () => Promise<import('@/types/update').UpdateJobStatus>
+    cli?: import('@/types/desktopCLI').DesktopCLI
     chooseWorkingDirectory: (currentPath?: string) => Promise<string>
     notify?: (body: string) => Promise<boolean>
     writeClipboard?: (text: string) => Promise<void>

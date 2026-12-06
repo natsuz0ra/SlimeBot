@@ -37,6 +37,7 @@ type HostController interface {
 	RegisterBrowser(http.ResponseWriter, *http.Request)
 	UnregisterBrowser(http.ResponseWriter, *http.Request)
 	Shutdown(http.ResponseWriter, *http.Request)
+	ACP(http.ResponseWriter, *http.Request)
 	DesktopAttached() bool
 }
 
@@ -63,6 +64,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 		desktop.Put("/api/desktop/browser-bridge", rc.Host.RegisterBrowser)
 		desktop.Delete("/api/desktop/browser-bridge", rc.Host.UnregisterBrowser)
 		desktop.Post("/api/host/shutdown", rc.Host.Shutdown)
+		r.With(middleware.RequireLocalToken(rc.CLIToken, ""), middleware.DaemonCLIWorkspace).Get("/ws/acp", rc.Host.ACP)
 	}
 
 	// REST API

@@ -9,6 +9,7 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { CircleAlert, CircleCheck, Globe, Monitor, Terminal } from 'lucide-vue-next'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import type { LanguageCode } from '@/composables/useLanguagePreference'
+import type { DesktopCLI, MacCLIStatus } from '@/types/desktopCLI'
 import type { ProxyTestResult, SandboxMode } from '@/types/settings'
 import { getTerminalStatus, updateTerminalSettings, type TerminalStatus } from '@/api/terminal'
 import { useTerminalStore } from '@/stores/terminal'
@@ -59,6 +60,21 @@ const shellDraft = ref('')
 const savingTerminal = ref(false)
 const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDesktop?.getCloseBehavior)
 const desktopPlatform = typeof window !== 'undefined' ? window.slimebotDesktop?.platform : undefined
+const desktopCLI = desktopPlatform === 'darwin' ? window.slimebotDesktop?.cli : undefined
+const isMacDesktop = desktopPlatform === 'darwin' && Boolean(desktopCLI)
+const cliStatus = ref<MacCLIStatus>()
+const cliAction = ref<keyof DesktopCLI>()
+const cliPath = computed(() => cliStatus.value?.conflictPath || cliStatus.value?.linkPath)
+const cliHint = computed(() => {
+  const cli = cliStatus.value
+  if (!cli) return ''
+  if (!cli.supported) return t('basicCliUnavailable')
+  if (cli.status === 'relocate_required') return t('basicCliRelocateHint')
+  if (cli.status === 'conflict') return t('basicCliConflictHint')
+  if (cli.needsShellReload) return t('basicCliShellReload', { path: cli.profilePath })
+  if (cli.status === 'installed' && !cli.inPath) return t('basicCliPathHint')
+  return ''
+})
 const isWindows = desktopPlatform ? desktopPlatform === 'win32' : typeof navigator !== 'undefined' &&
   (/^win/i.test(navigator.platform) || /\bWindows\b/i.test(navigator.userAgent))
 const closeBehavior = ref<'ask' | 'tray' | 'quit'>('ask')
@@ -113,9 +129,32 @@ async function saveTerminal(enabled?: boolean) {
   }
 }
 
+async function manageCLI(action: keyof DesktopCLI) {
+  if (!desktopCLI || cliAction.value) return
+  cliAction.value = action
+  try {
+    const result = await desktopCLI[action]()
+    cliStatus.value = result
+    if (action === 'install') {
+      if (result.status === 'installed') toast.success(t('basicCliInstallSuccess'))
+      else toast.error(t('basicCliInstallFailed'))
+    }
+    if (action === 'uninstall') toast.success(t('basicCliUninstallSuccess'))
+  } catch {
+    const errorKey = {
+      status: 'basicCliCheckFailed', install: 'basicCliInstallFailed', uninstall: 'basicCliUninstallFailed',
+    }[action]
+    toast.error(t(errorKey))
+    if (action !== 'status') cliStatus.value = await desktopCLI.status().catch(() => cliStatus.value)
+  } finally {
+    cliAction.value = undefined
+  }
+}
+
 onMounted(() => {
   void loadTerminal().catch(() => toast.error(t('terminalError')))
   void loadCloseBehavior()
+  if (isMacDesktop) void manageCLI('status')
 })
 </script>
 
@@ -297,6 +336,47 @@ onMounted(() => {
             </div>
           </div>
         </template>
+        <div v-if="isMacDesktop" class="basic-block" :aria-busy="Boolean(cliAction)">
+          <div class="basic-row-heading">
+            <div>
+              <div class="basic-label">{{ t('basicCliTitle') }}</div>
+              <p class="basic-description">{{ t('basicCliDescription') }}</p>
+            </div>
+            <span v-if="cliStatus?.supported" class="cli-status" :class="`cli-status-${cliStatus.status}`" role="status">
+              {{ t(`basicCliStatus_${cliStatus.status}`) }}
+            </span>
+          </div>
+          <div v-if="cliPath || cliHint" class="basic-help" role="status">
+            <code v-if="cliPath" class="break-all font-mono">{{ cliPath }}</code>
+            <p v-if="cliHint" class="break-words">{{ cliHint }}</p>
+          </div>
+          <div class="basic-actions cli-actions">
+            <button
+              v-if="cliStatus?.supported && ['not_installed', 'stale', 'relocate_required'].includes(cliStatus.status)"
+              type="button" class="btn-primary basic-button"
+              :disabled="Boolean(cliAction) || cliStatus.status === 'relocate_required'" @click="manageCLI('install')"
+            >
+              <LoadingSpinner v-if="cliAction === 'install'" size-class="w-3.5 h-3.5" aria-hidden="true" />
+              {{ t(cliStatus.status === 'stale' ? 'basicCliRepair' : 'basicCliInstall') }}
+            </button>
+            <button
+              v-if="cliStatus?.supported && (cliStatus.status === 'installed' || cliStatus.status === 'stale')"
+              type="button" class="account-edit-btn settings-action-text basic-button"
+              :disabled="Boolean(cliAction)" @click="manageCLI('uninstall')"
+            >
+              <LoadingSpinner v-if="cliAction === 'uninstall'" size-class="w-3.5 h-3.5" aria-hidden="true" />
+              {{ t('basicCliUninstall') }}
+            </button>
+            <button
+              v-if="!cliStatus?.supported || cliStatus.status === 'relocate_required' || cliStatus.status === 'conflict'"
+              type="button" class="account-edit-btn settings-action-text basic-button"
+              :disabled="Boolean(cliAction)" @click="manageCLI('status')"
+            >
+              <LoadingSpinner v-if="cliAction === 'status'" size-class="w-3.5 h-3.5" aria-hidden="true" />
+              {{ t('basicCliRecheck') }}
+            </button>
+          </div>
+        </div>
       </div>
     </section>
   </div>
@@ -415,7 +495,8 @@ onMounted(() => {
 }
 .basic-shell-row .basic-field { width: min(320px, 66%); }
 .terminal-env { overflow-wrap: anywhere; }
-.proxy-status {
+.proxy-status,
+.cli-status {
   flex: none;
   padding: 3px 8px;
   border-radius: 6px;
@@ -427,6 +508,20 @@ onMounted(() => {
 .proxy-status-on {
   color: var(--sb-brand);
   background: var(--primary-alpha-12);
+}
+.cli-actions { margin-top: 10px; }
+.cli-status-installed {
+  color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 12%, transparent);
+}
+.cli-status-stale,
+.cli-status-relocate_required {
+  color: var(--color-warning);
+  background: var(--warning-alpha-12);
+}
+.cli-status-conflict {
+  color: var(--color-danger);
+  background: var(--danger-alpha-12);
 }
 .proxy-result {
   display: flex;

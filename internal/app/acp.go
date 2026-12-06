@@ -6,18 +6,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
-	"time"
 
 	acpagent "slimebot/internal/acp/agent"
 	"slimebot/internal/config"
 	"slimebot/internal/constants"
 	"slimebot/internal/logging"
 	"slimebot/internal/runtime"
-	buildversion "slimebot/internal/version"
 )
 
 func RunACP(args []string, input io.Reader, protocolOutput io.Writer) error {
@@ -45,30 +43,22 @@ func RunACP(args []string, input io.Reader, protocolOutput io.Writer) error {
 	if err != nil {
 		return err
 	}
-	core, err := NewCore(cfg)
+	dbPath, err := filepath.Abs(cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf("resolve ACP database path: %w", err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("resolve ACP working directory: %w", err)
+	}
+	state, release, err := runtime.ConnectLocalHost(ctx, dbPath)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		core.Close(closeCtx)
-	}()
-	rc := buildRunContext(true)
-	core.ChatService.SetRunContext(rc)
-	configureSkillSources(core, rc.IsCLI, rc.WorkingDir)
-	preferred := *model
-	if preferred == "" {
-		preferred, _ = core.Repo.GetSetting(ctx, constants.SettingDefaultModel)
-		if preferred != "" {
-			if _, err := core.ChatService.ResolveLLMConfig(ctx, preferred); err != nil {
-				preferred = ""
-			}
-		}
+	defer release()
+	conn, err := dialACPWebSocket(ctx, state, cwd, *model, *approval)
+	if err != nil {
+		return err
 	}
-	acpagent.Serve(ctx, input, protocolOutput, acpagent.Options{
-		Chat: core.ChatService, Sessions: core.SessionService, Models: core.LLMConfigService, Uploads: core.ChatUpload,
-		PreferredModel: preferred, ApprovalMode: *approval, Version: buildversion.Info().Version,
-	}, slog.New(slog.NewTextHandler(os.Stderr, nil)))
-	return nil
+	return relayACPClient(ctx, conn, input, protocolOutput)
 }

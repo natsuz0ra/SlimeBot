@@ -163,6 +163,8 @@ desktop/
 ├─ browser-{automation,bridge}.cjs # Session browser commands, snapshots, and authenticated loopback requests
 ├─ speech*.cjs                # Local model store, trusted IPC, and isolated native transcribe.cpp worker
 ├─ preload.cjs                # Narrow IPC bridge for trusted desktop renderer
+├─ mac-cli.cjs                # macOS CLI symlinks and managed shell PATH setup
+├─ mac-updater.cjs            # Unsigned macOS update download and app bundle replacement
 ├─ electron-builder.config.cjs # macOS/Windows installer configuration
 ├─ resources/                 # App and tray icons derived from the project logo
 └─ scripts/                   # Backend, ripgrep, and icon packaging
@@ -182,7 +184,7 @@ Quick index (feature -> first place to inspect):
 - Read-only workspace browser: `internal/services/workspace/`, `internal/server/controller/workspace.go`, `frontend/src/components/chat/WorkspaceDrawer.vue`
 - Workspace branch switching: `internal/services/workspace/branches.go`, `internal/server/controller/workspace.go`, `frontend/src/components/home/WorkspaceBranchPicker.vue`
 - System prompt and built-in SlimeBot skill: `prompts/system_prompt.md`, `internal/services/chat/service_context.go`, `internal/services/skill/builtin/slimebot/SKILL.md`
-- ACP agent mode (`slimebot acp`): `internal/acp/agent/`, `internal/app/acp.go`, stdout reserved for JSON-RPC (logs redirected to stderr in `cmd/server/main.go`)
+- ACP agent mode (`slimebot acp`): `internal/acp/agent/`, `internal/app/acp.go`, `internal/app/acp_ws.go` (relays stdio JSON-RPC over loopback `/ws/acp` onto the shared local host; stdout reserved for JSON-RPC and logs redirected to stderr in `cmd/server/main.go`)
 - External ACP agents: `internal/acp/client/`, `internal/services/chat/acp.go`, `internal/services/config/acp_config.go`, `internal/repositories/repo_acp_configs.go`, `internal/server/controller/acp_configs.go`, `internal/command/command.go`
 - Desktop ACP settings and external engine picker: `frontend/src/components/settings/SettingsACPTab.vue`, `frontend/src/api/acp.ts`, `frontend/src/utils/acp.ts`, `frontend/src/composables/home/useHomeModelSelector.ts`
 - Sandbox policy and command isolation: `internal/sandbox/`
@@ -235,12 +237,13 @@ Quick index (feature -> first place to inspect):
 - Prompt templates: `prompts/`
 - Release/install packaging: `scripts/`
 - GitHub Release automation: `.github/workflows/release.yml`
-- Shared local host discovery, client leases, and idle shutdown: `internal/app/local_host.go`, `internal/runtime/daemon_state.go` (`host.json` for managed sessions and `daemon.json` for explicit daemons), `internal/cliapp/local_host.go`, `desktop/host-client.cjs`
+- Shared local host discovery, client leases, and idle shutdown: `internal/app/local_host.go`, `internal/runtime/daemon_state.go` (`host.json` for managed sessions and `daemon.json` for explicit daemons), `internal/runtime/local_host_client.go`, `internal/cliapp/local_host.go`, `desktop/host-client.cjs`
 - Background daemon and OS service management: `internal/app/bootstrap.go`, `internal/servicecontrol/`
 - Desktop host and loopback token middleware: `internal/app/desktop.go`, `cmd/server/main.go`, `internal/server/middleware/auth_local.go`
 - Desktop title bar, settings modal, and inspector: `desktop/main.cjs`, `frontend/src/components/home/HomeHeaderBar.vue`, `frontend/src/components/home/SettingsModal.vue`, `frontend/src/components/home/WorkspaceInspector.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
 - Desktop in-app browser: `desktop/browser.cjs`, `desktop/browser-automation.cjs`, `internal/tools/browser.go`, `internal/app/browser_bridge.go`, `frontend/src/components/home/WorkspaceBrowser.vue`, `frontend/src/pages/HomePage.vue`
 - Desktop packaging and release: `desktop/`, `.github/workflows/release.yml`
+- macOS desktop CLI PATH and update routing: `desktop/mac-cli.cjs`, `desktop/mac-updater.cjs`, `desktop/main.cjs`, `frontend/src/components/settings/SettingsBasicTab.vue`
 - Bundled ripgrep binaries for release packages: `third_party/ripgrep/`
 
 Notes:

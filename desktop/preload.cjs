@@ -18,6 +18,11 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
   updateCheck: (force = false) => ipcRenderer.invoke('desktop:update-check', force),
   updateJob: () => ipcRenderer.invoke('desktop:update-job'),
   updateApply: () => ipcRenderer.invoke('desktop:update-apply'),
+  cli: Object.freeze({
+    status: () => ipcRenderer.invoke('desktop:cli-status'),
+    install: () => ipcRenderer.invoke('desktop:cli-install'),
+    uninstall: () => ipcRenderer.invoke('desktop:cli-uninstall'),
+  }),
   chooseWorkingDirectory: currentPath => ipcRenderer.invoke('desktop:choose-working-directory', currentPath),
   notify: body => ipcRenderer.invoke('desktop:notify', { body }),
   writeClipboard: text => ipcRenderer.invoke('desktop:write-clipboard', text),

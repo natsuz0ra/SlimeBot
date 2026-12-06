@@ -4,16 +4,20 @@ const { createBrowserHost, createBrowserSession } = require('./browser.cjs')
 const { startBrowserBridge, isSessionId } = require('./browser-bridge.cjs')
 const { registerSpeech } = require('./speech.cjs')
 const { connectLocalHost } = require('./host-client.cjs')
+const { inspectMacCLI, installMacCLI, readMacLoginPath, uninstallMacCLI, repairStaleMacCLI } = require('./mac-cli.cjs')
+const { createMacUpdater, installAndRestart } = require('./mac-updater.cjs')
 const { spawn } = require('node:child_process')
 const path = require('node:path')
-const { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs')
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { realpath, stat } = require('node:fs/promises')
 
 if (!app.isPackaged && process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR) {
   mkdirSync(process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR, { recursive: true })
   app.setPath('userData', process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR)
 }
-const signedBuild = Boolean(require('./package.json').slimebotSigned)
+const desktopPackage = require('./package.json')
+const signedBuild = Boolean(desktopPackage.slimebotSigned)
+const autoUpdateBuild = Boolean(desktopPackage.slimebotAutoUpdate) || signedBuild
 const PREVIEW_RELEASE_API = 'https://api.github.com/repos/natsuz0ra/SlimeBot/releases/latest'
 const PREVIEW_RELEASE_WEB = 'https://github.com/natsuz0ra/SlimeBot/releases/latest'
 const PREVIEW_RELEASE_TAG_PATH = '/natsuz0ra/SlimeBot/releases/tag/'
@@ -37,6 +41,7 @@ let quitPending = false
 let updateInfo = null
 let updateAvailable = false
 let updateError = ''
+let updateDownload = null
 let job = emptyJob()
 
 const VALID_CLOSE_BEHAVIORS = new Set(['ask', 'tray', 'quit'])
@@ -646,38 +651,163 @@ function registerSecurity() {
   })
 }
 
-function registerUpdates() {
+function canUseNativeAutoUpdater() {
+  return app.isPackaged !== false && ((process.platform === 'win32' && autoUpdateBuild) ||
+    (process.platform === 'darwin' && signedBuild))
+}
+
+function canUseMacSelfUpdater() {
+  return app.isPackaged !== false && process.platform === 'darwin' && autoUpdateBuild && !signedBuild
+}
+
+function manualUpdateHint() {
+  if (app.isPackaged === false) {
+    return label(
+      '开发模式不支持应用内更新，请从 Release 页面下载安装包',
+      'In-app updates are unavailable in development mode; download the installer from Releases',
+    )
+  }
+  return label(
+    '当前平台暂不支持应用内自动更新，请从 Release 页面下载安装包',
+    'In-app updates are unavailable on this platform; download the installer from Releases',
+  )
+}
+
+function decodeHtmlEntities(value) {
+  return value
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#(?:39|x27);/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+}
+
+function formatUpdaterReleaseNotes(raw) {
+  const text = Array.isArray(raw)
+    ? raw.map(item => (typeof item?.note === 'string' ? item.note : '')).filter(Boolean).join('\n\n')
+    : typeof raw === 'string' ? raw : ''
+  const trimmed = text.trim()
+  if (!trimmed) return ''
+  if (!/<[a-z!/][^>]*>/i.test(trimmed)) return trimmed
+  const markdown = trimmed
+    .replace(/<hr\b[^>]*\/?>/gi, '\n\n------\n\n')
+    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, _level, body) => `\n\n## ${body.trim()}\n\n`)
+    .replace(/<li\b[^>]*>/gi, '\n- ')
+    .replace(/<\/li>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|ul|ol|div)>/gi, '\n\n')
+    .replace(/<(?:strong|b)\b[^>]*>/gi, '**')
+    .replace(/<\/(?:strong|b)>/gi, '**')
+    .replace(/<code\b[^>]*>/gi, '`')
+    .replace(/<\/code>/gi, '`')
+    .replace(/<[^>]+>/g, '')
+  return decodeHtmlEntities(markdown)
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+async function getCachedPreviewRelease(force = false) {
+  const cache = previewReleaseCache
+  if (force || !cache.release || Date.now() - cache.checkedAt >= PREVIEW_RELEASE_TTL) {
+    cache.pending ??= fetchPreviewRelease()
+      .then(release => {
+        cache.release = release
+        cache.checkedAt = Date.now()
+      })
+      .catch(error => {
+        if (!cache.release) throw error
+      })
+      .finally(() => { cache.pending = null })
+    await cache.pending
+  }
+  return cache.release
+}
+
+async function resolveAutoUpdateReleaseNotes(latest, updaterNotes) {
+  try {
+    const release = await getCachedPreviewRelease(false)
+    if (String(release?.tag_name || '').trim() === latest && typeof release?.body === 'string' && release.body.trim()) {
+      return release.body.trim()
+    }
+  } catch {}
+  return formatUpdaterReleaseNotes(updaterNotes)
+}
+
+function reportDownloadProgress(progress) {
+  setJob({ phase: 'downloading', downloadedBytes: progress.transferred, totalBytes: progress.total, progressPercent: Math.trunc(progress.percent) })
+}
+
+function registerNativeUpdateEvents() {
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
   autoUpdater.on('update-available', info => {
     updateInfo = info
     updateAvailable = true
+    updateError = ''
   })
   autoUpdater.on('update-not-available', info => {
     updateInfo = info
     updateAvailable = false
+    updateError = ''
   })
-  autoUpdater.on('download-progress', progress => {
-    setJob({ phase: 'downloading', downloadedBytes: progress.transferred, totalBytes: progress.total, progressPercent: Math.trunc(progress.percent) })
-  })
-  autoUpdater.on('update-downloaded', () => setJob({ phase: 'ready' }))
+  autoUpdater.on('download-progress', reportDownloadProgress)
+  autoUpdater.on('update-downloaded', () => setJob({ phase: 'ready', progressPercent: 100 }))
   autoUpdater.on('error', error => {
-    updateError = error.message
-    setJob({ phase: 'failed', error: error.message })
+    updateError = error?.message || String(error)
+    setJob({ phase: 'failed', error: updateError })
   })
+}
+
+async function restoreAfterMacUpdate(error) {
+  try {
+    const previousOrigin = rendererOrigin
+    const origin = await startRenderer()
+    if (window && origin !== previousOrigin) await window.loadURL(origin)
+    if (!window) makeWindow(origin)
+  } catch (reconnectError) {
+    void recover(reconnectError)
+    return
+  }
+  void dialog.showMessageBox(window, {
+    type: 'error', title: 'SlimeBot',
+    message: label('未能安装 SlimeBot 更新', 'Could not install the SlimeBot update'),
+    detail: error?.message || String(error),
+  })
+}
+
+function registerUpdates() {
+  const native = canUseNativeAutoUpdater()
+  if (native) registerNativeUpdateEvents()
+  const macUpdater = canUseMacSelfUpdater() ? createMacUpdater({
+    currentVersion: app.getVersion(), execPath: process.execPath, tempDir: app.getPath('temp'), label,
+    releaseNotes: latest => resolveAutoUpdateReleaseNotes(latest),
+  }) : null
+  let macCheck
+  let macCheckPending
+  let stagedMacUpdate
+  let confirming = false
 
   ipcMain.handle('desktop:update-check', async (event, force = false) => {
     verifySender(event)
-    if (!signedBuild) return checkPreviewUpdate(force === true)
+    if (macUpdater) {
+      macCheckPending ??= macUpdater.check().then(result => { macCheck = result; return result })
+        .finally(() => { macCheckPending = undefined })
+      return macCheckPending
+    }
+    if (!native) return checkPreviewUpdate(force === true)
     updateError = ''
     const result = await autoUpdater.checkForUpdates()
     const info = result?.updateInfo || updateInfo
     const latest = info?.version ? `v${info.version}` : `v${app.getVersion()}`
+    const releaseNotes = updateAvailable ? await resolveAutoUpdateReleaseNotes(latest, info?.releaseNotes) : ''
     return {
       current: `v${app.getVersion()}`, latest, updateAvailable,
       canApply: updateAvailable, reason: updateError,
       releaseName: latest,
-      releaseNotes: typeof info?.releaseNotes === 'string' ? info.releaseNotes : '',
+      releaseNotes,
       releaseUrl: `https://github.com/natsuz0ra/SlimeBot/releases/tag/${latest}`,
       publishedAt: info?.releaseDate || '', assetName: '', manualHint: '',
     }
@@ -685,36 +815,63 @@ function registerUpdates() {
   ipcMain.handle('desktop:update-job', event => { verifySender(event); return job })
   ipcMain.handle('desktop:update-apply', async event => {
     verifySender(event)
-    if (!signedBuild) throw new Error(label('预览版请从 Release 页面下载安装包', 'Download the preview installer from Releases'))
+    if (!native && !macUpdater) throw new Error(manualUpdateHint())
+    if (confirming || job.phase === 'installing') return job
     if (job.phase === 'ready') {
-      const result = await dialog.showMessageBox(window, {
-        type: 'question', title: 'SlimeBot',
-        message: label('安装更新并重启？', 'Install update and restart?'),
-        detail: label('消息平台和后台任务会在重启期间中断。', 'Message platforms and background tasks will pause during restart.'),
-        buttons: [label('取消', 'Cancel'), label('安装并重启', 'Install and Restart')],
-        defaultId: 1, cancelId: 0,
-      })
-      if (result.response === 1) {
-        setJob({ phase: 'installing' })
+      confirming = true
+      try {
+        const result = await dialog.showMessageBox(window, {
+          type: 'question', title: 'SlimeBot',
+          message: label('安装更新并重启？', 'Install update and restart?'),
+          detail: label('消息平台和后台任务会在重启期间中断。', 'Message platforms and background tasks will pause during restart.'),
+          buttons: [label('取消', 'Cancel'), label('安装并重启', 'Install and Restart')],
+          defaultId: 1, cancelId: 0,
+        })
+        if (result.response !== 1) return job
+        setJob({ phase: 'installing', error: '' })
         quitting = true
         try {
           await stopBackend(true)
+          browserHost?.dispose()
+          browserBridge?.close()
+          browserBridge = undefined
+          await speech?.close()
+          if (macUpdater) {
+            await installAndRestart({ ...stagedMacUpdate, pid: process.pid }, { label })
+            setTimeout(() => app.exit(0), 100)
+          } else {
+            setTimeout(() => autoUpdater.quitAndInstall(true, true), 100)
+          }
         } catch (error) {
           quitting = false
-          setJob({ phase: 'ready', error: error.message })
-          void recover(error)
-          return job
+          setJob({ phase: 'ready', error: error?.message || String(error) })
+          if (macUpdater) await restoreAfterMacUpdate(error)
+          else void recover(error)
         }
-        browserHost?.dispose()
-        browserBridge?.close()
-        await speech?.close()
-        setTimeout(() => autoUpdater.quitAndInstall(true, true), 100)
+      } finally {
+        confirming = false
       }
       return job
     }
-    if (!updateAvailable) throw new Error(label('没有可安装的更新', 'No update is available'))
-    setJob({ phase: 'downloading', target: `v${updateInfo.version}`, error: '' })
-    await autoUpdater.downloadUpdate()
+    if (updateDownload) return job
+    if (macCheckPending) throw new Error(label('请等待更新检查完成', 'Wait for the update check to finish'))
+    const target = macUpdater ? (macCheck?.canApply && macCheck.latest) : (updateAvailable && updateInfo?.version && `v${updateInfo.version}`)
+    if (!target) throw new Error(macCheck?.reason || label('没有可安装的更新', 'No update is available'))
+    updateError = ''
+    setJob({ phase: 'downloading', target, downloadedBytes: 0, totalBytes: 0, progressPercent: 0, error: '' })
+    const downloading = macUpdater
+      ? macUpdater.download(reportDownloadProgress).then(staged => {
+        stagedMacUpdate = staged
+        setJob({ phase: 'ready', progressPercent: 100 })
+      })
+      : Promise.resolve().then(() => autoUpdater.downloadUpdate())
+    updateDownload = downloading
+      .catch(error => {
+        const message = error?.message || String(error)
+        updateError = message
+        setJob({ phase: 'failed', error: message })
+      })
+      .finally(() => { updateDownload = null })
     return job
   })
 }
@@ -790,27 +947,14 @@ async function fetchPreviewRelease() {
 }
 
 async function checkPreviewUpdate(force = false) {
-  const cache = previewReleaseCache
-  if (force || !cache.release || Date.now() - cache.checkedAt >= PREVIEW_RELEASE_TTL) {
-    cache.pending ??= fetchPreviewRelease()
-      .then(release => {
-        cache.release = release
-        cache.checkedAt = Date.now()
-      })
-      .catch(error => {
-        if (!cache.release) throw error
-      })
-      .finally(() => { cache.pending = null })
-    await cache.pending
-  }
-  const release = cache.release
+  const release = await getCachedPreviewRelease(force)
   const latest = String(release.tag_name || '')
   const current = `v${app.getVersion()}`
   const versionParts = value => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(value)?.slice(1).map(Number)
   const left = versionParts(latest)
   const right = versionParts(current)
   const hasUpdate = Boolean(left && right && left.some((part, index) => part > right[index] && left.slice(0, index).every((value, i) => value === right[i])))
-  const reason = label('未签名预览版：请从 Release 页面下载安装包', 'Unsigned preview: download the installer from Releases')
+  const reason = manualUpdateHint()
   return {
     current, latest, updateAvailable: hasUpdate, canApply: false,
     reason: hasUpdate ? reason : '', releaseName: release.name || latest,
@@ -819,46 +963,67 @@ async function checkPreviewUpdate(force = false) {
   }
 }
 
-function installMacCLIInPath() {
-  if (process.platform !== 'darwin') return
-  const target = backendExecutable()
-  if (!existsSync(target)) {
-    void dialog.showMessageBox({
-      type: 'error',
-      title: 'SlimeBot',
-      message: label('未找到 slimebot 命令行程序', 'slimebot CLI binary was not found'),
-      detail: target,
+function macCLIOptions() {
+  return { platform: process.platform, execPath: process.execPath, resourcesPath: process.resourcesPath, homeDir: app.getPath('home') }
+}
+
+let macLoginPath
+async function macCLIOptionsWithLoginPath() {
+  const options = macCLIOptions()
+  if (options.platform === 'darwin') {
+    // Capture the shell PATH before the first operation changes a profile in this app session.
+    macLoginPath ??= readMacLoginPath()
+    options.loginPath = await macLoginPath
+  }
+  return options
+}
+
+function registerMacCLI() {
+  for (const [action, manage] of Object.entries({ status: inspectMacCLI, install: installMacCLI, uninstall: uninstallMacCLI })) {
+    ipcMain.handle(`desktop:cli-${action}`, async event => {
+      verifySender(event)
+      const options = await macCLIOptionsWithLoginPath()
+      try {
+        return manage(options)
+      } finally {
+        if (action === 'uninstall') macLoginPath = undefined
+      }
     })
-    return
   }
-  const candidates = ['/usr/local/bin', path.join(app.getPath('home'), '.local', 'bin')]
-  for (const dir of candidates) {
-    try {
-      mkdirSync(dir, { recursive: true })
-      const linkPath = path.join(dir, 'slimebot')
-      try { unlinkSync(linkPath) } catch { /* ignore if missing */ }
-      symlinkSync(target, linkPath)
-      const inPath = (process.env.PATH || '').split(':').includes(dir)
-      const hint = inPath
-        ? label(`现在可以直接在终端运行 slimebot。`, 'You can now run `slimebot` in your terminal.')
-        : label(`请确保 ${dir} 已加入你的 shell PATH。`, `Make sure ${dir} is included in your shell PATH.`)
-      void dialog.showMessageBox({
-        type: 'info',
-        title: 'SlimeBot',
-        message: label('slimebot 命令行工具已安装', 'slimebot CLI installed'),
-        detail: `${linkPath} → ${target}\n\n${hint}`,
-      })
-      return
-    } catch {
-      // Try next writable directory.
+}
+
+async function installMacCLIInPath() {
+  let type = 'error'
+  let message = label('安装命令行工具失败', 'Failed to install CLI')
+  let detail
+  try {
+    const cli = installMacCLI(await macCLIOptionsWithLoginPath())
+    if (!cli.supported) {
+      message = label('未找到 slimebot 命令行程序', 'slimebot CLI binary was not found')
+      detail = cli.binaryPath
+    } else if (cli.status === 'relocate_required') {
+      type = 'warning'
+      message = label('请先移动 SlimeBot.app', 'Move SlimeBot.app first')
+      detail = label('请将 SlimeBot.app 移到“应用程序”文件夹，重新打开后再安装命令行工具。', 'Move SlimeBot.app to Applications, then reopen it to install the CLI.')
+    } else if (cli.status === 'conflict') {
+      message = label('已有其他 slimebot 命令', 'Another slimebot command already exists')
+      detail = label(`请检查 ${cli.conflictPath} 处的文件或链接，然后重试。`, `Check the file or link at ${cli.conflictPath}, then try again.`)
+    } else if (cli.status === 'installed') {
+      type = 'info'
+      message = label('slimebot 命令行工具已安装', 'slimebot CLI installed')
+      const dir = path.dirname(cli.linkPath)
+      const hint = cli.needsShellReload
+        ? label(`请重新打开终端，或重新加载 ${cli.profilePath}。`, `Open a new terminal or reload ${cli.profilePath}.`)
+        : cli.inPath ? label('现在可以在终端运行 slimebot。', 'You can now run slimebot in your terminal.')
+          : label(`请将 ${dir} 加入 shell PATH。`, `Add ${dir} to your shell PATH.`)
+      detail = `${cli.linkPath}\n\n${hint}`
+    } else {
+      detail = cli.linkPath
     }
+  } catch (error) {
+    detail = error?.message || String(error)
   }
-  void dialog.showMessageBox({
-    type: 'error',
-    title: 'SlimeBot',
-    message: label('安装命令行工具失败', 'Failed to install CLI'),
-    detail: label(`无法创建符号链接，请手动将 ${path.dirname(target)} 加入 PATH。`, `Could not create symlink. Add ${path.dirname(target)} to your PATH manually.`),
-  })
+  void dialog.showMessageBox({ type, title: 'SlimeBot', message, detail })
 }
 
 function verifySender(event) {
@@ -884,6 +1049,8 @@ if (!app.requestSingleInstanceLock()) {
     chinese = app.getLocale().toLowerCase().startsWith('zh')
     if (process.platform === 'win32') app.setAppUserModelId('com.natsuzora.slimebot.desktop')
     registerSecurity()
+    registerMacCLI()
+    if (process.platform === 'darwin' && app.isPackaged) repairStaleMacCLI(macCLIOptions())
     speech = registerSpeech({ app, dialog, ipcMain, verifySender, currentWindow: () => window })
     registerUpdates()
     makeTray()

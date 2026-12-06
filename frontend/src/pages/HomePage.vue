@@ -1273,6 +1273,7 @@ onUnmounted(() => {
       v-model:shortcuts-help-visible="shortcutsHelpVisible"
       :is-mac="isMac"
       :is-desktop="isDesktop"
+      :voice-shortcut="composerRef?.voiceShortcut"
       :tool-detail-dialog-width="tools.toolDetailDialogWidth"
       :tool-detail-items="tools.toolDetailItems"
       :tool-detail-tool-timeline="tools.toolDetailToolTimeline"

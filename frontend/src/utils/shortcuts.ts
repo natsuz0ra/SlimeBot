@@ -1,3 +1,7 @@
+import { formatVoiceShortcut } from './voiceInput'
+
+export { detectMacPlatform } from './platform'
+
 export interface ShortcutEventLike {
   key: string
   code?: string
@@ -40,11 +44,6 @@ export type ShortcutAction =
   | 'toggle-shortcuts-help'
   | null
 
-export function detectMacPlatform(platform?: string): boolean {
-  const value = platform ?? (typeof navigator !== 'undefined' ? (navigator.platform || navigator.userAgent || '') : '')
-  return /mac|iphone|ipad|ipod/i.test(value)
-}
-
 export function formatShortcutKeys(isMac: boolean, keys: { mac: string; other: string }): string {
   return isMac ? keys.mac : keys.other
 }
@@ -54,16 +53,16 @@ export function searchShortcutKeys(isMac: boolean): string {
 }
 
 export interface ShortcutHelpItem {
-  action: Exclude<ShortcutAction, null>
+  action: Exclude<ShortcutAction, null> | 'voice-dictation'
   labelKey: string
   keys: string
 }
 
-export function getShortcutHelpItems(isMac: boolean, isDesktop: boolean): ShortcutHelpItem[] {
+export function getShortcutHelpItems(isMac: boolean, isDesktop: boolean, voiceShortcut?: string): ShortcutHelpItem[] {
   const newChatKeys = isDesktop
     ? formatShortcutKeys(isMac, { mac: '⌘N / ⌘⇧O', other: 'Ctrl+N / Ctrl+Shift+O' })
     : formatShortcutKeys(isMac, { mac: '⌘⇧O', other: 'Ctrl+Shift+O' })
-  return [
+  const items: ShortcutHelpItem[] = [
     { action: 'toggle-terminal', labelKey: 'terminalTitle', keys: formatShortcutKeys(isMac, { mac: '⌘`', other: 'Ctrl+`' }) },
     { action: 'toggle-search', labelKey: 'shortcutSearch', keys: searchShortcutKeys(isMac) },
     { action: 'new-session', labelKey: 'shortcutNewChat', keys: newChatKeys },
@@ -73,6 +72,8 @@ export function getShortcutHelpItems(isMac: boolean, isDesktop: boolean): Shortc
     { action: 'stop-stream', labelKey: 'shortcutStopStream', keys: 'Esc' },
     { action: 'toggle-shortcuts-help', labelKey: 'shortcutHelp', keys: formatShortcutKeys(isMac, { mac: '⌘/', other: 'Ctrl+/' }) },
   ]
+  if (voiceShortcut) items.push({ action: 'voice-dictation', labelKey: 'voiceStartRecording', keys: formatVoiceShortcut(voiceShortcut, isMac) })
+  return items
 }
 
 export function resolveHomeShortcut(event: ShortcutEventLike, context: ShortcutContext): ShortcutAction {
@@ -123,7 +124,7 @@ export function resolveHomeShortcut(event: ShortcutEventLike, context: ShortcutC
     return 'new-session'
   }
 
-  if (!mod && !alt && shift && key === 'tab') {
+  if (!event.metaKey && !event.ctrlKey && !alt && shift && key === 'tab') {
     if (
       context.inComposerTextarea
       && !context.isTasksWorkspace
@@ -136,7 +137,7 @@ export function resolveHomeShortcut(event: ShortcutEventLike, context: ShortcutC
     return null
   }
 
-  if (!mod && !alt && !shift && key === 'escape') {
+  if (!event.metaKey && !event.ctrlKey && !alt && !shift && key === 'escape') {
     if (
       context.isStreaming
       && !context.stopDisabled

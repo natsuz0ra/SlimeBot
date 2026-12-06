@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm'
 import {
   classifyVoicePressAction,
   formatRecordingDuration,
+  formatVoiceShortcut,
   insertTranscriptAtCursor,
   matchesVoiceShortcut,
   voiceShortcutFromEvent,
@@ -36,25 +37,48 @@ test('classifies presses at the 350 millisecond hold threshold', () => {
   assert.equal(classifyVoicePressAction(200, 200), 'hold')
 })
 
-test('captures and matches cross-platform dictation shortcuts', () => {
-  const event = { key: 'D', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true } as KeyboardEvent
-  assert.equal(voiceShortcutFromEvent(event), 'mod+shift+d')
-  assert.equal(matchesVoiceShortcut('mod+shift+d', event), true)
-  assert.equal(matchesVoiceShortcut('mod+shift+d', { ...event, ctrlKey: false, metaKey: true }), true)
-  assert.equal(matchesVoiceShortcut('mod+shift+d', { ...event, shiftKey: false }), false)
-  assert.equal(matchesVoiceShortcut('', event), false)
-  assert.equal(voiceShortcutFromEvent({ ...event, ctrlKey: false }), undefined)
+test('records and matches the platform modifier and explicit Control/Meta chords', (t) => {
+  const ctrl = { key: 'D', code: 'KeyD', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true } as KeyboardEvent
+  const meta = { ...ctrl, ctrlKey: false, metaKey: true }
+  const both = { ...ctrl, metaKey: true }
+  const desktop = { platform: '' }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'slimebotDesktop')
+  Object.defineProperty(globalThis, 'slimebotDesktop', { configurable: true, value: desktop })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'slimebotDesktop', original)
+    else Reflect.deleteProperty(globalThis, 'slimebotDesktop')
+  })
+  for (const platform of ['win32', 'linux', 'darwin']) {
+    desktop.platform = platform
+    const mac = platform === 'darwin'
+    const primary = mac ? meta : ctrl
+    const secondary = mac ? ctrl : meta
+    const other = mac ? 'ctrl' : 'meta'
+    assert.equal(voiceShortcutFromEvent(primary), 'mod+shift+d')
+    assert.equal(voiceShortcutFromEvent(secondary), other + '+shift+d')
+    assert.equal(voiceShortcutFromEvent(both), 'mod+' + other + '+shift+d')
+    assert.equal(matchesVoiceShortcut('mod+shift+d', primary), true)
+    assert.equal(matchesVoiceShortcut('mod+shift+d', secondary), false)
+    assert.equal(matchesVoiceShortcut('mod+shift+d', both), false)
+    assert.equal(matchesVoiceShortcut(other + '+shift+d', secondary), true)
+    assert.equal(matchesVoiceShortcut('mod+' + other + '+shift+d', both), true)
+    assert.equal(matchesVoiceShortcut('mod+shift+d', { ...primary, shiftKey: false }), false)
+    assert.equal(matchesVoiceShortcut('', primary), false)
+  }
+  assert.equal(voiceShortcutFromEvent({ ...ctrl, ctrlKey: false }), undefined)
+  assert.equal(formatVoiceShortcut('control+cmd+shift+d', true), '⌃ + ⌘ + Shift + D')
+  assert.equal(formatVoiceShortcut('mod+shift+d', false), 'Ctrl + Shift + D')
 })
 
 test('matches both canonical and legacy shortcuts for the plus key', () => {
   const event = { key: '+', code: 'Equal', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true } as KeyboardEvent
-  assert.equal(voiceShortcutFromEvent(event), 'mod+shift+plus')
-  assert.equal(matchesVoiceShortcut('mod+shift+plus', event), true)
-  assert.equal(matchesVoiceShortcut('mod+shift++', event), true)
-  assert.equal(matchesVoiceShortcut('mod+shift+plus', { ...event, key: '=', shiftKey: false }), false)
+  assert.equal(voiceShortcutFromEvent(event, false), 'mod+shift+plus')
+  assert.equal(matchesVoiceShortcut('mod+shift+plus', event, false), true)
+  assert.equal(matchesVoiceShortcut('mod+shift++', event, false), true)
+  assert.equal(matchesVoiceShortcut('mod+shift+plus', { ...event, key: '=', shiftKey: false }, false), false)
   const numpad = { ...event, code: 'NumpadAdd', shiftKey: false }
-  assert.equal(matchesVoiceShortcut('mod+plus', numpad), true)
-  assert.equal(voiceShortcutFromEvent(numpad), 'mod+plus')
+  assert.equal(matchesVoiceShortcut('mod+plus', numpad, false), true)
+  assert.equal(voiceShortcutFromEvent(numpad, false), 'mod+plus')
 })
 
 test('renders the mic between model selection and the primary action, outside plan confirmation', () => {

@@ -2,16 +2,14 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
-import { splitVoiceShortcut, voiceShortcutFromEvent } from '@/utils/voiceInput'
+import { detectMacPlatform } from '@/utils/shortcuts'
+import { formatVoiceShortcut, voiceShortcutFromEvent } from '@/utils/voiceInput'
 
 const props = defineProps<{ modelValue: string; disabled?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const { t } = useI18n()
-const isMac = /Mac/i.test(navigator.platform)
-const keyLabels: Record<string, string> = { mod: isMac ? '⌘' : 'Ctrl', shift: 'Shift', alt: isMac ? 'Option' : 'Alt', space: 'Space', plus: '+' }
-const shortcutLabel = computed(() => props.modelValue
-  ? splitVoiceShortcut(props.modelValue).map(key => keyLabels[key] ?? key.toUpperCase()).join(' + ')
-  : '')
+const isMac = detectMacPlatform()
+const shortcutLabel = computed(() => formatVoiceShortcut(props.modelValue, isMac))
 
 function capture(event: KeyboardEvent) {
   const hasChordModifier = event.ctrlKey || event.metaKey || event.altKey
@@ -22,7 +20,7 @@ function capture(event: KeyboardEvent) {
     emit('update:modelValue', '')
     return
   }
-  const shortcut = voiceShortcutFromEvent(event)
+  const shortcut = voiceShortcutFromEvent(event, isMac)
   if (shortcut) emit('update:modelValue', shortcut)
 }
 </script>
@@ -30,7 +28,7 @@ function capture(event: KeyboardEvent) {
 <template>
   <div class="voice-shortcut">
     <AppTextInput :model-value="shortcutLabel" readonly :disabled="disabled" :aria-label="t('voiceShortcut')"
-      :placeholder="t('voiceShortcutDisabled')" v-tooltip="t('voiceShortcutHint')" @keydown="capture" />
+      :placeholder="t('voiceShortcutDisabled')" v-tooltip="t('voiceShortcutHint', { clearKey: isMac ? 'Delete' : 'Backspace' })" @keydown="capture" />
     <button type="button" class="voice-shortcut-reset" :disabled="disabled" @click="emit('update:modelValue', 'mod+shift+d')">{{ t('voiceShortcutReset') }}</button>
   </div>
 </template>

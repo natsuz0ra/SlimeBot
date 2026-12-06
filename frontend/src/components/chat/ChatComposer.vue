@@ -44,7 +44,8 @@ import { filterSlashCommands, slashQuery, type SlashCommand, type WorkspaceComma
 import { composerModelTriggerLabels } from '@/utils/composerModelMenu'
 import { normalizePromptSuggestion, shouldShowPromptSuggestion } from '@/utils/promptSuggestion'
 import { useVoiceInput } from '@/composables/chat/useVoiceInput'
-import { formatRecordingDuration, insertTranscriptAtCursor, matchesVoiceShortcut, voicePressThreshold, voiceShortcutReleased } from '@/utils/voiceInput'
+import { detectMacPlatform } from '@/utils/shortcuts'
+import { formatRecordingDuration, formatVoiceShortcut, insertTranscriptAtCursor, matchesVoiceShortcut, voicePressThreshold, voiceShortcutReleased } from '@/utils/voiceInput'
 
 const props = defineProps<{
   modelValue: string
@@ -125,12 +126,17 @@ const voiceUnavailable = computed(() => voiceInput.state === 'idle' &&
 const voiceButtonLabel = computed(() => t(voiceInput.state === 'recording'
   ? 'voiceFinishRecording'
   : voiceUnavailable.value ? 'voiceUnavailable' : 'voiceStartRecording'))
+const isMac = detectMacPlatform()
+const voiceShortcut = computed(() => voiceInput.voiceStatus?.enabled === false || !window.slimebotDesktop?.speech
+  ? ''
+  : voiceInput.voiceStatus?.options?.shortcut ?? 'mod+shift+d')
 const voiceButtonHint = computed(() => {
   if (voiceInput.state !== 'idle') return voiceButtonLabel.value
   const reason = voiceInput.blockedReason || voiceInput.feedback?.key
   if (reason) return t(reason)
   const gesture = voiceInput.voiceStatus?.options?.gesture
-  return t(gesture === 'hold' ? 'voiceGestureHold' : gesture === 'toggle' ? 'voiceGestureToggle' : 'voiceRecordingHint')
+  const hint = t(gesture === 'hold' ? 'voiceGestureHold' : gesture === 'toggle' ? 'voiceGestureToggle' : 'voiceRecordingHint')
+  return [hint, formatVoiceShortcut(voiceShortcut.value, isMac)].filter(Boolean).join(' · ')
 })
 
 function syncEditorEmpty() {
@@ -225,7 +231,7 @@ let shortcutPress: { event: KeyboardEvent; startedAt: number; startedRecording: 
 function onDictationShortcut(event: KeyboardEvent) {
   if (props.planConfirmationVisible || document.querySelector('[role="dialog"]') ||
     voiceInput.blockedReason || event.isComposing ||
-    !matchesVoiceShortcut(voiceInput.voiceStatus?.options?.shortcut ?? 'mod+shift+d', event)) return
+    !matchesVoiceShortcut(voiceShortcut.value, event, isMac)) return
   event.preventDefault()
   event.stopPropagation()
   if (event.repeat) return
@@ -635,7 +641,7 @@ function getFileExt(name: string) {
 }
 
 const menuOpen = ref(false)
-defineExpose({ focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences, menuOpen })
+defineExpose({ focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences, menuOpen, voiceShortcut })
 const menuTriggerRef = ref<HTMLButtonElement | null>(null)
 const modelMenuId = useId()
 const currentModel = computed(() => props.modelSelectOptions.find(option => option.value === props.selectedModelId))

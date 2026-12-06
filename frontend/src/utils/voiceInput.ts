@@ -1,3 +1,5 @@
+import { detectMacPlatform, resolveShortcutPlatform } from './platform'
+
 export const voicePressThreshold = 350
 
 export function formatRecordingDuration(seconds: number): string {
@@ -26,23 +28,48 @@ export function classifyVoicePressAction(holdMs: number, thresholdMs = voicePres
   return holdMs >= thresholdMs ? 'hold' : 'toggle'
 }
 
-export function voiceShortcutFromEvent(event: KeyboardEvent): string | undefined {
+export function voiceShortcutFromEvent(event: KeyboardEvent, isMac = detectMacPlatform()): string | undefined {
   const key = event.key === '+' ? 'plus' : voicePhysicalKey(event)
   if (!key || ['control', 'meta', 'alt', 'shift'].includes(key) || !(event.ctrlKey || event.metaKey || event.altKey)) return
-  return [event.ctrlKey || event.metaKey ? 'mod' : '', event.altKey ? 'alt' : '', event.shiftKey ? 'shift' : '', key].filter(Boolean).join('+')
+  const primary = isMac ? event.metaKey : event.ctrlKey
+  return [
+    primary && 'mod',
+    isMac && event.ctrlKey && 'ctrl',
+    !isMac && event.metaKey && 'meta',
+    event.altKey && 'alt',
+    event.shiftKey && 'shift',
+    key,
+  ].filter(Boolean).join('+')
 }
 
-export function matchesVoiceShortcut(shortcut: string, event: KeyboardEvent): boolean {
+export function matchesVoiceShortcut(shortcut: string, event: KeyboardEvent, isMac = detectMacPlatform()): boolean {
   const parts = splitVoiceShortcut(shortcut)
   const key = parts.pop()
   if (!key || (key !== voicePhysicalKey(event) && key !== voiceShortcutKey(event.key))) return false
   const modifiers = new Set(parts)
   const mod = modifiers.has('mod')
-  const ctrl = mod || modifiers.has('ctrl') || modifiers.has('control')
-  const meta = mod || modifiers.has('meta') || modifiers.has('cmd')
-  return event.ctrlKey === (mod ? event.ctrlKey : ctrl) && event.metaKey === (mod ? event.metaKey : meta) &&
-    (mod ? event.ctrlKey || event.metaKey : true) &&
-    event.altKey === modifiers.has('alt') && event.shiftKey === modifiers.has('shift')
+  const ctrl = (mod && !isMac) || modifiers.has('ctrl') || modifiers.has('control')
+  const meta = (mod && isMac) || modifiers.has('meta') || modifiers.has('cmd')
+  return Boolean(event.ctrlKey) === ctrl && Boolean(event.metaKey) === meta &&
+    Boolean(event.altKey) === modifiers.has('alt') && Boolean(event.shiftKey) === modifiers.has('shift')
+}
+
+export function formatVoiceShortcut(shortcut: string, isMac: boolean): string {
+  const labels: Record<string, string> = {
+    mod: isMac ? '⌘' : 'Ctrl',
+    ctrl: isMac ? '⌃' : 'Ctrl',
+    meta: isMac ? '⌘' : /win/i.test(resolveShortcutPlatform()) ? 'Win' : 'Meta',
+    alt: isMac ? 'Option' : 'Alt',
+    shift: 'Shift',
+    space: 'Space',
+    plus: '+',
+    escape: 'Esc',
+    backspace: isMac ? 'Delete' : 'Backspace',
+    delete: isMac ? 'Forward Delete' : 'Delete',
+  }
+  return splitVoiceShortcut(shortcut).map(key =>
+    labels[key === 'control' ? 'ctrl' : key === 'cmd' ? 'meta' : key] ?? key.toUpperCase(),
+  ).join(' + ')
 }
 
 export function splitVoiceShortcut(shortcut: string): string[] {

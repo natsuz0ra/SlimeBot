@@ -187,9 +187,10 @@ export function useHomeSessionActions(options: {
 
   async function sendMessage() {
     if (sendDisabled.value) return
-    store.focusedMessageId = ''
-    scrollState.autoStickToBottom.value = true
-    scrollState.queueScrollMessagesToBottom(true)
+    if (!store.waiting) {
+      store.focusedMessageId = ''
+      scrollState.queueScrollMessagesToBottom(true)
+    }
     let sent = false
     try {
       sent = await store.sendMessage(uiState.inputValue.value.trim(), modelState.selectedModelId.value, uiState.pendingFiles.value, modelState.thinkingLevel.value, modelState.subagentModelId.value)

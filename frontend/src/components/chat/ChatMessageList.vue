@@ -270,6 +270,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 
 <style scoped>
 .chat-messages-body { padding-block-end: var(--chat-composer-height, 0px); }
+.messages-section.is-following-bottom { overflow-anchor: none; }
 .skill-activity {
   display: flex;
   align-items: center;

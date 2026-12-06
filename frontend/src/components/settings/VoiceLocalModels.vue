@@ -91,7 +91,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="mt-3">
+  <div>
+    <div class="local-model-heading">
+      <h3>{{ t('voiceLocalModels') }}</h3>
+      <span v-if="version && !failed" class="settings-item-sub">{{ t('voiceEngineVersion', { version }) }}</span>
+    </div>
     <p v-if="!speech" class="settings-item-sub">{{ t('voiceLocalDesktopOnly') }}</p>
     <p v-else-if="loading" class="settings-item-sub" role="status">{{ t('voiceModelLoading') }}</p>
     <div v-else-if="failed" class="flex items-center gap-2" role="status">
@@ -166,12 +170,13 @@ onUnmounted(() => {
           <span v-if="silenceModel.state === 'failed'" class="settings-item-sub" role="status">{{ t('voiceNativeOperationFailed') }}</span>
         </template>
       </div>
-      <small class="settings-item-sub">{{ t('voiceEngineVersion', { version }) }}</small>
     </template>
   </div>
 </template>
 
 <style scoped>
+.local-model-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 12px; }
+.local-model-heading h3 { font-size: 15px; line-height: 22px; color: var(--text-primary); font-weight: 600; }
 .local-models { max-height: 420px; overflow: auto; border: 1px solid var(--card-border); border-radius: 12px; background: var(--glass-card); box-shadow: var(--glass-rim); }
 .local-model { padding: 14px 16px; font-size: 13px; line-height: 20px; transition: background-color 150ms ease; }
 .local-model:hover { background: var(--bg-hover); }

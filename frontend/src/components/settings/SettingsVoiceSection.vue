@@ -432,7 +432,6 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-show="activeTab === 'models'" :id="tabsId + '-panel-models'" class="voice-panel" :class="{ 'voice-panel-active': activeTab === 'models' }" role="tabpanel" :aria-labelledby="tabsId + '-tab-models'">
-        <h3>{{ t('voiceLocalModels') }}</h3>
         <VoiceLocalModels :model-value="draft.model" :language="draft.language" :disabled="false"
           @update:model-value="selectModel" @catalog="localCatalog = $event" />
       </div>

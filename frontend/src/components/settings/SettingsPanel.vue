@@ -9,6 +9,7 @@ import AppTextInput from '@/components/ui/AppTextInput.vue'
 import AppPasswordInput from '@/components/ui/AppPasswordInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import SettingsBasicTab from '@/components/settings/SettingsBasicTab.vue'
 import SettingsVoiceSection from '@/components/settings/SettingsVoiceSection.vue'
 import ProviderPresetDialog from '@/components/settings/ProviderPresetDialog.vue'
@@ -525,14 +526,14 @@ watch(tab, (nextTab) => {
 <template>
   <div class="h-full flex flex-col overflow-hidden settings-root">
     <div class="flex flex-1 overflow-hidden settings-body">
-      <nav class="w-44 flex-shrink-0 p-2.5 flex flex-col gap-2 overflow-y-auto settings-sidebar" :aria-label="t('settings')">
-        <div v-for="group in settingsGroups" :key="group.labelKey" role="group" :aria-label="t(group.labelKey)">
+      <nav class="w-44 flex-shrink-0 p-2.5 flex flex-col overflow-y-auto settings-sidebar" :aria-label="t('settings')">
+        <div v-for="group in settingsGroups" :key="group.labelKey" class="settings-group" role="group" :aria-label="t(group.labelKey)">
           <p class="settings-group-label" aria-hidden="true">{{ t(group.labelKey) }}</p>
           <button
             v-for="item in group.items"
             :key="item.key"
             type="button"
-            class="relative w-full shrink-0 text-left px-3 h-8 rounded-lg transition-colors duration-150 cursor-pointer settings-tab flex items-center gap-2"
+            class="relative w-full shrink-0 text-left px-3 rounded-lg transition-colors duration-150 cursor-pointer settings-tab flex items-center gap-2"
             :class="tab === item.key ? 'settings-tab-active' : 'settings-tab-inactive'"
             :aria-current="tab === item.key ? 'page' : undefined"
             @click="tab = item.key"
@@ -543,7 +544,7 @@ watch(tab, (nextTab) => {
               style="background: var(--sb-brand)"
             />
             <component :is="item.icon" :size="16" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
-            <span class="settings-tab-label">{{ t(item.labelKey) }}</span>
+            <TruncationTooltip :text="t(item.labelKey)" inherit-group />
             <span v-if="item.key === 'update' && hasUpdateNotice" class="update-notice-dot" aria-hidden="true" />
           </button>
         </div>

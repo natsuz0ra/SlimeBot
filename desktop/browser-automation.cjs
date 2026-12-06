@@ -85,58 +85,100 @@ async function runPageCommand(page, command, params, signal, getStatus) {
   const contents = page.view.webContents
   const cdp = contents.debugger
 
-  async function send(method, args) {
+  function attach() {
     check()
-    const result = await cdp.sendCommand(method, args)
-    check()
-    return result
-  }
-
-  async function evaluate(expression, maximum, asyncResult = false) {
-    check()
-    const documentVersion = page.documentVersion
     if (!cdp.isAttached()) {
       cdp.attach('1.3')
       page.automationContext = undefined
     }
-    await send('Emulation.setFocusEmulationEnabled', { enabled: true })
-    if (!page.automationContext) {
-      const { frameTree } = await send('Page.getFrameTree')
-      const { executionContextId } = await send('Page.createIsolatedWorld', {
-        frameId: frameTree.frame.id,
-        worldName: 'SlimeBot browser automation',
-      })
-      if (page.documentVersion !== documentVersion) throw new BrowserCommandError('The page navigated. Retry on the new page.')
-      page.automationContext = executionContextId
-    }
-    const serialize = value => {
-      const json = JSON.stringify(value === undefined ? null : value)
-      if (json === undefined || new TextEncoder().encode(json).length > maximum) {
-        return { error: 'Browser result is not JSON serializable or exceeds the size limit.' }
+  }
+
+  async function send(method, args) {
+    check()
+    try {
+      const result = await cdp.sendCommand(method, args)
+      check()
+      return result
+    } catch (error) {
+      if (/context.*(?:destroyed|not found)|cannot find (?:execution )?context|not attached/i.test(error.message)) {
+        page.automationContext = undefined
       }
-      return { json }
+      throw error
     }
-    // The page operation returns an envelope so large objects never cross the debugger boundary.
-    const wrapper = `(value => (${serialize.toString()})(value))`
-    const body = `((maximum) => ${asyncResult
-      ? `Promise.race([Promise.resolve((${expression}\n)).then(${wrapper}), new Promise(resolve =>
-        setTimeout(() => resolve({ error: 'The browser expression timed out.' }), 2000))])`
-      : `${wrapper}((${expression}\n))`})(${maximum})`
-    const { result, exceptionDetails } = await send('Runtime.evaluate', {
-      contextId: page.automationContext,
-      expression: body,
-      returnByValue: true,
-      awaitPromise: asyncResult,
-      timeout: 1500,
-    })
-    if (page.documentVersion !== documentVersion) throw new BrowserCommandError('The page navigated. Retry on the new page.')
+  }
+
+  function checkDocument(version) {
+    if (page.documentVersion !== version) throw new BrowserCommandError('The page navigated. Retry on the new page.')
+  }
+
+  async function isolatedWorld(worldName) {
+    attach()
+    const { frameTree } = await send('Page.getFrameTree')
+    const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName })
+    return executionContextId
+  }
+
+  function serialize(value, maximum) {
+    const json = JSON.stringify(value === undefined ? null : value)
+    if (json === undefined || new TextEncoder().encode(json).length > maximum) {
+      return { error: 'Browser result is not JSON serializable or exceeds the size limit.' }
+    }
+    return { json }
+  }
+
+  function readJSON(result, exceptionDetails, maximum) {
     if (exceptionDetails) throw new BrowserCommandError('The browser could not evaluate the expression in this page.')
-    if (!result.value?.json) throw new BrowserCommandError(result.value?.error || 'The page returned no JSON result.')
-    return JSON.parse(result.value.json)
+    const json = result.value?.json
+    if (typeof json !== 'string') throw new BrowserCommandError(result.value?.error || 'The page returned no JSON result.')
+    if (Buffer.byteLength(json) > maximum) throw new BrowserCommandError('Browser result exceeds the size limit.')
+    return JSON.parse(json)
+  }
+
+  async function evaluate(expression) {
+    const maximum = 16 * 1024
+    const version = page.documentVersion
+    const contextId = await isolatedWorld('SlimeBot browser evaluation')
+    checkDocument(version)
+    const objectGroup = 'slimebot-browser-evaluation'
+    try {
+      const { result, exceptionDetails } = await send('Runtime.evaluate', {
+        contextId, objectGroup,
+        expression: `Promise.race([(async () => [await (${expression}\n)])(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Expression timed out')), 2000))])`,
+        returnByValue: false, awaitPromise: true, timeout: 1500,
+      })
+      checkDocument(version)
+      if (exceptionDetails || !result.objectId) {
+        throw new BrowserCommandError('The browser could not evaluate the expression in this page.')
+      }
+      const response = await send('Runtime.callFunctionOn', {
+        objectId: result.objectId,
+        functionDeclaration: `function () { return (${serialize.toString()})(this[0], ${maximum}) }`,
+        returnByValue: true,
+      })
+      checkDocument(version)
+      return readJSON(response.result, response.exceptionDetails, maximum)
+    } finally {
+      if (cdp.isAttached() && !signal.aborted) await send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {})
+    }
   }
 
   async function operate(operation, input) {
-    const result = await evaluate(`(${pageOperation.toString()})(${JSON.stringify(operation)},${JSON.stringify(input)})`, 144 * 1024)
+    const maximum = 144 * 1024
+    const version = page.documentVersion
+    attach()
+    if (!page.automationContext) {
+      const contextId = await isolatedWorld('SlimeBot browser automation')
+      checkDocument(version)
+      page.automationContext = contextId
+    }
+    const response = await send('Runtime.evaluate', {
+      contextId: page.automationContext,
+      expression: `(${serialize.toString()})((${pageOperation.toString()})(${JSON.stringify(operation)}, ${JSON.stringify(input)}), ${maximum})`,
+      returnByValue: true, timeout: 1500,
+    })
+    checkDocument(version)
+    const result = readJSON(response.result, response.exceptionDetails, maximum)
     if (result.error) throw new BrowserCommandError(result.error)
     return result
   }
@@ -182,7 +224,7 @@ async function runPageCommand(page, command, params, signal, getStatus) {
   }
 
   if (command === 'evaluate') {
-    const value = await evaluate(params.expression, 16 * 1024, true)
+    const value = await evaluate(params.expression)
     return { output: { ...getStatus(), value, untrustedPageData: true } }
   }
 
@@ -209,36 +251,47 @@ async function runPageCommand(page, command, params, signal, getStatus) {
   if (params.ref && !params.ref.startsWith(page.snapshotGeneration + '-')) {
     throw new BrowserCommandError('The element ref is stale. Take a new browser snapshot and retry.')
   }
-  const version = page.documentVersion
-  const target = await operate(command, params)
-  function checkTarget() {
-    if (page.documentVersion !== version) throw new BrowserCommandError('The page navigated. Take a new snapshot and retry.')
-  }
-  checkTarget()
-  if (command === 'click') {
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...target, button: 'left', clickCount: 1 })
+  attach()
+  try {
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+    const version = page.documentVersion
+    const target = await operate(command, params)
+    function checkTarget() {
+      if (page.documentVersion !== version) throw new BrowserCommandError('The page navigated. Take a new snapshot and retry.')
+    }
     checkTarget()
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...target, button: 'left', clickCount: 1 })
-  } else if (command === 'type') {
-    if (params.replace !== false) {
-      const modifiers = process.platform === 'darwin' ? 4 : 2
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers, windowsVirtualKeyCode: 65 })
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers, windowsVirtualKeyCode: 65 })
+    if (command === 'click') {
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...target, button: 'left', clickCount: 1 })
+      checkTarget()
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...target, button: 'left', clickCount: 1 })
+    } else if (command === 'type') {
+      if (params.replace !== false) {
+        const modifiers = process.platform === 'darwin' ? 4 : 2
+        const commands = process.platform === 'darwin' ? ['selectAll'] : undefined
+        await send('Input.dispatchKeyEvent', {
+          type: 'keyDown', key: 'a', code: 'KeyA', modifiers, windowsVirtualKeyCode: 65, commands,
+        })
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers, windowsVirtualKeyCode: 65 })
+      }
+      if (params.text) await send('Input.insertText', { text: params.text })
+      else if (params.replace !== false) {
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', windowsVirtualKeyCode: 8 })
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', windowsVirtualKeyCode: 8 })
+      }
+    } else if (command === 'press') {
+      const key = params.key === 'Space' ? ' ' : params.key
+      const printable = [...key].length === 1
+      if (!printable && !Object.hasOwn(keys, params.key)) throw new BrowserCommandError('Unsupported browser key.')
+      const windowsVirtualKeyCode = keys[params.key] ?? key.toUpperCase().charCodeAt(0)
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key, windowsVirtualKeyCode, text: printable ? key : key === 'Enter' ? '\r' : undefined })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode })
     }
-    if (params.text) await send('Input.insertText', { text: params.text })
-    else if (params.replace !== false) {
-      await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', windowsVirtualKeyCode: 8 })
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', windowsVirtualKeyCode: 8 })
+    return { output: getStatus() }
+  } finally {
+    if (cdp.isAttached() && !signal.aborted) {
+      await send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {})
     }
-  } else if (command === 'press') {
-    const key = params.key === 'Space' ? ' ' : params.key
-    const printable = [...key].length === 1
-    if (!printable && !Object.hasOwn(keys, params.key)) throw new BrowserCommandError('Unsupported browser key.')
-    const windowsVirtualKeyCode = keys[params.key] ?? key.toUpperCase().charCodeAt(0)
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key, windowsVirtualKeyCode, text: printable ? key : key === 'Enter' ? '\r' : undefined })
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode })
   }
-  return { output: getStatus() }
 }
 
 module.exports = { BrowserCommandError, runPageCommand }

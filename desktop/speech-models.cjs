@@ -20,13 +20,29 @@ async function remove(path) {
   }
 }
 
+const unavailableEntry = error => ['EACCES', 'EPERM', 'ENOENT', 'ELOOP'].includes(error.code)
+
 async function findModelFile(directory, filename, depth = 0, budget = { entries: 10000 }) {
   if (depth > 16 || budget.entries <= 0) return
-  const entries = await readdir(directory, { withFileTypes: true })
+  let entries
+  try {
+    entries = await readdir(directory, { withFileTypes: true })
+  } catch (error) {
+    if (depth > 0 && unavailableEntry(error)) return
+    throw error
+  }
   entries.sort((a, b) => a.name.localeCompare(b.name))
   budget.entries -= entries.length
-  const direct = entries.find(entry => entry.name === filename && entry.isFile())
-  if (direct) return join(directory, direct.name)
+  const direct = entries.find(entry => entry.name === filename && (entry.isFile() || entry.isSymbolicLink()))
+  if (direct?.isFile()) return join(directory, direct.name)
+  if (direct?.isSymbolicLink()) {
+    const path = join(directory, direct.name)
+    try {
+      if ((await stat(path)).isFile()) return path
+    } catch (error) {
+      if (!unavailableEntry(error)) throw error
+    }
+  }
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue
     const found = await findModelFile(join(directory, entry.name), filename, depth + 1, budget)
@@ -121,7 +137,10 @@ class SpeechModelStore {
     const model = this.get(id)
     if (!model) throw new Error('Unknown speech model.')
     const existing = this.jobs.get(id)
-    if (existing) return existing.promise
+    if (existing) {
+      if (external) return Promise.reject(new Error('voiceNativeBusy'))
+      return existing.promise
+    }
     const job = { controller: new AbortController(), state: external ? 'verifying' : 'downloading', received: 0, lastEvent: 0 }
     this.jobs.set(id, job)
     this.failures.delete(id)
@@ -164,17 +183,22 @@ class SpeechModelStore {
             signal: AbortSignal.any([signal, AbortSignal.timeout(30 * 60 * 1000)]),
             headers: offset ? { Range: `bytes=${offset}-` } : undefined,
           })
-          if (!response.ok || !response.body) throw new Error('Speech model download failed.')
+          if (!response.ok || !response.body) {
+            await response.body?.cancel().catch(() => {})
+            throw new Error('Speech model download failed.')
+          }
           let append = false
           if (offset && response.status === 206) {
             const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('Content-Range') ?? '')
             if (!match || Number(match[1]) !== offset || Number(match[2]) !== model.size - 1 || Number(match[3]) !== model.size) {
+              await response.body.cancel().catch(() => {})
               throw new Error('Speech model download returned an invalid range.')
             }
             append = true
           } else if (offset && response.status === 200) {
             offset = job.received = 0
           } else if (response.status !== 200) {
+            await response.body.cancel().catch(() => {})
             throw new Error('Speech model download returned an invalid range.')
           }
           const meter = new Transform({
@@ -242,7 +266,9 @@ class SpeechModelStore {
   }
 
   close() {
-    for (const job of this.jobs.values()) job.controller.abort()
+    const jobs = [...this.jobs.values()]
+    for (const job of jobs) job.controller.abort()
+    return Promise.allSettled(jobs.map(job => job.promise))
   }
 }
 

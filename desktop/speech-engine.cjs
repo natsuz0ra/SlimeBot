@@ -73,6 +73,8 @@ class SpeechEngine {
     this.store = store
     this.workerFactory = workerFactory
     this.cpuOnly = new Set()
+    this.deviceWorkers = new Set()
+    this.closingWorkers = new Set()
     this.idle = idleTimes['5min']
   }
 
@@ -93,29 +95,43 @@ class SpeechEngine {
 
   async devices() {
     const worker = this.workerFactory()
+    this.deviceWorkers.add(worker)
     try { return await worker.call('devices', {}, 10000) }
     catch { return [] }
-    finally { worker.close() }
+    finally {
+      this.deviceWorkers.delete(worker)
+      this.stopWorker(worker)
+    }
   }
 
   diagnostics() {
     return this.worker?.diagnostics?.() ?? this.lastDiagnostics ?? ''
   }
 
+  stopWorker(worker) {
+    if (!worker) return
+    worker.close()
+    if (worker.closed && !this.closingWorkers.has(worker.closed)) {
+      this.closingWorkers.add(worker.closed)
+      void worker.closed.then(() => this.closingWorkers.delete(worker.closed))
+    }
+  }
+
   unload() {
     clearTimeout(this.idleTimer)
     this.lastDiagnostics = this.worker?.diagnostics?.() || this.lastDiagnostics
-    this.worker?.close()
+    this.stopWorker(this.worker)
     this.worker = undefined
     this.loaded = undefined
     this.loadedModel = undefined
   }
 
   async releaseModel(id) {
-    if (this.run?.options.model !== id && this.loadedModel !== id) return
-    const closed = this.worker?.closed
-    this.close()
-    await closed
+    if (this.run?.options.model === id || this.loadedModel === id || (id === silero.id && this.worker)) {
+      this.run = undefined
+      this.unload()
+    }
+    await Promise.all(this.closingWorkers)
   }
 
   cancel(id) {
@@ -127,6 +143,25 @@ class SpeechEngine {
   close() {
     this.run = undefined
     this.unload()
+    for (const worker of this.deviceWorkers) this.stopWorker(worker)
+    this.deviceWorkers.clear()
+    return Promise.all(this.closingWorkers)
+  }
+
+  async loadWorker(run, acceleration) {
+    this.unload()
+    const worker = this.worker = this.workerFactory()
+    const { backend } = await worker.call('load', { path: run.path, acceleration })
+    if (this.run !== run) throw new Error('voiceNativeInterrupted')
+    this.backend = backend
+    this.loaded = [run.path, acceleration]
+    this.loadedModel = run.options.model
+    return worker
+  }
+
+  async fallbackWorker(run) {
+    this.cpuOnly.add(run.path)
+    return this.loadWorker(run, 'cpu')
   }
 
   async begin(id, options) {
@@ -140,32 +175,30 @@ class SpeechEngine {
       const path = model && await this.store.resolve(model.id)
       if (this.run !== run) throw new Error('voiceNativeInterrupted')
       if (!path || !model || model.id === silero.id) throw new Error('voiceNativeModelMissing')
-      const requestedAcceleration = options.acceleration === 'auto' && this.cpuOnly.has(path) ? 'cpu' : options.acceleration
-      const key = [path, requestedAcceleration]
-      if (!this.worker?.live || this.loaded?.[0] !== key[0] || this.loaded?.[1] !== key[1]) {
-        this.unload()
-        this.worker = this.workerFactory()
-        let effectiveAcceleration = requestedAcceleration
+      run.path = path
+      const acceleration = options.acceleration === 'auto' && this.cpuOnly.has(path) ? 'cpu' : options.acceleration
+      if (!this.worker?.live || this.loaded?.[0] !== path || this.loaded?.[1] !== acceleration) {
         try {
-          this.backend = (await this.worker.call('load', { path, acceleration: effectiveAcceleration })).backend
+          await this.loadWorker(run, acceleration)
         } catch (error) {
-          if (this.run !== run || effectiveAcceleration !== 'auto') throw error
-          this.cpuOnly.add(path)
-          effectiveAcceleration = 'cpu'
-          this.unload()
-          this.worker = this.workerFactory()
-          this.backend = (await this.worker.call('load', { path, acceleration: effectiveAcceleration })).backend
+          if (this.run !== run || acceleration !== 'auto') throw error
+          await this.fallbackWorker(run)
         }
-        this.loaded = [path, effectiveAcceleration]
-        this.loadedModel = model.id
       }
       const vadPath = options.filterSilence || !model.supportsStreaming
         ? await this.store.resolve(silero.id)
         : undefined
       if (this.run !== run) throw new Error('voiceNativeInterrupted')
-      run.path = path
       run.parameters = { ...options, language: speechLanguage(model, options.language), vadPath }
-      const result = await this.worker.call('begin', run.parameters)
+      let result
+      try {
+        result = await this.worker.call('begin', run.parameters)
+      } catch (error) {
+        if (this.run !== run || options.acceleration !== 'auto' || /^cpu/i.test(this.backend)) throw error
+        const worker = await this.fallbackWorker(run)
+        result = await worker.call('begin', run.parameters)
+      }
+      if (this.run !== run) throw new Error('voiceNativeInterrupted')
       return { ...result, backend: this.backend }
     } catch (error) {
       this.cancel(id)
@@ -195,13 +228,7 @@ class SpeechEngine {
         reply = await this.worker.call(command, { pcm })
       } catch (error) {
         if (this.run !== run || run.options.acceleration !== 'auto' || /^cpu/i.test(this.backend)) throw error
-        this.cpuOnly.add(run.path)
-        this.unload()
-        const worker = this.worker = this.workerFactory()
-        this.backend = (await worker.call('load', { path: run.path, acceleration: 'cpu' })).backend
-        if (this.run !== run) throw new Error('voiceNativeInterrupted')
-        this.loaded = [run.path, 'cpu']
-        this.loadedModel = run.options.model
+        const worker = await this.fallbackWorker(run)
         await worker.call('begin', run.parameters)
         for (const frame of run.frames) {
           reply = await worker.call('feed', { pcm: frame })

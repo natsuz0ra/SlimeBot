@@ -20,7 +20,7 @@ const commands = {
   press: { ...target, key: text(32) },
   scroll: { ...target, x: integer(-10000, 10000), y: integer(-10000, 10000) },
   evaluate: { expression: text(8000) },
-  wait_for: { selector: target.selector, text: text(512), url: text(2048), loaded: value => value === true, timeoutMs: integer(1, 20000) },
+  wait_for: { selector: target.selector, text: text(512), url: text(2048), loaded: boolean, timeoutMs: integer(1, 20000) },
   close: {},
   discard: {},
 }
@@ -36,7 +36,7 @@ function validParams(command, params) {
   }
   if (command === 'press') return Boolean(params.key)
   if (command === 'evaluate') return Boolean(params.expression)
-  if (command === 'wait_for') return Boolean(params.text || params.selector || params.url || params.loaded)
+  if (command === 'wait_for') return Boolean(params.text || params.selector || params.url || typeof params.loaded === 'boolean')
   return true
 }
 
@@ -53,7 +53,7 @@ async function startBrowserBridge(getHost) {
     if (req.headers.origin || auth.length !== authorization.length || !timingSafeEqual(auth, authorization)) {
       return send(403, { error: 'The browser bridge rejected the request.' })
     }
-    if (req.method !== 'POST' || req.url !== '/automation' || req.headers.host !== address + ':' + server.address().port ||
+    if (req.method !== 'POST' || req.url !== '/automation' || req.headers.host !== address + ':' + port ||
         !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
       return send(400, { error: 'Invalid browser bridge request.' })
     }

@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { test } = require('node:test')
+const { runInNewContext } = require('node:vm')
+const { setImmediate: nextTick } = require('node:timers/promises')
 const { createBrowserHost, createBrowserSession } = require('./browser.cjs')
 const { startBrowserBridge } = require('./browser-bridge.cjs')
 
@@ -8,7 +10,7 @@ const renderer = 'http://127.0.0.1:7391'
 const backend = 'http://127.0.0.1:55231'
 const getProtectedOrigins = () => [renderer, backend]
 
-function fixture() {
+function fixture({ debuggerFactory } = {}) {
   const views = new Set()
   const messages = []
   const session = {}
@@ -25,6 +27,7 @@ function fixture() {
       let index = -1
       const commit = url => this.webContents.emit('did-navigate', {}, url)
       this.webContents = Object.assign(new EventEmitter(), {
+        debugger: debuggerFactory?.(),
         navigationHistory: {
           canGoBack: () => index > 0,
           canGoForward: () => index + 1 < history.length,
@@ -94,6 +97,8 @@ test('browser bridge authenticates and validates desktop requests before dispatc
     [body, { 'content-type': 'text/plain' }, 400],
     [{ ...body, sessionId: '../not-a-session' }, {}, 400],
     [{ ...body, command: 'evaluate', params: { expression: '0', sessionId: 'another' } }, {}, 400],
+    [{ ...body, command: 'wait_for', params: { loaded: 'false' } }, {}, 400],
+    [{ ...body, command: 'wait_for', params: { timeoutMs: 5 } }, {}, 400],
     [{ ...body, params: { tooLarge: 'x'.repeat(65536) } }, {}, 413],
   ]) {
     assert.equal((await request(input, headers)).status, status)
@@ -101,6 +106,11 @@ test('browser bridge authenticates and validates desktop requests before dispatc
   assert.equal(calls.length, 0)
   assert.deepEqual(await (await request(body)).json(), { output: { available: true } })
   assert.deepEqual(calls[0].slice(0, 3), ['session-a', 'status', {}])
+  for (const loaded of [true, false]) {
+    const params = { loaded }
+    assert.equal((await request({ ...body, command: 'wait_for', params })).status, 200)
+    assert.deepEqual(calls.at(-1).slice(0, 3), ['session-a', 'wait_for', params])
+  }
 })
 
 test('the first message adopts a manually navigated draft page without replacing any saved page', async () => {
@@ -180,19 +190,26 @@ test('protected desktop origins, non-HTTP navigation, popups and guest permissio
     setPermissionRequestHandler(handler) { this.request = handler },
     webRequest: { onBeforeRequest(handler) { this.handle = handler } },
   })
-  assert.equal(createBrowserSession({ fromPartition(partition) {
+  const sessionAPI = { fromPartition(partition) {
     assert.equal(partition, 'slimebot-browser')
     return browserSession
-  } }, getProtectedOrigins), browserSession)
+  } }
+  for (let i = 0; i < 2; i++) assert.equal(createBrowserSession(sessionAPI, getProtectedOrigins), browserSession)
+  assert.equal(browserSession.listenerCount('will-download'), 1)
+  let preventedDownloads = 0
+  browserSession.emit('will-download', { preventDefault: () => { preventedDownloads++ } })
+  assert.equal(preventedDownloads, 1)
   assert.equal(browserSession.check({}, 'media'), false)
   browserSession.request({}, 'media', allowed => assert.equal(allowed, false))
-  for (const url of [`${backend}/api/sessions`, 'ws://localhost:7391/ws/chat', 'http://[::ffff:127.0.0.1]:55231/']) {
+  for (const url of [`${backend}/api/sessions`, 'ws://localhost:7391/ws/chat', 'http://[::ffff:127.0.0.1]:55231/', 'http://[::ffff:0:0]:55231/']) {
     browserSession.webRequest.handle({ url }, result => assert.equal(result.cancel, true))
   }
   browserSession.webRequest.handle({ url: 'http://localhost:5173/' }, result => assert.equal(result.cancel, false))
 
-  host.action('a', 'navigate', '127.1:55231/api/sessions')
-  assert.equal(host.state('a').error, 'blockedAddress')
+  for (const url of ['127.1:55231/api/sessions', 'http://[::ffff:0:0]:55231/']) {
+    host.action('a', 'navigate', url)
+    assert.equal(host.state('a').error, 'blockedAddress')
+  }
   host.action('a', 'navigate', 'file:///test')
   assert.equal(host.state('a').error, 'invalidAddress')
   assert.equal(views.size, 0)
@@ -214,4 +231,157 @@ test('protected desktop origins, non-HTTP navigation, popups and guest permissio
     assert.equal(prevented, true)
     assert.equal(host.state('a').error, error)
   }
+})
+
+test('about:blank and about:srcdoc are allowed only for subframe navigation', () => {
+  const { host, views } = fixture()
+  host.action('a', 'navigate', 'example.test')
+  const [{ webContents }] = views
+  for (const isMainFrame of [false, true]) {
+    for (const url of ['about:blank', 'about:srcdoc']) {
+      for (const name of ['will-frame-navigate', 'will-redirect']) {
+        let prevented = false
+        webContents.emit(name, { url, isMainFrame, preventDefault: () => { prevented = true } }, url, false, isMainFrame)
+        assert.equal(prevented, isMainFrame, `${name} ${url} main frame=${isMainFrame}`)
+      }
+      assert.equal(host.state('a').error, isMainFrame ? 'invalidAddress' : '')
+      assert.equal(host.state('a').url, 'https://example.test/')
+    }
+  }
+})
+
+function automationFixture(handleCommand) {
+  const calls = []
+  const worlds = new Map()
+  const objects = new Map()
+  let attached = false
+  const element = {
+    isConnected: true, localName: 'input', getAttribute: () => null,
+    getClientRects: () => [{}], matches: selector => selector.startsWith('textarea'),
+    scrollIntoView() {}, focus() {},
+  }
+  const cdp = Object.assign(new EventEmitter(), {
+    isAttached: () => attached,
+    attach() { attached = true },
+    detach() { attached = false; worlds.clear(); this.emit('detach') },
+    async sendCommand(method, args) {
+      calls.push([method, args])
+      const response = handleCommand?.(method, args)
+      if (response !== undefined) return response
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'fixture-frame' } } }
+      if (method === 'Page.createIsolatedWorld') {
+        const contextId = calls.length
+        worlds.set(contextId, {
+          TextEncoder, setTimeout: () => 1,
+          document: { body: { innerText: 'Fixture' }, querySelectorAll: () => [element], querySelector: () => element },
+          getComputedStyle: () => ({ visibility: 'visible' }),
+        })
+        return { executionContextId: contextId }
+      }
+      if (method === 'Runtime.evaluate') {
+        const value = await runInNewContext(args.expression, worlds.get(args.contextId))
+        if (args.returnByValue) return { result: { value } }
+        const objectId = String(calls.length)
+        objects.set(objectId, { contextId: args.contextId, value })
+        return { result: { objectId } }
+      }
+      if (method === 'Runtime.callFunctionOn') {
+        const { contextId, value } = objects.get(args.objectId)
+        const serialize = runInNewContext(`(${args.functionDeclaration})`, worlds.get(contextId))
+        return { result: { value: serialize.call(value) } }
+      }
+      if (method === 'Runtime.releaseObjectGroup') objects.clear()
+      return {}
+    },
+  })
+  const { host, views } = fixture({ debuggerFactory: () => cdp })
+  host.action('a', 'navigate', 'example.test')
+  const [{ webContents }] = views
+  const run = (command, params = {}, signal = new AbortController().signal) => host.automate('a', command, params, signal)
+  return { run, webContents, calls, cdp }
+}
+
+test('same-document navigation preserves the automation world and invalidates snapshot refs', async () => {
+  const { run, webContents, calls } = automationFixture()
+  const initial = await run('snapshot')
+  const url = 'https://example.test/#section'
+  webContents.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: true })
+  webContents.emit('did-navigate-in-page', {}, url, true)
+  assert.match((await run('type', { ref: initial.output.elements[0].ref, text: 'value' })).error, /stale/)
+  assert.equal((await run('snapshot')).output.url, url)
+  assert.equal(calls.filter(([method]) => method === 'Page.createIsolatedWorld').length, 1)
+  await run('navigate', { url: 'https://example.test/other' })
+  assert.equal((await run('snapshot')).output.url, 'https://example.test/other')
+  assert.equal(calls.filter(([method]) => method === 'Page.createIsolatedWorld').length, 2)
+})
+
+test('evaluate uses a separate world and the main process enforces a 16 KiB JSON result limit', async () => {
+  let returnedJSON
+  const { run, calls } = automationFixture(method => method === 'Runtime.callFunctionOn' && returnedJSON !== undefined
+    ? { result: { value: { json: returnedJSON } } } : undefined)
+  const snapshot = await run('snapshot')
+  const isolated = await run('evaluate', { expression: 'typeof globalThis.slimebotSnapshotTargets' })
+  assert.equal(isolated.output.value, 'undefined')
+  assert.equal(isolated.output.untrustedPageData, true)
+  assert.deepEqual(calls.filter(([method]) => method === 'Page.createIsolatedWorld').map(([, args]) => args.worldName),
+    ['SlimeBot browser automation', 'SlimeBot browser evaluation'])
+  assert.ok((await run('type', { ref: snapshot.output.elements[0].ref, text: 'value' })).output)
+  assert.match((await run('evaluate', { expression: '"x".repeat(16384)' })).error, /size limit/)
+  const boundary = 'é'.repeat(8191)
+  returnedJSON = JSON.stringify(boundary)
+  assert.equal((await run('evaluate', { expression: '0' })).output.value, boundary)
+  returnedJSON = JSON.stringify(boundary + 'é')
+  assert.match((await run('evaluate', { expression: '0' })).error, /size limit/)
+})
+
+test('macOS type replacement dispatches the selectAll editing command before inserting text', async t => {
+  t.mock.property(process, 'platform', 'darwin')
+  const { run, calls } = automationFixture()
+  assert.ok((await run('type', { selector: 'input', replace: true, text: 'replacement' })).output)
+  const input = calls.filter(([method]) => method.startsWith('Input.'))
+  assert.deepEqual(input, [
+    ['Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 4, windowsVirtualKeyCode: 65, commands: ['selectAll'] }],
+    ['Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 4, windowsVirtualKeyCode: 65 }],
+    ['Input.insertText', { text: 'replacement' }],
+  ])
+  calls.length = 0
+  assert.ok((await run('type', { selector: 'input', replace: false, text: 'append' })).output)
+  assert.deepEqual(calls.filter(([method]) => method.startsWith('Input.')), [['Input.insertText', { text: 'append' }]])
+})
+
+test('aborting returns promptly and keeps the page busy until the underlying command settles', async () => {
+  const { promise: entered, resolve: enter } = Promise.withResolvers()
+  const { promise: pending, resolve: settle } = Promise.withResolvers()
+  let hold = true
+  const { run, cdp } = automationFixture(method => {
+    if (method !== 'Runtime.evaluate' || !hold) return
+    hold = false
+    enter()
+    return pending
+  })
+  const controller = new AbortController()
+  const operation = run('snapshot', {}, controller.signal)
+  await entered
+  controller.abort()
+  assert.match((await operation).error, /canceled/)
+  assert.equal(cdp.isAttached(), false)
+  assert.match((await run('snapshot')).error, /busy/)
+  settle({ result: { value: { json: '{}' } } })
+  await nextTick()
+  assert.equal((await run('snapshot')).output.text, 'Fixture')
+})
+
+test('wait_for loaded true waits for navigation while false permits a loading page', async () => {
+  const { run, webContents } = automationFixture()
+  const url = 'https://example.test/next'
+  webContents.emit('did-start-navigation', { url, isMainFrame: true })
+  assert.equal((await run('wait_for', { loaded: false })).output.loading, true)
+  assert.match((await run('wait_for', { loaded: true, timeoutMs: 5 })).error, /Timed out/)
+  const loading = run('wait_for', { loaded: true, timeoutMs: 500 })
+  webContents.emit('did-navigate', {}, url)
+  webContents.emit('did-stop-loading')
+  assert.equal((await loading).output.loading, false)
+  webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', url, true)
+  assert.match((await run('wait_for', { loaded: true })).error, /failed to load/)
+  assert.equal((await run('wait_for', { loaded: false })).output.loadError, 'loadFailed')
 })

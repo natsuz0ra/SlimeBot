@@ -726,7 +726,9 @@ function registerUpdates() {
       if (result.response === 1) {
         setJob({ phase: 'installing' })
         quitting = true
-        await stopBackend()
+        browserHost?.dispose()
+        browserBridge?.close()
+        await Promise.all([speech?.close(), stopBackend()])
         setTimeout(() => autoUpdater.quitAndInstall(true, true), 100)
       }
       return job

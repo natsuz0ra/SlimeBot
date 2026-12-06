@@ -1,10 +1,12 @@
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
-const { access, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises')
+const { readFileSync } = require('node:fs')
+const { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { test } = require('node:test')
-const { SpeechModelStore, catalog } = require('./speech-models.cjs')
+const { runInNewContext } = require('node:vm')
+const { SpeechModelStore, catalog, silero } = require('./speech-models.cjs')
 const { SpeechEngine } = require('./speech-engine.cjs')
 const { createSpeechAudio } = require('./speech-audio.cjs')
 
@@ -18,6 +20,16 @@ async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'slimebot-speech-test-'))
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   return root
+}
+
+function loadSpeechModule(filename, modules, globals = {}) {
+  const path = join(__dirname, filename)
+  const module = { exports: {} }
+  runInNewContext(readFileSync(path, 'utf8'), {
+    module, require: name => Object.hasOwn(modules, name) ? modules[name] : require(name),
+    __filename: path, process, fetch, AbortController, AbortSignal, ...globals,
+  }, { filename: path })
+  return module.exports
 }
 
 test('downloads the pinned revision, verifies contents, and restores installed state on restart', async t => {
@@ -246,4 +258,191 @@ test('desktop ships the same version of transcribe.cpp as the catalog and unpack
     assert.ok(build.asarUnpack.includes(artifact))
   }
   assert.ok(build.files.includes('speech-catalog.json'))
+})
+
+test('a download rejects a concurrent external link and completes its own install', async t => {
+  const root = await fixture(t)
+  const { promise: response, resolve: download } = Promise.withResolvers()
+  const store = new SpeechModelStore(root, { models: [model], fetchModel: () => response })
+  const external = join(root, model.filename)
+  await writeFile(external, sample)
+  const installing = store.install(model.id)
+  try {
+    await assert.rejects(store.install(model.id, external), /voiceNativeBusy/)
+    assert.equal(store.install(model.id), installing)
+  } finally {
+    download(new Response(sample))
+    await installing
+  }
+  assert.equal((await store.listing())[0].linked, false)
+  await store.install(model.id, external)
+  assert.equal(await store.resolve(model.id), external)
+})
+
+test('directory links skip unavailable directories and dangling links and accept a linked model file', async t => {
+  const root = await fixture(t)
+  const directory = join(root, 'scan')
+  const unreadable = join(directory, 'a-unreadable')
+  const nested = join(directory, 'b-model')
+  const external = join(root, 'actual.gguf')
+  const linkedModel = join(nested, model.filename)
+  await mkdir(unreadable, { recursive: true })
+  await mkdir(nested, { recursive: true })
+  await writeFile(external, sample)
+  await symlink(join(root, 'missing.gguf'), join(directory, model.filename), 'file')
+  await symlink(external, linkedModel, 'file')
+  const fs = require('node:fs/promises')
+  const visited = []
+  const { SpeechModelStore: TestStore } = loadSpeechModule('speech-models.cjs', {
+    'node:fs/promises': { ...fs, readdir: async (path, options) => {
+      visited.push(path)
+      if (path === unreadable) throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
+      return fs.readdir(path, options)
+    } },
+  })
+  const store = new TestStore(join(root, 'managed'), { models: [model] })
+  await store.install(model.id, directory)
+  assert.deepEqual(visited, [directory, unreadable, nested])
+  assert.equal(await store.resolve(model.id), linkedModel)
+  await assert.rejects(store.install(model.id, unreadable), { code: 'EACCES' })
+})
+
+test('releasing the Silero model shuts down the worker holding its VAD and waits for exit', async () => {
+  const { promise: closed, resolve: closeWorker } = Promise.withResolvers()
+  const worker = {
+    live: true, closed, close() { this.live = false },
+    async call(command, args) {
+      if (command === 'load') return { backend: 'CPU' }
+      if (command === 'begin') return { filtering: args.vadPath === '/models/vad.gguf' }
+      return { text: 'completed' }
+    },
+  }
+  const engine = new SpeechEngine({ get: () => model, resolve: async id => id === silero.id ? '/models/vad.gguf' : '/models/test.gguf' }, () => worker)
+  assert.equal((await engine.begin('first', { model: model.id, acceleration: 'cpu', idle: 'never', filterSilence: true })).filtering, true)
+  await engine.send('first', 'finish')
+  assert.equal(worker.live, true)
+  let exited = false
+  const released = engine.releaseModel(silero.id).then(() => { exited = true })
+  assert.equal(worker.live, false)
+  assert.equal(engine.worker, undefined)
+  await Promise.resolve()
+  assert.equal(exited, false)
+  closeWorker()
+  await released
+  assert.equal(exited, true)
+})
+
+test('speech-link locks an installed model until its worker exits and the replacement is verified', async t => {
+  const root = await fixture(t)
+  const prior = join(root, 'old.gguf')
+  const replacement = join(root, 'new.gguf')
+  await Promise.all([writeFile(prior, sample), writeFile(replacement, sample)])
+  const store = new SpeechModelStore(join(root, 'managed'), { models: [model] })
+  await store.install(model.id, prior)
+  const install = t.mock.method(store, 'install')
+  const { promise: selected, resolve: select } = Promise.withResolvers()
+  const { promise: exiting, resolve: signalExit } = Promise.withResolvers()
+  const { promise: closed, resolve: closeWorker } = Promise.withResolvers()
+  const makeWorker = () => ({
+    live: true, closed,
+    close() { this.live = false; signalExit() },
+    async call(command) { return command === 'load' ? { backend: 'CPU' } : {} },
+  })
+  const handlers = new Map()
+  const { registerSpeech } = loadSpeechModule('speech.cjs', {
+    './speech-models.cjs': { SpeechModelStore: function () { return store }, catalog, silero },
+    './speech-engine.cjs': { SpeechEngine: class extends SpeechEngine {
+      constructor(store) { super(store, makeWorker) }
+    }, idleTimes: require('./speech-engine.cjs').idleTimes },
+  })
+  const speech = registerSpeech({
+    app: { getPath: () => root }, currentWindow: () => undefined, verifySender: () => {},
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+    dialog: { showOpenDialog: () => selected },
+  })
+  t.after(async () => { closeWorker(); await speech.close() })
+  const invoke = (name, ...args) => handlers.get('desktop:speech-' + name)({}, ...args)
+  const id = 'a'.repeat(36)
+  const options = { model: model.id, language: 'auto', acceleration: 'cpu', idle: 'never', prompt: '', vocabulary: [] }
+  assert.equal((await invoke('begin', id, options)).backend, 'CPU')
+  await invoke('finish', id)
+  const linking = invoke('link', model.id, false)
+  assert.equal((await invoke('link', model.id, false)).error, 'voiceNativeBusy')
+  assert.equal((await invoke('delete', model.id)).error, 'voiceNativeBusy')
+  assert.equal((await invoke('download', model.id)).error, 'voiceNativeBusy')
+  assert.equal((await invoke('begin', id, options)).error, 'voiceNativeBusy')
+  select({ canceled: false, filePaths: [replacement] })
+  await exiting
+  assert.equal(install.mock.callCount(), 0)
+  assert.equal(await store.resolve(model.id), prior)
+  assert.equal((await invoke('begin', id, options)).error, 'voiceNativeBusy')
+  closeWorker()
+  assert.equal((await linking).error, undefined)
+  assert.equal(await store.resolve(model.id), replacement)
+  assert.equal((await invoke('begin', id, options)).backend, 'CPU')
+})
+
+test('auto retries begin on CPU after a GPU loads successfully but cannot start recording', async () => {
+  const calls = []
+  const workers = []
+  const engine = new SpeechEngine({ get: () => model, resolve: async () => '/models/test.gguf' }, () => {
+    const worker = {
+      live: true,
+      close() { this.live = false },
+      async call(command, args) {
+        if (command === 'load') this.acceleration = args.acceleration
+        calls.push([command, this.acceleration])
+        if (command === 'load') return { backend: this.acceleration === 'auto' ? 'GPU' : 'CPU' }
+        if (command === 'begin' && this.acceleration === 'auto') throw new Error('GPU session failed')
+        if (command === 'begin') return { streaming: true }
+        return { text: 'CPU transcript' }
+      },
+    }
+    workers.push(worker)
+    return worker
+  })
+  const options = { model: model.id, acceleration: 'auto', idle: 'immediately', language: 'auto' }
+  assert.deepEqual(await engine.begin('first', options), { backend: 'CPU', streaming: true })
+  assert.equal(workers[0].live, false)
+  assert.deepEqual(await engine.send('first', 'finish'), { text: 'CPU transcript' })
+  assert.equal((await engine.begin('next', options)).backend, 'CPU')
+  assert.deepEqual(calls, [['load', 'auto'], ['begin', 'auto'], ['load', 'cpu'], ['begin', 'cpu'], ['finish', 'cpu'], ['load', 'cpu'], ['begin', 'cpu']])
+  await engine.close()
+})
+
+test('the worker splits and retries audio when native transcription reports OutputRepetition', async () => {
+  const { OutputRepetition, OutputTruncated, InputTooLong } = await import('transcribe-cpp')
+  let handle
+  let reply
+  const sizes = []
+  const bindings = { OutputTruncated, InputTooLong, TranscribeModel: {
+    async load() {
+      return {
+        backend: 'CPU', capabilities: {}, supports: feature => feature === 'long_form',
+        async transcribe(pcm) {
+          sizes.push(pcm.length)
+          if (pcm.length === 8192) throw new OutputRepetition('repeated output', -1)
+          return { text: pcm[0] === 0.5 ? 'first half' : 'second half' }
+        },
+      }
+    },
+  } }
+  loadSpeechModule('speech-worker.cjs', {
+    'node:module': { findPackageJSON: () => join(__dirname, 'fixture', 'package.json') },
+    [join(__dirname, 'fixture', 'dist', 'index.js')]: bindings,
+  }, { process: {
+    versions: {}, on: (event, listener) => { if (event === 'message') handle = listener },
+    send: message => { reply = message },
+  } })
+  const send = async (command, params) => {
+    await handle({ command, ...params })
+    assert.equal(reply.ok, true, reply.diagnostic)
+    return reply.result
+  }
+  await send('load', { acceleration: 'cpu', path: 'test.gguf' })
+  await send('begin', { language: 'auto' })
+  const pcm = new Float32Array(8192).fill(0.5, 0, 4096)
+  await send('feed', { pcm })
+  assert.equal((await send('finish')).text, 'first half second half')
+  assert.deepEqual(sizes, [8192, 4096, 4096])
 })

@@ -92,7 +92,7 @@ async function transcribe(pcm) {
     const result = await model.transcribe(pcm, run.options)
     if (result.text.trim()) run.chunks.push(result.text.trim())
   } catch (error) {
-    if (!['OutputTruncated', 'InputTooLong'].includes(error?.constructor?.name) || pcm.length <= 4000) throw error
+    if (!(error instanceof speech.OutputTruncated || error instanceof speech.InputTooLong) || pcm.length <= 4000) throw error
     const middle = Math.floor(pcm.length / 2)
     await transcribe(pcm.subarray(0, middle))
     await transcribe(pcm.subarray(middle))

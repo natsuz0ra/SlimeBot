@@ -1,6 +1,7 @@
 const { isIP } = require('node:net')
 const { BrowserCommandError, runPageCommand } = require('./browser-automation.cjs')
 
+const downloadGuards = new WeakSet()
 const webProtocols = new Set(['http:', 'https:'])
 
 function parseWebUrl(value) {
@@ -15,7 +16,7 @@ function parseWebUrl(value) {
 function isLoopback(hostname) {
   const host = hostname.replace(/\.$/, '')
   return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' ||
-    host === '0.0.0.0' || host === '[::]' || /^\[::ffff:7f[\da-f]{2}:/.test(host) ||
+    host === '0.0.0.0' || host === '[::]' || /^\[::ffff:0:0\]$/.test(host) || /^\[::ffff:7f[\da-f]{2}:/.test(host) ||
     (isIP(host) === 4 && host.startsWith('127.'))
 }
 
@@ -69,10 +70,10 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     return contents && !contents.isDestroyed() ? contents : undefined
   }
 
-  function invalidateDocument(page) {
+  function invalidateDocument(page, isSameDocument = false) {
     page.documentVersion++
     page.snapshotGeneration = undefined
-    page.automationContext = undefined
+    if (!isSameDocument) page.automationContext = undefined
   }
 
   function status(id) {
@@ -93,7 +94,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
   }
 
   function layout(page) {
-    if (!page?.view) return
+    if (!page?.view || window.isDestroyed() || window.webContents.isDestroyed()) return
     page.visible = false
     if (selectedId !== page.id || !viewport || !page.url || page.error) {
       page.view.setVisible(false)
@@ -127,6 +128,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
   }
 
   function createView(page) {
+    if (window.isDestroyed() || window.webContents.isDestroyed()) return
     const view = new WebContentsView({
       webPreferences: {
         session, sandbox: true, contextIsolation: true, nodeIntegration: false,
@@ -142,9 +144,11 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     const contents = view.webContents
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.on('will-prevent-unload', event => event.preventDefault())
+    contents.debugger?.on('detach', () => { page.automationContext = undefined })
 
     function guardNavigation(event) {
       const { url, isMainFrame } = event
+      if (!isMainFrame && (url === 'about:blank' || url === 'about:srcdoc')) return
       const target = parseWebUrl(url)
       const blocked = target && isProtectedUrl(target.href, getProtectedOrigins)
       if (target && !blocked) return
@@ -160,9 +164,8 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     })
 
     function startNavigation({ url, isMainFrame, isSameDocument }) {
-      if (!isMainFrame || !parseWebUrl(url)) return
+      if (!isMainFrame || isSameDocument || !parseWebUrl(url)) return
       invalidateDocument(page)
-      if (isSameDocument) return
       page.url = url
       page.loading = true
       page.error = ''
@@ -179,7 +182,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     contents.on('did-navigate', (_event, url) => commitNavigation(url))
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (isMainFrame) {
-        invalidateDocument(page)
+        invalidateDocument(page, true)
         commitNavigation(url)
       }
     })
@@ -224,6 +227,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
       return
     }
     const contents = pageContents(page) ?? createView(page)
+    if (!contents) return
     page.url = url.href
     page.loading = true
     page.error = ''
@@ -317,22 +321,32 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     page.pending = operation
     const combined = AbortSignal.any([signal, operation.signal])
     let onAbort
-    try {
-      return await Promise.race([
-        runPageCommand(page, command, command === 'snapshot' ? { ...params, generation: String(++nextSnapshotId) } : params,
-          combined, () => status(id)),
-        new Promise(resolve => {
-          onAbort = () => resolve({ error: 'The browser operation was canceled because the request or page closed.' })
-          if (combined.aborted) onAbort()
-          else combined.addEventListener('abort', onAbort, { once: true })
-        }),
-      ])
-    } catch (error) {
-      return { error: error instanceof BrowserCommandError ? error.message : 'The browser page changed or could not complete the command. Check its state and retry.' }
-    } finally {
-      combined.removeEventListener('abort', onAbort)
-      if (page.pending === operation) page.pending = undefined
-    }
+    const canceled = new Promise(resolve => {
+      onAbort = () => {
+        const cdp = pageContents(page)?.debugger
+        page.automationContext = undefined
+        try {
+          if (cdp?.isAttached()) cdp.detach()
+        } catch {
+          // The renderer may already be gone.
+        }
+        resolve({ error: 'The browser operation was canceled because the request or page closed.' })
+      }
+      if (combined.aborted) onAbort()
+      else combined.addEventListener('abort', onAbort, { once: true })
+    })
+    const running = runPageCommand(page, command,
+      command === 'snapshot' ? { ...params, generation: String(++nextSnapshotId) } : params,
+      combined, () => status(id))
+      .catch(error => ({
+        error: error instanceof BrowserCommandError ? error.message :
+          'The browser page changed or could not complete the command. Check its state and retry.',
+      }))
+      .finally(() => {
+        combined.removeEventListener('abort', onAbort)
+        page.pending = undefined
+      })
+    return Promise.race([running, canceled])
   }
 
   return {
@@ -377,7 +391,10 @@ function createBrowserSession(session, getProtectedOrigins) {
   const browserSession = session.fromPartition('slimebot-browser')
   browserSession.setPermissionCheckHandler(() => false)
   browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  browserSession.on('will-download', event => event.preventDefault())
+  if (!downloadGuards.has(browserSession)) {
+    browserSession.on('will-download', event => event.preventDefault())
+    downloadGuards.add(browserSession)
+  }
   browserSession.webRequest.onBeforeRequest(({ url }, callback) => {
     callback({ cancel: isProtectedUrl(url, getProtectedOrigins) })
   })

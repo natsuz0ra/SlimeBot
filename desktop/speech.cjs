@@ -64,18 +64,28 @@ function registerSpeech({ app, dialog, ipcMain, verifySender, currentWindow }) {
   invoke('download', id => {
     modelId(id)
     if (deleting.has(id)) throw new Error('voiceNativeBusy')
-    void store.install(id).then(() => id === silero.id ? undefined : store.install(silero.id)).catch(() => {})
+    void store.install(id).then(() => {
+      if (id !== silero.id && !deleting.has(silero.id)) return store.install(silero.id)
+    }).catch(() => {})
     return {}
   })
   invoke('cancel-download', id => { store.cancel(modelId(id)); return {} })
   invoke('link', async (id, directory) => {
     modelId(id)
     if (deleting.has(id)) throw new Error('voiceNativeBusy')
-    const result = await dialog.showOpenDialog(currentWindow(), {
-      properties: [directory === true ? 'openDirectory' : 'openFile'],
-      filters: directory === true ? undefined : [{ name: 'GGUF', extensions: ['gguf'] }],
-    })
-    if (!result.canceled && !deleting.has(id)) await store.install(id, result.filePaths[0])
+    deleting.add(id)
+    try {
+      const result = await dialog.showOpenDialog(currentWindow(), {
+        properties: [directory === true ? 'openDirectory' : 'openFile'],
+        filters: directory === true ? undefined : [{ name: 'GGUF', extensions: ['gguf'] }],
+      })
+      if (!result.canceled && result.filePaths[0]) {
+        await engine.releaseModel(id)
+        await store.install(id, result.filePaths[0])
+      }
+    } finally {
+      deleting.delete(id)
+    }
     return {}
   })
   invoke('delete', async id => {
@@ -93,7 +103,8 @@ function registerSpeech({ app, dialog, ipcMain, verifySender, currentWindow }) {
   invoke('begin', async (id, input) => {
     const options = speechOptions(input)
     if (!options) throw new Error('voiceNativeOperationFailed')
-    if (deleting.has(options.model)) throw new Error('voiceNativeBusy')
+    const usesVad = options.filterSilence || !store.get(options.model)?.supportsStreaming
+    if (deleting.has(options.model) || (usesVad && deleting.has(silero.id))) throw new Error('voiceNativeBusy')
     return engine.begin(runId(id), options)
   })
   invoke('feed', (id, pcm) => engine.send(runId(id), 'feed', pcm))
@@ -104,7 +115,7 @@ function registerSpeech({ app, dialog, ipcMain, verifySender, currentWindow }) {
   })
   return {
     cancel: () => engine.close(),
-    close() { engine.close(); store.close() },
+    close: () => Promise.all([engine.close(), store.close()]),
   }
 }
 

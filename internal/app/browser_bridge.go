@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"slimebot/internal/tools"
@@ -26,6 +29,75 @@ type browserBridge struct {
 	endpoint string
 	token    string
 	client   *http.Client
+}
+
+// browserBridgeSlot lets the Desktop process attach independently of the host.
+type browserBridgeSlot struct {
+	mu       sync.RWMutex
+	bridge   *browserBridge
+	renderer *os.Root
+	owner    string
+}
+
+func (s *browserBridgeSlot) current() *browserBridge {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.bridge
+}
+
+func (s *browserBridgeSlot) Available() bool {
+	return s.current() != nil
+}
+
+func (s *browserBridgeSlot) replace(bridge *browserBridge, renderer *os.Root, owner string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeRenderer()
+	s.bridge, s.renderer, s.owner = bridge, renderer, owner
+}
+
+func (s *browserBridgeSlot) registeredTo(owner string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.bridge != nil && s.owner == owner
+}
+
+func (s *browserBridgeSlot) unregister(owner string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if owner == "" || owner == s.owner {
+		s.closeRenderer()
+		s.bridge, s.renderer, s.owner = nil, nil, ""
+	}
+}
+
+func (s *browserBridgeSlot) closeRenderer() {
+	if s.renderer != nil {
+		_ = s.renderer.Close()
+	}
+}
+
+func (s *browserBridgeSlot) Open(name string) (fs.File, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.renderer == nil {
+		return nil, fs.ErrNotExist
+	}
+	return s.renderer.FS().Open(name)
+}
+
+func (s *browserBridgeSlot) BrowserAction(ctx context.Context, id, command string, params map[string]any) (*tools.ExecuteResult, error) {
+	if bridge := s.current(); bridge != nil {
+		return bridge.BrowserAction(ctx, id, command, params)
+	}
+	return &tools.ExecuteResult{Error: "The desktop browser host disconnected."}, nil
+}
+
+func (s *browserBridgeSlot) discard(id string) error {
+	if bridge := s.current(); bridge != nil {
+		return bridge.discard(id)
+	}
+	return nil
 }
 
 func newBrowserBridge(config browserStartup) (*browserBridge, error) {

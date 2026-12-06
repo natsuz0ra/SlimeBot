@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -60,8 +59,10 @@ type App struct {
 	scheduleRunner  *schedulesvc.Scheduler
 	core            *Core
 	cliToken        string
+	desktopToken    string
 	daemon          bool
-	daemonStatePID  int
+	host            *localHost
+	statePID        int
 	startCancelMu   sync.Mutex
 	startCancel     context.CancelFunc
 }
@@ -75,83 +76,31 @@ func newDesktop(cfg config.Config, desktopToken string, browser *browserBridge) 
 	if desktopToken == "" {
 		return nil, errors.New("desktop token is required")
 	}
-	subDist, err := web.DesktopAssets()
-	if err != nil {
-		return nil, err
-	}
-	core, err := newCore(cfg, "desktop")
-	if err != nil {
-		return nil, err
-	}
-	ok := false
-	defer func() {
-		if !ok {
-			core.Close(context.Background())
-		}
-	}()
-	platformManager, err := wirePlatformManager(core)
-	if err != nil {
-		return nil, err
-	}
-
-	httpController := wireHTTPController(core)
-	if browser != nil {
-		core.ChatService.SetBrowserService(browser)
-		httpController.SetBrowserSessionDiscard(browser.discard)
-	}
-	httpController.SetPlatformManager(platformManager)
-	core.ChatService.SetPlatformDeliveryTargetLister(platformManager)
-	wsController := ws.NewController(core.ChatService, core.PlanService)
-	engine := router.New(httpController, wsController, subDist,
-		router.RouterConfig{DesktopToken: desktopToken})
-	terminals := wireTerminal(httpController, wsController, core)
-
-	app := &App{
-		terminalManager: terminals,
-		httpServer: &http.Server{
-			Addr:              "127.0.0.1:0",
-			Handler:           engine,
-			ReadHeaderTimeout: 10 * time.Second,
-			ReadTimeout:       30 * time.Second,
-			IdleTimeout:       120 * time.Second,
-		},
-		platformManager: platformManager,
-		scheduleRunner:  schedulesvc.NewScheduler(core.ScheduleService, 30*time.Second),
-		core:            core,
-	}
-	core.ScheduleService.SetRunner(scheduleChatRunner{core: core, deliverer: platformManager})
-	core.WarmupInBackground(context.Background())
-
-	rc := buildRunContext(false)
-	core.ChatService.SetRunContext(rc)
-	configureSkillSources(core, rc.IsCLI, rc.WorkingDir)
-
-	ok = true
-	return app, nil
+	return newApp(cfg, "desktop", desktopToken, browser, nil)
 }
 
 // NewHeadless builds an in-process CLI server.
 func NewHeadless(cfg config.Config) (*App, error) {
-	return newHeadless(cfg, false)
+	return newApp(cfg, "cli", "", nil, nil)
 }
 
-// NewDaemon builds a headless server with messaging platforms and scheduling.
+// NewDaemon builds a persistent shared host with messaging platforms and scheduling.
 func NewDaemon(cfg config.Config) (*App, error) {
-	dbPath, err := filepath.Abs(cfg.DBPath)
-	if err != nil {
-		return nil, fmt.Errorf("resolve daemon database path: %w", err)
-	}
-	cfg.DBPath = dbPath
-	return newHeadless(cfg, true)
+	return newSharedApp(cfg, "daemon", 0)
 }
 
-func newHeadless(cfg config.Config, daemon bool) (*App, error) {
-	mode, address := "cli", "127.0.0.1:0"
+func newApp(cfg config.Config, mode, desktopToken string, browser *browserBridge, host *localHost) (*App, error) {
+	daemon := mode == "daemon"
+	address := "127.0.0.1:0"
 	if daemon {
 		mode = "daemon"
 		if configured := strings.TrimSpace(cfg.DaemonListenAddr); configured != "" {
 			address = configured
 		}
+	}
+	assets, err := web.DesktopAssets()
+	if mode == "desktop" && err != nil {
+		return nil, err
 	}
 	core, err := newCore(cfg, mode)
 	if err != nil {
@@ -164,7 +113,10 @@ func newHeadless(cfg config.Config, daemon bool) (*App, error) {
 		}
 	}()
 
-	cliToken := auth.GenerateCLIToken()
+	var cliToken string
+	if mode != "desktop" {
+		cliToken = auth.GenerateCLIToken()
+	}
 
 	httpController := wireHTTPController(core)
 	platformManager, err := wirePlatformManager(core)
@@ -173,17 +125,28 @@ func newHeadless(cfg config.Config, daemon bool) (*App, error) {
 	}
 	httpController.SetPlatformManager(platformManager)
 	core.ChatService.SetPlatformDeliveryTargetLister(platformManager)
-	if daemon {
+	if browser != nil {
+		core.ChatService.SetBrowserService(browser)
+		httpController.SetBrowserSessionDiscard(browser.discard)
+	}
+	routerConfig := router.RouterConfig{
+		CLIToken: cliToken, DesktopToken: desktopToken, Headless: mode == "cli" || daemon,
+		Daemon: daemon,
+	}
+	if host != nil {
 		httpController.SetDaemonDBPath(cfg.DBPath)
+		host.cliToken = cliToken
+		host.desktopToken = desktopToken
+		core.ChatService.SetBrowserService(&host.browser)
+		httpController.SetBrowserSessionDiscard(host.browser.discard)
+		routerConfig.Host = host
+		routerConfig.DesktopFiles = &host.browser
 	}
 	wsController := ws.NewController(core.ChatService, core.PlanService)
-	engine := router.New(httpController, wsController, nil,
-		router.RouterConfig{
-			CLIToken: cliToken,
-			Headless: true,
-			Daemon:   daemon,
-		},
-	)
+	engine := router.New(httpController, wsController, assets, routerConfig)
+	if host != nil {
+		engine = host.trackRequests(engine)
+	}
 	terminals := wireTerminal(httpController, wsController, core)
 
 	app := &App{
@@ -195,18 +158,20 @@ func newHeadless(cfg config.Config, daemon bool) (*App, error) {
 			ReadTimeout:       30 * time.Second,
 			IdleTimeout:       120 * time.Second,
 		},
-		core:     core,
-		cliToken: cliToken,
-		daemon:   daemon,
+		core:         core,
+		cliToken:     cliToken,
+		desktopToken: desktopToken,
+		daemon:       daemon,
+		host:         host,
 	}
-	if daemon {
+	if mode != "cli" {
 		app.platformManager = platformManager
 		app.scheduleRunner = schedulesvc.NewScheduler(core.ScheduleService, 30*time.Second)
 		core.ScheduleService.SetRunner(scheduleChatRunner{core: core, deliverer: platformManager})
 	}
 	core.WarmupInBackground(context.Background())
 
-	rc := buildRunContext(!daemon)
+	rc := buildRunContext(mode == "cli")
 	core.ChatService.SetRunContext(rc)
 	configureSkillSources(core, rc.IsCLI, rc.WorkingDir)
 
@@ -214,7 +179,7 @@ func newHeadless(cfg config.Config, daemon bool) (*App, error) {
 	return app, nil
 }
 
-// CLIToken returns the CLI auth token (headless mode only).
+// CLIToken returns the local CLI auth token.
 func (a *App) CLIToken() string {
 	return a.cliToken
 }
@@ -245,6 +210,9 @@ func (a *App) Start(ctx context.Context) error {
 	a.listener = ln
 	ctx, cancel := context.WithCancel(ctx)
 	a.setStartCancel(cancel)
+	if a.host != nil {
+		a.httpServer.BaseContext = func(net.Listener) context.Context { return ctx }
+	}
 	a.startPlatforms(ctx)
 	if a.scheduleRunner != nil {
 		a.scheduleRunner.Start(ctx)
@@ -262,16 +230,24 @@ func (a *App) Start(ctx context.Context) error {
 		_ = a.httpServer.Shutdown(shutdownCtx)
 	}()
 
-	if a.daemon {
+	if a.host != nil {
 		state := sbruntime.DaemonState{
 			PID: os.Getpid(), Address: localAddress, Token: a.cliToken,
+			DesktopToken: a.desktopToken, Managed: !a.daemon,
 			Version: buildversion.Info().Version, DBPath: a.core.Config.DBPath, StartedAt: time.Now().UTC(),
 		}
-		if err := sbruntime.WriteDaemonState(state); err != nil {
-			return fmt.Errorf("write daemon state: %w", err)
+		writeState := sbruntime.WriteHostState
+		if a.daemon {
+			writeState = sbruntime.WriteDaemonState
 		}
-		a.daemonStatePID = state.PID
-		logging.Info("daemon_ready", "pid", state.PID, "listen_address", a.Addr(), "local_address", localAddress)
+		if err := writeState(state); err != nil {
+			return fmt.Errorf("write local host state: %w", err)
+		}
+		a.statePID = state.PID
+		logging.Info("local_host_ready", "managed", state.Managed, "pid", state.PID, "listen_address", a.Addr(), "local_address", localAddress)
+		go a.host.watch(ctx, cancel, func() bool {
+			return a.core.ChatService.HasActiveWork() || a.core.ScheduleService.HasActiveWork()
+		})
 	}
 	return nil
 }
@@ -305,6 +281,9 @@ func daemonLoopback(listener net.Listener) (string, net.Listener, error) {
 
 // Close shuts down resources owned by the app.
 func (a *App) Close(ctx context.Context) {
+	if a.host != nil {
+		a.host.stopAccepting()
+	}
 	a.startCancelMu.Lock()
 	cancel := a.startCancel
 	a.startCancel = nil
@@ -316,9 +295,20 @@ func (a *App) Close(ctx context.Context) {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = a.httpServer.Shutdown(shutdownCtx)
-	if a.daemonStatePID != 0 {
-		if err := sbruntime.RemoveDaemonStateIfPID(a.daemonStatePID); err != nil {
-			logging.Warn("daemon_state_cleanup_failed", "err", err)
+	if a.host != nil {
+		select {
+		case <-a.host.drained:
+		case <-shutdownCtx.Done():
+		}
+		a.host.browser.unregister("")
+	}
+	if a.statePID != 0 {
+		removeState := sbruntime.RemoveHostStateIfPID
+		if a.daemon {
+			removeState = sbruntime.RemoveDaemonStateIfPID
+		}
+		if err := removeState(a.statePID); err != nil {
+			logging.Warn("local_host_state_cleanup_failed", "err", err)
 		}
 	}
 	a.cleanup(ctx)

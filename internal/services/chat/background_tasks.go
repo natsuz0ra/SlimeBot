@@ -123,6 +123,7 @@ type backgroundRuntime struct {
 	activeTaskID map[string]string
 	factory      func(string, func(any) bool) AgentCallbacks
 	wg           sync.WaitGroup
+	running      int
 }
 
 func backgroundTaskStatus(status string) bool {
@@ -151,11 +152,31 @@ func (b *backgroundRuntime) start(task func()) bool {
 		return false
 	}
 	b.wg.Add(1)
+	b.running++
 	go func() {
 		defer b.wg.Done()
+		defer func() {
+			b.mu.Lock()
+			b.running--
+			b.mu.Unlock()
+		}()
 		task()
 	}()
 	return true
+}
+
+// HasActiveWork reports in-process turns, commands and continuation workers.
+func (s *ChatService) HasActiveWork() bool {
+	s.turnsMu.Lock()
+	active := len(s.turns) != 0
+	s.turnsMu.Unlock()
+	if active || (s.cooperative != nil && s.cooperative.Runtime.HasActiveWork()) {
+		return true
+	}
+	b := s.backgrounds()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.running != 0 || len(b.workers) != 0 || len(b.tasks) != 0
 }
 
 // QueueForeground reserves priority for a submitted user turn while the

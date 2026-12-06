@@ -61,3 +61,9 @@ func RunDaemonFromEnv() error {
 	defer cancel()
 	return RunDaemon(ctx)
 }
+
+func RunLocalHostFromEnv() error {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	return RunLocalHost(ctx)
+}

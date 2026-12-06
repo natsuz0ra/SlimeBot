@@ -38,6 +38,9 @@ func TestSchedulerStopCancelsAndWaitsForRunToBeSaved(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("scheduled run did not start")
 	}
+	if !svc.HasActiveWork() {
+		t.Fatal("active scheduled run went unreported")
+	}
 	scheduler.Start(ctx)
 
 	expired, expire := context.WithCancel(ctx)
@@ -57,6 +60,9 @@ func TestSchedulerStopCancelsAndWaitsForRunToBeSaved(t *testing.T) {
 	release <- struct{}{}
 	if err := scheduler.Stop(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if svc.HasActiveWork() {
+		t.Fatal("completed scheduled run still counts as active")
 	}
 	page, err := svc.ListRuns(ctx, task.ID, "error", 20, 0)
 	if err != nil || len(page.Runs) != 1 || page.Runs[0].Error != context.Canceled.Error() {

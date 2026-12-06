@@ -207,6 +207,13 @@ func BuildToolDefs() []llmsvc.ToolDef {
 }
 
 // buildRuntimeToolDefs merges built-in, skill, and MCP tools and returns MCP name mapping.
+func (a *AgentService) browserAvailable() bool {
+	if dynamic, ok := a.browser.(interface{ Available() bool }); ok {
+		return dynamic.Available()
+	}
+	return a.browser != nil
+}
+
 func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domain.MCPConfig, depth int, allowBrowser bool) ([]llmsvc.ToolDef, map[string]mcp.ToolMeta, error) {
 	cacheKey := buildToolDefsCacheKey(configs, depth)
 	surface := constants.ClientSurfaceFromContext(ctx)
@@ -231,7 +238,7 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	} else {
 		cacheKey += "|memory:nil"
 	}
-	browserAvailable := a.browser != nil && depth == 0 && allowBrowser
+	browserAvailable := depth == 0 && allowBrowser && a.browser != nil
 	if browserAvailable {
 		cacheKey += "|browser"
 	}
@@ -431,9 +438,9 @@ func (a *AgentService) RunAgentLoop(
 	if scope.SessionID != sessionID {
 		ctx = llmsvc.WithPrivacyScope(ctx, sessionID, scope.RequestID, "agent")
 	}
-	browserAvailable := a.browser != nil && opts.allowBrowser && opts.Depth == 0 &&
+	browserAvailable := opts.allowBrowser && opts.Depth == 0 &&
 		scope.Source != "background" && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceWeb &&
-		!constants.IsMessagePlatformSessionID(sessionID)
+		!constants.IsMessagePlatformSessionID(sessionID) && a.browserAvailable()
 	toolDefs, mcpToolMeta, err := a.buildRuntimeToolDefs(ctx, mcpConfigs, opts.Depth, browserAvailable)
 	if err != nil {
 		return "", fmt.Errorf("failed to load MCP tools: %w", err)

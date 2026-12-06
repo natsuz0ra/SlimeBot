@@ -3,8 +3,8 @@ const { autoUpdater } = require('electron-updater')
 const { createBrowserHost, createBrowserSession } = require('./browser.cjs')
 const { startBrowserBridge, isSessionId } = require('./browser-bridge.cjs')
 const { registerSpeech } = require('./speech.cjs')
+const { connectLocalHost } = require('./host-client.cjs')
 const { spawn } = require('node:child_process')
-const { randomBytes } = require('node:crypto')
 const path = require('node:path')
 const { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs')
 const { realpath, stat } = require('node:fs/promises')
@@ -27,13 +27,13 @@ let browserBridge
 let speech
 let tray
 let backend
+let backendStartup
 let backendToken = ''
 let backendOrigin = ''
 let rendererOrigin = ''
 let devServer
 let quitting = false
 let quitPending = false
-let stoppingBackend = false
 let updateInfo = null
 let updateAvailable = false
 let updateError = ''
@@ -151,81 +151,46 @@ function backendExecutable() {
     : path.join(__dirname, 'build', process.platform === 'win32' ? 'slimebot.exe' : 'slimebot')
 }
 
-function startBackend() {
-  stoppingBackend = false
-  return new Promise((resolve, reject) => {
-    const token = randomBytes(32).toString('hex')
-    const backendEnv = { ...process.env }
-    delete backendEnv.JWT_SECRET
-    const child = spawn(backendExecutable(), ['desktop-host'], {
+async function startBackend() {
+  const startup = new AbortController()
+  backendStartup = startup
+  const rendererPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'renderer')
+    : path.resolve(__dirname, '../web/dist')
+  try {
+    const connection = await connectLocalHost({
+      executable: backendExecutable(),
+      browser: browserBridge.config,
+      rendererPath: app.isPackaged || existsSync(path.join(rendererPath, 'index.html')) ? rendererPath : undefined,
       cwd: app.getPath('home'),
-      env: backendEnv,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
+      signal: startup.signal,
+      async onLost(error) {
+        if (backend !== connection || quitting) return
+        await stopBackend()
+        void recover(error)
+      },
     })
-    backend = child
-    let settled = false
-    let output = ''
-    let errors = ''
-    const timer = setTimeout(() => fail(new Error(label('后端启动超时', 'Backend startup timed out'))), 30000)
-
-    function fail(error) {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      child.kill()
-      reject(new Error(`${error.message}${errors ? `\n${errors.slice(-2000)}` : ''}`))
+    if (startup.signal.aborted) {
+      await connection.detach()
+      throw startup.signal.reason
     }
-
-    child.once('error', fail)
-    child.stdin.on('error', fail)
-    child.on('exit', (code, signal) => {
-      if (!settled) {
-        fail(new Error(`Backend exited before ready (${code ?? signal})`))
-      } else if (backend === child && !stoppingBackend && !quitting) {
-        backend = null
-        backendOrigin = ''
-        void recover(new Error(`Backend exited (${code ?? signal})`))
-      }
-    })
-    child.stderr.on('data', chunk => { errors = (errors + chunk.toString()).slice(-8000) })
-    child.stdout.on('data', chunk => {
-      if (settled) return
-      output += chunk.toString()
-      if (output.length > 8192) return fail(new Error('Invalid backend ready message'))
-      const newline = output.indexOf('\n')
-      if (newline < 0) return
-      try {
-        const ready = JSON.parse(output.slice(0, newline))
-        if (ready.version !== '1' || !/^127\.0\.0\.1:\d+$/.test(ready.address)) {
-          throw new Error('Invalid backend address or protocol')
-        }
-        backendToken = token
-        backendOrigin = `http://${ready.address}`
-        settled = true
-        clearTimeout(timer)
-        resolve(backendOrigin)
-      } catch (error) {
-        fail(error)
-      }
-    })
-    child.stdin.write(`${JSON.stringify({ token, browser: browserBridge.config })}\n`)
-  })
+    backend = connection
+    backendToken = connection.token
+    backendOrigin = connection.origin
+    return backendOrigin
+  } finally {
+    if (backendStartup === startup) backendStartup = undefined
+  }
 }
 
-async function stopBackend() {
-  const child = backend
-  if (!child || child.exitCode !== null) return
-  stoppingBackend = true
-  child.stdin.end()
-  await Promise.race([
-    new Promise(resolve => child.once('exit', resolve)),
-    new Promise(resolve => setTimeout(resolve, 6000)),
-  ])
-  if (child.exitCode === null) child.kill()
-  backend = null
+async function stopBackend(shutdown = false) {
+  backendStartup?.abort()
+  const connection = backend
+  backend = undefined
   backendOrigin = ''
   backendToken = ''
+  await connection?.detach()
+  if (shutdown) await connection?.shutdown()
 }
 
 async function recover(error) {
@@ -552,7 +517,7 @@ async function requestQuit(force = false) {
     const result = await dialog.showMessageBox({
       type: 'question', title: 'SlimeBot',
       message: label('退出 SlimeBot？', 'Quit SlimeBot?'),
-      detail: label('消息平台和后台任务会停止。关闭窗口可让它们继续运行。', 'Message platforms and background tasks will stop. Close the window to keep them running.'),
+      detail: label('桌面将断开与本地服务的连接。其他客户端可以继续使用。', 'Desktop will disconnect from the local host. Other clients can keep using it.'),
       buttons: [label('取消', 'Cancel'), label('退出', 'Quit')],
       defaultId: 1, cancelId: 0,
     })
@@ -562,9 +527,9 @@ async function requestQuit(force = false) {
     }
   }
   quitting = true
+  await stopBackend()
   browserBridge?.close()
   speech?.close()
-  await stopBackend()
   await devServer?.close()
   app.quit()
 }
@@ -668,8 +633,14 @@ function registerSecurity() {
   webSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const contents = window && !window.isDestroyed() ? window.webContents : undefined
     if (backendOrigin && backendToken && contents && details.webContentsId === contents.id &&
-      (details.url.startsWith(`${rendererOrigin}/api/`) || details.url.startsWith(rendererOrigin.replace('http:', 'ws:') + '/ws/'))) {
-      details.requestHeaders.Authorization = `Bearer ${backendToken}`
+      ((rendererOrigin === backendOrigin && details.url.startsWith(`${backendOrigin}/`)) ||
+       details.url.startsWith(`${rendererOrigin}/api/`) || details.url.startsWith(rendererOrigin.replace('http:', 'ws:') + '/ws/'))) {
+      // The main process uses its own HTTP client for leases, bridge registration and shutdown.
+      let requestPath = new URL(details.url).pathname
+      try { requestPath = decodeURIComponent(requestPath) } catch {}
+      if (!requestPath.startsWith('/api/host/') && requestPath !== '/api/desktop/browser-bridge') {
+        details.requestHeaders.Authorization = `Bearer ${backendToken}`
+      }
     }
     callback({ requestHeaders: details.requestHeaders })
   })
@@ -726,9 +697,17 @@ function registerUpdates() {
       if (result.response === 1) {
         setJob({ phase: 'installing' })
         quitting = true
+        try {
+          await stopBackend(true)
+        } catch (error) {
+          quitting = false
+          setJob({ phase: 'ready', error: error.message })
+          void recover(error)
+          return job
+        }
         browserHost?.dispose()
         browserBridge?.close()
-        await Promise.all([speech?.close(), stopBackend()])
+        await speech?.close()
         setTimeout(() => autoUpdater.quitAndInstall(true, true), 100)
       }
       return job

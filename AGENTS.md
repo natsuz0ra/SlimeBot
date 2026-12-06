@@ -235,7 +235,8 @@ Quick index (feature -> first place to inspect):
 - Prompt templates: `prompts/`
 - Release/install packaging: `scripts/`
 - GitHub Release automation: `.github/workflows/release.yml`
-- Background daemon, CLI auto-attach, and OS service management: `internal/app/bootstrap.go`, `internal/runtime/daemon_state.go`, `internal/cliapp/cliapp.go`, `internal/servicecontrol/`
+- Shared local host discovery, client leases, and idle shutdown: `internal/app/local_host.go`, `internal/runtime/daemon_state.go` (`host.json` for managed sessions and `daemon.json` for explicit daemons), `internal/cliapp/local_host.go`, `desktop/host-client.cjs`
+- Background daemon and OS service management: `internal/app/bootstrap.go`, `internal/servicecontrol/`
 - Desktop host and loopback token middleware: `internal/app/desktop.go`, `cmd/server/main.go`, `internal/server/middleware/auth_local.go`
 - Desktop title bar, settings modal, and inspector: `desktop/main.cjs`, `frontend/src/components/home/HomeHeaderBar.vue`, `frontend/src/components/home/SettingsModal.vue`, `frontend/src/components/home/WorkspaceInspector.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
 - Desktop in-app browser: `desktop/browser.cjs`, `desktop/browser-automation.cjs`, `internal/tools/browser.go`, `internal/app/browser_bridge.go`, `frontend/src/components/home/WorkspaceBrowser.vue`, `frontend/src/pages/HomePage.vue`

@@ -33,7 +33,10 @@ func (p *browserUpgradeProvider) StreamChatWithTools(_ context.Context, _ llmsvc
 type recordingBrowserService struct {
 	sessionID string
 	command   string
+	enabled   bool
 }
+
+func (s *recordingBrowserService) Available() bool { return s.enabled }
 
 func (s *recordingBrowserService) BrowserAction(_ context.Context, sessionID, command string, _ map[string]any) (*tools.ExecuteResult, error) {
 	s.sessionID, s.command = sessionID, command
@@ -44,6 +47,8 @@ func TestExistingSessionReceivesAndExecutesNewBrowserTool(t *testing.T) {
 	repo := newTestRepo(t)
 	provider := &browserUpgradeProvider{}
 	service := NewChatServiceWithDeps(ChatServiceDeps{Store: repo, ContextStore: repo, ProviderFactory: llmsvc.NewFactory(provider)})
+	browser := &recordingBrowserService{}
+	service.SetBrowserService(browser)
 	first := turnTestRequest(t, repo)
 	first.Surface = constants.ClientSurfaceWeb
 	if _, err := service.RunTurn(context.Background(), first, AgentCallbacks{}); err != nil {
@@ -57,8 +62,7 @@ func TestExistingSessionReceivesAndExecutesNewBrowserTool(t *testing.T) {
 	if containsToolName(provider.defs[0], "browser__status") {
 		t.Fatal("browser tool was exposed without a desktop browser service")
 	}
-	browser := &recordingBrowserService{}
-	service.SetBrowserService(browser)
+	browser.enabled = true
 	second := first
 	second.RequestID = "browser-upgrade-turn"
 	second.Content = "read the built-in browser"
@@ -84,6 +88,17 @@ func TestExistingSessionReceivesAndExecutesNewBrowserTool(t *testing.T) {
 		if containsToolName(provider.defs[firstCall], "browser__status") || browser.command != "" {
 			t.Fatalf("%s turn exposed or dispatched a previously pinned browser tool", surface)
 		}
+	}
+
+	browser.enabled = false
+	detached := second
+	detached.RequestID = "browser-detached-turn"
+	firstCall := len(provider.defs)
+	if _, err := service.RunTurn(context.Background(), detached, AgentCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	if containsToolName(provider.defs[firstCall], "browser__status") || browser.command != "" {
+		t.Fatal("Desktop turn exposed or dispatched the browser after detach")
 	}
 }
 

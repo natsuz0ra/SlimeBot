@@ -34,6 +34,7 @@ type clientLease struct {
 }
 
 type localHost struct {
+	core         *Core
 	browser      browserBridgeSlot
 	desktopToken string
 	cliToken     string

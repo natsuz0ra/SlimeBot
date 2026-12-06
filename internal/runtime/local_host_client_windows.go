@@ -1,4 +1,6 @@
-package cliapp
+//go:build windows
+
+package runtime
 
 import (
 	"os/exec"

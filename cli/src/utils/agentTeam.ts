@@ -171,6 +171,16 @@ export function buildAgentTeamResultPreview(value = "", maxLength = 320): string
   return `${paragraph.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
 }
 
+export function formatAgentTeamHeaderStatus(run: AgentTeamRun, maxWidth: number, now = Date.now()): string {
+  const symbol = agentTeamStatusSymbol(run.status);
+  if (maxWidth <= stringWidth(symbol) + 1) return fitTerminalLine(symbol, maxWidth);
+
+  const completed = run.members.filter((member) => member.status !== "queued" && member.status !== "running").length;
+  const summary = `${symbol} ${getAgentTeamStatusLabel(run.status)} · ${completed}/${run.members.length}`;
+  const fullSummary = `${summary} · ${formatDuration(durationMs(run.startedAt, run.finishedAt, now))}`;
+  return fitTerminalLine(stringWidth(fullSummary) <= maxWidth ? fullSummary : summary, maxWidth);
+}
+
 export function formatAgentTeamRows(run: AgentTeamRun, maxWidth: number, now = Date.now(), blinkOn = true): AgentTeamDisplayLine[] {
   const width = Math.max(10, maxWidth);
   const completed = run.members.filter((member) => member.status !== "queued" && member.status !== "running").length;

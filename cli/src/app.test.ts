@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import type { Key } from "ink";
-import { formatModelLine, getChatFooterHint, handleChatShortcut, timelineWindowRows } from "./app";
-import { mapHistoryMessages } from "./utils/history";
+import { PassThrough } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+import React from "react";
+import { forceRedraw, renderSync, type Key } from "ink";
+import stripAnsi from "strip-ansi";
+import { APIClient } from "./api/client.js";
+import { CLISocket, type WSHandlers } from "./ws/socket.js";
+import { App, formatModelLine, getChatFooterHint, handleChatShortcut, timelineWindowRows } from "./app";
+import { getSessionPromptHistory, mapHistoryMessages } from "./utils/history";
 import type { Message, ThinkingHistoryItem, ToolCallHistoryItem } from "./types";
 
 test("formatModelLine uses the configured provider name", () => {
@@ -74,10 +80,11 @@ test("mapHistoryMessages inserts tool calls after assistant messages in timeline
   const entries = mapHistoryMessages(messages, toolCallsByMsgId);
 
   assert.deepEqual(entries, [
-    { kind: "user", content: "hello" },
+    { kind: "user", content: "hello", messageId: "u1", createdAt: "2026-01-01T00:00:00Z" },
     {
       kind: "tool",
       content: "result",
+      createdAt: "2026-01-01T00:00:01Z",
       toolCallId: "tc1",
       toolName: "web_search",
       command: "search",
@@ -87,7 +94,7 @@ test("mapHistoryMessages inserts tool calls after assistant messages in timeline
       error: undefined,
       metadata: undefined,
     },
-    { kind: "assistant", content: "running tool" },
+    { kind: "assistant", content: "running tool", messageId: "a1", createdAt: "2026-01-01T00:00:01Z" },
   ]);
 });
 
@@ -108,25 +115,19 @@ test("mapHistoryMessages restores only explicit Agent Team history", () => {
   assert.equal(mapHistoryMessages(messages, {}, {}).some((entry) => entry.kind === "team"), false);
 });
 
-test("getChatFooterHint returns toggle hint in plan mode", () => {
-  assert.equal(
-    getChatFooterHint(true, "standard"),
-    "/ for commands · Shift+Tab toggle · Esc cancel",
-  );
-});
-
-test("getChatFooterHint returns toggle hint in auto mode", () => {
-  assert.equal(
-    getChatFooterHint(false, "auto"),
-    "/ for commands · Shift+Tab toggle · Esc cancel",
-  );
-});
-
-test("getChatFooterHint returns toggle hint in auto review mode", () => {
-  assert.equal(
-    getChatFooterHint(false, "auto_review"),
-    "/ for commands · Shift+Tab toggle · Esc cancel",
-  );
+test("getChatFooterHint shows shared controls for streaming and idle chat on each platform", () => {
+  for (const platform of ["win32", "linux", "darwin"] as const) {
+    const prefix = platform === "darwin" ? "^" : "Ctrl+";
+    const idle = getChatFooterHint(false, "standard", 108, false, platform);
+    const busy = getChatFooterHint(false, "auto_review", 108, true, platform);
+    for (const key of ["O", "K", "T"]) {
+      assert.ok(idle.includes(prefix + key));
+      assert.ok(busy.includes(prefix + key));
+    }
+    assert.match(idle, /Shift\+Tab plan.*Esc clear/);
+    assert.match(busy, /Type to steer.*Shift\+Tab mode.*Esc stop/);
+    if (platform !== "darwin") assert.doesNotMatch(busy + idle, /\^[OKT]/);
+  }
 });
 
 // Memory console behavior is covered by controllers/memoryConsole.test.ts.
@@ -140,13 +141,6 @@ test("Agent Team command opens a dedicated compact detail view", () => {
   assert.match(source, /teamRunCursor/);
   assert.match(source, /teamMemberCursor/);
   assert.match(source, /←\/→ Team · ↑\/↓ member · Esc back/);
-});
-
-test("getChatFooterHint returns default hint in standard mode", () => {
-  assert.equal(
-    getChatFooterHint(false, "standard"),
-    "/ for commands · Shift+Tab plan · Esc cancel",
-  );
 });
 
 test("app footer operation hints use the shared slate hint color", () => {
@@ -422,7 +416,7 @@ test("mapHistoryMessages restores thinking entries from history markers", () => 
       thinkingDurationMs: 1000,
       thinkingStartedAt: Date.parse("2026-01-01T00:00:00Z"),
     },
-    { kind: "assistant", content: "Done" },
+    { kind: "assistant", content: "Done", messageId: "a1", createdAt: "2026-01-01T00:00:01Z" },
   ]);
 });
 
@@ -609,4 +603,254 @@ test("handleChatShortcut handles Ctrl+O and raw Ctrl+O", () => {
   assert.equal(handledNormal, true);
   assert.equal(handledRaw, true);
   assert.equal(actions.filter((x) => x === "TOGGLE_TOOL_OUTPUT").length, 2);
+});
+
+test("session history places steering inside its owning reply, preserving timestamps and interruption", () => {
+  const createdAt = "2026-12-06T10:11:00Z";
+  const base = { sessionId: "chat", createdAt };
+  const entries = mapHistoryMessages([
+    { ...base, id: "start", seq: 1, role: "user", content: "Start" },
+    { ...base, id: "guide", seq: 2, role: "user", content: "Change direction" },
+    { ...base, id: "answer", seq: 3, role: "assistant", content: "Before\n<!-- STEERING:guide -->\nAfter", isInterrupted: true },
+  ], {});
+  assert.deepEqual(entries.map(entry => [entry.kind, entry.content]), [
+    ["user", "Start"], ["assistant", "Before"], ["steering", "Change direction"], ["assistant", "After"],
+  ]);
+  assert.equal(entries[2]?.messageId, "guide");
+  assert.equal(entries[2]?.createdAt, createdAt);
+  assert.equal(entries.at(-1)?.isInterrupted, true);
+  assert.deepEqual(getSessionPromptHistory(entries), ["Start", "Change direction"]);
+});
+
+test("Ink composer preserves its draft and a full subview repaints a scrolled chat", async (t) => {
+  const session = { id: "chat", name: "Ink test", updatedAt: "2026-12-06T10:11:00Z" };
+  t.mock.method(APIClient.prototype, "getSettings", async () => ({ defaultModel: "model" }));
+  t.mock.method(APIClient.prototype, "listLLMConfigs", async () => [{ id: "model", model: "test-model", provider: "openai" }]);
+  t.mock.method(APIClient.prototype, "getUpdateCheck", async () => ({}));
+  t.mock.method(APIClient.prototype, "createSession", async () => session);
+  t.mock.method(APIClient.prototype, "listSessions", async () => ({ sessions: [session], total: 1 }));
+  let socketHandlers: WSHandlers | undefined;
+  const sent: string[] = [];
+  t.mock.method(CLISocket.prototype, "connect", (_url: string, _token: string, handlers: WSHandlers) => {
+    socketHandlers = handlers;
+  });
+  t.mock.method(CLISocket.prototype, "send", (content: string) => {
+    sent.push(content);
+    socketHandlers?.onChunk?.("Test reply");
+    socketHandlers?.onDone?.(session.id, undefined, { durationMs: 2400 });
+    return true;
+  });
+
+  const stdout = Object.assign(new PassThrough(), { isTTY: true, columns: 80, rows: 10, getWindowSize: () => [80, 10] });
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const stderr = new PassThrough();
+  let output = "";
+  stdout.on("data", chunk => { output += chunk.toString(); });
+  const instance = renderSync(React.createElement(App, { apiURL: "http://localhost", cliToken: "test", version: "2.2.0" }),
+    { stdout: stdout as never, stdin: stdin as never, stderr: stderr as never, exitOnCtrlC: false, patchConsole: false });
+  async function press(key: string) {
+    stdin.write(key);
+    await delay(key === "\x1b" ? 130 : 60);
+  }
+  function paintedFrame() {
+    const offset = output.length;
+    forceRedraw(stdout as never);
+    return stripAnsi(output.slice(offset)).replace(/\s/g, "");
+  }
+  try {
+    await press("first prompt");
+    await press("\r");
+    assert.deepEqual(sent, ["first prompt"]);
+    await press("unsent draft");
+    await press("\x1b[D");
+    await press("\x0b");
+    await press("\x0f");
+    await press("\x14");
+    const toggled = paintedFrame();
+    assert.match(toggled, /❯unsentdraft/);
+    assert.match(toggled, /Tools\+/);
+    assert.match(toggled, /Thinking/);
+    assert.doesNotMatch(toggled, /Compact/);
+    await press("\x1b[A");
+    assert.match(paintedFrame(), /❯firstprompt/);
+    await press("\x1b[B");
+    assert.match(paintedFrame(), /❯unsentdraft/);
+    assert.deepEqual(sent, ["first prompt"]);
+
+    await press("\x1b");
+    await press("/team");
+    const offset = output.length;
+    await press("\r");
+    const transition = output.slice(offset);
+    assert.match(transition, /\x1b\[2J/);
+    const subview = stripAnsi(transition.slice(transition.lastIndexOf("\x1b[2J"))).replace(/\s/g, "");
+    assert.match(subview, /NoAgentTeamrunsinthissession/);
+    assert.doesNotMatch(subview, /Testreply|firstprompt/);
+  } finally {
+    instance.unmount();
+    instance.cleanup();
+    stdin.destroy();
+    stdout.destroy();
+    stderr.destroy();
+  }
+});
+
+test("Ink chat puts context at the bottom and removes conversation content from full subviews", async (t) => {
+  const session = { id: "chat", name: "Conversation title", updatedAt: "2026-12-06T10:11:00Z" };
+  const usage = {
+    sessionId: session.id, modelConfigId: "model", usedTokens: 4000, totalTokens: 8000,
+    usedPercent: 50, availablePercent: 50, isCompacted: false,
+  };
+  t.mock.method(APIClient.prototype, "getSettings", async () => ({ defaultModel: "model" }));
+  t.mock.method(APIClient.prototype, "listLLMConfigs", async () => [
+    { id: "model", name: "Test model", model: "test-model", provider: "openai" },
+  ]);
+  t.mock.method(APIClient.prototype, "listLLMProviders", async () => [
+    { id: "provider", name: "Test provider", protocol: "openai", baseUrl: "https://example.com" },
+  ]);
+  t.mock.method(APIClient.prototype, "listMCPConfigs", async () => [
+    { id: "mcp", name: "Test MCP", config: "{}", isEnabled: true },
+  ]);
+  t.mock.method(APIClient.prototype, "getMCPConfigTools", async () => ({ connected: true, tools: [] }));
+  t.mock.method(APIClient.prototype, "getUpdateCheck", async () => ({ currentVersion: "2.2.0" }));
+  t.mock.method(APIClient.prototype, "getUpdateJob", async () => null);
+  t.mock.method(APIClient.prototype, "getMemory", async () => null);
+  t.mock.method(APIClient.prototype, "getUsageSummary", async () => []);
+  t.mock.method(APIClient.prototype, "listCheckpoints", async () => []);
+  t.mock.method(APIClient.prototype, "getContextUsage", async () => usage);
+  t.mock.method(APIClient.prototype, "searchWorkspaceFiles", async () => ["layout-file.ts"]);
+  t.mock.method(APIClient.prototype, "createSession", async () => session);
+  t.mock.method(APIClient.prototype, "listSessions", async () => ({ sessions: [session], total: 1 }));
+  let socketHandlers: WSHandlers | undefined;
+  t.mock.method(CLISocket.prototype, "connect", (_url: string, _token: string, handlers: WSHandlers) => {
+    socketHandlers = handlers;
+  });
+  t.mock.method(CLISocket.prototype, "send", () => {
+    socketHandlers?.onChunk?.("Timeline marker");
+    socketHandlers?.onDone?.(session.id);
+    socketHandlers?.onContextUsage?.(usage);
+    return true;
+  });
+  t.mock.method(CLISocket.prototype, "sendToolApproval", () => true);
+  t.mock.method(CLISocket.prototype, "sendPlanReject", () => true);
+
+  const stdout = Object.assign(new PassThrough(), { columns: 80, rows: 24 });
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const stderr = new PassThrough();
+  let frame = "";
+  stdout.on("data", chunk => { frame = stripAnsi(chunk.toString()).trimEnd(); });
+  const instance = renderSync(React.createElement(App, { apiURL: "http://localhost", cliToken: "test", version: "2.2.0" }),
+    { stdout: stdout as never, stdin: stdin as never, stderr: stderr as never, exitOnCtrlC: false, patchConsole: false });
+
+  async function press(...keys: string[]) {
+    for (const key of keys) {
+      stdin.write(key);
+      await delay(key === "\x1b" ? 130 : 60);
+    }
+  }
+  function assertSubview(title: RegExp) {
+    assert.match(frame, title);
+    assert.match(frame, /^SlimeBot CLI 2\.2\.0 · openai · test-model\n/);
+    assert.doesNotMatch(frame, /Timeline marker|Conversation title|Ready to chat|CTX \[|Tools\+/);
+  }
+  function assertChatStatus(hint: RegExp) {
+    const lines = frame.split("\n");
+    const divider = lines.lastIndexOf("─".repeat(80));
+    const hintIndex = lines.findIndex(line => hint.test(line));
+    assert.ok(divider >= 0 && divider < hintIndex && hintIndex < lines.length - 1, frame);
+    assert.match(lines.at(-1)!, /^CTX \[████░░░░\] 50%.*Tools\+/);
+    assert.equal(lines.filter(line => line.includes("CTX [")).length, 1);
+  }
+  function assertConversationDialog(title: RegExp) {
+    assert.match(frame, title);
+    assert.match(frame, /Timeline marker/);
+    assert.match(frame, /Conversation title/);
+    assert.doesNotMatch(frame, /CTX \[|Tools\+/);
+  }
+
+  const originalColumns = Object.getOwnPropertyDescriptor(process.stdout, "columns");
+  try {
+    await press("/mcp", "\r");
+    assertSubview(/MCP Menu/);
+    await press("\x1b", "layout prompt", "\r", "\x0f", "\x0b");
+    assert.match(frame, /Timeline marker/);
+    assertChatStatus(/ tools · /);
+
+    await press("@layout");
+    await delay(200);
+    assert.match(frame, /layout-file\.ts/);
+    assertChatStatus(/reference · Esc close/);
+    await press("\x1b", "\x1b", "/mcp");
+    assertChatStatus(/Enter run\/fill/);
+    await press("\r");
+    assertSubview(/MCP Menu/);
+    for (const [key, title] of [["e", /MCP Editor/], ["a", /Select MCP Transport/], ["t", /MCP Tools/]] as const) {
+      await press(key);
+      assertSubview(title);
+      await press("\x1b");
+      assertSubview(/MCP Menu/);
+    }
+    await press("\x1b");
+    assert.match(frame, /Timeline marker/);
+    assertChatStatus(/ tools · /);
+
+    for (const [command, menu, editor] of [
+      ["/model", /Model Menu/, /Model Editor/],
+      ["/provider", /Model Providers/, /Provider Editor/],
+    ] as const) {
+      await press(command, "\r");
+      assertSubview(menu);
+      await press("e");
+      assertSubview(editor);
+      await press("\x1b");
+      assertSubview(menu);
+      await press("\x1b");
+      assert.match(frame, /Timeline marker/);
+      assertChatStatus(/ tools · /);
+    }
+
+    for (const [command, title] of [
+      ["/update", /Update /], ["/memory", /Memory Console/], ["/team", /No Agent Team runs/],
+      ["/checkpoint", /File Checkpoints/], ["/usage", /Token Usage Summary/], ["/context", /Context Window/],
+    ] as const) {
+      await press(command, "\r");
+      assertSubview(title);
+      await press("\x1b");
+      assert.match(frame, /Timeline marker/);
+      assertChatStatus(/ tools · /);
+    }
+
+    socketHandlers?.onToolCallStart?.({
+      toolCallId: "approval", toolName: "edit", command: "", params: {}, requiresApproval: true,
+    });
+    await delay(60);
+    assertConversationDialog(/Tool Approval/i);
+    await press("n");
+    socketHandlers?.onDone?.(session.id, undefined, { planId: "plan", planBody: "Test plan" });
+    await delay(60);
+    assertConversationDialog(/Plan Generated/);
+    await press("\x1b");
+    socketHandlers?.onToolCallStart?.({
+      toolCallId: "question", toolName: "ask_questions", command: "", requiresApproval: true,
+      params: { questions: JSON.stringify([{ id: "question", question: "Pick a format", options: ["Text"] }]) },
+    });
+    await delay(60);
+    assertConversationDialog(/Answer questions/);
+    await press("\x1b");
+
+    Object.defineProperty(process.stdout, "columns", { value: 20, configurable: true });
+    process.stdout.emit("resize");
+    await press("\x14");
+    const narrowLines = frame.split("\n");
+    assert.match(narrowLines.at(-2)!, /^CTX \[████░░░░\] 50%$/, frame);
+    assert.match(narrowLines.at(-1)!, /^Tools\+ · Thinking$/, frame);
+  } finally {
+    if (originalColumns) Object.defineProperty(process.stdout, "columns", originalColumns);
+    else Reflect.deleteProperty(process.stdout, "columns");
+    instance.unmount();
+    instance.cleanup();
+    stdin.destroy();
+    stdout.destroy();
+    stderr.destroy();
+  }
 });

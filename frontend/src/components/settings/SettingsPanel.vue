@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
+import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Mic, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
 import CodeMirror from 'vue-codemirror6'
 
 import AppDialog from '@/components/ui/AppDialog.vue'
@@ -9,7 +9,9 @@ import AppTextInput from '@/components/ui/AppTextInput.vue'
 import AppPasswordInput from '@/components/ui/AppPasswordInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import SettingsBasicTab from '@/components/settings/SettingsBasicTab.vue'
+import SettingsVoiceSection from '@/components/settings/SettingsVoiceSection.vue'
 import ProviderPresetDialog from '@/components/settings/ProviderPresetDialog.vue'
 import SettingsLLMTab from '@/components/settings/SettingsLLMTab.vue'
 import SettingsMCPTab from '@/components/settings/SettingsMCPTab.vue'
@@ -53,27 +55,42 @@ const props = defineProps<{
   markUpdateNoticeRead: () => void
   setUpdateCheckResult: (result: UpdateCheckResult) => void
   initialTab?: SettingsTabKey
+  focusedSkillId?: string
+  workingDirectory?: string
 }>()
 
 const { t } = useI18n()
 const toast = useToast()
 const { language, languageSelectOptions, savingLanguage, loadLanguage, changeLanguage } = useLanguagePreference()
 
-const settingsTabs: { key: SettingsTabKey; labelKey: string; icon: LucideIcon }[] = [
-  { key: 'basic', labelKey: 'basicSettings', icon: SlidersHorizontal },
-  { key: 'llm', labelKey: 'llmSettings', icon: Server },
-  { key: 'mcp', labelKey: 'mcpSettings', icon: Plug },
-  { key: 'acp', labelKey: 'acpSettings', icon: Terminal },
-  { key: 'computer', labelKey: 'computerUse.title', icon: Monitor },
-  { key: 'skills', labelKey: 'skillsSettings', icon: Puzzle },
-  { key: 'agents', labelKey: 'agentsSettings', icon: FileText },
-  { key: 'memory', labelKey: 'memorySettings', icon: Notebook },
-  { key: 'privacy', labelKey: 'privacySettings', icon: Shield },
-  { key: 'usage', labelKey: 'usageSettings', icon: ChartNoAxesColumn },
-  { key: 'platform', labelKey: 'messagePlatformSettings', icon: MessageSquareText },
-  { key: 'update', labelKey: 'updateSettings', icon: CircleArrowDown },
-  { key: 'about', labelKey: 'aboutSettings', icon: Info },
+type SettingsItem = { key: SettingsTabKey; labelKey: string; icon: LucideIcon }
+const settingsGroups: { labelKey: string; items: SettingsItem[] }[] = [
+  { labelKey: 'settingsGroupPreferences', items: [
+    { key: 'basic', labelKey: 'basicSettings', icon: SlidersHorizontal },
+    { key: 'voice', labelKey: 'voiceSetting', icon: Mic },
+  ] },
+  { labelKey: 'settingsGroupTools', items: [
+    { key: 'llm', labelKey: 'llmSettings', icon: Server },
+    { key: 'skills', labelKey: 'skillsSettings', icon: Puzzle },
+    { key: 'agents', labelKey: 'agentsSettings', icon: FileText },
+    { key: 'computer', labelKey: 'computerUse.title', icon: Monitor },
+  ] },
+  { labelKey: 'settingsGroupConnections', items: [
+    { key: 'mcp', labelKey: 'mcpSettings', icon: Plug },
+    { key: 'acp', labelKey: 'acpSettings', icon: Terminal },
+    { key: 'platform', labelKey: 'messagePlatformSettings', icon: MessageSquareText },
+  ] },
+  { labelKey: 'settingsGroupData', items: [
+    { key: 'memory', labelKey: 'memorySettings', icon: Notebook },
+    { key: 'privacy', labelKey: 'privacySettings', icon: Shield },
+    { key: 'usage', labelKey: 'usageSettings', icon: ChartNoAxesColumn },
+  ] },
+  { labelKey: 'settingsGroupMaintenance', items: [
+    { key: 'update', labelKey: 'updateSettings', icon: CircleArrowDown },
+    { key: 'about', labelKey: 'aboutSettings', icon: Info },
+  ] },
 ]
+const settingsTabs = settingsGroups.flatMap(group => group.items)
 
 const tab = ref<SettingsTabKey>(props.initialTab || 'basic')
 watch(() => props.initialTab, (nextInitial) => {
@@ -123,6 +140,8 @@ watch(llmList, (models) => {
 const messagePlatformThinkingLevel = ref<ThinkingLevel>('off')
 const messagePlatformApprovalMode = ref<ApprovalMode>('standard')
 const memoryEnabled = ref(true)
+const skillAutoLearning = ref(false)
+const skillAutoLearningSaving = ref(false)
 const memoryUserProfileEnabled = ref(true)
 const memoryCharLimit = ref(2200)
 const memoryUserCharLimit = ref(1375)
@@ -283,6 +302,7 @@ async function loadData() {
     memoryCharLimit.value = appSettings.memoryCharLimit || 2200
     memoryUserCharLimit.value = appSettings.memoryUserCharLimit || 1375
     memoryNudgeInterval.value = appSettings.memoryNudgeInterval || 10
+    skillAutoLearning.value = appSettings.skillAutoLearning ?? false
     const [providers, models] = await Promise.all([llmAPI.providers(), llmAPI.list()])
     providerList.value = providers
     llmList.value = models
@@ -303,6 +323,19 @@ async function loadData() {
 
 async function loadMemorySnapshot() {
   memorySnapshot.value = await memoryAPI.get()
+}
+
+async function updateSkillAutoLearning(enabled: boolean) {
+  if (skillAutoLearningSaving.value) return
+  skillAutoLearningSaving.value = true
+  try {
+    await settingAPI.update({ skillAutoLearning: enabled })
+    skillAutoLearning.value = enabled
+  } catch {
+    toast.error(t('skillAutoLearningSaveFailed'))
+  } finally {
+    skillAutoLearningSaving.value = false
+  }
 }
 
 async function onLanguageChange(nextLanguage: LanguageCode) {
@@ -510,32 +543,36 @@ watch(tab, (nextTab) => {
 <template>
   <div class="h-full flex flex-col overflow-hidden settings-root">
     <div class="flex flex-1 overflow-hidden settings-body">
-      <aside class="w-44 flex-shrink-0 p-2.5 flex flex-col gap-1 overflow-y-auto settings-sidebar">
-        <button
-          v-for="item in settingsTabs"
-          :key="item.key"
-          type="button"
-          class="relative w-full shrink-0 text-left px-3.5 h-9 rounded-xl transition-colors duration-150 cursor-pointer settings-tab flex items-center gap-2"
-          :class="tab === item.key ? 'settings-tab-active' : 'settings-tab-inactive'"
-          @click="tab = item.key"
-        >
-          <span
-            v-if="tab === item.key"
-            class="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 rounded-r-full"
-            style="background: var(--sb-brand)"
-          />
-          <component :is="item.icon" :size="16" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
-          <span class="settings-tab-label">{{ t(item.labelKey) }}</span>
-          <span v-if="item.key === 'update' && hasUpdateNotice" class="update-notice-dot" aria-hidden="true" />
-        </button>
-      </aside>
+      <nav class="w-44 flex-shrink-0 p-2.5 flex flex-col overflow-y-auto settings-sidebar" :aria-label="t('settings')">
+        <div v-for="group in settingsGroups" :key="group.labelKey" class="settings-group" role="group" :aria-label="t(group.labelKey)">
+          <p class="settings-group-label" aria-hidden="true">{{ t(group.labelKey) }}</p>
+          <button
+            v-for="item in group.items"
+            :key="item.key"
+            type="button"
+            class="relative w-full shrink-0 text-left px-3 rounded-lg transition-colors duration-150 cursor-pointer settings-tab flex items-center gap-2"
+            :class="tab === item.key ? 'settings-tab-active' : 'settings-tab-inactive'"
+            :aria-current="tab === item.key ? 'page' : undefined"
+            @click="tab = item.key"
+          >
+            <span
+              v-if="tab === item.key"
+              class="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 rounded-r-full"
+              style="background: var(--sb-brand)"
+            />
+            <component :is="item.icon" :size="16" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+            <TruncationTooltip :text="t(item.labelKey)" inherit-group />
+            <span v-if="item.key === 'update' && hasUpdateNotice" class="update-notice-dot" aria-hidden="true" />
+          </button>
+        </div>
+      </nav>
 
       <section
         ref="settingsContent"
         class="flex-1 min-w-0 overflow-y-auto px-5 py-5 relative settings-content"
-        :aria-labelledby="tabTitleId"
+        :aria-labelledby="tab === 'voice' ? 'settings-voice-title' : tabTitleId"
       >
-        <h2 :id="tabTitleId" class="settings-page-title">{{ tabTitle }}</h2>
+        <h2 v-if="tab !== 'voice'" :id="tabTitleId" class="settings-page-title" :class="{ 'settings-page-title--basic': tab === 'basic' }">{{ tabTitle }}</h2>
         <div v-if="loading" class="absolute inset-0 flex items-center justify-center z-10" style="background: rgba(var(--bg-main), 0.7)">
           <LoadingSpinner />
         </div>
@@ -563,6 +600,8 @@ watch(tab, (nextTab) => {
           @save-proxy="saveProxy"
           @test-proxy="testProxy"
         />
+
+        <SettingsVoiceSection v-if="tab === 'voice'" :working-directory="workingDirectory" />
 
         <SettingsLLMTab
           v-if="tab === 'llm'"
@@ -615,12 +654,16 @@ watch(tab, (nextTab) => {
           :skills-rows="skillsRows"
           :skills-uploading="skillsUploading"
           :skills-drop-active="skillsDropActive"
+          :focused-skill-id="focusedSkillId"
+          :auto-learning="skillAutoLearning"
+          :auto-learning-saving="skillAutoLearningSaving"
           @open-picker="openSkillsPicker"
           @drop="onSkillsDrop"
           @drag-over="onSkillsDragOver"
           @drag-leave="onSkillsDragLeave"
           @delete="deleteSkill"
           @toggle-enabled="toggleSkillEnabled"
+          @update:auto-learning="updateSkillAutoLearning"
         >
           <template #file-input>
             <input

@@ -62,6 +62,13 @@ function iconClass(type: ToastItem['type']) {
   pointer-events: none;
 }
 
+:global(body:has(.inspector-browser) .toast-stack) {
+  position-anchor: --workspace-browser;
+  inset-inline-end: calc(anchor(left, 65%) + 16px);
+  min-inline-size: min(280px, 32vw);
+  max-inline-size: min(400px, 36vw);
+}
+
 .toast-item {
   border-radius: 14px;
   backdrop-filter: blur(16px);

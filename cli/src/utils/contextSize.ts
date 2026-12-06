@@ -32,13 +32,18 @@ export function formatContextUsageStatus(
     source?: "estimated" | "provider-reported";
   } | null | undefined,
   width: number,
+  meter = false,
 ): string {
   if (!usage) return "";
-  const base = `CTX ${Math.max(0, Math.min(100, Math.round(usage.usedPercent)))}%`;
+  const percent = Math.max(0, Math.min(100, Math.round(usage.usedPercent)));
+  const filled = Math.round(percent * 8 / 100);
+  const bar = meter && width >= 20 ? "[" + "█".repeat(filled) + "░".repeat(8 - filled) + "] " : "";
+  const base = "CTX " + bar + percent + "%";
   if (width < 24) return base;
   const stateLabel = usage.state === "compacting" ? " · organizing" : usage.state === "cooldown" ? " · cooldown" : "";
   const status = `${base}${stateLabel}`;
   const full = `${status} · ${formatContextTokenCount(usage.usedTokens)}/${formatContextTokenCount(usage.totalTokens)}${usage.isCompacted ? " · compacted" : ""}${usage.source === "estimated" ? " · est." : ""}`;
+  if (width < status.length) return base;
   if (width < full.length + 4) return status;
   return full;
 }

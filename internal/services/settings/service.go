@@ -41,6 +41,7 @@ type AppSettings struct {
 	MemoryCharLimit                 int
 	MemoryUserCharLimit             int
 	MemoryNudgeInterval             int
+	SkillAutoLearning               bool
 }
 
 // UpdateSettingsInput is the domain input for partial settings updates.
@@ -68,6 +69,7 @@ type UpdateSettingsInput struct {
 	MemoryCharLimit                 *int
 	MemoryUserCharLimit             *int
 	MemoryNudgeInterval             *int
+	SkillAutoLearning               *bool
 }
 
 type SettingsService struct {
@@ -206,6 +208,10 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 	if err != nil {
 		return nil, err
 	}
+	skillAutoLearning, err := s.getBoolStringSetting(ctx, constants.SettingSkillAutoLearning, false)
+	if err != nil {
+		return nil, err
+	}
 	depth, err := s.getIntStringSetting(ctx, "SUBAGENT_MAX_DEPTH", 2, 0, 4)
 	if err != nil {
 		return nil, err
@@ -233,6 +239,7 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 		MemoryCharLimit:                 memoryCharLimit,
 		MemoryUserCharLimit:             memoryUserCharLimit,
 		MemoryNudgeInterval:             memoryNudgeInterval,
+		SkillAutoLearning:               skillAutoLearning,
 	}, nil
 }
 
@@ -388,6 +395,11 @@ func (s *SettingsService) Update(ctx context.Context, input UpdateSettingsInput)
 			return err
 		}
 		if err := s.store.SetSetting(ctx, constants.SettingMemoryUserCharLimit, strconv.Itoa(*input.MemoryUserCharLimit)); err != nil {
+			return err
+		}
+	}
+	if input.SkillAutoLearning != nil {
+		if err := s.store.SetSetting(ctx, constants.SettingSkillAutoLearning, strconv.FormatBool(*input.SkillAutoLearning)); err != nil {
 			return err
 		}
 	}

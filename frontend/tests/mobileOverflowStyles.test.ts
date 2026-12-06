@@ -55,7 +55,7 @@ test('desktop settings use a two-column layout with a scrollable settings pane',
   const llmSource = readFileSync(resolve(projectRoot, 'src/components/settings/SettingsLLMTab.vue'), 'utf8')
   const settingsStyles = readFileSync(resolve(projectRoot, 'src/components/settings/settings-panel.css'), 'utf8')
 
-  assert.match(panelSource, /settings-tab-label/)
+  assert.match(panelSource, /<TruncationTooltip :text="t\(item\.labelKey\)" inherit-group/)
   assert.match(basicSource, /settings-action-text/)
   assert.match(llmSource, /llm-protocol-badge/)
   assert.match(llmSource, /@media \(max-width: 480px\)/)

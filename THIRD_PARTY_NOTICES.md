@@ -94,3 +94,32 @@ SOFTWARE.
 ## Desktop fonts
 
 Geist and JetBrains Mono are distributed under the SIL Open Font License 1.1. Their copyright and license texts ship with the desktop app in `licenses/Geist.txt` and `licenses/JetBrains-Mono.txt`. [Geist](https://github.com/vercel/geist-font) · [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)
+
+## Desktop speech
+
+The native desktop speech engine uses transcribe.cpp. The speech catalog and audio segmentation code use the t3code speech implementation as their source. Each downloadable model retains its upstream license. [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) · [t3code](https://github.com/pingdotgg/t3code/tree/2321fcf5f5/apps/server/src/speech)
+
+```text
+MIT License
+
+Copyright (c) 2026 The transcribe.cpp authors
+Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

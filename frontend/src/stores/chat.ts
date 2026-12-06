@@ -60,7 +60,6 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   const planMode = ref(false)
-  const suppressNextConnectionNotice = ref(false)
   const chatViewActive = ref(false)
   let socketEnabled = false
   const unreadSessionIds = ref(new Set<string>())
@@ -151,13 +150,16 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  function forgetSession(id: string) {
+  async function deleteSession(id: string) {
+    await sessionAPI.remove(id)
     const runtime = sessionRuntimes.get(id)
+    if (currentSessionId.value === id) resetToNewSession()
     if (runtime?.waiting.value) runtime.ws.sendStop(id)
     runtime?.closeSocket()
     sessionRuntimes.delete(id)
     sessionMetadata.delete(id)
     unreadSessionIds.value.delete(id)
+    sessions.value = sessions.value.filter(session => session.id !== id)
   }
 
   // The public store exposes the selected session; event reducers retain their own runtime refs.
@@ -178,6 +180,7 @@ export const useChatStore = defineStore('chat', () => {
   const focusedMessageId = bindRuntimeRef((runtime) => runtime.focusedMessageId)
   const hasNewerHistory = bindRuntimeRef((runtime) => runtime.hasNewerHistory)
   const connectionStatus = bindRuntimeRef((runtime) => runtime.connectionStatus)
+  const connectionRequested = computed(() => activeRuntime.value.connectionRequested.value)
   const connectionError = bindRuntimeRef((runtime) => runtime.connectionError)
   const planGenerating = bindRuntimeRef((runtime) => runtime.planGenerating)
   const runtimeTodos = bindRuntimeRef((runtime) => runtime.runtimeTodos)
@@ -188,6 +191,7 @@ export const useChatStore = defineStore('chat', () => {
   const contextUsage = bindRuntimeRef((runtime) => runtime.contextUsage)
   const contextCompacting = bindRuntimeRef((runtime) => runtime.contextCompacting)
   const replyBatches = bindRuntimeRef((runtime) => runtime.replyBatches)
+  const learnedSkills = computed(() => activeRuntime.value.learnedSkills.value)
   const currentBatchId = bindRuntimeRef((runtime) => runtime.currentBatchId)
   const pendingPlanConfirmation = bindRuntimeRef((runtime) => runtime.pendingPlanConfirmation)
   const pendingEditMessageId = bindRuntimeRef((runtime) => runtime.pendingEditMessageId)
@@ -301,6 +305,14 @@ export const useChatStore = defineStore('chat', () => {
       sessions.value = [item, ...sessions.value]
       sessionMetadata.set(item.id, item)
       if (generation !== historyGeneration) return undefined
+      const browser = window.slimebotDesktop?.browser
+      if (browser?.adoptDraft) {
+        await browser.adoptDraft(item.id).catch(() => {})
+        if (generation !== historyGeneration) {
+          if (currentSessionId.value !== item.id) void browser.close(item.id).catch(() => {})
+          return undefined
+        }
+      }
       runtime.sessionId.value = item.id
       sessionRuntimes.set(item.id, runtime)
       draftRuntime.value = createSessionRuntime()
@@ -644,27 +656,14 @@ export const useChatStore = defineStore('chat', () => {
     pendingQuestions.value = null
   }
 
-  function disconnectSocket(options?: { silentConnectionNotice?: boolean }) {
+  function disconnectSocket() {
     socketEnabled = false
-    if (options?.silentConnectionNotice) {
-      markSuppressNextConnectionNotice()
-    }
     for (const runtime of sessionRuntimes.values()) runtime.closeSocket()
     sessionRuntimes.clear()
     sessionMetadata.clear()
     draftRuntime.value.closeSocket()
     draftRuntime.value = createSessionRuntime()
     unreadSessionIds.value.clear()
-  }
-
-  function markSuppressNextConnectionNotice() {
-    suppressNextConnectionNotice.value = true
-  }
-
-  function consumeSuppressNextConnectionNotice() {
-    const shouldSuppress = suppressNextConnectionNotice.value
-    suppressNextConnectionNotice.value = false
-    return shouldSuppress
   }
 
   function togglePlanMode() {
@@ -714,7 +713,7 @@ export const useChatStore = defineStore('chat', () => {
     unreadSessionIds,
     setChatViewActive,
     markSessionRead,
-    forgetSession,
+    deleteSession,
     draftWorkingDirectory,
     currentWorkingDirectory,
     creatingSession,
@@ -729,6 +728,7 @@ export const useChatStore = defineStore('chat', () => {
     hasMoreHistory,
     loadingOlderHistory,
     connectionStatus,
+    connectionRequested,
     isSocketReady,
     isAssistantErrorMessage,
     isStreamingMessage,
@@ -737,6 +737,7 @@ export const useChatStore = defineStore('chat', () => {
     rollingBackMessage,
     isFailedUserMessage,
     replyBatches,
+    learnedSkills,
     currentBatchId,
     loadSessions,
     setSessionPinned,
@@ -765,7 +766,6 @@ export const useChatStore = defineStore('chat', () => {
     stopCurrentResponse,
     approveToolCall,
     disconnectSocket,
-    consumeSuppressNextConnectionNotice,
     planMode,
     planGenerating,
     togglePlanMode,

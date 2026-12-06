@@ -46,6 +46,13 @@ type Runtime struct {
 func New(store domain.AgentStore, runner Runner) *Runtime {
 	return &Runtime{Store: store, runner: runner, live: map[string]*activation{}, roots: map[string]*root{}, changed: make(chan struct{}), models: make(chan struct{}, 8), perRoot: map[string]chan struct{}{}}
 }
+
+func (r *Runtime) HasActiveWork() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.live) != 0 || len(r.roots) != 0
+}
+
 func (r *Runtime) BeginRoot(ctx context.Context, session, request string) (context.Context, error) {
 	r.mu.Lock()
 	if r.closed {

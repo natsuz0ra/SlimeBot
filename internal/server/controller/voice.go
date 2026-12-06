@@ -1,8 +1,8 @@
 package controller
 
 import (
+	"context"
 	"errors"
-	"io"
 	"net/http"
 
 	"slimebot/internal/server/apierrors"
@@ -17,7 +17,7 @@ func (h *HTTPController) GetVoiceStatus(c WebContext) {
 	if !h.voiceAvailable(c) {
 		return
 	}
-	status, err := h.voice.Status(c.Request().Context())
+	status, err := h.voice.Status(c.Request().Context(), c.Request().URL.Query().Get("project"))
 	if err != nil {
 		jsonInternalError(c, err)
 		return
@@ -30,6 +30,7 @@ func (h *HTTPController) UpdateVoiceSettings(c WebContext) {
 		return
 	}
 	var input voicesvc.UpdateInput
+	c.Request().Body = http.MaxBytesReader(c.Writer(), c.Request().Body, 768<<10)
 	if !bindJSONOrBadRequest(c, &input, "Invalid voice input settings.") {
 		return
 	}
@@ -37,49 +38,34 @@ func (h *HTTPController) UpdateVoiceSettings(c WebContext) {
 		jsonInternalError(c, err)
 		return
 	}
-	h.GetVoiceStatus(c)
+	status, err := h.voice.Status(c.Request().Context(), input.Project)
+	if err != nil {
+		jsonInternalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, status)
 }
 
-func (h *HTTPController) TranscribeVoice(c WebContext) {
+func (h *HTTPController) FinalizeVoiceText(c WebContext) {
 	if !h.voiceAvailable(c) {
 		return
 	}
-	req := c.Request()
-	req.Body = http.MaxBytesReader(c.Writer(), req.Body, 26<<20)
-	if err := req.ParseMultipartForm(1 << 20); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeVoiceError(c, voicesvc.ErrAudioTooLarge)
-		} else {
-			jsonError(c, http.StatusBadRequest, "Expected a multipart audio file.")
-		}
+	var input struct {
+		Revision string `json:"revision"`
+		Text     string `json:"text"`
+		Draft    string `json:"draft"`
+		Project  string `json:"project"`
+	}
+	c.Request().Body = http.MaxBytesReader(c.Writer(), c.Request().Body, 48<<10)
+	if !bindJSONOrBadRequest(c, &input, "Invalid transcription text.") {
 		return
 	}
-	defer req.MultipartForm.RemoveAll()
-	file, header, err := req.FormFile("file")
-	if err != nil {
-		writeVoiceError(c, voicesvc.ErrEmptyAudio)
-		return
-	}
-	defer file.Close()
-	if header.Size > voicesvc.MaxAudioBytes {
-		writeVoiceError(c, voicesvc.ErrAudioTooLarge)
-		return
-	}
-	audio, err := io.ReadAll(io.LimitReader(file, voicesvc.MaxAudioBytes+1))
-	if err != nil {
-		jsonError(c, http.StatusBadRequest, "Unable to read the audio file.")
-		return
-	}
-	result, err := h.voice.Transcribe(req.Context(), voicesvc.TranscribeInput{
-		Filename: header.Filename, ContentType: header.Header.Get("Content-Type"),
-		Audio: audio, Language: req.PostFormValue("language"),
-	})
+	text, err := h.voice.Finalize(c.Request().Context(), input.Revision, input.Text, input.Draft, input.Project)
 	if err != nil {
 		writeVoiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, result)
+	c.JSON(http.StatusOK, map[string]string{"text": text})
 }
 
 func (h *HTTPController) voiceAvailable(c WebContext) bool {
@@ -94,18 +80,12 @@ func writeVoiceError(c WebContext, err error) {
 	var status int
 	var code string
 	switch {
-	case errors.Is(err, voicesvc.ErrVoiceNotConfigured):
-		status, code = http.StatusBadRequest, "voice_not_configured"
+	case errors.Is(err, voicesvc.ErrSettingsChanged):
+		status, code = http.StatusConflict, "voice_settings_changed"
 	case errors.Is(err, voicesvc.ErrVoiceDisabled):
 		status, code = http.StatusForbidden, "voice_disabled"
-	case errors.Is(err, voicesvc.ErrBrowserProviderOnly):
-		status, code = http.StatusBadRequest, "voice_browser_only"
-	case errors.Is(err, voicesvc.ErrAudioTooLarge):
-		status, code = http.StatusRequestEntityTooLarge, "audio_too_large"
-	case errors.Is(err, voicesvc.ErrEmptyAudio):
-		status, code = http.StatusBadRequest, "voice_empty_audio"
-	case errors.Is(err, voicesvc.ErrUpstream):
-		status, code = http.StatusBadGateway, "voice_upstream_failed"
+	case errors.Is(err, context.Canceled):
+		return
 	default:
 		jsonInternalError(c, err)
 		return

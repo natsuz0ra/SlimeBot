@@ -1,5 +1,4 @@
 import { renderMarkdownLines } from "./markdownRenderer.js";
-import { DOT } from "./terminal.js";
 import { CLI_SYMBOLS, CLI_THEME } from "./theme.js";
 import { fitTerminalLine, stringWidth } from "./stringWidth.js";
 import type { RuntimeTodoItem, TimelineEntry, ToolCallStatus } from "../types.js";
@@ -7,8 +6,6 @@ import {
   formatToolInvocation,
   formatToolCallSummary,
   wrapText,
-  formatCollapsedLines,
-  TOOL_OUTPUT_PREVIEW_LINES,
   formatToolParamEntries,
   getToolCommandParam,
   parseToolResult,
@@ -19,11 +16,11 @@ import {
   type LightweightToolDisplay,
 } from "./format.js";
 import { formatFileReadSummary, isFileToolName, parseFileReadOutput, type FileToolDisplay } from "./fileToolDisplay.js";
+import { getCliShortcuts } from "./shortcuts.js";
 import { getSubagentThinkings } from "./subagentThinking.js";
 
 export const PLAN_GOLD = CLI_THEME.plan;
 export const WAITING_STATS_COLOR = CLI_THEME.hint;
-export const SHOW_CLI_THINKING = false;
 
 const TOOL_LABELS = new Map(Object.entries({
   exec: "Ran", terminal: "Ran", process: "Managed",
@@ -34,7 +31,7 @@ const TOOL_LABELS = new Map(Object.entries({
 }));
 const TOOL_DETAIL_LINES = 8;
 export const TOOL_DETAIL_PREFIX = `  ${CLI_SYMBOLS.border} `;
-const EXPAND_HINT = "Ctrl+O details";
+const EXPAND_HINT = getCliShortcuts().tools + " details";
 
 export function formatTimelineToolInvocation(toolName: string | undefined, command: string | undefined): string {
   const name = toolName?.trim() || "tool";
@@ -77,13 +74,29 @@ export function formatToolStatusPart(status: ToolCallStatus): { text: string; co
   }
 }
 
-export function readTimelineToolResult(entry: TimelineEntry) {
-  const raw = entry.output || entry.content || entry.error || entry.subagentStream || "";
-  const result = parseToolResult(raw, entry.toolName?.trim().toLowerCase() === "exec");
-  const originalStatus = entry.status || (entry.error ? "error" : "completed");
+function parseTimelineToolResult(raw: string, tool: string | undefined, originalStatus: ToolCallStatus) {
+  const result = parseToolResult(raw, tool?.trim().toLowerCase() === "exec");
   const status = originalStatus === "completed" && (result.timedOut || (result.exitCode !== undefined && result.exitCode !== 0))
     ? "error" : originalStatus;
   return { ...result, status };
+}
+
+const toolResults = new WeakMap<TimelineEntry, {
+  raw: string;
+  tool?: string;
+  status: ToolCallStatus;
+  result: ReturnType<typeof parseTimelineToolResult>;
+}>();
+
+export function readTimelineToolResult(entry: TimelineEntry): ReturnType<typeof parseTimelineToolResult> {
+  const raw = entry.output || entry.content || entry.error || entry.subagentStream || "";
+  const tool = entry.toolName;
+  const status = entry.status || (entry.error ? "error" : "completed");
+  const cached = toolResults.get(entry);
+  if (cached && cached.raw === raw && cached.tool === tool && cached.status === status) return cached.result;
+  const result = parseTimelineToolResult(raw, tool, status);
+  toolResults.set(entry, { raw, tool, status, result });
+  return result;
 }
 
 function isToolFailure(status: ToolCallStatus): boolean {
@@ -108,7 +121,8 @@ export function formatToolDetailSection(label: string, value: string, maxWidth: 
   const rows = value.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n$/, "").split("\n");
   return [
     detailLine(label, maxWidth),
-    ...rows.slice(0, limit).map(line => detailLine(`  ${line}`, maxWidth)),
+    ...rows.slice(0, limit).flatMap(line => wrapText(line.replace(/\t/g, "    "), Math.max(1, maxWidth - stringWidth(TOOL_DETAIL_PREFIX) - 2))
+      .split("\n").map(part => TOOL_DETAIL_PREFIX + "  " + part)),
     ...(rows.length > limit ? [detailLine(`  … ${rows.length - limit} more lines`, maxWidth)] : []),
   ];
 }
@@ -128,7 +142,7 @@ function toolMetadata(result: ReturnType<typeof readTimelineToolResult>): string
 export function formatToolSummaryLine(summary: string, maxWidth: number, suffix = ""): string {
   const available = maxWidth - stringWidth(TOOL_DETAIL_PREFIX);
   const separator = summary ? " · " : "";
-  if (suffix === EXPAND_HINT && summary && available - stringWidth(separator + suffix) < 8) suffix = "Ctrl+O";
+  if (suffix === EXPAND_HINT && summary && available - stringWidth(separator + suffix) < 8) suffix = getCliShortcuts().tools;
   if (!suffix || stringWidth(suffix) >= available) return detailLine(summary || suffix, maxWidth);
   const text = fitTerminalLine(summary, available - stringWidth(separator + suffix));
   return detailLine(text ? text + separator + suffix : suffix, maxWidth);
@@ -195,42 +209,59 @@ export function separateToolDetails(first: string[], second: string[], width: nu
   return first.length && second.length ? [...first, detailLine("", width), ...second] : [...first, ...second];
 }
 
-export function getLightweightToolGroupStatus(items: LightweightToolDisplay[]): ToolCallStatus {
-  return items.find(item => formatToolStatusPart(item.status).blink)?.status ??
+type WorkTool = LightweightToolDisplay | {
+  entry: TimelineEntry;
+  kind: "edit" | "other";
+  status: ToolCallStatus;
+};
+
+function findActiveTool(items: WorkTool[]): WorkTool | undefined {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!;
+    if (formatToolStatusPart(item.status).blink) return item;
+  }
+}
+
+export function getToolActivityStatus(items: WorkTool[]): ToolCallStatus {
+  return findActiveTool(items)?.status ??
     (items.some(item => isToolFailure(item.status)) ? "error" : "completed");
 }
 
-export function formatLightweightToolGroupHeader(items: LightweightToolDisplay[]): string {
-  return buildLightweightToolGroupSummary(items);
+export function getExpandedToolActivity(items: WorkTool[], limit: number): WorkTool[] {
+  if (items.length <= limit) return items;
+  const priority = items.filter(item => item.status !== "completed");
+  const selected = new Set([
+    ...priority.slice(-limit),
+    ...items.filter(item => item.status === "completed").slice(0, Math.max(0, limit - priority.length)),
+  ]);
+  return items.filter(item => selected.has(item));
 }
 
-export function formatLightweightToolGroupLines(
-  items: LightweightToolDisplay[],
-  maxWidth: number,
-  expanded: boolean,
-  preview = false,
-): string[] {
-  const failures = items.filter(item => isToolFailure(item.status));
-  if (preview && !expanded) {
-    const recent = items.slice(-3).map(item => firstLine(item.target || formatToolTitle(item.entry)));
-    const summary = [failures.length ? `${failures.length} failed` : "", ...recent].filter(Boolean).join(" · ");
-    return [formatToolSummaryLine(summary, maxWidth, EXPAND_HINT)];
+export function formatToolActivityHeader(items: WorkTool[]): string {
+  const byKind = new Map<WorkTool["kind"], WorkTool[]>();
+  for (const item of items) {
+    const group = byKind.get(item.kind) ?? [];
+    group.push(item);
+    byKind.set(item.kind, group);
   }
-  if (!expanded) {
-    const error = failures[0];
-    const summary = error ? `${failures.length} failed · ${getToolError(error.entry, readTimelineToolResult(error.entry))}` : "";
-    return [formatToolSummaryLine(summary, maxWidth, EXPAND_HINT)];
-  }
+  return [...byKind].map(([kind, group]) => {
+    if (kind === "edit") return "Changed " + group.length + (group.length === 1 ? " file" : " files");
+    if (kind === "other") return group.length + (group.length === 1 ? " other tool" : " other tools");
+    return buildLightweightToolGroupSummary(group as LightweightToolDisplay[]);
+  }).join(" · ");
+}
 
-  const visible = items.slice(0, TOOL_DETAIL_LINES);
-  const lines = visible.flatMap((item) => {
-    const badge = formatToolStatusPart(item.status).text;
-    const title = formatToolSummaryLine(formatToolTitle(item.entry), maxWidth, badge);
-    const params = formatToolParamLines(item.entry, maxWidth, true, 3);
-    const output = formatToolOutputLines(item.entry, maxWidth, true, undefined, 3);
-    return [title, ...separateToolDetails(params, output, maxWidth)];
-  });
-  if (visible.length < items.length) lines.push(detailLine(`… ${items.length - visible.length} more tool calls`, maxWidth));
+export function formatToolActivitySummary(items: WorkTool[], maxWidth: number): string[] {
+  const active = findActiveTool(items);
+  const failures = items.filter(item => isToolFailure(item.status));
+  const lines = active
+    ? [formatToolSummaryLine(formatToolTitle(active.entry), maxWidth, EXPAND_HINT)]
+    : [formatToolSummaryLine(failures.length ? failures.length + " failed" : "", maxWidth, EXPAND_HINT)];
+  for (const item of failures.slice(0, 3)) {
+    const error = getToolError(item.entry, readTimelineToolResult(item.entry));
+    lines.push(formatToolSummaryLine(formatToolTitle(item.entry) + " · " + error, maxWidth));
+  }
+  if (failures.length > 3) lines.push(detailLine("… " + (failures.length - 3) + " more failures", maxWidth));
   return lines;
 }
 
@@ -252,34 +283,14 @@ export function formatFileToolChanges(displays: FileToolDisplay[]): string {
   return `${files}+${added}/-${removed}`;
 }
 
-export function formatThinkingLabel(entry: TimelineEntry): string {
-  const done = entry.thinkingDone;
-  const duration = done && entry.thinkingDurationMs !== undefined
-    ? (entry.thinkingDurationMs / 1000).toFixed(1) + "s"
-    : done && entry.thinkingStartedAt
-    ? ((Date.now() - entry.thinkingStartedAt) / 1000).toFixed(1) + "s"
-    : "";
-  return done ? `Thought for ${duration}` : "Thinking...";
+export function formatThinkingLabel(entry: TimelineEntry, expanded: boolean): string {
+  const label = entry.thinkingDone ? "Thought" : "Thinking…";
+  const duration = formatTurnDuration(entry.thinkingDurationMs);
+  return [label, duration, expanded ? "" : getCliShortcuts().thinking].filter(Boolean).join(" · ");
 }
 
-export function formatSubagentThinkingLines(entry: TimelineEntry, maxWidth: number, expanded = false): string[] {
-  const lines: string[] = [];
-  for (const thinking of getSubagentThinkings(entry)) {
-    const done = thinking.thinkingDone;
-    const duration = done && thinking.thinkingDurationMs !== undefined
-      ? (thinking.thinkingDurationMs / 1000).toFixed(1) + "s"
-      : "";
-    const label = done ? `Sub-agent thought for ${duration}` : "Sub-agent thinking...";
-    lines.push(`   ${label}`);
-    if (thinking.content.trim()) {
-      const { lines: rawLines } = formatCollapsedLines(thinking.content, TOOL_OUTPUT_PREVIEW_LINES, expanded);
-      for (const raw of rawLines) {
-        const wrapped = wrapText(raw, Math.max(20, maxWidth - 6));
-        lines.push(...wrapped.split("\n").map((line) => `     ${line}`));
-      }
-    }
-  }
-  return lines;
+export function formatTurnDuration(durationMs?: number): string {
+  return durationMs === undefined ? "" : (durationMs / 1000).toFixed(1) + "s";
 }
 
 export function isRunSubagentEntry(entry: TimelineEntry): boolean {
@@ -321,21 +332,13 @@ export function formatRunSubagentDetailLines(
   return sections.reduce((lines, section) => separateToolDetails(lines, section, maxWidth), []);
 }
 
-export function formatPlanningIndicatorParts(blinkOn: boolean): { dot: string; label: string; color: string } {
-  return {
-    dot: blinkOn ? DOT : " ",
-    label: "Planning...",
-    color: PLAN_GOLD,
-  };
-}
-
-export function shouldShowWaitingPrompt(_planGenerating: boolean, planReceived: boolean): boolean {
-  return !planReceived;
-}
-
-export function formatWaitingPromptText(waitingStatsSuffix?: string): string {
-  const suffix = waitingStatsSuffix?.trim();
-  return suffix ? ` Waiting for response... ${suffix}` : " Waiting for response...";
+export function shouldShowWaitingPrompt(
+  planGenerating: boolean,
+  planReceived: boolean,
+  liveAssistant = "",
+  activeWork = false,
+): boolean {
+  return !planGenerating && !planReceived && !liveAssistant.trim() && !activeWork;
 }
 
 export function todoStatusSymbol(status: RuntimeTodoItem["status"]): string {
@@ -347,23 +350,6 @@ export function todoStatusSymbol(status: RuntimeTodoItem["status"]): string {
     default:
       return CLI_SYMBOLS.pending;
   }
-}
-
-export const TODO_FIRST_PREFIX = "  ";
-export const TODO_NEXT_PREFIX = TODO_FIRST_PREFIX;
-
-export function formatTodoListLines(items: RuntimeTodoItem[], maxWidth: number): string[] {
-  const result: string[] = [];
-  items.forEach((item, index) => {
-    const prefix = index === 0 ? TODO_FIRST_PREFIX : TODO_NEXT_PREFIX;
-    const marker = `${todoStatusSymbol(item.status)} `;
-    const contentWidth = Math.max(1, maxWidth - prefix.length - marker.length);
-    const wrapped = wrapText(item.content, contentWidth).split("\n");
-    wrapped.forEach((line, lineIndex) => {
-      result.push(`${lineIndex === 0 ? prefix : TODO_NEXT_PREFIX}${lineIndex === 0 ? marker : "  "}${line}`);
-    });
-  });
-  return result;
 }
 
 export function formatPlanBorderLine(maxWidth: number, title?: string): string {
@@ -389,35 +375,8 @@ export function formatPlanFrameLines(content: string, maxWidth: number): string[
   ];
 }
 
-function parentToolEntryExists(entries: TimelineEntry[], parentId: string): boolean {
-  return entries.some((e) => e.kind === "tool" && e.toolCallId === parentId);
-}
-
-function buildChildrenByParent(entries: TimelineEntry[]): Map<string, TimelineEntry[]> {
-  const m = new Map<string, TimelineEntry[]>();
-  for (const e of entries) {
-    if (e.kind !== "tool" || !e.parentToolCallId) {
-      continue;
-    }
-    const id = e.parentToolCallId;
-    const list = m.get(id) ?? [];
-    list.push(e);
-    m.set(id, list);
-  }
-  return m;
-}
-
-function nestedToolCallIdsToSkip(entries: TimelineEntry[]): Set<string> {
-  const skip = new Set<string>();
-  for (const e of entries) {
-    if (e.kind !== "tool" || !e.toolCallId || !e.parentToolCallId) {
-      continue;
-    }
-    if (parentToolEntryExists(entries, e.parentToolCallId)) {
-      skip.add(e.toolCallId);
-    }
-  }
-  return skip;
+function isTodoUpdateTool(entry: TimelineEntry): boolean {
+  return entry.kind === "tool" && (entry.toolName === "todo.update" || (entry.toolName === "todo" && entry.command === "update"));
 }
 
 export type TimelineDisplayRow = {
@@ -425,10 +384,9 @@ export type TimelineDisplayRow = {
   entry: TimelineEntry;
   nestedTools?: TimelineEntry[];
 } | {
-  kind: "lightweight_tool_group";
+  kind: "tool_activity";
   id: string;
-  items: LightweightToolDisplay[];
-  trailing: boolean;
+  items: WorkTool[];
 } | {
   kind: "agent_team";
   team: NonNullable<TimelineEntry["teamRun"]>;
@@ -436,63 +394,82 @@ export type TimelineDisplayRow = {
 };
 
 export function buildTimelineDisplayRows(entries: TimelineEntry[]): TimelineDisplayRow[] {
-  const skip = nestedToolCallIdsToSkip(entries);
-  const teamMemberToolIds = new Set(entries.flatMap((entry) =>
-    entry.kind === "team" && entry.teamRun
-      ? entry.teamRun.members.map((member) => member.toolCallId).filter(Boolean)
-      : [],
-  ));
-  const toolsById = new Map(entries
-    .filter((entry) => entry.kind === "tool" && entry.toolCallId)
-    .map((entry) => [entry.toolCallId!, entry]));
-  const childrenByParent = buildChildrenByParent(entries);
-  const rows: TimelineDisplayRow[] = [];
-  let lightweightItems: LightweightToolDisplay[] = [];
-  const flushLightweight = (trailing: boolean) => {
-    if (lightweightItems.length === 0) return;
-    const first = lightweightItems[0]!;
-    if (lightweightItems.length === 1) rows.push({ kind: "entry", entry: first.entry });
-    else rows.push({
-      kind: "lightweight_tool_group",
-      id: `lightweight-${first.entry.toolCallId || rows.length}`,
-      items: lightweightItems,
-      trailing,
-    });
-    lightweightItems = [];
-  };
-  for (const e of entries) {
-    if (!SHOW_CLI_THINKING && e.kind === "thinking") {
-      continue;
+  const toolsById = new Map<string, TimelineEntry>();
+  const childrenByParent = new Map<string, TimelineEntry[]>();
+  const teamMemberToolIds = new Set<string>();
+  const steeringIds = new Set<string>();
+  const usersById = new Map<string, TimelineEntry>();
+  for (const entry of entries) {
+    if (entry.kind === "steering" && entry.messageId) steeringIds.add(entry.messageId);
+    if (entry.kind === "user" && entry.messageId) usersById.set(entry.messageId, entry);
+    if (entry.kind === "team" && entry.teamRun) {
+      for (const member of entry.teamRun.members) teamMemberToolIds.add(member.toolCallId);
     }
-    if (e.kind === "team" && e.teamRun) {
-      flushLightweight(false);
+    if (entry.kind !== "tool" || isTodoUpdateTool(entry)) continue;
+    if (entry.toolCallId) toolsById.set(entry.toolCallId, entry);
+    if (entry.parentToolCallId) {
+      const children = childrenByParent.get(entry.parentToolCallId) ?? [];
+      children.push(entry);
+      childrenByParent.set(entry.parentToolCallId, children);
+    }
+  }
+
+  const rows: TimelineDisplayRow[] = [];
+  let items: WorkTool[] = [];
+  const flush = () => {
+    const first = items[0];
+    if (!first) return;
+    if (items.length === 1) rows.push({ kind: "entry", entry: first.entry });
+    else rows.push({ kind: "tool_activity", id: "tools-" + (first.entry.toolCallId || rows.length), items });
+    items = [];
+  };
+  for (const entry of entries) {
+    if (isTodoUpdateTool(entry) || (entry.kind === "user" && entry.messageId && steeringIds.has(entry.messageId))) continue;
+    if (entry.kind === "team" && entry.teamRun) {
+      flush();
       rows.push({
         kind: "agent_team",
-        team: e.teamRun,
-        memberTools: e.teamRun.members
-          .map((member) => toolsById.get(member.toolCallId))
-          .filter((entry): entry is TimelineEntry => !!entry),
+        team: entry.teamRun,
+        memberTools: entry.teamRun.members.flatMap(member => {
+          const tool = toolsById.get(member.toolCallId);
+          return tool ? [tool] : [];
+        }),
       });
       continue;
     }
-    if (e.kind === "tool" && e.toolCallId && teamMemberToolIds.has(e.toolCallId)) {
+    const id = entry.toolCallId;
+    if (entry.kind === "tool" && ((id && teamMemberToolIds.has(id)) || (entry.parentToolCallId && toolsById.has(entry.parentToolCallId)))) continue;
+    const nestedTools = id ? childrenByParent.get(id) : undefined;
+    if (entry.kind === "tool" && !entry.parentToolCallId && !nestedTools && !isRunSubagentEntry(entry) && entry.toolName !== "ask_questions") {
+      const light = buildLightweightToolDisplay(entry);
+      const { status } = readTimelineToolResult(entry);
+      items.push(light ? { ...light, status } : {
+        entry, kind: isFileToolEntry(entry) ? "edit" : "other", status,
+      });
       continue;
     }
-    if (e.kind === "tool" && e.toolCallId && skip.has(e.toolCallId)) {
-      continue;
-    }
-    const nestedTools = e.toolCallId ? childrenByParent.get(e.toolCallId) : undefined;
-    if (e.kind === "tool" && !e.parentToolCallId && !nestedTools) {
-      const display = buildLightweightToolDisplay(e);
-      if (display) {
-        if (lightweightItems[0]?.kind !== display.kind) flushLightweight(false);
-        lightweightItems.push({ ...display, status: readTimelineToolResult(e).status });
-        continue;
-      }
-    }
-    flushLightweight(false);
-    rows.push({ kind: "entry", entry: e, nestedTools });
+    flush();
+    const steering = entry.kind === "steering" && entry.messageId && !entry.content ? usersById.get(entry.messageId) : undefined;
+    rows.push({
+      kind: "entry",
+      entry: steering ? { ...entry, content: steering.content, createdAt: steering.createdAt } : entry,
+      nestedTools,
+    });
   }
-  flushLightweight(true);
+  flush();
   return rows;
+}
+
+export function getActiveTimelineWork(
+  entries: TimelineEntry[], turnTimelineStart: number,
+): "tool" | "approval" | "review" | "thinking" | undefined {
+  for (let index = entries.length - 1; index >= turnTimelineStart; index--) {
+    const entry = entries[index]!;
+    if (entry.kind === "thinking" && !entry.thinkingDone) return "thinking";
+    if (entry.kind === "team" && entry.teamRun?.status === "running") return "tool";
+    if (entry.kind !== "tool") continue;
+    if (entry.status === "pending") return "approval";
+    if (entry.status === "reviewing") return "review";
+    if (entry.status === "executing") return "tool";
+  }
 }

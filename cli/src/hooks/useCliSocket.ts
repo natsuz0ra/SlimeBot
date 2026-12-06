@@ -81,12 +81,21 @@ export function useCliSocket({
         socket.activeTurnId = meta?.turnId || "";
         planStartedRef.current = false;
         preambleShownRef.current = "";
-        dispatch({ type: "STREAM_START" });
+        dispatch({ type: "STREAM_START", startedAt: parseChatTimestamp(meta?.startedAt) });
       },
       onSteering: (data, sid) => {
         if (sid !== sessionRef.current.id) return;
-        if (data.error) {dispatch({ type: "APPEND_ENTRY", entry: { kind: "system", content: data.content ? `${data.error}\nUnsent guidance: ${data.content}` : data.error } }); return;}
-        dispatch({ type: "APPEND_ENTRY", entry: { kind: "user", content: data.content || "" } });
+        if (data.error) {
+          const content = data.content ? data.error + "\nUnsent guidance: " + data.content : data.error;
+          dispatch({ type: "APPEND_ENTRY", entry: { kind: "system", content } });
+        }
+      },
+      onSteeringApplied: (data, sid) => {
+        if (sid !== sessionRef.current.id) return;
+        dispatch({
+          type: "APPEND_ENTRY",
+          entry: { kind: "steering", content: data.content || "", messageId: data.messageId, createdAt: data.createdAt },
+        });
       },
       onChunk: (chunk) => {
         dispatch({ type: "STREAM_CHUNK", chunk });
@@ -103,6 +112,9 @@ export function useCliSocket({
         dispatch({
           type: "STREAM_DONE",
           error: meta?.isStopPlaceholder ? "Generation stopped." : null,
+          durationMs: meta?.durationMs,
+          finishedAt: parseChatTimestamp(meta?.finishedAt),
+          isInterrupted: meta?.isInterrupted,
         });
         if (meta?.planId) {
           dispatch({

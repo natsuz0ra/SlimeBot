@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -122,6 +123,7 @@ type backgroundRuntime struct {
 	activeTaskID map[string]string
 	factory      func(string, func(any) bool) AgentCallbacks
 	wg           sync.WaitGroup
+	running      int
 }
 
 func backgroundTaskStatus(status string) bool {
@@ -150,11 +152,31 @@ func (b *backgroundRuntime) start(task func()) bool {
 		return false
 	}
 	b.wg.Add(1)
+	b.running++
 	go func() {
 		defer b.wg.Done()
+		defer func() {
+			b.mu.Lock()
+			b.running--
+			b.mu.Unlock()
+		}()
 		task()
 	}()
 	return true
+}
+
+// HasActiveWork reports in-process turns, commands and continuation workers.
+func (s *ChatService) HasActiveWork() bool {
+	s.turnsMu.Lock()
+	active := len(s.turns) != 0
+	s.turnsMu.Unlock()
+	if active || (s.cooperative != nil && s.cooperative.Runtime.HasActiveWork()) {
+		return true
+	}
+	b := s.backgrounds()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.running != 0 || len(b.workers) != 0 || len(b.tasks) != 0
 }
 
 // QueueForeground reserves priority for a submitted user turn while the
@@ -191,47 +213,71 @@ func (s *ChatService) SetBackgroundCallbacks(factory func(string, func(any) bool
 
 func (s *ChatService) SubscribeSessionEvents(sessionID string) (<-chan any, func()) {
 	b := s.backgrounds()
-	ch := make(chan any, 512)
+	live := make(chan any, 512)
 	b.mu.Lock()
 	if b.ctx.Err() != nil {
-		close(ch)
+		close(live)
 		b.mu.Unlock()
-		return ch, func() {}
+		return live, func() {}
 	}
 	if b.subscribers[sessionID] == nil {
 		b.subscribers[sessionID] = map[chan any]struct{}{}
 	}
-	b.subscribers[sessionID][ch] = struct{}{}
-	items := make([]domain.BackgroundTask, 0)
-	for _, task := range b.tasks[sessionID] {
-		items = append(items, task.BackgroundTask)
+	b.subscribers[sessionID][live] = struct{}{}
+	var replay []json.RawMessage
+	if current := b.replay[sessionID]; current != nil {
+		replay = slices.Clone(current.events)
 	}
+	b.mu.Unlock()
+
+	var persisted []domain.BackgroundTask
 	if store, ok := b.service.store.(domain.BackgroundTaskStore); ok {
-		persisted, err := store.ListBackgroundTasks(context.Background(), sessionID, 100)
-		if err == nil {
-			for _, item := range persisted {
-				if !backgroundTaskStatus(item.Status) {
-					continue
-				}
-				found := false
-				for _, active := range items {
-					if active.ID == item.ID {
-						found = true
-						break
-					}
-				}
-				if !found {
-					items = append(items, newBackgroundTask(item).BackgroundTask)
+		if items, err := store.ListBackgroundTasks(b.ctx, sessionID, 100); err == nil {
+			persisted = items
+		}
+	}
+	var notices []skillLearnedEvent
+	if store, ok := b.service.store.(domain.ChatLearningStore); ok {
+		if learned, err := store.ListRecentSkillLearning(b.ctx, sessionID, 100); err == nil {
+			for _, item := range learned {
+				if item.SkillLearning != nil {
+					notices = append(notices, skillLearnedEventFor(sessionID, item.ID, item.RequestID, *item.SkillLearning))
 				}
 			}
 		}
 	}
-	ch <- BackgroundTasksEvent{Type: "background_tasks", SessionID: sessionID, Tasks: items}
-	if current := b.replay[sessionID]; current != nil {
-		for _, event := range current.events {
-			ch <- event
+
+	b.mu.Lock()
+	subscribers := b.subscribers[sessionID]
+	if _, subscribed := subscribers[live]; !subscribed {
+		b.mu.Unlock()
+		return live, func() {}
+	}
+	ch := make(chan any, cap(live)+len(replay)+len(notices)+1)
+	items := make([]domain.BackgroundTask, 0)
+	activeIDs := make(map[string]bool, len(b.tasks[sessionID]))
+	for _, task := range b.tasks[sessionID] {
+		items = append(items, task.BackgroundTask)
+		activeIDs[task.ID] = true
+	}
+	for _, item := range persisted {
+		if backgroundTaskStatus(item.Status) && !activeIDs[item.ID] {
+			items = append(items, newBackgroundTask(item).BackgroundTask)
 		}
 	}
+	ch <- BackgroundTasksEvent{Type: "background_tasks", SessionID: sessionID, Tasks: items}
+	for _, event := range replay {
+		ch <- event
+	}
+	for _, notice := range notices {
+		ch <- notice
+	}
+	for len(live) > 0 {
+		ch <- <-live
+	}
+	delete(subscribers, live)
+	subscribers[ch] = struct{}{}
+	close(live)
 	b.mu.Unlock()
 	return ch, func() {
 		b.mu.Lock()
@@ -260,6 +306,8 @@ func (b *backgroundRuntime) publish(sessionID string, payload any) bool {
 		b.replay[sessionID] = &backgroundReplay{events: []json.RawMessage{owned}}
 	case BackgroundDoneEvent:
 		delete(b.replay, sessionID)
+	case skillLearnedEvent:
+		// The message history already persists this notice.
 	default:
 		failure, failed := event.(BackgroundErrorEvent)
 		if failed && failure.Type == "error" {

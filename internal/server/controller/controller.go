@@ -148,6 +148,9 @@ type HTTPController struct {
 	taskCenter       taskCenterService
 	usage            usageService
 	checkpoints      fileCheckpointService
+
+	browserSessionDiscard func(string) error
+	forgetTurnLearning    func(string)
 }
 
 func (h *HTTPController) SetPlatformManager(manager *platforms.Manager) {

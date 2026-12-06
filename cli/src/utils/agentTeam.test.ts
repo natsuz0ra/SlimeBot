@@ -3,6 +3,7 @@ import test from "node:test";
 import { stringWidth } from "./stringWidth";
 import {
   clampAgentTeamCursor,
+  formatAgentTeamHeaderStatus,
   formatAgentTeamMemberDetail,
   formatAgentTeamRows,
   getAgentTeamRuns,
@@ -54,6 +55,25 @@ test("formatAgentTeamRows keeps Team output to two lines without task bodies", (
   assert.equal(lines.length, 2);
   assert.doesNotMatch(lines.map((line) => line.text).join("\n"), /Investigate the implementation/);
   assert.match(lines[0]?.text || "", /Partial failure/);
+});
+
+test("formatAgentTeamHeaderStatus drops duration before truncating the summary", () => {
+  const run = team({
+    status: "running",
+    members: [
+      member("member-a", "2026-07-29T00:00:01Z", { status: "succeeded" }),
+      member("member-b", "2026-07-29T00:00:02Z", { status: "queued" }),
+    ],
+  });
+  const now = Date.parse("2026-07-29T00:01:50Z");
+  const summary = formatAgentTeamHeaderStatus(run, 80, now);
+  assert.match(summary, /Running · 1\/2 · 1m 50s$/);
+  assert.doesNotMatch(summary, /Agent Team/);
+  assert.equal(formatAgentTeamHeaderStatus(run, 17, now), summary.split(" · 1m 50s")[0]);
+  const truncated = formatAgentTeamHeaderStatus(run, 6, now);
+  assert.match(truncated, /…$/);
+  assert.ok(stringWidth(truncated) <= 6);
+  assert.equal(formatAgentTeamHeaderStatus(run, 0, now), "");
 });
 
 test("formatAgentTeamRows preserves failures and +N in narrow terminals", () => {

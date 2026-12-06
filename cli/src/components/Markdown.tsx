@@ -30,7 +30,7 @@ export function Markdown({
   return (
     <Box flexDirection="column">
       {lines.map((line, index) => (
-        <Text key={`${index}-${line}`}>
+        <Text key={index}>
           {renderPrefix?.(index)}
           <Text>{line}</Text>
         </Text>

@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	sbruntime "slimebot/internal/runtime"
 )
 
 type CommandRequest struct {
@@ -99,6 +101,7 @@ func runHostCommand(ctx context.Context, commandName string, commandArgs []strin
 		defer cancel()
 	}
 	cmd := commandContext(ctx, commandName, commandArgs...)
+	sbruntime.HideConsoleWindow(cmd)
 	cmd.Dir = dir
 	if len(env) > 0 {
 		cmd.Env = env

@@ -3,34 +3,35 @@
  * Renders user/assistant/system/tool-call entries in a single chronological view.
  */
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Box, Text } from "ink";
 import { splitMessageFileReferences } from "../../../shared/chat-protocol/messageFileReferences.js";
 import { DOT, trimLeadingBlankLines } from "../utils/terminal.js";
-import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
+import { CLI_STATUS_COLORS, CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
 import { fitTerminalLine, stringWidth } from "../utils/stringWidth.js";
 import { buildFileToolDisplays } from "../utils/fileToolDisplay.js";
 import type { RuntimeTodoItem, TimelineEntry, ToolCallStatus } from "../types.js";
 import {
   wrapText,
+  formatWaitingStatsSuffix,
   formatAskQuestionsDisplay,
   formatAskQuestionsPending,
   formatAskQuestionsQuestionsOnly,
 } from "../utils/format.js";
 import {
   PLAN_GOLD,
-  TODO_FIRST_PREFIX,
-  TODO_NEXT_PREFIX,
   TOOL_DETAIL_PREFIX,
   WAITING_STATS_COLOR,
   buildTimelineDisplayRows,
   formatPlanBorderLine,
-  formatPlanningIndicatorParts,
   formatRunSubagentDetailLines,
-  formatLightweightToolGroupLines,
-  formatLightweightToolGroupHeader,
-  getLightweightToolGroupStatus,
+  formatToolActivitySummary,
+  formatToolActivityHeader,
+  getToolActivityStatus,
+  getExpandedToolActivity,
+  getActiveTimelineWork,
   formatThinkingLabel,
+  formatTurnDuration,
   formatFileToolChanges,
   formatToolDetailSection,
   formatToolOutputLines,
@@ -45,24 +46,31 @@ import {
   shouldShowWaitingPrompt,
   todoStatusSymbol,
 } from "../utils/timelineFormat.js";
-import { GradientFlowText } from "./GradientFlowText.js";
+import { getCliShortcuts } from "../utils/shortcuts.js";
+import { getWaitingPhrase } from "../utils/waitingPhrases.js";
 import { FileToolDiffBlock } from "./FileToolDiffBlock.js";
 import { Markdown, StreamingMarkdown } from "./Markdown.js";
-import { Spinner } from "./Spinner.js";
+import { getSpinnerFrame, SPINNER_FRAME_INTERVAL, Spinner, type SpinnerVariant } from "./Spinner.js";
+import { getStatusColorLevel, WaveText } from "./WaveText.js";
 import { formatAgentTeamRows } from "../utils/agentTeam.js";
 
 interface TimelineProps {
   entries: TimelineEntry[];
-  blinkOn: boolean;
+  blinkOn?: boolean;
   streaming: boolean;
-  assistantWaiting: boolean;
   liveAssistant: string;
   maxWidth: number;
   compact: boolean;
   toolOutputExpanded: boolean;
   planGenerating: boolean;
   planReceived: boolean;
-  waitingStatsSuffix?: string;
+  turnStartedAt?: number;
+  turnWaitingPhraseIndex?: number;
+  turnTimelineStart?: number;
+  turnTokenEstimate?: number;
+  turnThoughtDurationMs?: number;
+  thinkingExpanded?: boolean;
+  runtimeTodosNote?: string;
   runtimeTodos?: RuntimeTodoItem[];
   /** Render only the last N display rows; older rows collapse into a single hint line. */
   maxRows?: number;
@@ -72,33 +80,76 @@ interface TimelineProps {
   hasMoreHistory?: boolean;
 }
 
-function WaitingPrompt({ waitingStatsSuffix }: { waitingStatsSuffix?: string }): React.ReactElement {
-  const suffix = waitingStatsSuffix?.trim();
+interface StreamingStatusProps {
+  label: string;
+  variant: SpinnerVariant;
+  maxWidth: number;
+  startedAt?: number;
+  tokenEstimate: number;
+  thoughtDurationMs?: number;
+}
+
+function StreamingStatus({ label, variant, maxWidth, startedAt, tokenEstimate, thoughtDurationMs }: StreamingStatusProps): React.ReactElement {
+  const [phase, setPhase] = useState(0);
+  const interval = variant === "approval" ? (startedAt === undefined ? 0 : 1000) : SPINNER_FRAME_INTERVAL;
+  useEffect(() => {
+    if (!interval) return;
+    const timer = setInterval(() => setPhase(current => current + 1), interval);
+    return () => clearInterval(timer);
+  }, [interval]);
+
+  const colorLevel = getStatusColorLevel();
+  const colors = CLI_STATUS_COLORS[variant];
+  const elapsedMs = startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt);
+  const suffix = formatWaitingStatsSuffix({ elapsedMs, tokenEstimate, thoughtDurationMs });
+  const labelWidth = maxWidth - stringWidth(getSpinnerFrame(variant, phase)) - 1;
+  const statsWidth = labelWidth - stringWidth(label) - 1;
   return (
-    <Text>
-      <GradientFlowText
-        text=" Waiting for response..."
-        enabled={true}
-      />
-      {suffix ? (
-        <Text color={WAITING_STATS_COLOR}>{` ${suffix}`}</Text>
-      ) : null}
-    </Text>
+    <Box columnGap={1}>
+      <Spinner phase={phase} variant={variant} colorLevel={colorLevel} />
+      {labelWidth > 0 && (
+        <WaveText
+          text={label}
+          phase={phase}
+          palette={colors.wave}
+          fallbackColor={colors.fallback}
+          colorLevel={colorLevel}
+          maxWidth={labelWidth}
+        />
+      )}
+      {statsWidth > 0 && <Text color={colorLevel > 0 ? WAITING_STATS_COLOR : undefined}>{fitTerminalLine(suffix, statsWidth)}</Text>}
+    </Box>
   );
 }
 
-function TodoList({ items, maxWidth }: { items: RuntimeTodoItem[]; maxWidth: number }): React.ReactElement | null {
-  if (items.length === 0) return null;
+const STATUS_LABELS = {
+  planning: "Planning…",
+  thinking: "Thinking…",
+  tool: "Running tools…",
+  approval: "Tool approval required",
+  review: "Reviewing tool…",
+} as const;
+
+function TodoList({ items, note, maxWidth }: { items: RuntimeTodoItem[]; note: string; maxWidth: number }): React.ReactElement {
+  const completed = items.filter(item => item.status === "completed").length;
+  const filled = Math.round(completed / items.length * 6);
   return (
     <Box flexDirection="column">
-      {items.flatMap((item, itemIndex) => {
-        const prefix = itemIndex === 0 ? TODO_FIRST_PREFIX : TODO_NEXT_PREFIX;
-        const marker = `${todoStatusSymbol(item.status)} `;
+      <Text wrap="truncate">
+        <Text bold>{"Tasks " + completed + "/" + items.length + "  "}</Text>
+        <Text color={CLI_THEME.success}>{"█".repeat(filled)}</Text>
+        <Text color={CLI_THEME.muted}>{"░".repeat(6 - filled)}</Text>
+      </Text>
+      {note && <Box marginLeft={2}><Text color={CLI_THEME.hint}>{note}</Text></Box>}
+      {items.flatMap((item) => {
+        const prefix = "  ";
+        const marker = todoStatusSymbol(item.status) + " ";
+        const color = item.status === "completed" ? CLI_THEME.success : item.status === "in_progress" ? CLI_THEME.accent : CLI_THEME.muted;
         const contentWidth = Math.max(1, maxWidth - stringWidth(prefix + marker));
         return wrapText(item.content, contentWidth).split("\n").map((line, lineIndex) => (
-          <Text key={`todo-${item.id}-${lineIndex}`}>
-            <Text>{lineIndex === 0 ? prefix : TODO_NEXT_PREFIX}</Text>
-            <Text>{lineIndex === 0 ? marker : "  "}</Text>
+          <Text key={item.id + "-" + lineIndex}>
+            <Text>{prefix}</Text>
+            <Text color={color}>{lineIndex === 0 ? marker : "  "}</Text>
             <Text strikethrough={item.status === "completed"}>{line}</Text>
           </Text>
         ));
@@ -128,26 +179,22 @@ function PlanBlock({ content, maxWidth }: { content: string; maxWidth: number })
   );
 }
 
-function PlanningIndicator({ blinkOn }: { blinkOn: boolean }): React.ReactElement {
-  const parts = formatPlanningIndicatorParts(blinkOn);
-  return (
-    <Text>
-      <Text bold color={parts.color}>{parts.dot}</Text>
-      <Text>{" "}</Text>
-      <Text color={parts.color} bold>{parts.label}</Text>
-    </Text>
-  );
-}
-
-function UserBlock({ content, maxWidth }: { content: string; maxWidth: number }): React.ReactElement {
-  const marker = `${CLI_SYMBOLS.user} `;
+function UserBlock({ entry, maxWidth }: { entry: TimelineEntry; maxWidth: number }): React.ReactElement {
+  const { content, createdAt } = entry;
+  const label = entry.kind === "steering" ? "↪ Guidance" : CLI_SYMBOLS.user;
+  const marker = label + " ";
+  const time = createdAt ? new Date(createdAt) : undefined;
+  const timestamp = maxWidth >= 76 && time && Number.isFinite(time.getTime())
+    ? time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+    : "";
+  const timeWidth = timestamp ? stringWidth(timestamp) + 2 : 0;
   const segments = useMemo(() => splitMessageFileReferences(
     trimLeadingBlankLines(content.replace(/\r\n/g, "\n").split("\n")).join("\n"),
   ), [content]);
   return (
     <Box>
-      <Text color={CLI_THEME.user}>{marker}</Text>
-      <Box width={Math.max(1, maxWidth - stringWidth(marker))}>
+      <Text bold color={CLI_THEME.user}>{marker}</Text>
+      <Box width={Math.max(1, maxWidth - stringWidth(marker) - timeWidth)}>
         <Text>
           {segments.map((segment, index) => segment.kind === "text" ? segment.text : (
             <React.Fragment key={index}>
@@ -157,16 +204,19 @@ function UserBlock({ content, maxWidth }: { content: string; maxWidth: number })
           ))}
         </Text>
       </Box>
+      {timestamp && <Text color={CLI_THEME.hint}>{"  " + timestamp}</Text>}
     </Box>
   );
 }
 
-function TimelineBlock({
+const TimelineBlock = React.memo(function TimelineBlock({
   entry,
   blinkOn,
   maxWidth,
   compact,
   toolOutputExpanded,
+  thinkingExpanded,
+  diffLineLimit,
   nestedTools,
 }: {
   entry: TimelineEntry;
@@ -174,34 +224,51 @@ function TimelineBlock({
   maxWidth: number;
   compact: boolean;
   toolOutputExpanded: boolean;
+  thinkingExpanded: boolean;
+  diffLineLimit: number;
   nestedTools?: TimelineEntry[];
 }): React.ReactElement {
   if (entry.kind === "plan") {
     return <PlanBlock content={entry.content} maxWidth={maxWidth} />;
   }
 
-  if (entry.kind === "user") {
-    return <UserBlock content={entry.content} maxWidth={maxWidth} />;
+  if (entry.kind === "user" || entry.kind === "steering") {
+    return <UserBlock entry={entry} maxWidth={maxWidth} />;
   }
 
   if (entry.kind === "assistant") {
-    return <AssistantBlock content={entry.content} maxWidth={maxWidth} compact={compact} />;
+    const cue = [formatTurnDuration(entry.durationMs), entry.isInterrupted ? "[interrupted]" : ""].filter(Boolean).join(" · ");
+    return (
+      <Box flexDirection="column">
+        {entry.content && <AssistantBlock content={entry.content} maxWidth={maxWidth} compact={compact} />}
+        {cue && <Text color={CLI_THEME.hint}>{"  " + cue}</Text>}
+      </Box>
+    );
   }
 
   if (entry.kind === "system") {
     const isError = entry.content.startsWith("Error:") || entry.content.startsWith("Failed ");
     return (
-      <Text>
+      <Box>
         <Text bold color={isError ? CLI_THEME.toolError : CLI_THEME.hint}>
           {isError ? CLI_SYMBOLS.failure : CLI_SYMBOLS.assistant}{" "}
         </Text>
-        <Text color={isError ? CLI_THEME.toolError : CLI_THEME.hint}>{entry.content}</Text>
-      </Text>
+        <Box width={Math.max(1, maxWidth - 2)}>
+          <Text color={isError ? CLI_THEME.toolError : CLI_THEME.hint}>{entry.content}</Text>
+        </Box>
+      </Box>
     );
   }
 
   if (entry.kind === "thinking") {
-    return <ToolHeader title={formatThinkingLabel(entry)} status={entry.thinkingDone ? "completed" : "executing"} maxWidth={maxWidth} blinkOn={blinkOn} />;
+    return (
+      <Box flexDirection="column">
+        <Text color={CLI_THEME.hint} wrap="truncate">{"◌ " + formatThinkingLabel(entry, thinkingExpanded)}</Text>
+        {thinkingExpanded && entry.content && (
+          <Box marginLeft={2}><Text>{wrapText(entry.content, Math.max(1, maxWidth - 2))}</Text></Box>
+        )}
+      </Box>
+    );
   }
 
   const result = readTimelineToolResult(entry);
@@ -210,10 +277,15 @@ function TimelineBlock({
   const fileChanges = status === "completed" && isFileToolEntry(entry) ? buildFileToolDisplays(entry) : [];
   const changedPath = fileChanges.length === 1 ? fileChanges[0]?.filePath : undefined;
   const changes = fileChanges.length ? formatFileToolChanges(fileChanges) : "";
+  const diffHint = changes && !toolOutputExpanded ? getCliShortcuts().tools + " diff" : "";
   const qa = entry.toolName === "ask_questions" ? formatQuestionToolDetails(entry, maxWidth, toolOutputExpanded) : null;
   let details: string[] = [];
   if (isRunSubagentEntry(entry)) {
     details = formatRunSubagentDetailLines(entry, nestedTools || [], maxWidth, toolOutputExpanded);
+    if (thinkingExpanded) {
+      const reasoning = (entry.subagentThinkings ?? []).map(thinking => thinking.content).join("\n");
+      details = separateToolDetails(details, formatToolDetailSection("Sub-agent thinking", reasoning, maxWidth), maxWidth);
+    }
   } else if (!fileChanges.length) {
     const params = qa && !failed ? [] : formatToolParamLines(entry, maxWidth, toolOutputExpanded);
     const output = qa && !failed ? qa : formatToolOutputLines(entry, maxWidth, toolOutputExpanded, result);
@@ -222,12 +294,12 @@ function TimelineBlock({
 
   return (
     <Box flexDirection="column">
-      <ToolHeader title={formatToolTitle(entry, changedPath)} status={status} changes={changes} maxWidth={maxWidth} blinkOn={blinkOn} />
+      <ToolHeader title={formatToolTitle(entry, changedPath)} status={status} changes={changes} hint={diffHint} maxWidth={maxWidth} blinkOn={blinkOn} />
       <ToolDetails lines={details} status={status} />
-      {toolOutputExpanded && fileChanges.length > 0 && <FileToolDiffBlock displays={fileChanges} maxWidth={maxWidth} />}
+      {toolOutputExpanded && fileChanges.length > 0 && <FileToolDiffBlock displays={fileChanges} maxWidth={maxWidth} maxLines={diffLineLimit} />}
     </Box>
   );
-}
+});
 
 function formatQuestionToolDetails(entry: TimelineEntry, maxWidth: number, expanded: boolean): string[] | null {
   const raw = entry.params?.questions;
@@ -235,23 +307,23 @@ function formatQuestionToolDetails(entry: TimelineEntry, maxWidth: number, expan
   const answered = entry.status === "completed" ? formatAskQuestionsDisplay(entry.output || entry.content) : null;
   if (!expanded) {
     const count = (answered || formatAskQuestionsQuestionsOnly(questions))?.length ?? 0;
-    return count ? [formatToolSummaryLine(`${count} ${count === 1 ? "question" : "questions"}`, maxWidth, "Ctrl+O details")] : null;
+    return count ? [formatToolSummaryLine(`${count} ${count === 1 ? "question" : "questions"}`, maxWidth, getCliShortcuts().tools + " details")] : null;
   }
   const rows = answered || formatAskQuestionsPending(questions);
   if (!rows?.length) return null;
   return formatToolDetailSection(answered ? "Answers" : "Questions", rows.join("\n"), maxWidth);
 }
 
-function ToolHeader({ title, status, changes = "", maxWidth, blinkOn }: {
-  title: string; status: ToolCallStatus; changes?: string; maxWidth: number; blinkOn: boolean;
+function ToolHeader({ title, status, changes = "", hint = "", maxWidth, blinkOn }: {
+  title: string; status: ToolCallStatus; changes?: string; hint?: string; maxWidth: number; blinkOn: boolean;
 }): React.ReactElement {
   const badge = formatToolStatusPart(status);
   const done = status === "completed";
   const marker = badge.blink && !blinkOn ? " " : DOT;
   const prefix = `${marker} `;
-  const fullSuffix = [changes, badge.text].filter(Boolean).join(" ");
+  const fullSuffix = [[changes, hint].filter(Boolean).join(" · "), badge.text].filter(Boolean).join(" ");
   const compactChanges = changes.split(" · ").at(-1);
-  const compactSuffix = [compactChanges, badge.text.split(" ")[0]].filter(Boolean).join(" ");
+  const compactSuffix = [compactChanges, hint, badge.text.split(" ")[0]].filter(Boolean).join(" ");
   const suffix = maxWidth - stringWidth(prefix + fullSuffix) >= 8 ? fullSuffix : compactSuffix;
   const statusText = suffix ? ` ${suffix}` : "";
   const titleWidth = maxWidth - stringWidth(prefix + statusText);
@@ -271,7 +343,7 @@ function ToolDetails({ lines, status }: { lines: string[]; status: ToolCallStatu
   const color = status === "error" || status === "rejected" ? CLI_THEME.toolError : CLI_THEME.toolDone;
   return <>
     {lines.map((line, index) => (
-      <Text key={index} wrap="truncate" dimColor={status === "completed"}>
+      <Text key={index}>
         <Text color={CLI_THEME.border}>{line.slice(0, TOOL_DETAIL_PREFIX.length)}</Text>
         <Text color={color}>{line.slice(TOOL_DETAIL_PREFIX.length)}</Text>
       </Text>
@@ -292,7 +364,7 @@ function AssistantBlock({ content, maxWidth, compact }: { content: string; maxWi
 }
 
 function isStandaloneMessage(kind: TimelineEntry["kind"] | undefined): boolean {
-  return kind === "user" || kind === "system";
+  return kind === "user" || kind === "system" || kind === "steering";
 }
 
 function isToolishRow(kind: TimelineEntry["kind"] | undefined): boolean {
@@ -307,24 +379,41 @@ function needsBlankLine(previous: TimelineEntry["kind"] | undefined, current: Ti
   return isStandaloneMessage(previous) || isStandaloneMessage(current);
 }
 
-export function Timeline({
+export const Timeline = React.memo(function Timeline({
   entries,
-  blinkOn,
+  blinkOn = true,
   streaming,
-  assistantWaiting,
   liveAssistant,
   maxWidth,
   compact,
   toolOutputExpanded,
   planGenerating,
   planReceived,
-  waitingStatsSuffix,
+  turnStartedAt,
+  turnWaitingPhraseIndex,
+  turnTimelineStart = 0,
+  turnTokenEstimate = 0,
+  turnThoughtDurationMs,
+  thinkingExpanded = false,
+  runtimeTodosNote = "",
   runtimeTodos = [],
   maxRows,
   loadingOlder = false,
   hasMoreHistory = false,
 }: TimelineProps): React.ReactElement {
   const displayRows = useMemo(() => buildTimelineDisplayRows(entries), [entries]);
+  const activeWork = useMemo(() => streaming ? getActiveTimelineWork(entries, turnTimelineStart) : undefined, [entries, streaming, turnTimelineStart]);
+  const lastUserRow = useMemo(() => {
+    for (let index = displayRows.length - 1; index >= 0; index--) {
+      const row = displayRows[index];
+      if (row?.kind === "entry" && row.entry.kind === "user") return index;
+    }
+    return -1;
+  }, [displayRows]);
+  const status = !streaming ? undefined :
+    planGenerating && !planReceived ? "planning" :
+    liveAssistant.trim() ? undefined :
+    activeWork ?? (shouldShowWaitingPrompt(planGenerating, planReceived) ? "waiting" : undefined);
   const windowStart = maxRows === undefined ? 0 : Math.max(0, displayRows.length - Math.max(1, maxRows));
   const hiddenRows = windowStart;
   const visibleRows = windowStart === 0 ? displayRows : displayRows.slice(windowStart);
@@ -345,8 +434,11 @@ export function Timeline({
       )}
       {visibleRows.map((row, offset) => {
         const index = windowStart + offset;
+        const olderTurn = index < lastUserRow;
+        const expandedItems = row.kind === "tool_activity" && toolOutputExpanded ? getExpandedToolActivity(row.items, 8) : [];
+        const blockProps = { blinkOn, maxWidth, compact, toolOutputExpanded, thinkingExpanded, diffLineLimit: olderTurn ? 8 : 200 };
         return (
-        <React.Fragment key={row.kind === "lightweight_tool_group" ? row.id : row.kind === "agent_team" ? row.team.id : `${row.entry.kind}-${row.entry.toolCallId ?? `r-${index}`}`}>
+        <React.Fragment key={row.kind === "tool_activity" ? row.id : row.kind === "agent_team" ? row.team.id : `${row.entry.kind}-${row.entry.toolCallId ?? `r-${index}`}`}>
           {!(offset === 0 && hiddenRows > 0) && needsBlankLine(entryKindAt(index - 1), entryKindAt(index)) && <Text> </Text>}
           {row.kind === "agent_team" ? (
             <Box flexDirection="column">
@@ -356,24 +448,22 @@ export function Timeline({
                 </Text>
               ))}
             </Box>
-          ) : row.kind === "lightweight_tool_group" ? (
-            (() => {
-              const status = getLightweightToolGroupStatus(row.items);
-              const details = formatLightweightToolGroupLines(row.items, maxWidth, toolOutputExpanded, streaming && row.trailing);
-              return (
-                <Box flexDirection="column">
-                  <ToolHeader title={formatLightweightToolGroupHeader(row.items)} status={status} maxWidth={maxWidth} blinkOn={blinkOn} />
-                  <ToolDetails lines={details} status={status} />
-                </Box>
-              );
-            })()
+          ) : row.kind === "tool_activity" ? (
+            <Box flexDirection="column">
+              <ToolHeader title={formatToolActivityHeader(row.items)} status={getToolActivityStatus(row.items)} maxWidth={maxWidth} blinkOn={blinkOn} />
+              {toolOutputExpanded ? (
+                <>
+                  {expandedItems.map(({ entry }, itemIndex) => (
+                    <TimelineBlock key={entry.toolCallId ?? itemIndex} entry={entry} {...blockProps} diffLineLimit={olderTurn ? 8 : 30} />
+                  ))}
+                  {row.items.length > expandedItems.length && <Text color={CLI_THEME.hint}>{TOOL_DETAIL_PREFIX + "… " + (row.items.length - expandedItems.length) + " more tool calls"}</Text>}
+                </>
+              ) : <ToolDetails lines={formatToolActivitySummary(row.items, maxWidth)} status={getToolActivityStatus(row.items)} />}
+            </Box>
           ) : (
             <TimelineBlock
               entry={row.entry}
-              blinkOn={blinkOn}
-              maxWidth={maxWidth}
-              compact={compact}
-              toolOutputExpanded={toolOutputExpanded}
+              {...blockProps}
               nestedTools={row.nestedTools}
             />
           )}
@@ -383,10 +473,8 @@ export function Timeline({
                 <TimelineBlock
                   key={`nested-${child.toolCallId ?? ci}`}
                   entry={child}
-                  blinkOn={blinkOn}
+                  {...blockProps}
                   maxWidth={Math.max(1, maxWidth - 2)}
-                  compact={compact}
-                  toolOutputExpanded={toolOutputExpanded}
                 />
               ))}
             </Box>
@@ -397,25 +485,26 @@ export function Timeline({
 
       {streaming && (
         <>
-          {((liveAssistant && !assistantWaiting) || planGenerating || shouldShowWaitingPrompt(planGenerating, planReceived) || runtimeTodos.length > 0)
-            && needsBlankLine(entryKindAt(displayRows.length - 1), "assistant") && <Text> </Text>}
-          {liveAssistant && !assistantWaiting && (
-            <AssistantBlock content={liveAssistant} maxWidth={maxWidth} compact={compact} />
+          {(liveAssistant.trim() || status) && needsBlankLine(entryKindAt(displayRows.length - 1), "assistant") && <Text> </Text>}
+          {liveAssistant.trim() && <AssistantBlock content={liveAssistant} maxWidth={maxWidth} compact={compact} />}
+          {status && (
+            <StreamingStatus
+              label={status === "waiting" ? getWaitingPhrase(turnWaitingPhraseIndex) : STATUS_LABELS[status]}
+              variant={status === "review" ? "tool" : status}
+              maxWidth={maxWidth}
+              startedAt={turnStartedAt}
+              tokenEstimate={turnTokenEstimate}
+              thoughtDurationMs={activeWork === "thinking" ? undefined : turnThoughtDurationMs}
+            />
           )}
-          {planGenerating && !planReceived && (
-            <PlanningIndicator blinkOn={blinkOn} />
-          )}
-          {shouldShowWaitingPrompt(planGenerating, planReceived) && (
-            <Box key="waiting">
-              <Spinner />
-              <WaitingPrompt waitingStatsSuffix={waitingStatsSuffix} />
-            </Box>
-          )}
-          {runtimeTodos.length > 0 && (
-            <TodoList items={runtimeTodos} maxWidth={maxWidth} />
-          )}
+        </>
+      )}
+      {runtimeTodos.length > 0 && (
+        <>
+          {(visibleRows.length > 0 || streaming) && <Text> </Text>}
+          <TodoList items={runtimeTodos} note={runtimeTodosNote} maxWidth={maxWidth} />
         </>
       )}
     </Box>
   );
-}
+});

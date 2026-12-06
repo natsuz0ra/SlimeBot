@@ -8,15 +8,10 @@ import {
   shouldPrefetchOlderHistory,
 } from '@/utils/historyPagination'
 import { getLiveReplyContentSignature } from '@/utils/liveReplyTimeline'
-import { USER_MESSAGE_VISIBILITY_CHANGE_EVENT } from '@/utils/userMessageCollapse'
+import { followAfterChatScroll, isChatAtBottom, type ChatScrollGeometry } from '@/utils/chatBottomFollow'
 
-const BOTTOM_STICK_THRESHOLD_PX = 32
 const MAX_OLDER_HISTORY_PAGES_PER_BURST = 3
 const SIDEBAR_BOTTOM_LOAD_THRESHOLD_PX = 80
-const SCROLL_TO_BOTTOM_PENDING_MAX_MS = 2000
-const ACTION_TARGET_STABILIZE_MAX_FRAMES = 18
-const ACTION_TARGET_STABILIZE_CONSECUTIVE_FRAMES = 2
-const ACTION_EXPANSION_SETTLE_MS = 280
 const SIDEBAR_SESSION_ITEM_HEIGHT_PX = 38
 const SIDEBAR_SCROLL_AREA_PADDING_PX = 8
 
@@ -29,17 +24,14 @@ export function useHomeScroll(options: {
   const messagesRef = ref<HTMLElement | null>(null)
   const sidebarListRef = ref<HTMLElement | null>(null)
   const autoStickToBottom = ref(true)
-  const scrollToBottomPending = ref(false)
-  const scrollToBottomPendingTimer = ref<number | null>(null)
-  const scrollToBottomEndHandler = ref<(() => void) | null>(null)
   const scrollTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>()
   const scrollHandlers = new Map<HTMLElement, () => void>()
   let messagesResizeObserver: ResizeObserver | null = null
-  let observedMessagesContent: Element | null = null
   let prependAnchor: { el: HTMLElement; topOffset: number } | null = null
   let prependSettleFrame: number | null = null
   let olderHistoryBurst: symbol | undefined
-  let prevScrollTop = 0
+  let previousGeometry: ChatScrollGeometry = { top: 0, height: 0, viewport: 0 }
+  let scrollInputUntil = 0
   let prevScrollAt = 0
   let lastOlderLoadAt = -Infinity
   let lastScrollWasDown = false
@@ -66,47 +58,12 @@ export function useHomeScroll(options: {
     syncSessionPageSizeFromSidebar(sidebarListRef.value)
   }
 
-  function isNearBottom(el: HTMLElement, threshold = BOTTOM_STICK_THRESHOLD_PX) {
-    const distanceToBottom = el.scrollHeight - (el.scrollTop + el.clientHeight)
-    return distanceToBottom <= threshold
+  function geometry(el: HTMLElement | null): ChatScrollGeometry {
+    return el ? { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight } : { top: 0, height: 0, viewport: 0 }
   }
 
-  function clearScrollToBottomPendingTimer() {
-    if (scrollToBottomPendingTimer.value !== null) {
-      window.clearTimeout(scrollToBottomPendingTimer.value)
-      scrollToBottomPendingTimer.value = null
-    }
-  }
-
-  function clearScrollToBottomEndHandler() {
-    const el = messagesRef.value
-    const handler = scrollToBottomEndHandler.value
-    if (!el || !handler) return
-    el.removeEventListener('scrollend', handler as EventListener)
-    scrollToBottomEndHandler.value = null
-  }
-
-  function syncAutoStickToBottom(el: HTMLElement | null = messagesRef.value) {
-    if (!el) {
-      autoStickToBottom.value = true
-      scrollToBottomPending.value = false
-      return
-    }
-    const nearBottom = isNearBottom(el)
-    if (scrollToBottomPending.value) {
-      if (nearBottom) {
-        finishScrollToBottomPending(el)
-      }
-      return
-    }
-    autoStickToBottom.value = nearBottom
-  }
-
-  function finishScrollToBottomPending(el: HTMLElement) {
-    clearScrollToBottomPendingTimer()
-    clearScrollToBottomEndHandler()
-    scrollToBottomPending.value = false
-    syncAutoStickToBottom(el)
+  function isFollowingLatest() {
+    return autoStickToBottom.value && !store.focusedMessageId && !store.hasNewerHistory
   }
 
   function unbindScrollFade(el: HTMLElement | null) {
@@ -121,13 +78,6 @@ export function useHomeScroll(options: {
       clearTimeout(prev)
       scrollTimers.delete(el)
     }
-  }
-
-  function unobserveMessagesContentSize() {
-    if (messagesResizeObserver && observedMessagesContent) {
-      messagesResizeObserver.unobserve(observedMessagesContent)
-    }
-    observedMessagesContent = null
   }
 
   function clearPrependAnchor() {
@@ -165,7 +115,7 @@ export function useHomeScroll(options: {
       const scrollTop = el.scrollTop
       el.scrollTop = scrollTop + delta
       // Keep anchor corrections out of the scroll direction and speed calculations.
-      prevScrollTop += el.scrollTop - scrollTop
+      previousGeometry = geometry(el)
     }
   }
 
@@ -186,21 +136,19 @@ export function useHomeScroll(options: {
     })
   }
 
-  function observeMessagesContentSize(el: HTMLElement | null) {
-    unobserveMessagesContentSize()
-    if (!el || typeof ResizeObserver === 'undefined') return
-    if (!messagesResizeObserver) {
-      messagesResizeObserver = new ResizeObserver(() => {
-        if (prependAnchor) {
-          restorePrependAnchor()
-          return
-        }
-        if (!autoStickToBottom.value) return
-        scrollMessagesToBottom()
-      })
-    }
-    observedMessagesContent = el.firstElementChild ?? el
-    messagesResizeObserver.observe(observedMessagesContent)
+  function observeMessagesContentSize(el: HTMLElement) {
+    if (typeof ResizeObserver === 'undefined') return
+    messagesResizeObserver = new ResizeObserver(() => {
+      if (prependAnchor) restorePrependAnchor()
+      else if (isFollowingLatest()) scrollMessagesToBottom()
+      else if (performance.now() > scrollInputUntil) {
+        const { height, viewport } = geometry(el)
+        previousGeometry = { top: previousGeometry.top, height, viewport }
+      }
+    })
+    messagesResizeObserver.observe(el)
+    const content = el.querySelector('.chat-messages-body')
+    if (content) messagesResizeObserver.observe(content)
   }
 
   function bindScrollFade(el: HTMLElement | null, onScroll?: () => void) {
@@ -226,10 +174,20 @@ export function useHomeScroll(options: {
   function scrollMessagesToBottom(force = false) {
     const el = messagesRef.value
     if (!el) return
-    if (store.focusedMessageId) return
-    if (!force && !autoStickToBottom.value) return
-    el.scrollTop = el.scrollHeight
+    if (store.focusedMessageId || store.hasNewerHistory || prependAnchor) return
+    if (!force) {
+      if (!isFollowingLatest()) return
+      const current = geometry(el)
+      if (!followAfterChatScroll(true, previousGeometry, current, false)) {
+        // A scrollbar drag can move the viewport before its scroll event.
+        autoStickToBottom.value = false
+        previousGeometry = current
+        return
+      }
+    }
     autoStickToBottom.value = true
+    el.scrollTo({ top: el.scrollHeight, behavior: 'instant' })
+    previousGeometry = geometry(el)
   }
 
   function queueScrollMessagesToBottom(force = false) {
@@ -248,175 +206,38 @@ export function useHomeScroll(options: {
     return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
   }
 
-  function waitForTimeout(ms: number) {
-    return new Promise<void>((resolve) => window.setTimeout(resolve, ms))
-  }
-
-  async function waitForActionExpansionToSettle() {
-    await nextTick()
-    await waitForAnimationFrame()
-    await waitForTimeout(ACTION_EXPANSION_SETTLE_MS)
-    await waitForAnimationFrame()
-  }
-
-  async function scrollToBottomAfterActionExpansion() {
-    await waitForActionExpansionToSettle()
-    scrollMessagesToBottom(true)
-  }
-
-  function resolvePendingToolCallTarget(el: HTMLElement) {
-    const pendingId = store.pendingApprovalToolCallIds[0]
-    if (pendingId) {
-      const target = Array.from(el.querySelectorAll<HTMLElement>('[data-pending-tool-call-id]'))
-        .find((item) => item.dataset.pendingToolCallId === pendingId)
-      if (target) return target
-    }
-    return el.querySelector<HTMLElement>('[data-pending-tool-call-id]')
-  }
-
-  function resolvePendingPlanTarget(el: HTMLElement) {
-    const activePlan = el.querySelector<HTMLElement>('[data-plan-block-active="true"]')
-    if (activePlan) return activePlan
-    const allPlanBlocks = el.querySelectorAll<HTMLElement>('[data-plan-block]')
-    if (allPlanBlocks.length === 0) return null
-    return allPlanBlocks[allPlanBlocks.length - 1] ?? null
-  }
-
-  function alignActionTargetToTop(el: HTMLElement, target: HTMLElement) {
-    const scrollerRect = el.getBoundingClientRect()
-    const targetRect = target.getBoundingClientRect()
-    const nextTop = el.scrollTop + (targetRect.top - scrollerRect.top)
-    el.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' })
-    autoStickToBottom.value = false
-  }
-
-  function canMeasureTarget(target: HTMLElement) {
-    const rect = target.getBoundingClientRect()
-    return rect.height > 0 && rect.width > 0
-  }
-
-  async function waitForTargetStable(target: HTMLElement) {
-    let stableFrames = 0
-    let prevTop = Number.NaN
-    let prevHeight = Number.NaN
-    for (let i = 0; i < ACTION_TARGET_STABILIZE_MAX_FRAMES; i += 1) {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-      if (!target.isConnected) return false
-      const rect = target.getBoundingClientRect()
-      if (rect.height <= 0 || rect.width <= 0) {
-        stableFrames = 0
-        continue
-      }
-      const sameTop = Math.abs(rect.top - prevTop) < 0.5
-      const sameHeight = Math.abs(rect.height - prevHeight) < 0.5
-      if (sameTop && sameHeight) {
-        stableFrames += 1
-      } else {
-        stableFrames = 0
-      }
-      prevTop = rect.top
-      prevHeight = rect.height
-      if (stableFrames >= ACTION_TARGET_STABILIZE_CONSECUTIVE_FRAMES) return true
-    }
-    return canMeasureTarget(target)
-  }
-
-  function scrollToActionTargetInContainer(el: HTMLElement, target: HTMLElement) {
-    if (!canMeasureTarget(target)) return false
-    const group = target.closest<HTMLElement>('[data-reply-tool-scroll]')
-    if (group) {
-      const groupRect = group.getBoundingClientRect()
-      const targetRect = target.getBoundingClientRect()
-      if (targetRect.top < groupRect.top || targetRect.bottom > groupRect.bottom) {
-        group.scrollTop += targetRect.top - groupRect.top
-      }
-    }
-    alignActionTargetToTop(el, target)
-    return true
-  }
-
-  async function scrollToActionTarget() {
-    const el = messagesRef.value
-    if (!el) return false
-
-    const findTarget = () => {
-      const pendingToolTarget = resolvePendingToolCallTarget(el)
-      if (pendingToolTarget) return pendingToolTarget
-      if (getCurrentSessionPlanConfirmationId()) {
-        const pendingPlanTarget = resolvePendingPlanTarget(el)
-        if (pendingPlanTarget) return pendingPlanTarget
-      }
-      return null
-    }
-
-    await nextTick()
-    const initialTarget = findTarget()
-    if (!initialTarget) return false
-    const stabilized = await waitForTargetStable(initialTarget)
-    if (!stabilized) return false
-    const latestTarget = findTarget()
-    if (!latestTarget) return false
-    return scrollToActionTargetInContainer(el, latestTarget)
-  }
-
-  function getCurrentSessionPlanConfirmationId() {
-    const pendingPlanConfirmation = store.pendingPlanConfirmation
-    if (!pendingPlanConfirmation) return ''
-    return pendingPlanConfirmation.sessionId === store.currentSessionId
-      ? pendingPlanConfirmation.planId
-      : ''
-  }
-
-  function hasNewActionRequest(next: string[], previous: string[] | undefined) {
-    if (!previous) return next.some(Boolean)
-    return next.some((value, index) => value !== '' && value !== previous[index])
-  }
-
   async function scrollToMessage(id: string) {
-    clearScrollToBottomPendingTimer()
-    clearScrollToBottomEndHandler()
-    scrollToBottomPending.value = false
     autoStickToBottom.value = false
     await nextTick()
     await waitForAnimationFrame()
     const target = Array.from(messagesRef.value?.querySelectorAll<HTMLElement>('[data-message-id]') || [])
       .find((item) => item.dataset.messageId === id)
     target?.scrollIntoView({ block: 'center', behavior: 'instant' })
+    previousGeometry = geometry(messagesRef.value)
   }
 
   async function scrollToBottomByButton() {
     if (store.hasNewerHistory && store.currentSessionId) await store.selectSession(store.currentSessionId)
     store.focusedMessageId = ''
+    clearPrependAnchor()
     await nextTick()
-    const el = messagesRef.value
-    if (!el) return
-    scrollToBottomPending.value = true
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-    clearScrollToBottomPendingTimer()
-    clearScrollToBottomEndHandler()
-    const onScrollEnd = () => {
-      finishScrollToBottomPending(el)
-    }
-    scrollToBottomEndHandler.value = onScrollEnd
-    el.addEventListener('scrollend', onScrollEnd as EventListener, { once: true })
-    scrollToBottomPendingTimer.value = window.setTimeout(() => {
-      finishScrollToBottomPending(el)
-    }, SCROLL_TO_BOTTOM_PENDING_MAX_MS)
+    scrollMessagesToBottom(true)
   }
 
   function jumpToMessage(target: HTMLElement) {
     const el = messagesRef.value
     if (!el?.contains(target)) return
-    finishScrollToBottomPending(el)
+    clearPrependAnchor()
     autoStickToBottom.value = false
     const offset = target.getBoundingClientRect().top - el.getBoundingClientRect().top
     el.scrollTo({ top: el.scrollTop + offset - 24, behavior: 'instant' })
-    syncAutoStickToBottom(el)
+    previousGeometry = geometry(el)
   }
 
   function resetOlderHistoryScroll(el: HTMLElement | null) {
     olderHistoryBurst = undefined
-    prevScrollTop = el?.scrollTop ?? 0
+    previousGeometry = geometry(el)
+    scrollInputUntil = 0
     prevScrollAt = performance.now()
     lastOlderLoadAt = -Infinity
     lastScrollWasDown = false
@@ -446,19 +267,104 @@ export function useHomeScroll(options: {
 
   function onMessagesScroll(el: HTMLElement) {
     const now = performance.now()
-    const upwardDistance = prevScrollTop - el.scrollTop
+    const current = geometry(el)
+    const upwardDistance = previousGeometry.top - current.top
     const scrollInterval = now - prevScrollAt
-    prevScrollTop = el.scrollTop
+    if (!prependAnchor && !store.hasNewerHistory) {
+      const userScroll = now <= scrollInputUntil
+      const follows = followAfterChatScroll(isFollowingLatest(), previousGeometry, current, userScroll)
+      if (follows && !autoStickToBottom.value) store.focusedMessageId = ''
+      autoStickToBottom.value = follows
+      if (userScroll && upwardDistance !== 0) scrollInputUntil = Math.max(scrollInputUntil, now + 180)
+    }
+    previousGeometry = current
     if (upwardDistance !== 0) {
       prevScrollAt = now
       lastScrollWasDown = upwardDistance < 0
-      if (prependAnchor) clearPrependAnchor()
     }
     if (prependAnchor) return
-    syncAutoStickToBottom(el)
     if (shouldPrefetchOlderHistory(el.scrollTop, el.clientHeight, upwardDistance)) {
       const pageSize = getOlderHistoryPageSize(upwardDistance, scrollInterval, now - lastOlderLoadAt)
       void loadOlderHistory(el, pageSize)
+    }
+  }
+
+  function innerScrollerHandles(target: EventTarget | null, el: HTMLElement, up: boolean) {
+    let inner = target instanceof Element ? target : null
+    while (inner && inner !== el) {
+      if (inner instanceof HTMLElement && inner.scrollHeight > inner.clientHeight) {
+        const style = getComputedStyle(inner)
+        if (/auto|scroll/.test(style.overflowY)) {
+          const canScroll = up ? inner.scrollTop > 0 : inner.scrollTop + inner.clientHeight < inner.scrollHeight - 1
+          if (canScroll || style.overscrollBehaviorY !== 'auto') return true
+        }
+      }
+      inner = inner.parentElement
+    }
+    return false
+  }
+
+  function bindMessageScrollInput(el: HTMLElement) {
+    let touchY: number | undefined
+    const recordInput = (target: EventTarget | null, up: boolean) => {
+      if (innerScrollerHandles(target, el, up)) return
+      clearPrependAnchor()
+      scrollInputUntil = Math.max(scrollInputUntil, performance.now() + 180)
+      if (up && el.scrollTop > 1) autoStickToBottom.value = false
+      if (!up && !store.hasNewerHistory && !isFollowingLatest() && isChatAtBottom(geometry(el))) {
+        store.focusedMessageId = ''
+        scrollMessagesToBottom(true)
+      }
+    }
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && event.deltaY) recordInput(event.target, event.deltaY < 0)
+    }
+    const onTouchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY }
+    const onTouchMove = (event: TouchEvent) => {
+      const nextY = event.touches[0]?.clientY
+      if (nextY !== undefined && touchY !== undefined && Math.abs(nextY - touchY) >= 1) {
+        recordInput(event.target, nextY > touchY)
+      }
+      touchY = nextY
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable="true"]'))) return
+      if (event.key === ' ' && event.target instanceof Element && event.target.closest('button,a')) return
+      const up = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)
+      if (up || ['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) recordInput(event.target, up)
+    }
+    let scrollbarPointer: number | undefined
+    const onPointerDown = (event: PointerEvent) => {
+      if (prependAnchor) clearPrependAnchor()
+      if (event.button !== 0 || event.target !== el || el.scrollHeight <= el.clientHeight) return
+      const rect = el.getBoundingClientRect()
+      const scrollbarWidth = Math.max(12, el.offsetWidth - el.clientWidth)
+      const scrollbarDistance = getComputedStyle(el).direction === 'rtl'
+        ? event.clientX - rect.left : rect.right - event.clientX
+      if (scrollbarDistance > scrollbarWidth) return
+      scrollbarPointer = event.pointerId
+      scrollInputUntil = Infinity
+    }
+    const onPointerEnd = (event: PointerEvent) => {
+      if (scrollbarPointer !== event.pointerId) return
+      scrollbarPointer = undefined
+      scrollInputUntil = performance.now() + 180
+    }
+    el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: true })
+    el.addEventListener('keydown', onKeyDown)
+    el.addEventListener('pointerdown', onPointerDown, { passive: true })
+    window.addEventListener('pointerup', onPointerEnd, true)
+    window.addEventListener('pointercancel', onPointerEnd, true)
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('touchstart', onTouchStart)
+      el.removeEventListener('touchmove', onTouchMove)
+      el.removeEventListener('keydown', onKeyDown)
+      el.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointerup', onPointerEnd, true)
+      window.removeEventListener('pointercancel', onPointerEnd, true)
     }
   }
 
@@ -477,31 +383,22 @@ export function useHomeScroll(options: {
 
   watch(messagesRef, (el, prev, onCleanup) => {
     if (prev) unbindScrollFade(prev)
-    if (prev) unobserveMessagesContentSize()
+    messagesResizeObserver?.disconnect()
+    messagesResizeObserver = null
     clearPrependAnchor()
     resetOlderHistoryScroll(el)
     if (el) {
-      // Recheck the viewport before the resize observer follows the bottom.
-      const onMessageVisibilityChange = () => syncAutoStickToBottom(el)
-      const cancelPrependLockOnInput = () => {
-        if (prependAnchor) clearPrependAnchor()
-      }
-      el.addEventListener(USER_MESSAGE_VISIBILITY_CHANGE_EVENT, onMessageVisibilityChange)
-      el.addEventListener('wheel', cancelPrependLockOnInput, { passive: true })
-      el.addEventListener('pointerdown', cancelPrependLockOnInput, { passive: true })
-      el.addEventListener('touchstart', cancelPrependLockOnInput, { passive: true })
-      onCleanup(() => {
-        el.removeEventListener(USER_MESSAGE_VISIBILITY_CHANGE_EVENT, onMessageVisibilityChange)
-        el.removeEventListener('wheel', cancelPrependLockOnInput)
-        el.removeEventListener('pointerdown', cancelPrependLockOnInput)
-        el.removeEventListener('touchstart', cancelPrependLockOnInput)
-      })
+      onCleanup(bindMessageScrollInput(el))
       bindScrollFade(el, () => onMessagesScroll(el))
       observeMessagesContentSize(el)
-      syncAutoStickToBottom(el)
+      queueScrollMessagesToBottom()
       void nextTick(tryFillOlderUntilScrollable)
     }
-  })
+  }, { flush: 'post' })
+
+  watch([messagesRef, isFollowingLatest], ([el, following]) => {
+    el?.classList.toggle('is-following-bottom', following)
+  }, { flush: 'post' })
 
   watch(sidebarListRef, (el, prev) => {
     if (prev) unbindScrollFade(prev)
@@ -521,7 +418,7 @@ export function useHomeScroll(options: {
     () => store.currentSessionId,
     () => {
       clearPrependAnchor()
-      autoStickToBottom.value = !store.focusedMessageId
+      autoStickToBottom.value = !store.focusedMessageId && !store.hasNewerHistory
       resetOlderHistoryScroll(messagesRef.value)
       queueScrollMessagesToBottom(true)
     },
@@ -602,33 +499,10 @@ export function useHomeScroll(options: {
     },
   )
 
-  watch(
-    () => [
-      store.pendingApprovalToolCallIds.join('|'),
-      store.pendingQuestions?.toolCallId ?? '',
-      getCurrentSessionPlanConfirmationId(),
-    ],
-    (next, previous) => {
-      if (hasNewActionRequest(next, previous)) {
-        const hasApprovalRequest = next[0] !== '' || next[1] !== ''
-        if (hasApprovalRequest) {
-          void scrollToBottomAfterActionExpansion()
-          return
-        }
-        void scrollToActionTarget().then((handled) => {
-          if (!handled) queueScrollMessagesToBottom(true)
-        })
-      }
-    },
-  )
-
   onUnmounted(() => {
     window.removeEventListener('resize', onWindowResizeForSidebarPageSize)
     olderHistoryBurst = undefined
     clearPrependAnchor()
-    clearScrollToBottomPendingTimer()
-    clearScrollToBottomEndHandler()
-    unobserveMessagesContentSize()
     messagesResizeObserver?.disconnect()
     messagesResizeObserver = null
     unbindScrollFade(messagesRef.value)

@@ -2,6 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildSettingsPayload, normalizeSettingsPayload } from '../src/utils/settingsPayload'
 
+test('round-trips the automatic skill learning switch', () => {
+  assert.equal(normalizeSettingsPayload({}).skillAutoLearning, false)
+  assert.equal(normalizeSettingsPayload({ skillAutoLearning: true }).skillAutoLearning, true)
+  for (const enabled of [true, false]) {
+    assert.deepEqual(buildSettingsPayload({ skillAutoLearning: enabled }), { skillAutoLearning: enabled })
+  }
+})
+
 test('normalizeSettingsPayload exposes platform runtime settings with defaults', () => {
   const got = normalizeSettingsPayload({
     language: 'zh-CN',

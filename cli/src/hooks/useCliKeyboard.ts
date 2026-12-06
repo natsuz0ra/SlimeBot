@@ -2,6 +2,7 @@ import { useInput } from "ink";
 import type { Key } from "ink";
 import type React from "react";
 import type { AppAction, AppState, MCPTemplate, MenuItem, ModelProvider } from "../types.js";
+import { isCtrlKey } from "../utils/shortcuts.js";
 import { handleChatShortcut } from "../controllers/commands.js";
 import { adjustContextSize, clampContextSize } from "../utils/contextSize.js";
 import { sanitizeMemoryConsoleDraft } from "../utils/memoryConsole.js";
@@ -58,7 +59,7 @@ interface UseCliKeyboardProps {
 
 /** Keys that page the chat timeline window instead of moving the input caret. */
 export function isTimelineScrollKey(key: Key): boolean {
-  return key.pageUp || key.pageDown || (key.meta && (key.upArrow || key.downArrow));
+  return key.pageUp || key.pageDown || (key.meta && !key.ctrl && !key.shift && (key.upArrow || key.downArrow));
 }
 
 function cancelAnswers(state: AppState): string {
@@ -186,13 +187,13 @@ export function getApprovalKeyAction(state: AppState, input: string, key: Key): 
   return null;
 }
 
-export function handleStreamingChatShortcut(
+export function handleChatViewShortcut(
   state: AppState,
   input: string,
   key: Key,
   dispatch: React.Dispatch<AppAction>,
 ): boolean {
-  if (state.view !== "chat" || !state.streaming) {
+  if (state.view !== "chat") {
     return false;
   }
   return handleChatShortcut(input, key, dispatch);
@@ -268,7 +269,7 @@ export function useCliKeyboard({
   onTimelineScroll,
 }: UseCliKeyboardProps): void {
   useInput((input, key) => {
-    if (key.ctrl && input === "c") {
+    if (isCtrlKey(input, key, "c")) {
       if (state.streaming) {
         const sent = state.sessionId && socketRef.current?.sendStop(state.sessionId) || false;
         if (!sent) {
@@ -281,7 +282,7 @@ export function useCliKeyboard({
       return;
     }
 
-    if (key.tab && key.shift && state.view === "chat") {
+    if (key.tab && key.shift && !key.ctrl && !key.meta && state.view === "chat") {
       dispatch({ type: "TOGGLE_PLAN_MODE" });
       return;
     }
@@ -423,12 +424,7 @@ export function useCliKeyboard({
       return;
     }
 
-    if (state.view === "thinking-detail") {
-      if (key.escape) {
-        dispatch({ type: "SET_VIEW", view: "chat" });
-      }
-      return;
-    }
+
 
     if (state.view === "update") {
       const action = getUpdateKeyAction(input, key, state.updateConfirming);
@@ -585,11 +581,11 @@ export function useCliKeyboard({
         void loadMCPConfigs();
         return;
       }
-      if (key.ctrl && input === "e") {
+      if (isCtrlKey(input, key, "e")) {
         dispatch({ type: "TOGGLE_MCP_EDITOR_ENABLED" });
         return;
       }
-      if (key.ctrl && input === "s") {
+      if (isCtrlKey(input, key, "s")) {
         void saveMCPConfig();
       }
       return;
@@ -636,7 +632,7 @@ export function useCliKeyboard({
         return;
       }
       if (state.view === "model-editor" && state.modelEditorFocusIndex === 2) {
-        if (key.ctrl && input === "a") {
+        if (isCtrlKey(input, key, "a")) {
           dispatch({ type: "SET_MODEL_EDITOR_CONTEXT_AUTO" });
           return;
         }
@@ -652,7 +648,7 @@ export function useCliKeyboard({
         else void loadProviderModels();
         return;
       }
-      if (key.ctrl && input === "s") {
+      if (isCtrlKey(input, key, "s")) {
         if (state.view === "provider-editor") void saveProviderConfig();
         else void saveModelConfig();
         return;
@@ -670,7 +666,7 @@ export function useCliKeyboard({
       return;
     }
 
-    if (handleStreamingChatShortcut(state, input, key, dispatch)) {
+    if (handleChatViewShortcut(state, input, key, dispatch)) {
       return;
     }
 

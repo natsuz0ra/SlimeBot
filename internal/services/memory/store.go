@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -69,6 +70,10 @@ func (s *Store) Add(ctx context.Context, target Target, content string, limit in
 }
 
 func (s *Store) Replace(ctx context.Context, target Target, oldText string, content string, limit int) (TargetState, error) {
+	return s.replace(ctx, target, oldText, content, limit, false)
+}
+
+func (s *Store) replace(ctx context.Context, target Target, oldText, content string, limit int, exact bool) (TargetState, error) {
 	if err := ctx.Err(); err != nil {
 		return TargetState{}, err
 	}
@@ -89,9 +94,20 @@ func (s *Store) Replace(ctx context.Context, target Target, oldText string, cont
 	if err != nil {
 		return TargetState{}, err
 	}
-	index, err := findUniqueEntry(entries, oldText)
-	if err != nil {
-		return TargetState{}, err
+	var index int
+	if exact {
+		index = slices.Index(entries, oldText)
+		if index < 0 {
+			return TargetState{}, ErrEntryNotFound
+		}
+		if slices.Contains(entries, content) {
+			return TargetState{}, ErrDuplicateEntry
+		}
+	} else {
+		index, err = findUniqueEntry(entries, oldText)
+		if err != nil {
+			return TargetState{}, err
+		}
 	}
 	next := append([]string{}, entries...)
 	next[index] = content

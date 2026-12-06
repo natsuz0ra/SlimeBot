@@ -1,7 +1,7 @@
 export type ApprovalMode = 'standard' | 'auto_review' | 'auto'
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access'
-export type SettingsTabKey = 'basic' | 'llm' | 'mcp' | 'acp' | 'computer' | 'skills' | 'agents' | 'memory' | 'privacy' | 'usage' | 'platform' | 'update' | 'about'
+export type SettingsTabKey = 'basic' | 'voice' | 'llm' | 'mcp' | 'acp' | 'computer' | 'skills' | 'agents' | 'memory' | 'privacy' | 'usage' | 'platform' | 'update' | 'about'
 export type MemoryTarget = 'memory' | 'user'
 
 export interface ProxyTestResult {
@@ -37,6 +37,7 @@ export interface AppSettings {
   memoryCharLimit?: number
   memoryUserCharLimit?: number
   memoryNudgeInterval?: number
+  skillAutoLearning?: boolean
 }
 
 export interface MemoryTargetState {

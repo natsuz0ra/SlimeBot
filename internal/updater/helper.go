@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	sbruntime "slimebot/internal/runtime"
 )
 
 type downloadProgress struct {
@@ -364,6 +366,7 @@ func runInstallScript(ctx context.Context, packageDir string) error {
 	if runtime.GOOS == "windows" {
 		script := filepath.Join(packageDir, "install.ps1")
 		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
+		sbruntime.HideConsoleWindow(cmd)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		return cmd.Run()
@@ -381,6 +384,7 @@ func runServiceAction(action string) error {
 		return err
 	}
 	cmd := exec.Command(exe, "service", action)
+	sbruntime.HideConsoleWindow(cmd)
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	return cmd.Run()

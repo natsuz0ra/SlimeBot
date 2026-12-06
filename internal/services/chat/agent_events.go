@@ -181,6 +181,7 @@ type AgentCallbacks struct {
 
 // AgentLoopOptions configures nested agent execution.
 type AgentLoopOptions struct {
+	allowBrowser   bool
 	PlatformOrigin *domain.ScheduledTaskDeliveryOrigin
 	Cooperative    *cooperativeLoop
 	MaxIterations  int

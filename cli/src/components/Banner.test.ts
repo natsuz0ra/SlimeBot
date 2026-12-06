@@ -63,7 +63,7 @@ test("Banner renders seamless background-colored pixel Slime logo and optional s
   assert.ok(bgColors.includes(CLI_THEME.logoEye));
 
   const { renderToScreen } = await import(new URL("../../packages/ink/src/ink/render-to-screen.ts", import.meta.url).href);
-  const rendered = renderToScreen(element, 60);
+  const rendered = renderToScreen(element, 80);
   assert.equal(rendered.height, 3);
 });
 
@@ -88,4 +88,20 @@ test("CompactBanner falls back to the working directory when no model is given",
   const text = collectText(CompactBanner({ version: "1.36.0", cwd: "/repo" }));
 
   assert.match(text, /SlimeBot CLI 1\.36\.0 · \/repo/);
+});
+
+test("Banner keeps model, session, and the end of the workspace visible on narrow terminals", async () => {
+  const { renderToScreen } = await import(new URL("../../packages/ink/src/ink/render-to-screen.ts", import.meta.url).href);
+  for (const width of [24, 45, 75]) {
+    const element = Banner({
+      version: "2.2.0", modelName: "provider · model-very-long", sessionName: "Current session",
+      cwd: "C:/work/projects/a-long-directory/slimebot", width,
+    });
+    const text = collectText(element);
+    assert.match(text, /Current/);
+    assert.match(text, /provider/);
+    assert.match(text, /slimebot/);
+    assert.deepEqual(collectBackgroundColors(element), []);
+    assert.equal(renderToScreen(element, width).height, 2);
+  }
 });

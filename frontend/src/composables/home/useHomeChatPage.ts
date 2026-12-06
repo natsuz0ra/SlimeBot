@@ -33,12 +33,11 @@ export function useHomeChatPage() {
     store,
   })
   const isMessagePlatformSession = computed(() => isMessagePlatformSessionId(store.currentSessionId))
-  const canSend = computed(() => {
-    if (isMessagePlatformSession.value || store.rollingBackMessage) return false
-    const hasInput = uiState.inputValue.value.trim() !== '' || uiState.pendingFiles.value.length > 0
-    return modelState.hasModel.value && !!modelState.selectedModelId.value && hasInput && (!store.waiting || (!!store.activeTurnId && uiState.pendingFiles.value.length === 0)) && store.isSocketReady
-  })
-  const sendDisabled = computed(() => !canSend.value)
+  const sendBlocked = computed(() => isMessagePlatformSession.value || store.rollingBackMessage ||
+    !modelState.hasModel.value || !modelState.selectedModelId.value || !store.isSocketReady ||
+    (store.waiting && (!store.activeTurnId || uiState.pendingFiles.value.length > 0)))
+  const sendDisabled = computed(() => sendBlocked.value ||
+    (uiState.inputValue.value.trim() === '' && uiState.pendingFiles.value.length === 0))
   const stopDisabled = computed(() => !store.waiting || !store.isSocketReady)
   const sessionActions = useHomeSessionActions({
     t: (key, params) => t(key, params as never),
@@ -177,6 +176,7 @@ export function useHomeChatPage() {
     promptSuggestion: computed(() => store.promptSuggestion),
     clearPromptSuggestion: store.clearPromptSuggestion,
     sendDisabled,
+    sendBlocked,
     stopDisabled,
     currentSessionPlanConfirmationVisible,
     planMode: computed(() => store.planMode),

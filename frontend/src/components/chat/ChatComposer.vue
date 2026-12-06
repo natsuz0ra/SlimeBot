@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
-import { mdiCheck, mdiClose, mdiMicrophoneOutline, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
+import { mdiCheck, mdiClose, mdiMicrophoneOff, mdiMicrophoneOutline, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
@@ -44,7 +44,8 @@ import { filterSlashCommands, slashQuery, type SlashCommand, type WorkspaceComma
 import { composerModelTriggerLabels } from '@/utils/composerModelMenu'
 import { normalizePromptSuggestion, shouldShowPromptSuggestion } from '@/utils/promptSuggestion'
 import { useVoiceInput } from '@/composables/chat/useVoiceInput'
-import { formatRecordingDuration, insertTranscriptAtCursor, VOICE_INPUT_ENABLED } from '@/utils/voiceInput'
+import { detectMacPlatform } from '@/utils/shortcuts'
+import { formatRecordingDuration, formatVoiceShortcut, insertTranscriptAtCursor, matchesVoiceShortcut, voicePressThreshold, voiceShortcutReleased } from '@/utils/voiceInput'
 
 const props = defineProps<{
   modelValue: string
@@ -57,10 +58,13 @@ const props = defineProps<{
   subagentModelSelectOptions: SelectOption[]
   modelOptionsCount: number
   sendDisabled: boolean
+  sendBlocked: boolean
   stopDisabled: boolean
   isStreaming: boolean
   backgroundTasks?: BackgroundTaskData[]
   backgroundTaskCount?: number
+  stopBackgroundTask: (taskId: string) => Promise<boolean>
+  stopBackgroundTasks: () => boolean
   pendingFiles: File[]
   placeholder: string
   sessionId: string
@@ -80,8 +84,6 @@ const emit = defineEmits<{
   'update:modelValue': [value: string]
   send: []
   stop: []
-  stopBackground: []
-  stopBackgroundTask: [taskId: string]
   filesChange: [files: File[]]
   removeFile: [index: number]
   modelChange: [modelId: string]
@@ -104,10 +106,38 @@ const fileInputRef = ref<HTMLInputElement | null>(null)
 const { t } = useI18n()
 const toast = useToast()
 const voiceButtonRef = ref<HTMLButtonElement | null>(null)
-const voiceInput = VOICE_INPUT_ENABLED ? proxyRefs(useVoiceInput(insertVoiceTranscript)) : undefined
-const voiceButtonLabel = computed(() => t(voiceInput?.state === 'recording'
+let lastEditorSelection: { value: string; start: number; end: number } | undefined
+let draftAtVoiceStart: string | undefined
+const sendAfterDictation = ref(false)
+const voiceInput = proxyRefs(useVoiceInput(() => props.sessionId, insertVoiceTranscript, () => {
+  const editor = editorRef.value
+  if (!editor) return ''
+  const value = serializeComposerNodes(editor)
+  const selection = editor.ownerDocument.defaultView?.getSelection() ?? null
+  const offset = getSerializedSelectionOffsets(editor, selection)?.start
+  return value.slice(0, offset ?? value.length)
+}, { project: () => props.workingDirectory, feedback: 'tooltip' }))
+watch(() => voiceInput.state, (state) => {
+  if (state !== 'recording') return
+  draftAtVoiceStart = editorRef.value ? serializeComposerNodes(editorRef.value) : props.modelValue
+}, { flush: 'sync' })
+const voiceUnavailable = computed(() => voiceInput.state === 'idle' &&
+  Boolean(voiceInput.blockedReason || voiceInput.feedback?.level === 'error'))
+const voiceButtonLabel = computed(() => t(voiceInput.state === 'recording'
   ? 'voiceFinishRecording'
-  : voiceInput?.state === 'transcribing' ? 'voiceTranscribing' : 'voiceStartRecording'))
+  : voiceUnavailable.value ? 'voiceUnavailable' : 'voiceStartRecording'))
+const isMac = detectMacPlatform()
+const voiceShortcut = computed(() => voiceInput.voiceStatus?.enabled === false || !window.slimebotDesktop?.speech
+  ? ''
+  : voiceInput.voiceStatus?.options?.shortcut ?? 'mod+shift+d')
+const voiceButtonHint = computed(() => {
+  if (voiceInput.state !== 'idle') return voiceButtonLabel.value
+  const reason = voiceInput.blockedReason || voiceInput.feedback?.key
+  if (reason) return t(reason)
+  const gesture = voiceInput.voiceStatus?.options?.gesture
+  const hint = t(gesture === 'hold' ? 'voiceGestureHold' : gesture === 'toggle' ? 'voiceGestureToggle' : 'voiceRecordingHint')
+  return [hint, formatVoiceShortcut(voiceShortcut.value, isMac)].filter(Boolean).join(' · ')
+})
 
 function syncEditorEmpty() {
   const editor = editorRef.value
@@ -142,38 +172,100 @@ function setEditorPlainText(value: string) {
   syncEditorEmpty()
 }
 
-async function insertVoiceTranscript(text: string) {
+function insertVoiceTranscript(text: string) {
   const editor = editorRef.value
   if (!editor || props.planConfirmationVisible) return
   const selection = editor.ownerDocument.defaultView?.getSelection() ?? null
-  const offsets = getSerializedSelectionOffsets(editor, selection)
   const value = serializeComposerNodes(editor)
-  const start = offsets?.start ?? value.length
-  const end = offsets?.end ?? start
+  const offsets = getSerializedSelectionOffsets(editor, selection)
+    ?? (lastEditorSelection?.value === value ? lastEditorSelection : undefined)
+  const end = offsets?.end ?? value.length
+  const start = value === draftAtVoiceStart ? offsets?.start ?? end : end
   const result = insertTranscriptAtCursor(value, start, end, text)
-  const replacement = result.value.slice(start, result.caret)
+  const replacement = result.value.slice(start, result.value.length - (value.length - end))
   editor.focus()
-  replaceSerializedRangeWithText(editor, start, end, replacement)
+  replaceSerializedRangeWithText(editor, start, end, replacement, result.caret - start)
   emitEditorValue()
 }
 
 function onVoiceCancelClick() {
-  voiceInput?.cancel()
-  voiceButtonRef.value?.focus()
+  sendAfterDictation.value = false
+  shortcutPress = undefined
+  voiceInput.cancel()
+  void nextTick(() => voiceButtonRef.value?.focus())
 }
 
-const showStopAction = computed(() => props.isStreaming && props.sendDisabled)
-const primaryActionDisabled = computed(() => (showStopAction.value ? props.stopDisabled : props.sendDisabled))
+const showStopAction = computed(() => props.isStreaming &&
+  (props.sendBlocked || (voiceInput.state === 'idle' && props.sendDisabled)))
+const primaryActionDisabled = computed(() => showStopAction.value ? props.stopDisabled :
+  props.sendBlocked || (voiceInput.state === 'idle' && props.sendDisabled))
 const primaryActionLabel = computed(() => {
   if (showStopAction.value) return t('shortcutStopStream')
   return props.isStreaming ? t('steerSend') : t('send')
 })
+function requestSend() {
+  if (props.sendBlocked) return
+  if (voiceInput.state === 'recording') {
+    sendAfterDictation.value = true
+    voiceInput.finish()
+    return
+  }
+  if (voiceInput.state === 'transcribing') {
+    sendAfterDictation.value = true
+    return
+  }
+  emit('send')
+}
+watch(() => voiceInput.completionRevision, () => {
+  if (!sendAfterDictation.value) return
+  sendAfterDictation.value = false
+  void nextTick(() => { if (!props.sendDisabled) emit('send') })
+})
+watch(() => voiceInput.failureRevision, () => {
+  sendAfterDictation.value = false
+})
+watch(() => voiceInput.cancellationRevision, () => {
+  sendAfterDictation.value = false
+})
+let shortcutPress: { event: KeyboardEvent; startedAt: number; startedRecording: boolean } | undefined
+function onDictationShortcut(event: KeyboardEvent) {
+  if (props.planConfirmationVisible || document.querySelector('[role="dialog"]') ||
+    voiceInput.blockedReason || event.isComposing ||
+    !matchesVoiceShortcut(voiceShortcut.value, event, isMac)) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.repeat) return
+  const gesture = voiceInput.voiceStatus?.options?.gesture ?? 'both'
+  if (gesture === 'toggle') {
+    shortcutPress = undefined
+    voiceInput.toggle()
+    return
+  }
+  const startedRecording = voiceInput.state === 'idle'
+  shortcutPress = { event, startedAt: performance.now(), startedRecording }
+  if (startedRecording) voiceInput.toggle()
+  else if (voiceInput.state === 'recording') voiceInput.finish()
+}
+function onDictationShortcutUp(event: KeyboardEvent) {
+  const press = shortcutPress
+  if (!press || event.isComposing || !voiceShortcutReleased(press.event, event)) return
+  event.preventDefault()
+  event.stopPropagation()
+  shortcutPress = undefined
+  if (press.startedRecording && (voiceInput.voiceStatus?.options?.gesture === 'hold' || performance.now() - press.startedAt >= voicePressThreshold)) voiceInput.finish()
+}
+function onWindowBlur() {
+  const press = shortcutPress
+  shortcutPress = undefined
+  if (press?.startedRecording && (voiceInput.voiceStatus?.options?.gesture === 'hold' ||
+    performance.now() - press.startedAt >= voicePressThreshold)) voiceInput.finish()
+}
 function onPrimaryAction() {
   if (showStopAction.value) {
     emit('stop')
     return
   }
-  emit('send')
+  requestSend()
 }
 const imagePreviewMap = new Map<File, string>()
 const previewUrls = ref<Map<File, string>>(new Map())
@@ -323,6 +415,16 @@ function onEditorInput() {
   emitEditorValue()
 }
 
+function onEditorBlur() {
+  const editor = editorRef.value
+  if (editor) {
+    const selection = editor.ownerDocument.defaultView?.getSelection() ?? null
+    const offsets = getSerializedSelectionOffsets(editor, selection)
+    lastEditorSelection = offsets ? { ...offsets, value: serializeComposerNodes(editor) } : undefined
+  }
+  inputFocused.value = false
+}
+
 function onEditorClick(event: MouseEvent) {
   const path = event.target instanceof Element
     ? event.target.closest<HTMLElement>('.composer-file-token')?.dataset.fileRefPath
@@ -449,7 +551,7 @@ function onEditorKeydown(e: KeyboardEvent) {
         emitEditorValue()
       }
     } else {
-      emit('send')
+      requestSend()
     }
   }
 }
@@ -531,7 +633,6 @@ function focusAtEnd() {
   syncCaret()
 }
 
-defineExpose({ focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences })
 
 function getFileExt(name: string) {
   const parts = name.split('.')
@@ -540,6 +641,7 @@ function getFileExt(name: string) {
 }
 
 const menuOpen = ref(false)
+defineExpose({ focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences, menuOpen, voiceShortcut })
 const menuTriggerRef = ref<HTMLButtonElement | null>(null)
 const modelMenuId = useId()
 const currentModel = computed(() => props.modelSelectOptions.find(option => option.value === props.selectedModelId))
@@ -559,14 +661,25 @@ const triggerLabels = computed(() => composerModelTriggerLabels({
 }))
 const modelTriggerTitle = computed(() => [triggerLabels.value.model, triggerLabels.value.thinking].filter(Boolean).join(' · '))
 
-watch([() => props.sessionId, () => props.planConfirmationVisible], () => {
+watch([() => props.sessionId, () => props.workingDirectory, () => props.planConfirmationVisible], () => {
   menuOpen.value = false
-  voiceInput?.cancel()
+  lastEditorSelection = undefined
+  sendAfterDictation.value = false
+  shortcutPress = undefined
+  voiceInput.cancel()
+}, { flush: 'sync' })
+
+onMounted(() => {
+  restoreEditorValue()
+  window.addEventListener('keydown', onDictationShortcut)
+  window.addEventListener('keyup', onDictationShortcutUp)
+  window.addEventListener('blur', onWindowBlur)
 })
 
-onMounted(() => restoreEditorValue())
-
 onUnmounted(() => {
+  window.removeEventListener('keydown', onDictationShortcut)
+  window.removeEventListener('keyup', onDictationShortcutUp)
+  window.removeEventListener('blur', onWindowBlur)
   for (const url of imagePreviewMap.values()) {
     URL.revokeObjectURL(url)
   }
@@ -579,8 +692,8 @@ onUnmounted(() => {
   <BackgroundTasksBar
     v-else-if="backgroundTasks && backgroundTasks.length > 0"
     :tasks="backgroundTasks"
-    @stop-task="emit('stopBackgroundTask', $event)"
-    @stop-all="emit('stopBackground')"
+    :stop-task="stopBackgroundTask"
+    :stop-all="stopBackgroundTasks"
   />
   <div class="input-container glass-card focus-ring rounded-xl">
     <FileMentionMenu
@@ -650,7 +763,7 @@ onUnmounted(() => {
         @beforeinput="onEditorBeforeInput"
         @input="onEditorInput"
         @focus="inputFocused = true; mentionDismissed = false; syncCaret()"
-        @blur="inputFocused = false"
+        @blur="onEditorBlur"
         @compositionstart="onCompositionStart"
         @compositionend="onCompositionEnd"
         @keyup="syncCaret"
@@ -680,9 +793,6 @@ onUnmounted(() => {
         </div>
       </Transition>
     </div>
-    <p v-if="VOICE_INPUT_ENABLED && voiceInput?.interimTranscript" class="composer-voice-preview truncate px-4 pt-1 text-xs" v-tooltip="voiceInput.interimTranscript">
-      {{ voiceInput.interimTranscript }}
-    </p>
     <div class="relative flex items-center justify-between gap-2 px-3 pt-0.5 pb-2 z-10">
       <div class="flex min-w-0 items-center gap-1.5">
         <button
@@ -729,45 +839,61 @@ onUnmounted(() => {
           <span class="min-w-0 max-w-[150px] truncate">{{ triggerLabels.model }}</span>
           <span v-if="triggerLabels.thinking" class="composer-model-thinking min-w-0 truncate">{{ triggerLabels.thinking }}</span>
         </button>
-        <div
-          v-if="VOICE_INPUT_ENABLED && voiceInput && voiceInput.voiceStatus?.enabled !== false"
-          class="composer-voice-controls flex h-8 shrink-0 items-center"
-          :class="{ 'composer-voice-controls--recording': voiceInput.state === 'recording' }"
-        >
+        <div class="composer-voice-controls flex h-8 shrink-0 items-center"
+          :class="{ 'composer-voice-pill': voiceInput.state !== 'idle' }">
+          <button
+            v-if="voiceInput.state !== 'idle'"
+            type="button"
+            class="composer-voice-cancel flex size-6 items-center justify-center rounded-full cursor-pointer"
+            v-tooltip="t('voiceCancelRecording')"
+            :aria-label="t('voiceCancelRecording')"
+            @pointerdown.prevent
+            @click="onVoiceCancelClick"
+          >
+            <MdiIcon :path="mdiClose" :size="13" />
+          </button>
           <template v-if="voiceInput.state === 'recording'">
-            <span class="composer-voice-levels" aria-hidden="true">
-              <span v-for="(level, index) in voiceInput.audioLevels" :key="index" :style="{ transform: `scaleY(${0.22 + level * 0.78})` }" />
+            <span class="composer-voice-dot" aria-hidden="true" />
+            <span v-if="voiceInput.interimTranscript" class="composer-voice-preview" role="status">
+              {{ voiceInput.interimTranscript }}
             </span>
             <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(voiceInput.elapsedSeconds) }}</span>
-            <button
-              type="button"
-              class="composer-voice-cancel flex size-6 items-center justify-center rounded-lg cursor-pointer"
-              v-tooltip="t('voiceCancelRecording')"
-              :aria-label="t('voiceCancelRecording')"
-              @click="onVoiceCancelClick"
-            >
-              <MdiIcon :path="mdiClose" :size="13" />
-            </button>
+            <span class="composer-voice-wave" aria-hidden="true">
+              <span v-for="(level, index) in voiceInput.audioLevels" :key="index" :style="{ transform: `scaleY(${0.18 + level * 0.82})` }" />
+            </span>
           </template>
           <button
+            v-if="voiceInput.state !== 'transcribing'"
             ref="voiceButtonRef"
             type="button"
-            class="composer-voice-trigger flex w-8 h-8 items-center justify-center rounded-xl cursor-pointer"
-            :class="{ 'attach-btn': voiceInput.state === 'idle' }"
-            v-tooltip="voiceInput.state === 'idle' ? t('voiceRecordingHint') : voiceButtonLabel"
+            class="composer-voice-trigger flex items-center justify-center"
+            :class="{
+              'attach-btn': voiceInput.state === 'idle',
+              'composer-voice-trigger--unavailable': voiceUnavailable,
+              'composer-voice-trigger--confirm btn-primary': voiceInput.state === 'recording',
+            }"
+            v-tooltip="voiceButtonHint"
             :aria-label="voiceButtonLabel"
-            :aria-busy="voiceInput.state === 'transcribing' ? true : undefined"
-            :disabled="voiceInput.state === 'transcribing'"
-            @pointerdown="voiceInput.onPointerDown"
+            :aria-disabled="voiceInput.blockedReason ? true : undefined"
+            @pointerdown="!voiceInput.blockedReason && voiceInput.onPointerDown($event)"
             @pointerup="voiceInput.onPointerUp"
             @pointercancel="voiceInput.onPointerCancel"
             @lostpointercapture="voiceInput.onPointerCancel"
             @contextmenu.prevent
-            @click="voiceInput.onClick"
+            @click="!voiceInput.blockedReason && voiceInput.onClick($event)"
           >
-            <LoadingSpinner v-if="voiceInput.state === 'transcribing'" size-class="w-3.5 h-3.5" aria-hidden="true" />
-            <MdiIcon v-else :path="voiceInput.state === 'recording' ? mdiCheck : mdiMicrophoneOutline" :size="15" />
+            <MdiIcon :path="voiceInput.state === 'recording' ? mdiCheck : voiceUnavailable ? mdiMicrophoneOff : mdiMicrophoneOutline" :size="17" />
           </button>
+          <template v-else>
+            <span class="composer-voice-transcribing" role="status">
+              <LoadingSpinner size-class="w-3 h-3" aria-hidden="true" />
+              <span class="truncate">{{ t('voiceTranscribing') }}</span>
+            </span>
+            <button v-if="voiceInput.canSkipPostProcessing" type="button" class="composer-voice-skip"
+              v-tooltip="t('voiceSkipCleanup')" @pointerdown.prevent @click="voiceInput.skipPostProcessing">
+              {{ t('voiceSkipCleanup') }}
+            </button>
+          </template>
         </div>
         <button
           type="button"
@@ -920,29 +1046,41 @@ onUnmounted(() => {
 .composer-voice-trigger {
   touch-action: none;
   user-select: none;
-  color: var(--text-secondary);
-}
-
-.composer-voice-trigger:disabled {
-  cursor: wait;
-}
-
-.composer-voice-controls--recording {
-  gap: 2px;
-  padding-left: 6px;
+  width: 32px;
+  height: 32px;
   border-radius: 12px;
-  background: var(--danger-alpha-04);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.composer-voice-trigger--unavailable {
   color: var(--color-danger);
 }
 
-.composer-voice-controls--recording .composer-voice-trigger {
-  width: 25px;
-  height: 26px;
-  color: inherit;
+.composer-voice-trigger[aria-disabled="true"] {
+  cursor: not-allowed;
 }
 
-.composer-voice-controls--recording button:hover {
-  background: var(--danger-alpha-20);
+.composer-voice-pill {
+  gap: 6px;
+  padding: 2px 3px;
+  border: 1px solid var(--input-border);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.composer-voice-trigger--confirm {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: white;
+}
+
+.composer-voice-cancel:hover,
+.composer-voice-skip:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .composer-voice-controls button:focus-visible {
@@ -950,18 +1088,36 @@ onUnmounted(() => {
   outline-offset: -2px;
 }
 
-.composer-voice-levels {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 12px;
+.composer-voice-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-danger);
 }
 
-.composer-voice-levels span {
-  width: 2px;
+.composer-voice-wave {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: clamp(50px, 12vw, 98px);
+  height: 16px;
+}
+
+.composer-voice-wave span {
+  width: 1.5px;
   height: 100%;
   border-radius: 2px;
   background: currentColor;
+  opacity: .7;
+}
+
+.composer-voice-preview {
+  max-width: min(22vw, 180px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
 .composer-voice-timer {
@@ -970,8 +1126,24 @@ onUnmounted(() => {
   text-align: center;
 }
 
-.composer-voice-preview {
-  color: var(--text-secondary);
+.composer-voice-transcribing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 112px;
+  padding-inline-end: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.composer-voice-skip {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 999px;
+  padding: 3px 7px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .input-container.glass-card {

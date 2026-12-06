@@ -23,14 +23,15 @@ import (
 func main() {
 	info := buildversion.Info()
 	if err := command.Execute(command.Options{
-		Args:       os.Args[1:],
-		RunCLI:     runCLI,
-		RunDesktop: runDesktop,
-		RunDaemon:  runDaemon,
-		Service:    runService,
-		RunACP:     runACP,
-		Update:     runUpdate,
-		Computer:   runComputer,
+		Args:         os.Args[1:],
+		RunCLI:       runCLI,
+		RunDesktop:   runDesktop,
+		RunDaemon:    runDaemon,
+		RunLocalHost: runLocalHost,
+		Service:      runService,
+		RunACP:       runACP,
+		Update:       runUpdate,
+		Computer:     runComputer,
 		Version: command.VersionInfo{
 			Version: info.Version,
 			Commit:  info.Commit,
@@ -100,6 +101,16 @@ func runDaemon() error {
 	_, cleanupLogs, _ := logging.Init(logging.Options{Mode: logging.ModeServer})
 	defer cleanupLogs()
 	return app.RunDaemonFromEnv()
+}
+
+func runLocalHost() error {
+	_, cleanupLogs, _ := logging.Init(logging.Options{Mode: logging.ModeServer})
+	defer cleanupLogs()
+	err := app.RunLocalHostFromEnv()
+	if err != nil {
+		logging.Error("local_host_failed", "err", err)
+	}
+	return err
 }
 
 func runService(args []string, stdout io.Writer) error {

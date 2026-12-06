@@ -64,3 +64,10 @@ test("renderContextSizeBar returns stable width", () => {
   assert.equal(renderContextSizeBar(1_000_000, 10), "==========");
   assert.equal(renderContextSizeBar(128_000, 10).length, 10);
 });
+
+test("context status meter fits a narrow strip and retains token details when wide", () => {
+  const usage = { usedTokens: 4_200, totalTokens: 10_000, usedPercent: 42 };
+  assert.equal(formatContextUsageStatus(usage, 20, true), "CTX [███░░░░░] 42%");
+  assert.equal(formatContextUsageStatus(usage, 12, true), "CTX 42%");
+  assert.match(formatContextUsageStatus(usage, 80, true), /CTX \[███░░░░░\] 42% · 4\.2k tokens\/10\.0k tokens/);
+});

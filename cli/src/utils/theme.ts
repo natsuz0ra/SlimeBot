@@ -38,6 +38,16 @@ export const CLI_THEME = {
   plan: "#f59e0b",
 } as const;
 
+const starlight = { fallback: CLI_THEME.accent, wave: ["#6366f1", "#8b5cf6", "#0ea5e9"] } as const;
+
+export const CLI_STATUS_COLORS = {
+  waiting: starlight,
+  thinking: starlight,
+  tool: { fallback: "cyan", wave: ["#0e7490", "#6366f1", "#22b8cf"] },
+  planning: { fallback: CLI_THEME.plan, wave: ["#b45309", "#d97706", CLI_THEME.plan] },
+  approval: { fallback: CLI_THEME.warning, wave: undefined },
+} as const;
+
 export const CLI_SYMBOLS = {
   running: "●",
   success: "✓",
@@ -47,6 +57,3 @@ export const CLI_SYMBOLS = {
   assistant: "●",
   border: "│",
 } as const;
-
-export const CLI_SHIMMER_BASE = { r: 129, g: 140, b: 248 } as const;
-export const CLI_SHIMMER_HIGHLIGHT = { r: 199, g: 210, b: 254 } as const;

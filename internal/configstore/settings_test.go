@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"slimebot/internal/constants"
@@ -16,8 +17,7 @@ func TestVoiceSettingsRoundTrip(t *testing.T) {
 	store, err := Open(path, nil)
 	checkErr(t, err)
 	values := map[string]string{
-		"voice_enabled": "true", "voice_provider": "openai", "voice_base_url": "http://localhost:8080/v1",
-		"voice_api_key": "fixture", "voice_model": "whisper-1", "voice_language": "ja",
+		"voice_enabled": "true", "voice_provider": "local", "voice_local_model": "moonshine-tiny", "voice_language": "ja",
 	}
 	checkErr(t, store.SetSettings(t.Context(), values))
 	reopened, err := Open(path, nil)
@@ -31,7 +31,7 @@ func TestVoiceSettingsRoundTrip(t *testing.T) {
 	checkEqual(t, true, maps.Equal(values, got))
 
 	voice := readConfig(t, path).Settings["voice"]
-	checkJSON(t, `{"enabled":true,"provider":"openai","baseUrl":"http://localhost:8080/v1","apiKey":"fixture","model":"whisper-1","language":"ja"}`, string(voice))
+	checkJSON(t, `{"enabled":true,"provider":"local","localModel":"moonshine-tiny","language":"ja"}`, string(voice))
 	schemaBytes, err := os.ReadFile(filepath.Join(filepath.Dir(path), "config.schema.json"))
 	checkErr(t, err)
 	var configSchema struct {
@@ -152,4 +152,14 @@ func TestSettingMapping(t *testing.T) {
 	checkEqual(t, true, on)
 	checkErr(t, store.SetSetting(ctx, constants.SettingDefaultModel, ""))
 	checkEqual(t, 0, len(readConfig(t, path).DefaultModel))
+}
+
+func TestEmptyProjectVoiceVocabularyRemovesExtraKey(t *testing.T) {
+	path := filepath.Join(configTestDir(t), "config.json")
+	store, err := Open(path, nil)
+	checkErr(t, err)
+	key := "voice_project_vocabulary_" + strings.Repeat("a", 64)
+	checkErr(t, store.SetSettings(t.Context(), map[string]string{key: `[{"term":"SlimeBot"}]`, "custom.flag": "keep"}))
+	checkErr(t, store.SetSettings(t.Context(), map[string]string{key: ""}))
+	checkJSON(t, `{"custom.flag":"keep"}`, string(readConfig(t, path).Settings["extra"]))
 }

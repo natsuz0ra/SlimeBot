@@ -66,6 +66,31 @@ func normalizeMessages(items []domain.Message) {
 	}
 }
 
+func (r *Repository) HasLearningSource(ctx context.Context, sessionID, messageID string) (bool, error) {
+	var count int64
+	err := r.dbWithContext(ctx).Model(&domain.Message{}).
+		Where("session_id = ? AND id = ? AND role = ? AND is_interrupted = ?", sessionID, messageID, "assistant", false).
+		Where("EXISTS (SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL)", sessionID).
+		Count(&count).Error
+	return count != 0, err
+}
+
+func (r *Repository) SaveSkillLearning(ctx context.Context, sessionID, messageID string, activity domain.SkillLearningActivity) (bool, error) {
+	update := r.dbWithContext(ctx).Model(&domain.Message{}).
+		Where("session_id = ? AND id = ? AND role = ? AND skill_learning IS NULL", sessionID, messageID, "assistant").
+		Where("EXISTS (SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL)", sessionID).
+		UpdateColumns(domain.Message{SkillLearning: &activity})
+	return update.RowsAffected == 1, update.Error
+}
+
+func (r *Repository) ListRecentSkillLearning(ctx context.Context, sessionID string, limit int) ([]domain.Message, error) {
+	var items []domain.Message
+	err := r.dbWithContext(ctx).Select("id", "request_id", "skill_learning").
+		Where("session_id = ? AND skill_learning IS NOT NULL", sessionID).
+		Order("seq DESC").Limit(limit).Find(&items).Error
+	return items, err
+}
+
 func (r *Repository) ListSessionMessagesPage(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) ([]domain.Message, bool, error) {
 	fetchLimit := limit + 1
 

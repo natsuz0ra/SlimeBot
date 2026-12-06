@@ -114,6 +114,9 @@ func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc
 	if err != nil {
 		return b.rejectCall(ctx, call, "failed to parse tool invocation: "+err.Error())
 	}
+	if !resolved.isMCP && resolved.toolName == "browser" && b.runtime.Browser == nil {
+		return b.rejectCall(ctx, call, "The built-in browser is available only in interactive Desktop chats.")
+	}
 	admissionName := call.Name
 	if !resolved.isMCP {
 		admissionName = resolved.modelFuncName

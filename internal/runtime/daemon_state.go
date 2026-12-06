@@ -15,13 +15,17 @@ import (
 )
 
 type DaemonState struct {
-	PID       int       `json:"pid"`
-	Address   string    `json:"address"`
-	Token     string    `json:"token"`
-	Version   string    `json:"version"`
-	DBPath    string    `json:"dbPath"`
-	StartedAt time.Time `json:"startedAt"`
+	PID          int       `json:"pid"`
+	Address      string    `json:"address"`
+	Token        string    `json:"token"`
+	DesktopToken string    `json:"desktopToken,omitempty"`
+	Version      string    `json:"version"`
+	DBPath       string    `json:"dbPath"`
+	StartedAt    time.Time `json:"startedAt"`
+	Managed      bool      `json:"managed,omitempty"`
 }
+
+type LocalHostState = DaemonState
 
 type DaemonStatus struct {
 	Status               string `json:"status"`
@@ -38,7 +42,19 @@ func DaemonStatePath() string {
 }
 
 func WriteDaemonState(state DaemonState) error {
-	path := DaemonStatePath()
+	return writeLocalState(DaemonStatePath(), state)
+}
+
+func HostStatePath() string {
+	return filepath.Join(SlimeBotHomeDir(), "host.json")
+}
+
+func WriteHostState(state LocalHostState) error {
+	state.Managed = true
+	return writeLocalState(HostStatePath(), state)
+}
+
+func writeLocalState(path string, state DaemonState) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -48,7 +64,15 @@ func WriteDaemonState(state DaemonState) error {
 	}
 	defer lock.Close()
 
-	file, err := os.CreateTemp(filepath.Dir(path), ".daemon-*")
+	if previous, err := readLocalState(path); err == nil && previous.PID != state.PID && IsPIDAlive(previous.PID) {
+		// A recycled PID can outlive a crashed host's discovery file. Only a
+		// responding host owns the published address.
+		if _, err := ProbeLocalHost(context.Background(), previous); err == nil {
+			return fmt.Errorf("local host already published at %s", previous.Address)
+		}
+	}
+
+	file, err := os.CreateTemp(filepath.Dir(path), ".host-state-*")
 	if err != nil {
 		return err
 	}
@@ -66,8 +90,16 @@ func WriteDaemonState(state DaemonState) error {
 }
 
 func ReadDaemonState() (DaemonState, error) {
+	return readLocalState(DaemonStatePath())
+}
+
+func ReadHostState() (LocalHostState, error) {
+	return readLocalState(HostStatePath())
+}
+
+func readLocalState(path string) (DaemonState, error) {
 	var state DaemonState
-	raw, err := os.ReadFile(DaemonStatePath())
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return state, err
 	}
@@ -76,7 +108,14 @@ func ReadDaemonState() (DaemonState, error) {
 }
 
 func RemoveDaemonStateIfPID(pid int) error {
-	path := DaemonStatePath()
+	return removeLocalStateIfPID(DaemonStatePath(), pid)
+}
+
+func RemoveHostStateIfPID(pid int) error {
+	return removeLocalStateIfPID(HostStatePath(), pid)
+}
+
+func removeLocalStateIfPID(path string, pid int) error {
 	lock, err := agent.AcquireOwner(path + ".lock")
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -86,7 +125,7 @@ func RemoveDaemonStateIfPID(pid int) error {
 	}
 	defer lock.Close()
 
-	state, err := ReadDaemonState()
+	state, err := readLocalState(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -113,6 +152,10 @@ var daemonStatusClient = &http.Client{
 }
 
 func ProbeDaemon(ctx context.Context, state DaemonState) (DaemonStatus, error) {
+	return ProbeLocalHost(ctx, state)
+}
+
+func ProbeLocalHost(ctx context.Context, state LocalHostState) (DaemonStatus, error) {
 	var status DaemonStatus
 	host, _, err := net.SplitHostPort(state.Address)
 	if err != nil || !net.ParseIP(host).IsLoopback() || state.Token == "" {

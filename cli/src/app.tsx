@@ -13,6 +13,7 @@ import { ApprovalView } from "./components/ApprovalView.js";
 import { PlanConfirmView } from "./components/PlanConfirmView.js";
 import QuestionAnswerView from "./components/QuestionAnswerView.js";
 import { Banner, CompactBanner } from "./components/Banner.js";
+import { EmptySessionView } from "./components/EmptySessionView.js";
 import { CheckpointView } from "./components/CheckpointView.js";
 import { CommandHints } from "./components/CommandHints.js";
 import { ContextView } from "./components/ContextView.js";
@@ -32,7 +33,7 @@ import { insertFileMention } from "../../shared/chat-protocol/fileMentions.js";
 import { Timeline } from "./components/Timeline.js";
 import { UpdateView } from "./components/UpdateView.js";
 import { UsageView } from "./components/UsageView.js";
-import { getChatFooterHint, handleChatShortcut, runCliCommand } from "./controllers/commands.js";
+import { getChatFooterHint, runCliCommand } from "./controllers/commands.js";
 import { applySessionResponse, captureSessionRequest, type SessionSelection } from "./controllers/sessionRequests.js";
 import { createMemoryConsoleController } from "./controllers/memoryConsole.js";
 import { loadMessageEditItems, rollbackMessageForEdit, type MessageEditTarget } from "./controllers/messageEdit.js";
@@ -43,13 +44,15 @@ import { clampContextSize, formatContextSize, formatContextTokenCount, formatCon
 import { useCliSocket } from "./hooks/useCliSocket.js";
 import { reducer, createInitialState } from "./reducer.js";
 import { completeCommand, getCommandMeta, isCommand, matchCommandHints, moveCommandHintCursor, resolveCommandHintEnter } from "./utils/commands.js";
-import { formatTimestamp, formatWaitingStatsSuffix } from "./utils/format.js";
+import { formatTimestamp } from "./utils/format.js";
 import { getAgentTeamRuns } from "./utils/agentTeam.js";
-import { mapHistoryMessages } from "./utils/history.js";
+import { getSessionPromptHistory, mapHistoryMessages } from "./utils/history.js";
 import { buildSandboxMenuItems, type SandboxMenuAction } from "./utils/sandboxSettings.js";
 import { clearScreen, setTerminalTitle, terminalWorkspaceHeight } from "./utils/terminal.js";
 import { CLI_THEME } from "./utils/theme.js";
-import { SHOW_CLI_THINKING, buildTimelineDisplayRows } from "./utils/timelineFormat.js";
+import { getChatShortcutAction, getCliShortcuts } from "./utils/shortcuts.js";
+import { stringWidth } from "./utils/stringWidth.js";
+import { buildTimelineDisplayRows } from "./utils/timelineFormat.js";
 import { CLISocket } from "./ws/socket.js";
 import type {
   AppAction,
@@ -71,6 +74,7 @@ import { availableThinkingLevels, fitThinkingLevel, fixedThinkingStatus, normali
 
 export { getChatFooterHint, handleChatShortcut } from "./controllers/commands.js";
 
+const shortcuts = getCliShortcuts();
 const MODEL_PROVIDER_ORDER = PROVIDERS.map(provider => provider.value);
 
 function moveModelProvider(options: ModelProvider[], current: ModelProvider, delta: number): ModelProvider {
@@ -131,7 +135,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const pendingProviderDeleteRef = useRef<{ id: string; at: number } | null>(null);
   const messageEditPending = useRef(false);
   const socketRef = useRef<CLISocket | null>(null);
-  const blinkRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sessionRef = useRef<SessionSelection>({ id: "", name: "", generation: 0 });
   const modelIdRef = useRef(state.modelId);
   const liveAssistantRef = useRef("");
@@ -227,10 +230,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   useEffect(() => {
     planModeRef.current = state.planMode;
   }, [state.planMode]);
-
-  useEffect(() => {
-    setCommandHintCursor(0);
-  }, [state.inputValue]);
 
   const refreshSessionName = useCallback(async (sessionId: string) => {
     if (!sessionId) return;
@@ -665,7 +664,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       })),
       {
         title: "Shortcuts",
-        desc: "Shift+Tab plan mode · Ctrl+O tool output · Ctrl+K compact markdown · Esc cancel/back",
+        desc: [shortcuts.plan + " mode", shortcuts.tools + " tool output", shortcuts.thinking + " reasoning",
+          shortcuts.compact + " compact markdown", shortcuts.scroll + " history", shortcuts.cancel + " cancel/back"].join(" · "),
         data: null,
       },
     ];
@@ -1178,8 +1178,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     }
 
     invalidateSessionRequests();
-    dispatch({ type: "APPEND_ENTRY", entry: { kind: "user", content } } as AppAction);
-    dispatch({ type: "STREAM_START" } as AppAction);
+    dispatch({ type: "APPEND_ENTRY", entry: { kind: "user", content, createdAt: new Date().toISOString() } } as AppAction);
+    dispatch({ type: "STREAM_START", prompt: content });
 
     const sendToSocket = (sid: string): boolean => {
       return socketRef.current?.send(content, sid, state.modelId, state.thinkingLevel, state.planMode, state.subagentModelId) || false;
@@ -1398,32 +1398,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     return () => { stdout?.off("resize", handleResize); };
   }, [stdout]);
 
-  // Blink timer.
-  useEffect(() => {
-    if (!state.streaming && !state.assistantWaiting) {
-      if (blinkRef.current) {
-        clearInterval(blinkRef.current);
-        blinkRef.current = null;
-      }
-      if (!state.blinkOn) {
-        dispatch({ type: "BLINK_TOGGLE" } as AppAction);
-      }
-      return;
-    }
-
-    blinkRef.current = setInterval(() => {
-      dispatch({ type: "BLINK_TOGGLE" } as AppAction);
-      dispatch({ type: "TURN_STATS_TICK" } as AppAction);
-    }, 500);
-
-    return () => {
-      if (blinkRef.current) {
-        clearInterval(blinkRef.current);
-        blinkRef.current = null;
-      }
-    };
-  }, [state.streaming, state.assistantWaiting]);
-
   useCliSocket({
     apiURL,
     cliToken,
@@ -1490,14 +1464,21 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     canChangeProviderProtocol: providerProtocols.length > 1,
   });
 
-  const topLevelThinkingActive = state.timeline.some((entry) =>
-    entry.kind === "thinking" && entry.thinkingDone !== true
-  );
-  const isFullSubview = state.view === "menu"
-    || state.view === "checkpoint"
-    || state.view === "usage"
-    || state.view === "context"
-    || (state.view === "team-detail" && cooperativeView);
+  const modeBadge = state.planMode ? "◆ Plan" : state.approvalMode === "auto_review" ? "◆ Auto Review" : state.approvalMode === "auto" ? "◆ Auto" : "";
+  const statusTags = [
+    ...(modeBadge ? [{ label: modeBadge, color: state.planMode ? CLI_THEME.plan : CLI_THEME.warning }] : []),
+    ...(state.toolOutputExpanded ? [{ label: "Tools+", color: CLI_THEME.accent }] : []),
+    ...(state.thinkingExpanded ? [{ label: "Thinking", color: CLI_THEME.accent }] : []),
+    ...(state.compact ? [{ label: "Compact", color: CLI_THEME.accent }] : []),
+    ...(backgroundTaskCount > 0 ? [{ label: "BG " + backgroundTaskCount, color: CLI_THEME.hint }] : []),
+  ];
+  const tagsWidth = stringWidth(statusTags.map(tag => tag.label).join(" · "));
+  const stackStatus = Boolean(state.contextUsage && tagsWidth + 21 > width);
+  const contextWidth = stackStatus || !statusTags.length ? width : width - tagsWidth - 1;
+  const isFullSubview = state.view !== "chat"
+    && state.view !== "approval"
+    && state.view !== "plan-confirm"
+    && state.view !== "question-answer";
 
   return (
     <Box flexDirection="column" minHeight={state.view === "chat" && stdout?.isTTY ? Math.max(0, terminalRows - 1) : undefined}>
@@ -1514,32 +1495,34 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           modelName={state.modelName || "(none)"}
           cwd={state.cwd}
           sessionName={state.sessionName}
-          approvalMode={state.approvalMode}
+          width={width}
           thinkingLevel={state.thinkingLevel}
           updateAvailable={Boolean(state.updateCheck?.updateAvailable)}
         />
       )}
       <Text> </Text>
-      {!isFullSubview && state.view !== "team-detail" && (state.timeline.length > 0 || state.streaming) && (
+      {state.view === "chat" && state.timeline.length === 0 && !state.streaming && (
+        <EmptySessionView cwd={state.cwd} modelReady={Boolean(state.modelId)} width={width} terminalRows={terminalRows} />
+      )}
+      {!isFullSubview && (state.timeline.length > 0 || state.streaming || state.runtimeTodos.length > 0) && (
         <>
           <Timeline
             entries={state.timeline}
-            blinkOn={state.blinkOn}
             streaming={state.streaming}
-            assistantWaiting={state.assistantWaiting}
             liveAssistant={state.liveAssistant}
             maxWidth={width}
             compact={state.compact}
             toolOutputExpanded={state.toolOutputExpanded}
             planGenerating={state.planGenerating}
             planReceived={state.planReceived}
-            waitingStatsSuffix={state.streaming ? formatWaitingStatsSuffix({
-              elapsedMs: state.turnElapsedMs,
-              tokenEstimate: state.turnTokenEstimate,
-              thoughtDurationMs: state.turnThoughtDurationMs,
-              thinkingActive: topLevelThinkingActive,
-            }) : ""}
+            turnStartedAt={state.turnStartedAt}
+            turnWaitingPhraseIndex={state.turnWaitingPhraseIndex}
+            turnTimelineStart={state.turnTimelineStart}
+            turnTokenEstimate={state.turnTokenEstimate}
+            turnThoughtDurationMs={state.turnThoughtDurationMs}
+            thinkingExpanded={state.thinkingExpanded}
             runtimeTodos={state.runtimeTodos}
+            runtimeTodosNote={state.runtimeTodosNote}
             maxRows={timelineWindowRows(terminalRows, state.timelineExtraRows)}
             loadingOlder={historyLoading}
             hasMoreHistory={state.historyHasMore}
@@ -1548,20 +1531,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         </>
       )}
       {state.view === "chat" && <Box flexGrow={1} />}
-      {(state.contextUsage || backgroundTaskCount > 0) && (
-        <Box justifyContent="space-between">
-          <Text>
-            {state.contextUsage && (
-              <Text color={state.contextUsage.usedPercent >= 90 ? CLI_THEME.error : state.contextUsage.usedPercent >= 70 ? CLI_THEME.warning : CLI_THEME.success}>
-                {formatContextUsageStatus(state.contextUsage, width)}
-              </Text>
-            )}
-          </Text>
-          {backgroundTaskCount > 0 && (
-            <Text color={CLI_THEME.accent} bold>BG {backgroundTaskCount}</Text>
-          )}
-        </Box>
-      )}
       <Text color={CLI_THEME.border}>{border}</Text>
 
       {state.view === "chat" && (
@@ -1570,7 +1539,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
             ❯{" "}
           </Text>
           <TextInput
-            key={state.inputKey}
+            key={state.sessionId + "-" + state.inputKey}
             value={state.inputValue}
             placeholder={state.streaming ? "Steer current turn · @ files · Esc cancel" : "Ask anything · @ files · / commands"}
             onCaretChange={fileMentions.setCaret}
@@ -1580,19 +1549,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               if (!value) return;
               dispatch({ type: "SET_INPUT", value: "" } as AppAction);
               dispatch({ type: "TIMELINE_WINDOW_RESET" } as AppAction);
-
-              // Kept behind the display flag so hidden thinking data remains recoverable later.
-              const num = parseInt(value, 10);
-              if (SHOW_CLI_THINKING && !isNaN(num) && String(num) === value && num > 0) {
-                const thinkingEntries = state.timeline.filter((e) => e.kind === "thinking");
-                if (num <= thinkingEntries.length) {
-                  dispatch({
-                    type: "VIEW_THINKING_DETAIL",
-                    content: thinkingEntries[num - 1].content || "(empty)",
-                  } as AppAction);
-                  return;
-                }
-              }
 
               if (isCommand(value)) {
                 void handleCommand(value);
@@ -1621,7 +1577,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               }
             }}
             onBeforeInput={(input, key, setOffset) => {
-              if (isTimelineScrollKey(key)) return true;
+              // These keys are handled by useCliKeyboard and must bypass readline.
+              if (isTimelineScrollKey(key) || getChatShortcutAction(input, key) || (key.tab && key.shift)) return true;
               if (fileMentions.mention && !key.shift && !key.meta && !key.ctrl) {
                 const path = fileMentions.files[fileMentions.selected];
                 if (path && (key.upArrow || key.downArrow)) {
@@ -1659,12 +1616,10 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
               }
               return false;
             }}
-            onUnhandledInput={(input, key) => {
-              if (state.view !== "chat" || state.streaming) return;
-              handleChatShortcut(input, key, dispatch);
-            }}
+            getPromptHistory={() => getSessionPromptHistory(state.timeline)}
+            maxVisibleLines={Math.max(3, Math.min(8, Math.floor(terminalRows * 0.3)))}
             focus={state.view === "chat"}
-            columns={Math.max(20, width - 3)}
+            columns={Math.max(1, width - 2)}
           />
         </Box>
       )}
@@ -1788,18 +1743,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         />
       )}
 
-      {state.view === "thinking-detail" && (
-        <Box flexDirection="column">
-          <Text bold color={CLI_THEME.accent}>{"Thinking Detail"}</Text>
-          <Text color="gray">Press Esc to return</Text>
-          <Text> </Text>
-          <Box flexDirection="column">
-            {state.thinkingDetailContent.split("\n").map((line, i) => (
-              <Text key={i} dimColor>{line}</Text>
-            ))}
-          </Box>
-        </Box>
-      )}
 
       {state.view === "update" && (
         <UpdateView
@@ -1918,12 +1861,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
 
       <Text color={CLI_THEME.border}>{border}</Text>
 
-      {state.view === "chat" && state.streaming && (
-        <Text color={CLI_HINT_COLOR} wrap="truncate">
-          Generating response · Type to steer · ^O tools · Esc cancel
-        </Text>
-      )}
-
       {hasCommandHints && (
         <Box flexDirection="column">
           <CommandHints input={state.inputValue} selectedIndex={selectedCommandHintIndex} />
@@ -1945,16 +1882,11 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         </Box>
       )}
 
-      {state.view === "chat" && !state.streaming && !hasCommandHints && !fileMentions.mention && (
+      {state.view === "chat" && !hasCommandHints && !fileMentions.mention && (
         <Box justifyContent="space-between">
           <Text color={CLI_HINT_COLOR} wrap="truncate">
-            {getChatFooterHint(state.planMode, state.approvalMode)}{width >= 88 ? " · ^O tools · ^K compact" : ""}
+            {getChatFooterHint(state.planMode, state.approvalMode, width, state.streaming)}
           </Text>
-          <Box>
-            {state.planMode && <Text color={CLI_THEME.plan} bold>◆ Plan </Text>}
-            {state.approvalMode === "auto_review" && <Text color={CLI_THEME.warning} bold>◆ Auto Review </Text>}
-            {state.approvalMode === "auto" && <Text color={CLI_THEME.warning} bold>◆ Auto </Text>}
-          </Box>
         </Box>
       )}
 
@@ -1978,7 +1910,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
 
       {state.view === "mcp-editor" && (
         <Text color={CLI_HINT_COLOR} wrap="truncate">
-          Tab switch · Ctrl+S save · Ctrl+E toggle · Esc back
+          Tab switch · {shortcuts.save} save · {shortcuts.toggle} toggle · Esc back
         </Text>
       )}
 
@@ -1996,14 +1928,32 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
 
       {state.view === "model-editor" && (
         <Text color={CLI_HINT_COLOR} wrap="truncate">
-          Tab switch · Ctrl+S save · Esc back
+          Tab switch · {shortcuts.save} save · Esc back
         </Text>
       )}
 
       {state.view === "provider-editor" && (
         <Text color={CLI_HINT_COLOR} wrap="truncate">
-          Tab switch · Ctrl+S save · Esc back{state.modelEditorFocusIndex === 1 ? " · Enter protocol" : ""}
+          Tab switch · {shortcuts.save} save · Esc back{state.modelEditorFocusIndex === 1 ? " · Enter protocol" : ""}
         </Text>
+      )}
+
+      {state.view === "chat" && (state.contextUsage || statusTags.length > 0) && (
+        <Box flexDirection={stackStatus ? "column" : "row"} justifyContent="space-between">
+          {state.contextUsage && (
+            <Text wrap="truncate" color={state.contextUsage.usedPercent >= 90 ? CLI_THEME.error : state.contextUsage.usedPercent >= 70 ? CLI_THEME.warning : CLI_THEME.success}>
+              {formatContextUsageStatus(state.contextUsage, contextWidth, true)}
+            </Text>
+          )}
+          {statusTags.length > 0 && (
+            <Text wrap="truncate">{statusTags.map((tag, index) => (
+              <React.Fragment key={tag.label}>
+                {index > 0 && <Text color={CLI_THEME.hint}>{" · "}</Text>}
+                <Text color={tag.color} bold>{tag.label}</Text>
+              </React.Fragment>
+            ))}</Text>
+          )}
+        </Box>
       )}
     </Box>
   );

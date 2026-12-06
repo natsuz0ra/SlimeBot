@@ -16,6 +16,7 @@ const props = defineProps<{
   toolDetailItems: ToolCallItem[]
   toolDetailToolTimeline: ToolTimelineEntry[]
   shortcutsHelpVisible?: boolean
+  voiceShortcut?: string
   isMac?: boolean
   isDesktop?: boolean
 }>()
@@ -33,7 +34,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const shortcutHelpItems = computed(() => getShortcutHelpItems(Boolean(props.isMac), Boolean(props.isDesktop)))
+const shortcutHelpItems = computed(() => getShortcutHelpItems(Boolean(props.isMac), Boolean(props.isDesktop), props.voiceShortcut))
 
 </script>
 

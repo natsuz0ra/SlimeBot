@@ -7,37 +7,37 @@ import chalk from "chalk";
 import { Box, Text } from "ink";
 import type { TimelineEntry } from "../types";
 import { Timeline } from "./Timeline";
+import { getSpinnerFrame, type SpinnerVariant } from "./Spinner";
 import {
   PLAN_GOLD,
-  SHOW_CLI_THINKING,
   WAITING_STATS_COLOR,
   buildTimelineDisplayRows,
-  formatSubagentThinkingLines,
   formatRunSubagentDetailLines,
-  formatPlanningIndicatorParts,
   formatThinkingLabel,
   formatToolOutputLines,
   formatToolParamLines,
   formatToolStatusPart,
   formatTimelineToolInvocation,
-  formatLightweightToolGroupHeader,
-  formatLightweightToolGroupLines,
-  getLightweightToolGroupStatus,
+  formatToolActivityHeader,
+  formatToolActivitySummary,
+  getToolActivityStatus,
   readTimelineToolResult,
   formatPlanFrameLines,
-  formatWaitingPromptText,
-  formatTodoListLines,
   shouldShowWaitingPrompt,
 } from "../utils/timelineFormat";
 import { stringWidth } from "../utils/stringWidth";
 import { DOT, stripAnsi } from "../utils/terminal";
+import { getCliShortcuts } from "../utils/shortcuts.js";
 import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme";
+import { WAITING_PHRASES } from "../utils/waitingPhrases";
+
+const shortcuts = getCliShortcuts();
 
 test("Timeline aligns user and assistant markers with the first visible line and preserves CJK wrapping", async () => {
   const { renderToScreen } = await import(new URL("../../packages/ink/src/ink/render-to-screen.ts", import.meta.url).href);
   const { cellAt } = await import(new URL("../../packages/ink/src/ink/screen.ts", import.meta.url).href);
   const props = {
-    blinkOn: true, streaming: false, assistantWaiting: false, liveAssistant: "",
+    blinkOn: true, streaming: false, liveAssistant: "",
     maxWidth: 6, compact: false, toolOutputExpanded: false, planGenerating: false, planReceived: false,
   };
   for (const [kind, marker] of [["user", "❯"], ["assistant", DOT]] as const) {
@@ -74,7 +74,7 @@ async function paintTimeline(entries: TimelineEntry[], maxWidth = 80, options: P
   const { renderToScreen } = await import(new URL("../../packages/ink/src/ink/render-to-screen.ts", import.meta.url).href);
   const { cellAt } = await import(new URL("../../packages/ink/src/ink/screen.ts", import.meta.url).href);
   const result = renderToScreen(React.createElement(Timeline, {
-    entries, maxWidth, blinkOn: true, streaming: false, assistantWaiting: false, liveAssistant: "",
+    entries, maxWidth, blinkOn: true, streaming: false, liveAssistant: "",
     compact: false, toolOutputExpanded: false, planGenerating: false, planReceived: false, ...options,
   }), maxWidth);
   const cell = (x: number, y: number) => cellAt(result.screen, x, y);
@@ -170,20 +170,20 @@ test("nonzero exit uses a failed badge and shows only the first error line with 
     output: JSON.stringify({ ...terminalResult, exit_code: 2, stderr: "boom one\nboom two" }),
   });
   const { lines } = await paintTimeline([entry], 48);
-  assert.deepEqual(lines, ["● Ran npm test ✕ failed", "  │ boom one · Ctrl+O details"]);
+  assert.deepEqual(lines, ["● Ran npm test ✕ failed", "  │ boom one · " + shortcuts.tools + " details"]);
 });
 
 test("narrow terminals keep a failure preview and the shortened keyboard hint together", async () => {
   const entry = tool({ toolName: "terminal", error: "permission denied\nsecond line", status: "error" });
   const { lines } = await paintTimeline([entry], 24);
   assert.equal(lines.length, 2);
-  assert.equal(lines[1], "  │ permission… · Ctrl+O");
+  assert.equal(lines[1], "  │ permission… · " + shortcuts.tools);
 });
 
 test("generic timeout reports failure and incomplete commands retain their execution summary", () => {
   const entry = tool({ toolName: "terminal", output: JSON.stringify({ timeout: true }) });
   assert.equal(readTimelineToolResult(entry).status, "error");
-  assert.match(formatToolOutputLines(entry, 48, false)[0]!, /Timed out · Ctrl\+O/);
+  assert.match(formatToolOutputLines(entry, 48, false)[0]!, /Timed out · (?:Ctrl\+O|\^O)/);
   entry.output = JSON.stringify({ completed: false, output: "background process" });
   assert.deepEqual(formatToolOutputLines(entry, 48, false), ["  │ Command still running"]);
 });
@@ -233,7 +233,8 @@ test("width fitting preserves CJK cells, aligned details, and the status at the 
   assert.equal(cell(2, stdout + 1).char, "│");
   assert.equal(cell(6, stdout + 1).char, "你");
   assert.equal(cell(8, stdout + 1).char, "好");
-  assert.match(lines[stdout + 1]!, /…$/);
+  assert.equal(cell(2, stdout + 2).char, "│");
+  assert.equal(cell(6, stdout + 2).char, "好");
   assert.equal(cell(2, stderr + 1).char, "│");
   assert.equal(cell(6, stderr + 1).char, "消");
   assert.ok(lines.every(line => stringWidth(line) <= width));
@@ -250,7 +251,7 @@ test("web extract displays the title until expanded and then reveals its content
 
 test("web request failure summarizes the message without the response body", () => {
   const entry = tool({ toolName: "web_extract", command: "extract", status: "error", error: "HTTP 503\nBody: full response" });
-  assert.deepEqual(formatToolOutputLines(entry, 80, false), ["  │ HTTP 503 · Ctrl+O details"]);
+  assert.deepEqual(formatToolOutputLines(entry, 80, false), ["  │ HTTP 503 · " + shortcuts.tools + " details"]);
   assert.match(formatToolOutputLines(entry, 80, true).join("\n"), /full response/);
 });
 
@@ -265,7 +266,7 @@ test("file read shows the available line count without exposing the file until e
 
 test("file edits show diff counts on a single line and reveal diff rows with a left border", async () => {
   const entry = tool({ toolName: "file_edit", command: "edit", params: { file_path: "a.ts", old_string: "old", new_string: "new" } });
-  assert.deepEqual((await paintTimeline([entry])).lines, ["● Edited a.ts +1/-1 ✓"]);
+  assert.deepEqual((await paintTimeline([entry])).lines, ["● Edited a.ts +1/-1 · " + shortcuts.tools + " diff ✓"]);
   const { lines, cell } = await paintTimeline([entry], 30, { toolOutputExpanded: true });
   assert.ok(lines.every((line, index) => index === 0 || cell(2, index).char === "│"));
   assert.match(lines.join("\n"), /- \d+ old/);
@@ -278,12 +279,12 @@ test("expanded file edits share a 200-line budget across files", async () => {
     filePath: `${file}.txt`, operation: "Update",
     diffLines: Array.from({ length: Number(count) }, (_, i) => ({ kind: "added", newLine: i + 1, text: `${file}:${i + 1}` })),
   })) });
-  assert.deepEqual((await paintTimeline([entry])).lines, ["● Edited 2 files · +220/-0 ✓"]);
+  assert.deepEqual((await paintTimeline([entry])).lines, ["● Edited 2 files · +220/-0 · " + shortcuts.tools + " diff ✓"]);
   const { lines } = await paintTimeline([entry], 70, { toolOutputExpanded: true });
   assert.equal(lines.filter(line => /[ab]:\d+$/.test(line)).length, 200);
   assert.ok(lines.some(line => line.endsWith("a:120")));
   assert.match(lines.at(-2)!, /b:80$/);
-  assert.match(lines.at(-1)!, /… 20 more lines/);
+  assert.match(lines.at(-1)!, /… 20 more diff lines/);
 });
 
 test("batch file edits retain file, added and removed counts and expand metadata for both paths", async () => {
@@ -319,9 +320,9 @@ test("formatThinkingLabel uses fixed duration after thinking completes", () => {
     thinkingDone: true,
     thinkingStartedAt: 1_000,
     thinkingDurationMs: 1_750,
-  });
+  }, false);
 
-  assert.equal(label, "Thought for 1.8s");
+  assert.equal(label, "Thought · 1.8s · " + shortcuts.thinking);
 });
 
 test("tool badges share status colors and blink only while active", () => {
@@ -333,62 +334,19 @@ test("tool badges share status colors and blink only while active", () => {
   assert.deepEqual(formatToolStatusPart("rejected"), { text: "✕ denied", color: CLI_THEME.toolError, blink: false });
 });
 
-test("formatSubagentThinkingLines shows live child reasoning while sub-agent is still running", () => {
-  const entry: TimelineEntry = {
-    kind: "tool",
-    content: "",
-    toolName: "run_subagent",
-    status: "executing",
-    subagentThinkings: [{
-      content: "checking files before answering",
-      thinkingDone: false,
-    }],
-  };
-
-  const lines = formatSubagentThinkingLines(entry, 80, false);
-
-  assert.equal(lines[0], "   Sub-agent thinking...");
-  assert.ok(lines.some((line) => line.includes("checking files before answering")));
-});
-
-test("formatSubagentThinkingLines collapses completed child reasoning by default", () => {
-  const entry: TimelineEntry = {
-    kind: "tool",
-    content: "",
-    toolName: "run_subagent",
-    status: "completed",
-    subagentThinkings: [{
-      content: Array.from({ length: 8 }, (_, i) => `child reason ${i + 1}`).join("\n"),
-      thinkingDone: true,
-      thinkingDurationMs: 1200,
-    }],
-  };
-
-  const lines = formatSubagentThinkingLines(entry, 80, false);
-
-  assert.equal(lines[0], "   Sub-agent thought for 1.2s");
-  assert.ok(lines.some((line) => line.includes("ctrl+o to expand")));
-});
-
-test("CLI thinking display is disabled by default", () => {
-  assert.equal(SHOW_CLI_THINKING, false);
-});
-
-test("buildTimelineDisplayRows hides top-level thinking entries by default", () => {
-  const rows = buildTimelineDisplayRows([
+test("thinking is a one-line summary until explicitly expanded", async () => {
+  const entries: TimelineEntry[] = [
     { kind: "user", content: "question" },
-    {
-      kind: "thinking",
-      content: "private reasoning",
-      thinkingDone: true,
-      thinkingDurationMs: 1200,
-    },
+    { kind: "thinking", content: "Reasoning that wraps across the available terminal width.", thinkingDone: true, thinkingDurationMs: 2400 },
     { kind: "assistant", content: "answer" },
-  ]);
-
-  const entryRows = rows.filter((row) => row.kind === "entry");
-  assert.deepEqual(entryRows.map((row) => row.entry.kind), ["user", "assistant"]);
-  assert.ok(entryRows.every((row) => !row.entry.content.includes("private reasoning")));
+  ];
+  const collapsed = await paintTimeline(entries, 30);
+  assert.ok(collapsed.lines.includes("◌ Thought · 2.4s · " + shortcuts.thinking));
+  assert.doesNotMatch(collapsed.lines.join("\n"), /Reasoning/);
+  const expanded = await paintTimeline(entries, 30, { thinkingExpanded: true });
+  assert.ok(expanded.lines.includes("◌ Thought · 2.4s"));
+  assert.match(expanded.lines.join("\n"), /  Reasoning.*\n  /);
+  assert.doesNotMatch(expanded.lines.join("\n"), /Ctrl\+T|\^T/);
 });
 
 test("buildTimelineDisplayRows groups member tools under an explicit Agent Team row", () => {
@@ -408,7 +366,7 @@ test("buildTimelineDisplayRows groups member tools under an explicit Agent Team 
   assert.equal(rows[0]?.kind === "agent_team" ? rows[0].memberTools.length : 0, 1);
 });
 
-test("buildTimelineDisplayRows groups only consecutive calls in the same category", () => {
+test("buildTimelineDisplayRows batches mixed tools and preserves questions and delegation", () => {
   const calls = [
     tool({ toolCallId: "find-1", toolName: "web_search" }),
     tool({ toolCallId: "find-2", toolName: "grep" }),
@@ -417,15 +375,17 @@ test("buildTimelineDisplayRows groups only consecutive calls in the same categor
     tool({ toolCallId: "read-1", toolName: "file_read", params: { requests: [{ file_path: "a.ts" }, { file_path: "b.ts" }] } }),
     tool({ toolCallId: "read-2", toolName: "file_read", params: { file_path: "c.ts" } }),
   ];
-  const rows = buildTimelineDisplayRows(calls);
-  assert.deepEqual(rows.map(row => row.kind), ["lightweight_tool_group", "entry", "entry", "lightweight_tool_group"]);
-  const [search, web, edit, read] = rows;
-  assert.ok(search?.kind === "lightweight_tool_group" && !search.trailing);
-  assert.equal(formatLightweightToolGroupHeader(search.items), "Searched 2 times");
-  assert.ok(web?.kind === "entry" && web.entry.toolCallId === "web");
-  assert.ok(edit?.kind === "entry" && edit.entry.toolCallId === "edit");
-  assert.ok(read?.kind === "lightweight_tool_group" && read.trailing);
-  assert.equal(formatLightweightToolGroupHeader(read.items), "Read 3 files");
+  const question = tool({ toolCallId: "question", toolName: "ask_questions" });
+  const delegate = tool({ toolCallId: "agent", toolName: "run_subagent" });
+  const hiddenTodo = tool({ toolCallId: "todo", toolName: "todo", command: "update" });
+  const rows = buildTimelineDisplayRows([...calls.slice(0, 2), hiddenTodo, ...calls.slice(2), question, delegate]);
+  assert.deepEqual(rows.map(row => row.kind), ["tool_activity", "entry", "entry"]);
+  const group = rows[0];
+  assert.ok(group?.kind === "tool_activity");
+  assert.equal(group.items.length, 6);
+  assert.equal(formatToolActivityHeader(group.items), "Searched 2 times · Fetched 1 page · Changed 1 file · Read 3 files");
+  assert.deepEqual(rows[1], { kind: "entry", entry: question, nestedTools: undefined });
+  assert.deepEqual(rows[2], { kind: "entry", entry: delegate, nestedTools: undefined });
 });
 
 test("terminal and exec calls share one counted heading and retain their details when expanded", async () => {
@@ -434,7 +394,7 @@ test("terminal and exec calls share one counted heading and retain their details
     toolCallId: "run-" + index, params: { command: "command " + index },
     output: JSON.stringify({ output: "output " + index, exit_code: 0 }),
   }));
-  assert.deepEqual((await paintTimeline(entries)).lines, ["● Ran 3 commands ✓", "  │ Ctrl+O details"]);
+  assert.deepEqual((await paintTimeline(entries)).lines, ["● Ran 3 commands ✓", "  │ " + shortcuts.tools + " details"]);
   const { lines } = await paintTimeline(entries, 80, { toolOutputExpanded: true });
   for (const index of [1, 2, 3]) {
     assert.ok(lines.some(line => line.includes("command " + index)));
@@ -442,16 +402,17 @@ test("terminal and exec calls share one counted heading and retain their details
   }
 });
 
-test("streaming groups preview the latest three targets in one summary line", async () => {
+test("streaming groups show the active target and accurate phase", async () => {
   const entries = ["first", "second", "third", "fourth", "latest"].map((query, index) =>
     tool({ toolName: "web_search", params: { query }, status: index === 4 ? "executing" : "completed" }));
   const { lines, cell } = await paintTimeline(entries, 100, { streaming: true, blinkOn: false });
   assert.equal(cell(0, 0).char, " ");
   assert.match(lines[0]!, /Searched 5 times … running$/);
-  assert.match(lines[1]!, /third · fourth · latest/);
+  assert.match(lines[1]!, /Searched latest/);
   assert.doesNotMatch(lines.slice(0, 2).join("\n"), /first|second/);
   assert.equal(lines[2]!.trim(), "", "a blank line separates the tool group from the streaming status");
-  assert.match(lines[3]!, /^⠋ Waiting for response/);
+  assert.match(lines[3]!, /^⣾⣽ Running tools/);
+  assert.ok(WAITING_PHRASES.every(phrase => !lines.some(line => line.includes(phrase))));
 });
 
 test("failed tool groups show failure count and a single error first line", async () => {
@@ -461,12 +422,15 @@ test("failed tool groups show failure count and a single error first line", asyn
   ];
   const rows = buildTimelineDisplayRows(entries);
   const group = rows[0];
-  assert.ok(group?.kind === "lightweight_tool_group");
-  assert.equal(getLightweightToolGroupStatus(group.items), "error");
-  assert.deepEqual(formatLightweightToolGroupLines(group.items, 80, false), ["  │ 2 failed · network failed · Ctrl+O details"]);
-  assert.deepEqual((await paintTimeline(entries)).lines, [
-    "● Ran 2 commands ✕ failed", "  │ 2 failed · network failed · Ctrl+O details",
+  assert.ok(group?.kind === "tool_activity");
+  assert.equal(getToolActivityStatus(group.items), "error");
+  assert.deepEqual(formatToolActivitySummary(group.items, 80), [
+    "  │ 2 failed · " + shortcuts.tools + " details", "  │ Ran · network failed", "  │ Ran · rejected",
   ]);
+  const { lines } = await paintTimeline(entries);
+  assert.equal(lines[0], "● Ran 2 commands ✕ failed");
+  assert.match(lines.join("\n"), /network failed.*\n.*rejected/);
+  assert.doesNotMatch(lines.join("\n"), /private details/);
 });
 
 test("tool group expansion bounds the number of calls", async () => {
@@ -476,6 +440,16 @@ test("tool group expansion bounds the number of calls", async () => {
   const { lines } = await paintTimeline(entries, 80, { toolOutputExpanded: true });
   assert.match(lines.at(-1)!, /… 3 more tool calls/);
   assert.doesNotMatch(lines.join("\n"), /pattern 9/);
+});
+
+test("expanded activity keeps a late failure visible when the group is capped", async () => {
+  const entries = Array.from({ length: 10 }, (_, index) => tool({
+    toolCallId: "command-" + index, toolName: "exec", params: { command: "command " + index },
+    ...(index === 9 ? { status: "error", error: "late failure" } : {}),
+  }));
+  const { lines } = await paintTimeline(entries, 80, { toolOutputExpanded: true });
+  assert.match(lines.join("\n"), /command 9.*failed.*\n(?:.*\n)*.*late failure/);
+  assert.match(lines.at(-1)!, /2 more tool calls/);
 });
 
 function runSubagentFixture(): { parent: TimelineEntry; nested: TimelineEntry[] } {
@@ -516,7 +490,7 @@ function runSubagentFixture(): { parent: TimelineEntry; nested: TimelineEntry[] 
 test("collapsed subagents show a tool count without context, reasoning or output", async () => {
   const { parent, nested } = runSubagentFixture();
   const { lines } = await paintTimeline([parent, ...nested], 100);
-  assert.deepEqual(lines, ["● Delegated task: inspect the display ordering ✓", "  │ 1 tool · Ctrl+O details"]);
+  assert.deepEqual(lines, ["● Delegated task: inspect the display ordering ✓", "  │ 1 tool · " + shortcuts.tools + " details"]);
 });
 
 test("expanded subagents retain distinct context, task, params, child tools and output sections", () => {
@@ -537,7 +511,7 @@ test("running subagents report thinking activity without exposing reasoning", ()
   parent.output = "";
   parent.subagentThinkings = [{ content: "private child reasoning", thinkingDone: false }];
   const lines = formatRunSubagentDetailLines(parent, nested, 80, false);
-  assert.deepEqual(lines, ["  │ Thinking… · Ctrl+O details"]);
+  assert.deepEqual(lines, ["  │ Thinking… · " + shortcuts.tools + " details"]);
 });
 
 test("running subagents report their active child command and can expand streamed output", () => {
@@ -546,7 +520,7 @@ test("running subagents report their active child command and can expand streame
   parent.output = "";
   parent.subagentStream = "Partial answer";
   nested.push(tool({ toolName: "exec", status: "executing", params: { command: "git status" } }));
-  assert.deepEqual(formatRunSubagentDetailLines(parent, nested, 80, false), ["  │ Ran git status · Ctrl+O details"]);
+  assert.deepEqual(formatRunSubagentDetailLines(parent, nested, 80, false), ["  │ Ran git status · " + shortcuts.tools + " details"]);
   assert.match(formatRunSubagentDetailLines(parent, nested, 80, true).join("\n"), /Partial answer/);
 });
 
@@ -555,7 +529,9 @@ test("subagent details keep their guide and fit long CJK sections at narrow widt
   parent.params = { context: "工作区".repeat(35), task: "确认结果".repeat(20) };
   const lines = formatRunSubagentDetailLines(parent, nested, 30, true);
   assert.ok(lines.every(line => line.startsWith("  │") && stringWidth(line) <= 30));
-  assert.ok(lines.some(line => line.endsWith("…")));
+  const context = lines.findIndex(line => line.endsWith("Context"));
+  const task = lines.findIndex(line => line.endsWith("Task"));
+  assert.equal(lines.slice(context + 1, task - 1).map(line => line.slice(6)).join(""), "工作区".repeat(35));
 });
 
 test("timeline preserves paragraph and heading spacing with adjacent tool activity", async () => {
@@ -590,14 +566,13 @@ test("timeline separates tool activity from messages but keeps consecutive tools
   const blankBefore = (index: number) => index > 0 && lines[index - 1]!.trim() === "";
   const indexOf = (pattern: RegExp) => lines.findIndex(line => pattern.test(line));
 
-  const firstTool = indexOf(/Ran git status/);
-  const secondTool = indexOf(/README\.md/);
+  const firstTool = indexOf(/Ran 1 command · 1 other tool/);
   const answer = indexOf(/All clean/);
   const lastTool = indexOf(/Ran go test/);
   const thanks = indexOf(/Thanks/);
-  assert.ok(firstTool >= 0 && secondTool > firstTool && answer > secondTool && lastTool > answer && thanks > lastTool);
+  assert.ok(firstTool >= 0 && answer > firstTool && lastTool > answer && thanks > lastTool);
   assert.ok(blankBefore(firstTool), "blank line before the first tool call");
-  assert.ok(!blankBefore(secondTool), "no blank line between consecutive tool calls");
+  assert.equal(lines[firstTool + 1], "  │ " + shortcuts.tools + " details");
   assert.ok(blankBefore(answer), "blank line between tool calls and the AI message");
   assert.ok(blankBefore(lastTool), "blank line between the AI message and the next tool call");
   assert.ok(blankBefore(thanks), "blank line between a tool call and the user message");
@@ -647,7 +622,7 @@ test("timeline keeps blank lines inside fenced code in both Markdown modes", asy
     const { lines } = await paintTimeline(entries, 80, { compact });
     const first = lines.findIndex(line => line.includes("line one"));
     assert.ok(first >= 0);
-    assert.equal(lines[first + 1]!.trim(), "");
+    assert.equal(lines[first + 1]!.trim(), "│");
     assert.match(lines[first + 2]!, /line three/);
   }
 });
@@ -690,57 +665,95 @@ test("PLAN_GOLD matches the frontend plan card gold", () => {
   assert.equal(PLAN_GOLD, "#f59e0b");
 });
 
-test("formatPlanningIndicatorParts uses a fixed-width blinking gold dot", () => {
-  assert.deepEqual(formatPlanningIndicatorParts(true), {
-    dot: "●",
-    label: "Planning...",
-    color: PLAN_GOLD,
-  });
-  assert.deepEqual(formatPlanningIndicatorParts(false), {
-    dot: " ",
-    label: "Planning...",
-    color: PLAN_GOLD,
-  });
-});
-
-test("shouldShowWaitingPrompt keeps ordinary waiting text while planning", () => {
+test("waiting phase is limited to receiving no text or active work", async () => {
   assert.equal(shouldShowWaitingPrompt(false, false), true);
-  assert.equal(shouldShowWaitingPrompt(true, false), true);
+  assert.equal(shouldShowWaitingPrompt(true, false), false);
   assert.equal(shouldShowWaitingPrompt(false, true), false);
-  assert.equal(shouldShowWaitingPrompt(true, true), false);
+  assert.equal(shouldShowWaitingPrompt(false, false, "partial"), false);
+  assert.equal(shouldShowWaitingPrompt(false, false, "", true), false);
+
+  const waiting = await paintTimeline([], 60, { streaming: true, turnWaitingPhraseIndex: 5, turnTokenEstimate: 42 });
+  assert.equal(waiting.lines[0], "· Gathering the threads… (0s · ↑ 42 tokens)");
+  const narrow = await paintTimeline([], 10, { streaming: true, turnWaitingPhraseIndex: 5 });
+  assert.deepEqual(narrow.lines, ["· Gatheri…"]);
+  const partial = await paintTimeline([], 60, { streaming: true, liveAssistant: "partial answer" });
+  assert.deepEqual(partial.lines, ["● partial answer"]);
+  const planning = await paintTimeline([], 60, { streaming: true, planGenerating: true });
+  assert.match(planning.lines[0]!, /^◇ Planning…/);
+  const approval = await paintTimeline([tool({ toolName: "exec", status: "pending" })], 60, { streaming: true });
+  assert.match(approval.lines.at(-1)!, /^▲ Tool approval required/);
 });
 
-test("formatWaitingPromptText appends suffix when provided", () => {
-  assert.equal(
-    formatWaitingPromptText("(13m 27s · ↑ 23.7k tokens)"),
-    " Waiting for response... (13m 27s · ↑ 23.7k tokens)",
-  );
+test("streaming spinner cycles through the phase-specific frames", () => {
+  const frames: Record<SpinnerVariant, string[]> = {
+    waiting: ["·", "✧", "✦", "✶", "✷", "✸", "✷", "✶", "✦", "✧"],
+    thinking: ["·", "✧", "✦", "✶", "✷", "✸", "✷", "✶", "✦", "✧"],
+    tool: ["⣾⣽", "⣻⢿", "⡿⣟", "⣯⣷"],
+    planning: ["◇", "◈", "◆", "◈"],
+    approval: ["▲"],
+  };
+  for (const variant of Object.keys(frames) as SpinnerVariant[]) {
+    const expected = frames[variant];
+    assert.deepEqual(expected.map((_, phase) => getSpinnerFrame(variant, phase)), expected);
+    assert.equal(getSpinnerFrame(variant, expected.length), expected[0]);
+    assert.ok(expected.every(frame => stringWidth(frame) === (variant === "tool" ? 2 : 1)));
+  }
 });
 
-test("formatWaitingPromptText keeps original prompt without suffix", () => {
-  assert.equal(formatWaitingPromptText(""), " Waiting for response...");
+test("streaming status uses one local timer and approval only updates elapsed time", async (t) => {
+  const intervals = t.mock.method(globalThis, "setInterval");
+  const cleared = t.mock.method(globalThis, "clearInterval");
+  const approval = [tool({ status: "pending" })];
+  const turnStartedAt = Date.now();
+
+  await paintTimeline([], 60, { streaming: true, turnStartedAt });
+  await paintTimeline(approval, 60, { streaming: true, turnStartedAt });
+  await paintTimeline(approval, 60, { streaming: true });
+
+  assert.deepEqual(intervals.mock.calls.map(call => call.arguments[1]), [90, 1000]);
+  assert.deepEqual(cleared.mock.calls.map(call => call.arguments[0]), intervals.mock.calls.map(call => call.result));
 });
 
-test("formatTodoListLines renders runtime todo statuses", () => {
-  assert.deepEqual(
-    formatTodoListLines([
-      { id: "a", content: "扩展 AssistantReplyBatch 类型", status: "completed" },
-      { id: "b", content: "更新 chat store 管理新字段", status: "in_progress" },
-      { id: "c", content: "实现折叠栏", status: "pending" },
-    ], 80),
-    [
-      "  ✓ 扩展 AssistantReplyBatch 类型",
-      "  ● 更新 chat store 管理新字段",
-      "  ? 实现折叠栏",
-    ],
-  );
-});
+test("Timeline uses a color wave in each active phase and a uniform warning for approval", async (t) => {
+  const previousColorLevel = chalk.level;
+  const colorEnv = { NO_COLOR: process.env.NO_COLOR, FORCE_COLOR: process.env.FORCE_COLOR };
+  chalk.level = 3;
+  for (const key of Object.keys(colorEnv)) delete process.env[key];
+  t.after(() => {
+    chalk.level = previousColorLevel;
+    for (const [key, value] of Object.entries(colorEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
 
-test("Timeline renders todo content with Ink strikethrough only for completed items", () => {
-  const source = readFileSync(resolve(import.meta.dirname, "Timeline.tsx"), "utf8");
+  const phases = [
+    { entries: [], prefix: "· ", label: WAITING_PHRASES[0] },
+    { entries: [{ kind: "thinking", content: "", thinkingDone: false }], prefix: "· ", label: "Thinking…" },
+    { entries: [], prefix: "◇ ", label: "Planning…", planGenerating: true },
+    { entries: [tool({ status: "executing" })], prefix: "⣾⣽ ", label: "Running tools…" },
+    { entries: [tool({ status: "reviewing" })], prefix: "⣾⣽ ", label: "Reviewing tool…" },
+    { entries: [tool({ status: "pending" })], prefix: "▲ ", label: "Tool approval required" },
+  ] satisfies { entries: TimelineEntry[]; prefix: string; label: string; planGenerating?: boolean }[];
 
-  assert.match(source, /<Text\s+strikethrough=\{item\.status === "completed"\}>/);
-  assert.doesNotMatch(source, /strikethrough=\{item\.status !== "pending"\}/);
+  for (const { entries, prefix, label, planGenerating } of phases) {
+    const { lines, cell } = await paintTimeline(entries, 60, { streaming: true, planGenerating });
+    const y = lines.length - 1;
+    assert.equal(lines[y], `${prefix}${label} (0s · ↑ 0 tokens)`);
+    const labelStart = stringWidth(prefix);
+    const labelEnd = labelStart + stringWidth(label);
+    const first = cell(labelStart, y)?.styleId;
+    const last = cell(labelEnd - 1, y)?.styleId;
+    if (prefix === "▲ ") assert.equal(first, last, label);
+    else assert.notEqual(first, last, label);
+    assert.notEqual(first, cell(labelEnd + 1, y)?.styleId, `${label} stats color`);
+  }
+
+  process.env.NO_COLOR = "";
+  const { cell } = await paintTimeline([], 60, { streaming: true });
+  assert.equal(cell(0, 0)?.styleId, 0);
+  assert.equal(cell(2, 0)?.styleId, 0);
+  assert.equal(cell(20, 0)?.styleId, 0);
 });
 
 test("WAITING_STATS_COLOR matches the chat footer hint color", () => {
@@ -780,4 +793,44 @@ test("formatPlanFrameLines keeps plan body spacious even when chat is compact", 
   assert.ok(body.some((line) => line.trim() === "Paragraph one."));
   assert.ok(body.some((line) => line.trim() === "- item one"));
   assert.ok(body.filter((line) => line.trim() === "").length >= 2);
+});
+
+test("completed replies, steering, and persisted tasks render with their metadata", async () => {
+  const entries: TimelineEntry[] = [
+    { kind: "user", content: "Start", createdAt: "2026-12-06T10:10:00Z" },
+    { kind: "steering", content: "New direction" },
+    { kind: "assistant", content: "Partial result", durationMs: 3250, isInterrupted: true },
+    { kind: "system", content: "Notice\ncontinuation" },
+    tool({ toolName: "todo.update", output: "hidden todo tool" }),
+  ];
+  const { lines } = await paintTimeline(entries, 100, {
+    runtimeTodos: [{ id: "one", content: "First task", status: "completed" }, { id: "two", content: "Follow up", status: "in_progress" }],
+    runtimeTodosNote: "Carry over to the next turn",
+  });
+  const text = lines.join("\n");
+  assert.match(text, /❯ Start\s+\d\d:\d\d/);
+  assert.match(text, /Guidance New direction/);
+  assert.match(text, /3\.3s · \[interrupted\]/);
+  assert.match(text, /● Notice\n  continuation/);
+  assert.match(text, /Tasks 1\/2  ███░░░\n  Carry over to the next turn\n  ✓ First task\n  ● Follow up/);
+  assert.doesNotMatch(text, /hidden todo tool/);
+});
+
+test("expanded tool lines wrap instead of hiding trailing details", async () => {
+  const output = "Starting some work with enough words to wrap a few times. Final marker";
+  const { lines } = await paintTimeline([tool({ toolName: "exec", output })], 30, { toolOutputExpanded: true });
+  assert.ok(lines.every(line => stringWidth(line) <= 30));
+  assert.match(lines.join("\n"), /Final marker/);
+});
+
+test("collapsed file rows advertise diff and older expanded diffs stay bounded", async () => {
+  const edit = tool({
+    toolName: "file_write",
+    metadata: { filePath: "older.txt", operation: "Create", diffLines: Array.from({ length: 30 }, (_, i) => ({ kind: "added", text: "source row " + i, newLine: i + 1 })) },
+  });
+  const collapsed = await paintTimeline([edit]);
+  assert.ok(collapsed.lines[0]?.includes("+30/-0 · " + shortcuts.tools + " diff"));
+  const older = await paintTimeline([{ kind: "user", content: "old" }, edit, { kind: "user", content: "new" }], 70, { toolOutputExpanded: true });
+  assert.equal(older.lines.filter(line => line.includes("source row")).length, 8);
+  assert.match(older.lines.join("\n"), /more diff lines/);
 });

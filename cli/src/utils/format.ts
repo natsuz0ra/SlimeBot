@@ -1,3 +1,4 @@
+import { cliShortcuts } from "./shortcuts.js";
 import wrapAnsi from "wrap-ansi";
 import { fileToolSummaryFromParams, isFileToolName } from "./fileToolDisplay.js";
 import type { TimelineEntry, ToolCallStatus } from "../types.js";
@@ -637,7 +638,7 @@ export function formatToolExecutionCompactOutput(toolName: string, command: stri
       if (compact.isFailure && compact.preview.length > 0) {
         lines.push(...compact.preview);
       }
-      lines.push("(ctrl+o to expand)");
+      lines.push(`(${cliShortcuts.tools} to expand)`);
       return lines.join("\n");
     }
 
@@ -645,7 +646,7 @@ export function formatToolExecutionCompactOutput(toolName: string, command: stri
     // but always preserve the expand hint for full details.
     const fallback = formatToolTextValue(raw);
     const firstLine = truncateText(fallback, 140);
-    return `${firstLine}\n(ctrl+o to expand)`;
+    return `${firstLine}\n(${cliShortcuts.tools} to expand)`;
   }
 
   return formatToolExecutionOutput(toolName, command, raw);
@@ -674,7 +675,7 @@ export function formatWebExtractCompactOutput(raw: string, maxContentLength = 22
   const parsed = parseWebExtractOutput(raw);
   if (!parsed) {
     const fallback = truncateText(formatToolTextValue(raw), maxContentLength);
-    return `${fallback}\n(ctrl+o to expand)`;
+    return `${fallback}\n(${cliShortcuts.tools} to expand)`;
   }
 
   const lines = [`URL: ${parsed.url}`];
@@ -682,7 +683,7 @@ export function formatWebExtractCompactOutput(raw: string, maxContentLength = 22
     lines.push(`Title: ${parsed.title}`);
   }
   lines.push(`Content: ${truncateText(parsed.content, maxContentLength)}`);
-  lines.push("(ctrl+o to expand)");
+  lines.push(`(${cliShortcuts.tools} to expand)`);
   return lines.join("\n");
 }
 
@@ -724,14 +725,14 @@ export function formatCollapsedLines(
 
   if (expanded) {
     return {
-      lines: [...rawLines, "... (ctrl+o to collapse)"],
+      lines: [...rawLines, `... (${cliShortcuts.tools} to collapse)`],
       totalLines,
     };
   }
 
   const preview = rawLines.slice(0, maxPreviewLines);
   const remaining = totalLines - maxPreviewLines;
-  preview.push(`... +${remaining} more lines (ctrl+o to expand)`);
+  preview.push(`... +${remaining} more lines (${cliShortcuts.tools} to expand)`);
   return { lines: preview, totalLines };
 }
 

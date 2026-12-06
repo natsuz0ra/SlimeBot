@@ -2,6 +2,7 @@
  * Terminal helpers.
  */
 
+import { stringWidth } from "./stringWidth.js";
 import { homedir } from "node:os";
 import { CLI_SYMBOLS, CLI_THEME } from "./theme.js";
 
@@ -16,6 +17,17 @@ export function shortenHomePath(dir: string): string {
     return `~${trimmed.slice(normalizedHome.length)}`;
   }
   return trimmed;
+}
+
+export function fitWorkspacePath(path: string, width: number): string {
+  if (width < 1) return "";
+  if (stringWidth(path) <= width) return path;
+  let tail = "";
+  for (const char of [...path].reverse()) {
+    if (stringWidth(char + tail) > width - 1) break;
+    tail = char + tail;
+  }
+  return "…" + tail;
 }
 
 export function terminalWorkspaceHeight(rows: number): number {

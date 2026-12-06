@@ -47,14 +47,14 @@ var settingFields = map[string]settingField{
 	constants.SettingMemoryCharLimit:                 {"memory", "charLimit", settingInt},
 	constants.SettingMemoryUserCharLimit:             {"memory", "userCharLimit", settingInt},
 	constants.SettingMemoryNudgeInterval:             {"memory", "nudgeInterval", settingInt},
+	constants.SettingSkillAutoLearning:               {"skills", "autoLearning", settingBool},
 	"terminal_enabled":                               {"terminal", "enabled", settingBool},
 	"terminal_default_shell":                         {"terminal", "defaultShell", settingString},
 	"voice_enabled":                                  {"voice", "enabled", settingBool},
 	"voice_provider":                                 {"voice", "provider", settingString},
-	"voice_base_url":                                 {"voice", "baseUrl", settingString},
-	"voice_api_key":                                  {"voice", "apiKey", settingString},
-	"voice_model":                                    {"voice", "model", settingString},
 	"voice_language":                                 {"voice", "language", settingString},
+	"voice_options":                                  {"voice", "options", settingObject},
+	"voice_local_model":                              {"voice", "localModel", settingString},
 	"privacy.config":                                 {"", "privacy", settingObject},
 }
 
@@ -171,6 +171,8 @@ func (d *document) setSetting(key, value string) error {
 		if field.group != "" {
 			d.Settings[field.group] = jsonValue(group)
 		}
+	} else if value == "" && strings.HasPrefix(key, "voice_project_vocabulary_") {
+		delete(extra, key)
 	} else {
 		extra[key] = jsonValue(value)
 	}

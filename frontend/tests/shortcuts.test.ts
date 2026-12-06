@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  detectMacPlatform,
   getShortcutHelpItems,
   resolveHomeShortcut,
   type ShortcutContext,
@@ -92,4 +93,29 @@ test('getShortcutHelpItems adapts labels to macOS and Desktop', () => {
   const winWeb = getShortcutHelpItems(false, false)
   assert.equal(winWeb.find((item) => item.action === 'toggle-search')?.keys, 'Ctrl+F / Ctrl+K')
   assert.equal(winWeb.find((item) => item.action === 'new-session')?.keys, 'Ctrl+Shift+O')
+})
+
+test('prefers the Electron platform and includes only configured dictation shortcuts in help', (t) => {
+  const desktop = { platform: 'darwin' }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'slimebotDesktop')
+  Object.defineProperty(globalThis, 'slimebotDesktop', { configurable: true, value: desktop })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'slimebotDesktop', original)
+    else Reflect.deleteProperty(globalThis, 'slimebotDesktop')
+  })
+  assert.equal(detectMacPlatform(), true)
+  assert.equal(detectMacPlatform('win32'), false)
+  assert.equal(getShortcutHelpItems(true, true, 'mod+ctrl+d').find(item => item.action === 'voice-dictation')?.keys, '⌘ + ⌃ + D')
+  for (const platform of ['win32', 'linux']) {
+    desktop.platform = platform
+    assert.equal(detectMacPlatform(), false)
+    assert.equal(getShortcutHelpItems(false, true, 'mod+shift+d').find(item => item.action === 'voice-dictation')?.keys, 'Ctrl + Shift + D')
+  }
+  assert.equal(getShortcutHelpItems(false, true, '').some(item => item.action === 'voice-dictation'), false)
+})
+
+test('macOS Shift+Tab and Escape ignore unrelated control chords', () => {
+  const context = baseContext({ isMac: true, inComposerTextarea: true, isStreaming: true, stopDisabled: false })
+  assert.equal(resolveHomeShortcut({ key: 'Tab', shiftKey: true, ctrlKey: true }, context), null)
+  assert.equal(resolveHomeShortcut({ key: 'Escape', ctrlKey: true }, context), null)
 })

@@ -7,11 +7,11 @@ import { MENU_ITEM_COLORS } from "./MenuView.js";
 export const QUESTION_ANSWER_COLORS = {
   title: CLI_ACCENT_COLOR,
   activeCursor: CLI_ACCENT_COLOR,
-  activeText: "#f8fafc",
-  inactiveText: "#cbd5e1",
+  activeText: undefined,
+  inactiveText: CLI_THEME.hint,
   description: CLI_THEME.secondary,
-  answered: "#34d399",
-  warning: "#fbbf24",
+  answered: CLI_THEME.success,
+  warning: CLI_THEME.warning,
   hint: CLI_THEME.hint,
 } as const;
 

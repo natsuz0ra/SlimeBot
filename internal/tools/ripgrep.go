@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	sbruntime "slimebot/internal/runtime"
 )
 
 const (
@@ -142,6 +144,7 @@ func runRipgrepWithOptions(ctx context.Context, args []string, target string, op
 	}
 
 	cmd := exec.CommandContext(timeoutCtx, rgPath, append(append([]string{}, args...), target)...)
+	sbruntime.HideConsoleWindow(cmd)
 	cmd.Dir = opts.workingDir
 	var stdout limitedBuffer
 	var stderr limitedBuffer

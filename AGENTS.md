@@ -108,7 +108,7 @@ internal/
 │  ├─ terminal/              # Interactive PTY sessions, replay, and process lifecycle
 │  ├─ team/                  # Legacy Agent Team history and compatibility records
 │  ├─ usage/                 # Provider-reported token accounting and usage summaries
-│  ├─ voice/                 # Dictation settings and OpenAI-compatible audio transcription
+│  ├─ voice/                 # Local dictation settings, scoped dictionaries, and text cleanup
 │  └─ workspace/             # Session file previews, Git status/diffs, and local branch switching
 ├─ tools/                    # Tool implementations
 ├─ updater/                  # Release update checking/apply helper
@@ -159,7 +159,10 @@ Desktop structure (`desktop/`):
 ```text
 desktop/
 ├─ main.cjs                   # Electron process, tray, Go host, and updater
-├─ preload.cjs                # Narrow IPC bridge for desktop updates
+├─ browser.cjs                # Isolated web session and per-chat WebContentsView lifecycle
+├─ browser-{automation,bridge}.cjs # Session browser commands, snapshots, and authenticated loopback requests
+├─ speech*.cjs                # Local model store, trusted IPC, and isolated native transcribe.cpp worker
+├─ preload.cjs                # Narrow IPC bridge for trusted desktop renderer
 ├─ electron-builder.config.cjs # macOS/Windows installer configuration
 ├─ resources/                 # App and tray icons derived from the project logo
 └─ scripts/                   # Backend, ripgrep, and icon packaging
@@ -175,7 +178,7 @@ Quick index (feature -> first place to inspect):
 - WebSocket server flow: `internal/server/ws/`
 - Shared chat wire contract and history timeline: `internal/server/ws/events.go`, `shared/chat-protocol/` (Vue and CLI decoding, projection, and cross-surface golden fixtures)
 - Integrated terminal: `internal/services/terminal/`, `internal/server/controller/terminal.go`, `internal/server/ws/terminal.go`, `frontend/src/components/chat/TerminalDrawer.vue`
-- Voice dictation: `internal/services/voice/`, `internal/server/controller/voice.go`, `frontend/src/composables/chat/useVoiceInput.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/settings/SettingsBasicTab.vue`
+- Voice dictation: `internal/services/voice/`, `internal/server/controller/voice.go`, `desktop/speech.cjs`, `desktop/speech-catalog.json`, `frontend/src/composables/chat/useVoiceInput.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/settings/SettingsVoiceSection.vue`
 - Read-only workspace browser: `internal/services/workspace/`, `internal/server/controller/workspace.go`, `frontend/src/components/chat/WorkspaceDrawer.vue`
 - Workspace branch switching: `internal/services/workspace/branches.go`, `internal/server/controller/workspace.go`, `frontend/src/components/home/WorkspaceBranchPicker.vue`
 - System prompt and built-in SlimeBot skill: `prompts/system_prompt.md`, `internal/services/chat/service_context.go`, `internal/services/skill/builtin/slimebot/SKILL.md`
@@ -223,6 +226,8 @@ Quick index (feature -> first place to inspect):
 - Desktop update center and about tab: `frontend/src/components/settings/SettingsUpdateTab.vue`, `frontend/src/components/settings/SettingsAboutTab.vue`, `frontend/src/api/update.ts`
 - Vue live chat event reduction: `frontend/src/stores/chatSessionReducer.ts` (pure state transitions), `frontend/src/stores/chatSessionRuntime.ts` (Vue/WebSocket/API side effects)
 - CLI interaction flow: `cmd/cli/`, `cli/src/controllers/`, `cli/src/components/`, `cli/src/ws/`; feature reducers in `cli/src/reducers/` composed by `cli/src/reducer.ts`
+- CLI session layout and streaming activity: `cli/src/components/Banner.tsx`, `cli/src/components/EmptySessionView.tsx`, `cli/src/components/Timeline.tsx`, `cli/src/utils/timelineFormat.ts`
+- CLI composer history and shortcut labels: `cli/src/hooks/useTextInput.ts`, `cli/src/utils/history.ts`, `cli/src/utils/shortcuts.ts`; desktop platform keys and dictation: `frontend/src/utils/platform.ts`, `frontend/src/utils/shortcuts.ts`, `frontend/src/utils/voiceInput.ts`
 - CLI memory command: `/memory` routing in `cli/src/controllers/commands.ts`, API in `cli/src/api/client.ts`
 - CLI background task controls: `/background` routing in `cli/src/controllers/commands.ts`, events in `cli/src/hooks/useCliSocket.ts`
 - CLI privacy commands: `/privacy` routing in `cli/src/controllers/commands.ts`, parsing and formatting in `cli/src/utils/privacy.ts`
@@ -230,9 +235,11 @@ Quick index (feature -> first place to inspect):
 - Prompt templates: `prompts/`
 - Release/install packaging: `scripts/`
 - GitHub Release automation: `.github/workflows/release.yml`
-- Background daemon, CLI auto-attach, and OS service management: `internal/app/bootstrap.go`, `internal/runtime/daemon_state.go`, `internal/cliapp/cliapp.go`, `internal/servicecontrol/`
+- Shared local host discovery, client leases, and idle shutdown: `internal/app/local_host.go`, `internal/runtime/daemon_state.go` (`host.json` for managed sessions and `daemon.json` for explicit daemons), `internal/cliapp/local_host.go`, `desktop/host-client.cjs`
+- Background daemon and OS service management: `internal/app/bootstrap.go`, `internal/servicecontrol/`
 - Desktop host and loopback token middleware: `internal/app/desktop.go`, `cmd/server/main.go`, `internal/server/middleware/auth_local.go`
 - Desktop title bar, settings modal, and inspector: `desktop/main.cjs`, `frontend/src/components/home/HomeHeaderBar.vue`, `frontend/src/components/home/SettingsModal.vue`, `frontend/src/components/home/WorkspaceInspector.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
+- Desktop in-app browser: `desktop/browser.cjs`, `desktop/browser-automation.cjs`, `internal/tools/browser.go`, `internal/app/browser_bridge.go`, `frontend/src/components/home/WorkspaceBrowser.vue`, `frontend/src/pages/HomePage.vue`
 - Desktop packaging and release: `desktop/`, `.github/workflows/release.yml`
 - Bundled ripgrep binaries for release packages: `third_party/ripgrep/`
 

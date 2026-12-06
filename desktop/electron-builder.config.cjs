@@ -7,7 +7,11 @@ module.exports = {
   productName: 'SlimeBot',
   extraMetadata: { slimebotSigned: process.platform === 'win32' && Boolean(process.env.CSC_LINK) },
   directories: { output: 'dist' },
-  files: ['main.cjs', 'preload.cjs', 'package.json', 'resources/icon.png', 'resources/tray.png', 'resources/trayTemplate.png', 'resources/trayTemplate@2x.png', 'resources/tray-*.png'],
+  files: ['main.cjs', 'preload.cjs', 'host-client.cjs', 'browser.cjs', 'browser-automation.cjs', 'browser-bridge.cjs',
+    'speech.cjs', 'speech-audio.cjs', 'speech-catalog.json', 'speech-engine.cjs', 'speech-models.cjs', 'speech-worker.cjs',
+    'package.json', 'resources/icon.png', 'resources/tray.png', 'resources/trayTemplate.png', 'resources/trayTemplate@2x.png', 'resources/tray-*.png'],
+  asarUnpack: ['speech-worker.cjs', 'speech-audio.cjs', 'node_modules/transcribe-cpp/**', 'node_modules/@transcribe-cpp/**',
+    'node_modules/koffi/**', 'node_modules/@koromix/**'],
   extraResources: [
     {
       from: path.join('build', windows ? 'slimebot.exe' : 'slimebot'),
@@ -18,6 +22,7 @@ module.exports = {
       to: path.join('bin', windows ? 'slimebot-cli.cmd' : 'slimebot-cli'),
     },
     { from: 'build/cli', to: 'cli' },
+    { from: '../web/dist', to: 'renderer' },
     { from: 'build/vendor', to: 'bin/vendor' },
     { from: '../THIRD_PARTY_NOTICES.md', to: 'THIRD_PARTY_NOTICES.md' },
     { from: '../frontend/node_modules/@fontsource-variable/geist/LICENSE', to: 'licenses/Geist.txt' },
@@ -32,6 +37,7 @@ module.exports = {
     extendInfo: {
       NSMicrophoneUsageDescription: 'SlimeBot uses the microphone to transcribe voice input into the chat composer.',
     },
+    singleArchFiles: 'node_modules/{@transcribe-cpp,@koromix}/**',
     x64ArchFiles: 'Contents/Resources/bin/vendor/ripgrep/**',
     target: ['dmg'],
   },

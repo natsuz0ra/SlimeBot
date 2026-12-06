@@ -86,6 +86,14 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 	if err = t.commitMapping(); err != nil {
 		return nil, err
 	}
+	t.scanDuration = time.Since(t.record.Time)
+	t.scanComplete = true
+	switch llm.PrivacyScopeFromContext(ctx).Source {
+	case "memory", "skill_learning":
+		return p.next.StreamChatWithTools(ctx, cfg, messages, defs, llm.StreamCallbacks{
+			OnChunk: callbacks.OnChunk, OnThinkingChunk: callbacks.OnThinkingChunk,
+		})
+	}
 	text := restoreStream{tx: t, emit: callbacks.OnChunk}
 	thinking := restoreStream{tx: t, emit: callbacks.OnThinkingChunk}
 	wrapped := llm.StreamCallbacks{}
@@ -102,8 +110,6 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 	if callbacks.OnThinkingChunk != nil {
 		wrapped.OnThinkingChunk = thinking.Write
 	}
-	t.scanDuration = time.Since(t.record.Time)
-	t.scanComplete = true
 	result, err = p.next.StreamChatWithTools(ctx, cfg, messages, defs, wrapped)
 	if err != nil {
 		return nil, err
@@ -165,7 +171,12 @@ func (t *transaction) prepare(ctx context.Context, messages []llm.ChatMessage, d
 	out := append([]llm.ChatMessage(nil), messages...)
 	for i, m := range messages {
 		var err error
-		if out[i].Content, err = t.maskText(ctx, m.Content, ""); err != nil {
+		if t.record.Source == "memory" && m.Role == "user" && json.Valid([]byte(m.Content)) {
+			out[i].Content, err = t.maskJSON(ctx, m.Content)
+		} else {
+			out[i].Content, err = t.maskText(ctx, m.Content, "")
+		}
+		if err != nil {
 			return nil, nil, err
 		}
 		if out[i].ReasoningContent, err = t.maskText(ctx, m.ReasoningContent, ""); err != nil {

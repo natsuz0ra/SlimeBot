@@ -1,7 +1,9 @@
+import chalk from "chalk";
 import { marked, type Token, type Tokens } from "marked";
 import { configureMarked, formatToken } from "./markdown.js";
-import { stringWidth } from "./stringWidth.js";
+import { fitTerminalLine, stringWidth } from "./stringWidth.js";
 import { stripAnsi } from "./terminal.js";
+import { highlightTerminalCode } from "./syntaxHighlight.js";
 import { wrapAnsi } from "./wrapAnsi.js";
 
 const SAFETY_MARGIN = 4;
@@ -10,14 +12,14 @@ const MAX_ROW_LINES = 4;
 const ANSI_BOLD_START = "\x1b[1m";
 const ANSI_BOLD_END = "\x1b[22m";
 const TOKEN_CACHE_MAX = 250;
-const MD_SYNTAX_RE = /[#*`|[>\-_~]|\n\n|^\d+\. |\n\d+\. /;
+const MD_SYNTAX_RE = /https?:\/\/|www\.|@|[\\<&]|[#*`|[>\-_~]|\n\n|^\d+\. |\n\d+\. /;
 
 type Align = "left" | "center" | "right" | null | undefined;
 
 const tokenCache = new Map<string, Token[]>();
 
 function hasMarkdownSyntax(content: string): boolean {
-  return MD_SYNTAX_RE.test(content.length > 500 ? content.slice(0, 500) : content);
+  return MD_SYNTAX_RE.test(content);
 }
 
 function cachedLexer(content: string): Token[] {
@@ -81,15 +83,12 @@ function getContinuationIndent(line: string): string {
 
 function wrapDisplayLine(line: string, width: number): string[] {
   const continuationIndent = getContinuationIndent(line);
-  const wrapped = wrapAnsi(line, width, {
-    hard: true,
-    trim: false,
-    wordWrap: true,
-  }).split("\n");
-  if (continuationIndent === "" || wrapped.length <= 1) return wrapped;
-  return wrapped.map((wrappedLine, index) =>
-    index === 0 ? wrappedLine : `${continuationIndent}${wrappedLine}`
-  );
+  const options = { hard: true, trim: false, wordWrap: true };
+  if (!continuationIndent || continuationIndent.length >= width || stringWidth(line) <= width) {
+    return wrapAnsi(line, width, options).split("\n");
+  }
+  return wrapAnsi(line, width - continuationIndent.length, options).split("\n")
+    .map((part, index) => index === 0 ? part : continuationIndent + part);
 }
 
 function wrapDisplayText(text: string, width: number): string[] {
@@ -296,6 +295,29 @@ export function renderTableLines(
   return lines;
 }
 
+const CODE_COLORS: Record<string, number> = {
+  keyword: 132, literal: 97, number: 97, string: 65, regexp: 65,
+  title: 67, built_in: 67, type: 67, comment: 243, meta: 243,
+  attr: 94, attribute: 94, symbol: 132,
+};
+
+function renderCodeLines(token: Tokens.Code, width: number): string[] {
+  const language = token.lang?.trim().split(/\s+/, 1)[0];
+  const rail = width > 2 ? chalk.gray("│ ") : "";
+  const header = chalk.gray(fitTerminalLine("┌ " + (language || "code"), width));
+  const source = token.text.replace(/\t/g, "    ");
+  const baseColors: Record<number, number> = { 132: 35, 97: 35, 65: 32, 67: 36, 243: 90, 94: 33 };
+  const style = (scope: string) => {
+    const color = CODE_COLORS[scope];
+    if (color === undefined) return;
+    return chalk.level === 1 ? "\x1b[" + baseColors[color] + "m" : "\x1b[38;5;" + color + "m";
+  };
+  const code = chalk.level > 0 ? highlightTerminalCode(source, language, style) + "\x1b[39m" : source;
+  const codeWidth = Math.max(1, width - stringWidth(rail));
+  const rows = wrapAnsi(code, codeWidth, { hard: true, trim: false, wordWrap: false }).split("\n");
+  return [header, ...rows.map(row => rail + row), chalk.gray("└" + "─".repeat(Math.min(12, width - 1)))];
+}
+
 export function renderMarkdownLines(
   content: string,
   maxWidth: number,
@@ -317,7 +339,7 @@ export function renderMarkdownLines(
     buffer = "";
   }
 
-  const BLOCK_TYPES = new Set(["heading", "table", "list", "blockquote", "code"]);
+  const BLOCK_TYPES = new Set(["heading", "table", "list", "blockquote", "code", "hr"]);
 
   for (const [index, token] of tokens.entries()) {
     if (compact && preserveParagraphSpacing && token.type === "space" &&
@@ -338,6 +360,14 @@ export function renderMarkdownLines(
     }
     if (token.type === "table") {
       lines.push(...renderTableLines(token as Tokens.Table, terminalWidth, compact));
+      continue;
+    }
+    if (token.type === "code") {
+      lines.push(...renderCodeLines(token as Tokens.Code, terminalWidth));
+      continue;
+    }
+    if (token.type === "hr") {
+      lines.push(chalk.gray("─".repeat(Math.min(terminalWidth, 40))));
       continue;
     }
     buffer += formatToken(token, 0, null, null, compact);

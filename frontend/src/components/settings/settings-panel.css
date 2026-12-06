@@ -2,23 +2,31 @@
   border-right: 1px solid var(--card-border);
   background: var(--glass-sidebar);
   scrollbar-gutter: stable;
+  gap: 12px;
 }
 
 .settings-content {
   scrollbar-gutter: stable;
 }
 
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-group-label {
+  padding: 2px 12px 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .settings-tab {
+  min-height: 36px;
   font-size: 14px;
   font-weight: 500;
   line-height: 20px;
-}
-
-.settings-tab-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .settings-sidebar button.settings-tab.settings-tab-active {
@@ -49,6 +57,10 @@
   font-weight: 650;
   line-height: 1.25;
   color: var(--text-primary);
+}
+
+.settings-page-title--basic {
+  margin-bottom: 8px;
 }
 
 .settings-section-title {

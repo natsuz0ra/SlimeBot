@@ -1,0 +1,143 @@
+const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
+const { mkdtemp, rm, writeFile } = require('node:fs/promises')
+const http = require('node:http')
+const os = require('node:os')
+const path = require('node:path')
+const { test } = require('node:test')
+const { setTimeout: delay } = require('node:timers/promises')
+const { connectLocalHost, discoverLocalHost } = require('./host-client.cjs')
+
+const browser = { port: 32123, token: 'ab'.repeat(32) }
+
+async function fixture(t, managed) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'slimebot-host-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const requests = []
+  let registration
+  const state = {
+    managed, pid: process.pid, dbPath: path.join(home, 'data.db'),
+    token: 'ac'.repeat(32), desktopToken: 'de'.repeat(32),
+  }
+  const server = http.createServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const body = raw ? JSON.parse(raw) : undefined
+    requests.push({ method: req.method, url: req.url, headers: req.headers, body })
+    if (req.url === '/api/daemon/status' && req.headers['x-cli-token'] === state.token) {
+      res.end(JSON.stringify({ status: 'ok', pid: state.pid, dbPath: state.dbPath }))
+      return
+    }
+    if (req.headers.authorization !== `Bearer ${state.desktopToken}`) {
+      res.writeHead(401).end()
+      return
+    }
+    if (req.method === 'POST' && req.url === '/api/host/clients') {
+      res.end(JSON.stringify({ ok: true, browserRegistered: body.clientId === registration }))
+    } else if (req.method === 'PUT' && req.url === '/api/desktop/browser-bridge') {
+      registration = body.clientId
+      res.writeHead(204).end()
+    } else if (req.method === 'DELETE') {
+      if (req.url === `/api/desktop/browser-bridge?clientId=${registration}`) registration = undefined
+      res.writeHead(204).end()
+    } else {
+      res.writeHead(404).end()
+    }
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  state.address = `127.0.0.1:${server.address().port}`
+  const publish = (file = managed ? 'host.json' : 'daemon.json', overrides = {}) =>
+    writeFile(path.join(home, file), JSON.stringify({ ...state, ...overrides }))
+  return { home, state, requests, publish }
+}
+
+test('discovery prefers the explicit daemon and checks contact details and identity', async t => {
+  const f = await fixture(t, true)
+  assert.equal(await discoverLocalHost(f.home), undefined)
+  await f.publish()
+  await f.publish('daemon.json', { managed: false })
+  const daemon = await discoverLocalHost(f.home)
+  assert.equal(daemon.managed, false)
+  assert.equal(daemon.origin, `http://${f.state.address}`)
+  assert.equal(f.requests.length, 1)
+  assert.equal(f.requests[0].headers['x-cli-token'], f.state.token)
+  assert.equal(f.requests[0].headers.authorization, undefined)
+
+  await f.publish('daemon.json', { pid: process.pid + 1 })
+  const managed = await discoverLocalHost(f.home)
+  assert.equal(managed.managed, true)
+  assert.equal(f.requests.length, 3)
+  await f.publish('daemon.json', { address: '192.0.2.1:12345' })
+  assert.equal((await discoverLocalHost(f.home)).managed, true)
+  assert.equal(f.requests.length, 4)
+  assert.equal(await discoverLocalHost(f.home, { dbPath: path.join(f.home, 'other.db') }), undefined)
+  assert.equal(f.requests.length, 4)
+})
+
+test('Desktop attaches to a running managed host, renews its lease and detaches', async t => {
+  const f = await fixture(t, true)
+  await f.publish()
+  const rendererPath = path.join(f.home, 'renderer')
+  const connection = await connectLocalHost({
+    executable: 'unused', env: { SLIMEBOT_HOME: f.home }, browser, rendererPath, heartbeatMs: 15,
+    spawnProcess: () => assert.fail('spawned a host when a managed host was already ready'),
+  })
+  t.after(() => connection.detach())
+  assert.equal(connection.origin, `http://${f.state.address}`)
+  assert.equal(connection.token, f.state.desktopToken)
+  const [probe, lease, bridge] = f.requests
+  assert.equal(probe.url, '/api/daemon/status')
+  assert.equal(lease.method, 'POST')
+  assert.equal(lease.url, '/api/host/clients')
+  assert.equal(lease.body.kind, 'desktop')
+  assert.equal(lease.body.pid, process.pid)
+  assert.equal(bridge.method, 'PUT')
+  assert.equal(bridge.url, '/api/desktop/browser-bridge')
+  assert.deepEqual(bridge.body, { ...browser, clientId: lease.body.clientId, rendererPath })
+  assert.equal(bridge.headers.authorization, `Bearer ${f.state.desktopToken}`)
+  assert.equal(bridge.headers['x-cli-token'], undefined)
+  for (let i = 0; i < 40 && f.requests.length < 4; i++) await delay(10)
+  assert.deepEqual(f.requests[3].body, lease.body)
+
+  await connection.detach()
+  assert.deepEqual(f.requests.slice(-2).map(req => [req.method, req.url]), [
+    ['DELETE', `/api/desktop/browser-bridge?clientId=${lease.body.clientId}`],
+    ['DELETE', `/api/host/clients/${lease.body.clientId}`],
+  ])
+  assert.equal(f.requests.some(req => req.url === '/api/host/shutdown'), false)
+})
+
+test('a detached startup loser discovers the winning host', async t => {
+  const f = await fixture(t, true)
+  let spawns = 0
+  const connection = await connectLocalHost({
+    executable: 'slimebot', cwd: f.home, env: { SLIMEBOT_HOME: f.home }, browser, startupMs: 1500,
+    spawnProcess(executable, args, options) {
+      spawns++
+      assert.equal(executable, 'slimebot')
+      assert.deepEqual(args, ['local-host'])
+      assert.equal(options.detached, true)
+      assert.equal(options.windowsHide, true)
+      assert.equal(options.stdio, 'ignore')
+      const child = new EventEmitter()
+      child.unref = () => {}
+      setImmediate(() => child.emit('exit', 1))
+      void f.publish()
+      return child
+    },
+  })
+  await connection.detach()
+  assert.equal(spawns, 1)
+  assert.equal(connection.origin, `http://${f.state.address}`)
+})
+
+test('Desktop update leaves an explicit daemon running', async t => {
+  const f = await fixture(t, false)
+  await f.publish()
+  const connection = await connectLocalHost({ env: { SLIMEBOT_HOME: f.home }, browser })
+  await connection.detach()
+  await connection.shutdown()
+  assert.equal(f.requests.some(req => req.url === '/api/host/shutdown'), false)
+  assert.equal((await discoverLocalHost(f.home)).pid, process.pid)
+})

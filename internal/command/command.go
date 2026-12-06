@@ -14,16 +14,17 @@ type VersionInfo struct {
 }
 
 type Options struct {
-	Args       []string
-	Stdout     io.Writer
-	RunCLI     func() error
-	RunDesktop func() error
-	RunDaemon  func() error
-	Service    func(args []string, stdout io.Writer) error
-	RunACP     func(args []string) error
-	Update     func(args []string, stdout io.Writer) error
-	Computer   func(args []string, stdout io.Writer) error
-	Version    VersionInfo
+	Args         []string
+	Stdout       io.Writer
+	RunCLI       func() error
+	RunDesktop   func() error
+	RunDaemon    func() error
+	RunLocalHost func() error
+	Service      func(args []string, stdout io.Writer) error
+	RunACP       func(args []string) error
+	Update       func(args []string, stdout io.Writer) error
+	Computer     func(args []string, stdout io.Writer) error
+	Version      VersionInfo
 }
 
 func Execute(opts Options) error {
@@ -44,6 +45,8 @@ func Execute(opts Options) error {
 		return call("desktop-host", opts.RunDesktop)
 	case "daemon":
 		return call("daemon", opts.RunDaemon)
+	case "local-host":
+		return call("local-host", opts.RunLocalHost)
 	case "service":
 		if opts.Service == nil {
 			return fmt.Errorf("service controller is not configured")

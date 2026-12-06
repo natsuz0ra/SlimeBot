@@ -149,16 +149,13 @@ export function useHomeSessionActions(options: {
   }
 
   async function confirmDeleteSession() {
-    if (!uiState.deleteTargetId.value) return
+    const id = uiState.deleteTargetId.value
+    if (!id) return
     try {
-      const isDeletingCurrent = uiState.deleteTargetId.value === store.currentSessionId
-      await sessionAPI.remove(uiState.deleteTargetId.value)
-      drafts.clear(uiState.deleteTargetId.value)
-      store.forgetSession(uiState.deleteTargetId.value)
+      await store.deleteSession(id)
+      drafts.clear(id)
+      void window.slimebotDesktop?.browser?.close(id).catch(() => {})
       await store.loadSessions(true)
-      if (isDeletingCurrent) {
-        store.resetToNewSession()
-      }
     } catch {
       showError(t('sessionDeleteFailed'))
     } finally {
@@ -190,9 +187,11 @@ export function useHomeSessionActions(options: {
 
   async function sendMessage() {
     if (sendDisabled.value) return
-    store.focusedMessageId = ''
-    scrollState.autoStickToBottom.value = true
-    scrollState.queueScrollMessagesToBottom(true)
+    const wasWaiting = store.waiting
+    if (!wasWaiting) {
+      store.focusedMessageId = ''
+      scrollState.queueScrollMessagesToBottom(true)
+    }
     let sent = false
     try {
       sent = await store.sendMessage(uiState.inputValue.value.trim(), modelState.selectedModelId.value, uiState.pendingFiles.value, modelState.thinkingLevel.value, modelState.subagentModelId.value)
@@ -204,6 +203,7 @@ export function useHomeSessionActions(options: {
       showWarning(t('sendBlockedOffline'))
       return
     }
+    if (!wasWaiting) scrollState.queueScrollMessagesToBottom(true)
     uiState.inputValue.value = ''
     uiState.pendingFiles.value = []
     drafts.clear(drafts.ownerId.value)

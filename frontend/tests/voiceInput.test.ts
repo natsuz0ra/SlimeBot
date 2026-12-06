@@ -5,10 +5,10 @@ import { runInNewContext } from 'node:vm'
 import {
   classifyVoicePressAction,
   formatRecordingDuration,
+  formatVoiceShortcut,
   insertTranscriptAtCursor,
-  pickRecorderMimeType,
-  shouldUseBrowserSpeech,
-  VOICE_INPUT_ENABLED,
+  matchesVoiceShortcut,
+  voiceShortcutFromEvent,
 } from '../src/utils/voiceInput.ts'
 
 test('formats recording time in minutes and seconds', () => {
@@ -28,26 +28,6 @@ test('inserts at the cursor or replaces the selection with language-aware spacin
   assert.deepEqual(insertTranscriptAtCursor('one', -1, 99, '   '), { value: 'one', caret: 0 })
 })
 
-test('chooses recorder MIME types in compatibility order', () => {
-  const preference = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
-  for (let index = 0; index < preference.length; index++) {
-    assert.equal(pickRecorderMimeType(type => preference.slice(index).includes(type)), preference[index])
-  }
-  assert.equal(pickRecorderMimeType(() => false), '')
-})
-
-test('selects browser speech only for explicit browser mode or eligible web auto fallback', () => {
-  assert.equal(shouldUseBrowserSpeech(null, true, false), false)
-  assert.equal(shouldUseBrowserSpeech({ provider: 'auto', configured: false }, true, false), true)
-  assert.equal(shouldUseBrowserSpeech({ provider: 'auto', configured: false }, true, true), false)
-  assert.equal(shouldUseBrowserSpeech({ provider: 'auto', configured: false }, false, false), false)
-  assert.equal(shouldUseBrowserSpeech({ provider: 'auto', configured: true }, true, false), false)
-  assert.equal(shouldUseBrowserSpeech({ provider: 'openai', configured: false }, true, false), false)
-  assert.equal(shouldUseBrowserSpeech({ provider: 'browser', configured: true }, true, false), true)
-  assert.equal(shouldUseBrowserSpeech({ provider: 'browser', configured: true }, true, true), true)
-  assert.equal(shouldUseBrowserSpeech({ provider: 'browser', configured: true }, false, false), false)
-})
-
 test('classifies presses at the 350 millisecond hold threshold', () => {
   assert.equal(classifyVoicePressAction(0), 'toggle')
   assert.equal(classifyVoicePressAction(349), 'toggle')
@@ -55,6 +35,50 @@ test('classifies presses at the 350 millisecond hold threshold', () => {
   assert.equal(classifyVoicePressAction(900), 'hold')
   assert.equal(classifyVoicePressAction(199, 200), 'toggle')
   assert.equal(classifyVoicePressAction(200, 200), 'hold')
+})
+
+test('records and matches the platform modifier and explicit Control/Meta chords', (t) => {
+  const ctrl = { key: 'D', code: 'KeyD', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true } as KeyboardEvent
+  const meta = { ...ctrl, ctrlKey: false, metaKey: true }
+  const both = { ...ctrl, metaKey: true }
+  const desktop = { platform: '' }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'slimebotDesktop')
+  Object.defineProperty(globalThis, 'slimebotDesktop', { configurable: true, value: desktop })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'slimebotDesktop', original)
+    else Reflect.deleteProperty(globalThis, 'slimebotDesktop')
+  })
+  for (const platform of ['win32', 'linux', 'darwin']) {
+    desktop.platform = platform
+    const mac = platform === 'darwin'
+    const primary = mac ? meta : ctrl
+    const secondary = mac ? ctrl : meta
+    const other = mac ? 'ctrl' : 'meta'
+    assert.equal(voiceShortcutFromEvent(primary), 'mod+shift+d')
+    assert.equal(voiceShortcutFromEvent(secondary), other + '+shift+d')
+    assert.equal(voiceShortcutFromEvent(both), 'mod+' + other + '+shift+d')
+    assert.equal(matchesVoiceShortcut('mod+shift+d', primary), true)
+    assert.equal(matchesVoiceShortcut('mod+shift+d', secondary), false)
+    assert.equal(matchesVoiceShortcut('mod+shift+d', both), false)
+    assert.equal(matchesVoiceShortcut(other + '+shift+d', secondary), true)
+    assert.equal(matchesVoiceShortcut('mod+' + other + '+shift+d', both), true)
+    assert.equal(matchesVoiceShortcut('mod+shift+d', { ...primary, shiftKey: false }), false)
+    assert.equal(matchesVoiceShortcut('', primary), false)
+  }
+  assert.equal(voiceShortcutFromEvent({ ...ctrl, ctrlKey: false }), undefined)
+  assert.equal(formatVoiceShortcut('control+cmd+shift+d', true), '⌃ + ⌘ + Shift + D')
+  assert.equal(formatVoiceShortcut('mod+shift+d', false), 'Ctrl + Shift + D')
+})
+
+test('matches both canonical and legacy shortcuts for the plus key', () => {
+  const event = { key: '+', code: 'Equal', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true } as KeyboardEvent
+  assert.equal(voiceShortcutFromEvent(event, false), 'mod+shift+plus')
+  assert.equal(matchesVoiceShortcut('mod+shift+plus', event, false), true)
+  assert.equal(matchesVoiceShortcut('mod+shift++', event, false), true)
+  assert.equal(matchesVoiceShortcut('mod+shift+plus', { ...event, key: '=', shiftKey: false }, false), false)
+  const numpad = { ...event, code: 'NumpadAdd', shiftKey: false }
+  assert.equal(matchesVoiceShortcut('mod+plus', numpad, false), true)
+  assert.equal(voiceShortcutFromEvent(numpad, false), 'mod+plus')
 })
 
 test('renders the mic between model selection and the primary action, outside plan confirmation', () => {
@@ -68,16 +92,23 @@ test('renders the mic between model selection and the primary action, outside pl
   assert.match(composer.slice(model, send), /@pointerup="voiceInput\.onPointerUp"/)
 })
 
-test('keeps dictation UI and voice status loading behind the disabled feature flag', () => {
+test('enables dictation and settings, with a cancellation control during transcription', () => {
   const composer = readFileSync(new URL('../src/components/chat/ChatComposer.vue', import.meta.url), 'utf8')
-  const settings = readFileSync(new URL('../src/components/settings/SettingsBasicTab.vue', import.meta.url), 'utf8')
+  const settings = readFileSync(new URL('../src/components/settings/SettingsVoiceSection.vue', import.meta.url), 'utf8')
 
-  assert.equal(VOICE_INPUT_ENABLED, false)
-  assert.match(composer, /const voiceInput = VOICE_INPUT_ENABLED \? proxyRefs\(useVoiceInput\(insertVoiceTranscript\)\) : undefined/)
-  assert.match(composer, /v-if="VOICE_INPUT_ENABLED && voiceInput && voiceInput\.voiceStatus\?\.enabled !== false"\s+class="composer-voice-controls/)
-  assert.match(composer, /v-if="VOICE_INPUT_ENABLED && voiceInput\?\.interimTranscript" class="composer-voice-preview/)
-  assert.match(settings, /<section v-if="VOICE_INPUT_ENABLED"[^>]*aria-labelledby="settings-voice-title"/)
-  assert.match(settings, /onMounted\(\(\) => \{[^}]*if \(VOICE_INPUT_ENABLED\) void loadVoice\(\)/)
+  assert.match(composer, /useVoiceInput\(\(\) => props.sessionId, insertVoiceTranscript,/)
+  assert.match(composer, /v-if="voiceInput\.state !== 'idle'"\s+type="button"\s+class="composer-voice-cancel/)
+  assert.match(composer, /<span class="composer-voice-transcribing" role="status">[\s\S]*?voiceTranscribing/)
+  assert.match(composer, /aria-disabled="voiceInput\.blockedReason \? true : undefined"/)
+  assert.match(composer, /voiceUnavailable \? mdiMicrophoneOff/)
+  assert.doesNotMatch(composer, /voiceSetupAction/)
+  assert.match(composer, /v-if="voiceInput.interimTranscript" class="composer-voice-preview" role="status"/)
+  assert.match(settings, /<section [^>]*aria-labelledby="settings-voice-title"/)
+  assert.match(settings, /onMounted\(\(\) => \{[^}]*void loadVoice\(\)/)
+  assert.doesNotMatch(settings, /<Mic\b/)
+  assert.match(settings, /grid-template-rows: 0fr[\s\S]*?transition: grid-template-rows 240ms/)
+  assert.match(settings, /voice-device-collapse-open[\s\S]*?grid-template-rows: 1fr/)
+  assert.match(settings, /@media \(prefers-reduced-motion: reduce\)/)
 })
 
 test('desktop grants media permission to the trusted renderer for audio capture only', () => {

@@ -110,6 +110,14 @@ func (s *Service) Replace(ctx context.Context, target Target, oldText string, co
 	return s.store.Replace(ctx, target, oldText, content, targetLimit(cfg, target))
 }
 
+func (s *Service) ReplaceExact(ctx context.Context, target Target, oldText, content string) (TargetState, error) {
+	cfg, err := s.configForWrite(ctx, target)
+	if err != nil {
+		return TargetState{}, err
+	}
+	return s.store.replace(ctx, target, oldText, content, targetLimit(cfg, target), true)
+}
+
 func (s *Service) Remove(ctx context.Context, target Target, oldText string) (TargetState, error) {
 	cfg, err := s.configForWrite(ctx, target)
 	if err != nil {

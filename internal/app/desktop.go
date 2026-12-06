@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -25,13 +26,15 @@ func RunDesktopHost(input io.Reader, output io.Writer) error {
 		return fmt.Errorf("read desktop startup: %w", err)
 	}
 	var startup struct {
-		Token string `json:"token"`
+		Token   string          `json:"token"`
+		Browser *browserStartup `json:"browser,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(line), &startup); err != nil {
 		return fmt.Errorf("parse desktop startup: %w", err)
 	}
 	startup.Token = strings.TrimSpace(startup.Token)
-	if decoded, err := hex.DecodeString(startup.Token); err != nil || len(decoded) != 32 {
+	backendToken, err := hex.DecodeString(startup.Token)
+	if err != nil || len(backendToken) != 32 {
 		return fmt.Errorf("desktop startup token must be 32 random bytes")
 	}
 
@@ -42,7 +45,18 @@ func RunDesktopHost(input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	instance, err := NewDesktop(cfg, startup.Token)
+	var browser *browserBridge
+	if startup.Browser != nil {
+		browserToken, _ := hex.DecodeString(startup.Browser.Token)
+		if bytes.Equal(browserToken, backendToken) {
+			return fmt.Errorf("desktop browser token must be independent")
+		}
+		browser, err = newBrowserBridge(*startup.Browser)
+		if err != nil {
+			return err
+		}
+	}
+	instance, err := newDesktop(cfg, startup.Token, browser)
 	if err != nil {
 		return err
 	}

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	sbruntime "slimebot/internal/runtime"
 )
 
 const maxGitChanges = 500
@@ -69,6 +71,7 @@ func (w *limitedBuffer) Write(p []byte) (int, error) {
 func runGit(ctx context.Context, dir string, limit int, args ...string) (string, bool, error) {
 	args = append([]string{"--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"}, args...)
 	cmd := exec.CommandContext(ctx, "git", args...)
+	sbruntime.HideConsoleWindow(cmd)
 	cmd.Dir = dir
 	cmd.WaitDelay = 100 * time.Millisecond
 	for _, item := range cmd.Environ() {

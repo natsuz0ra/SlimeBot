@@ -32,7 +32,6 @@ import {
   isLikelyLongUserMessage,
   shouldCollapseUserMessageHeight,
   USER_MESSAGE_COLLAPSED_MAX_HEIGHT_PX,
-  USER_MESSAGE_VISIBILITY_CHANGE_EVENT,
 } from '@/utils/userMessageCollapse'
 
 const props = withDefaults(defineProps<{
@@ -107,7 +106,7 @@ async function toggleUserMessage() {
 
   const item = messageItemRef.value
   const scroller = item?.closest<HTMLElement>('.messages-section, .coop-agent-conversation')
-  const restoreTop = isExpanded.value && item && scroller
+  const restoreTop = isExpanded.value && item && scroller && !scroller.classList.contains('is-following-bottom')
     && item.getBoundingClientRect().top < scroller.getBoundingClientRect().top
   isExpanded.value = !isExpanded.value
   if (!item || !scroller) return
@@ -118,7 +117,6 @@ async function toggleUserMessage() {
     const offset = item.getBoundingClientRect().top - scroller.getBoundingClientRect().top
     if (offset < 0) scroller.scrollTop += offset - 24
   }
-  scroller.dispatchEvent(new Event(USER_MESSAGE_VISIBILITY_CHANGE_EVENT))
 }
 
 function attachmentIcon(iconType?: string, category?: string) {

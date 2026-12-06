@@ -45,7 +45,8 @@ test("successful rollback restores exactly the remaining history and the server'
 
   assert.deepEqual(rollbackMessage.mock.calls[0]?.arguments, ["session", "target"]);
   assert.deepEqual(state.timeline, [
-    { kind: "user", content: "earlier user" }, { kind: "assistant", content: "earlier reply" },
+    { kind: "user", content: "earlier user", messageId: "earlier user", createdAt: "2026-12-05T12:00:00Z" },
+    { kind: "assistant", content: "earlier reply", messageId: "earlier reply", createdAt: "2026-12-05T12:00:00Z" },
   ]);
   assert.equal(state.inputValue, draft);
   assert.equal(state.inputKey, initial.inputKey + 1);

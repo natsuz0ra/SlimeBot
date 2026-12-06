@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata"
 
@@ -73,6 +74,7 @@ type Runner interface {
 type Service struct {
 	store                 Store
 	runner                Runner
+	activeRuns            atomic.Int64
 	now                   func() time.Time
 	knownPlatform         func(string) bool
 	platformSessionLookup func(context.Context, string) (domain.PlatformSession, error)
@@ -88,6 +90,11 @@ func NewService(store Store, runner Runner, opts Options) *Service {
 
 func (s *Service) SetRunner(runner Runner) {
 	s.runner = runner
+}
+
+// HasActiveWork reports in-progress runs, including claim and result persistence.
+func (s *Service) HasActiveWork() bool {
+	return s.activeRuns.Load() != 0
 }
 
 func (s *Service) Create(ctx context.Context, input CreateInput) (*domain.ScheduledTask, error) {
@@ -544,35 +551,38 @@ func (s *Service) RunDue(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		claimedAt := s.now()
-		nextRun := task.NextRunAt
-		if isRecurring(ScheduleKind(task.ScheduleKind)) {
-			nextRun, err = computeNextRun(specFromTask(task), claimedAt, &claimedAt)
-			if err != nil {
-				return err
-			}
-		}
-		run := &domain.ScheduledTaskRun{ID: uuid.NewString(), TaskID: task.ID, Status: domain.ScheduledTaskRunStatusRunning, StartedAt: claimedAt}
-		claimed, err := s.store.ClaimScheduledTaskRun(ctx, task, claimedAt, nextRun, run)
-		if err != nil {
+		if err := s.runDueTask(ctx, task); err != nil {
 			return err
-		}
-		if !claimed {
-			continue
-		}
-		result := s.runner.RunScheduledTask(ctx, task)
-		// Persist the outcome even when shutdown cancels the execution context.
-		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		err = s.markRunComplete(saveCtx, task.ID, run.ID, result)
-		cancel()
-		if err != nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
 		}
 	}
 	return nil
+}
+
+func (s *Service) runDueTask(ctx context.Context, task domain.ScheduledTask) error {
+	s.activeRuns.Add(1)
+	defer s.activeRuns.Add(-1)
+	claimedAt := s.now()
+	nextRun := task.NextRunAt
+	if isRecurring(ScheduleKind(task.ScheduleKind)) {
+		var err error
+		nextRun, err = computeNextRun(specFromTask(task), claimedAt, &claimedAt)
+		if err != nil {
+			return err
+		}
+	}
+	run := &domain.ScheduledTaskRun{ID: uuid.NewString(), TaskID: task.ID, Status: domain.ScheduledTaskRunStatusRunning, StartedAt: claimedAt}
+	claimed, err := s.store.ClaimScheduledTaskRun(ctx, task, claimedAt, nextRun, run)
+	if err != nil || !claimed {
+		return err
+	}
+	result := s.runner.RunScheduledTask(ctx, task)
+	// Persist the outcome even when shutdown cancels the execution context.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.markRunComplete(saveCtx, task.ID, run.ID, result); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func normalizeSpec(spec ScheduleSpec, now time.Time) (ScheduleSpec, error) {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { Puzzle } from 'lucide-vue-next'
 import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
@@ -25,6 +26,7 @@ const emit = defineEmits<{
   loadNewer: []
   jumpToMessage: [target: HTMLElement]
   jumpToHistoryItem: [item: HistoryNavItem]
+  openSkill: [skillId: string]
 }>()
 
 const scroller = ref<HTMLElement | null>(null)
@@ -79,6 +81,13 @@ const visibleMessages = computed(() => {
   if (replyIndex < 0) return visible
   ordered.splice(replyIndex + 1, 0, ...pending)
   return ordered
+})
+const skillActivities = computed(() => {
+  const activities = new Map(store.learnedSkills)
+  for (const message of visibleMessages.value) {
+    if (message.skillLearning) activities.set(message.id, message.skillLearning)
+  }
+  return activities
 })
 const history = computed<Array<HistoryNavItem | MessageItem>>(() => {
   const nav = props.historyNavItems
@@ -217,6 +226,14 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
             </div>
           </template>
         </ChatMessageItem>
+        <div v-if="skillActivities.has(item.id) && !store.isStreamingMessage(item.id)" class="skill-activity">
+          <button type="button" class="skill-activity-button"
+            @click="emit('openSkill', skillActivities.get(item.id)!.skillId)">
+            <Puzzle :size="14" aria-hidden="true" />
+            <span>{{ t(skillActivities.get(item.id)!.action === 'create' ? 'skillAutoCreated' : 'skillAutoUpdated',
+              { name: skillActivities.get(item.id)!.skillName }) }}</span>
+          </button>
+        </div>
       </div>
       <button v-if="hasNewerHistory" type="button" class="search-latest-link" :disabled="loadingNewerMessages" @click="emit('loadNewer')">{{ t('chatSearchNewer') }}</button>
       <button v-if="hasNewerHistory" type="button" class="search-latest-link" :disabled="loadingNewerMessages" @click="emit('scrollToBottom')">{{ t('chatSearchLatest') }} ↓</button>
@@ -253,6 +270,31 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 
 <style scoped>
 .chat-messages-body { padding-block-end: var(--chat-composer-height, 0px); }
+.messages-section.is-following-bottom { overflow-anchor: none; }
+.skill-activity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+.skill-activity::before, .skill-activity::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border-subtle);
+}
+.skill-activity-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.skill-activity-button svg { flex-shrink: 0; }
+.skill-activity-button:hover, .skill-activity-button:focus-visible { color: var(--sb-brand); }
 .message-anchor { scroll-margin-block: 24px; border-radius: 14px; }
 .steering-message { padding-block: 4px 18px; padding-inline: 4px; }
 .search-message-focus { outline: 1.5px solid var(--primary-alpha-40); outline-offset: 4px; background: var(--primary-alpha-04); }

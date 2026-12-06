@@ -24,6 +24,7 @@ function timelineToolEntry({ record: tc, subagentThinkings }: ProjectedTool<Tool
   return {
     kind: "tool",
     content: tc.output || tc.error || "",
+    createdAt: tc.startedAt,
     toolCallId: tc.toolCallId,
     toolName: tc.toolName,
     command: tc.command,
@@ -59,16 +60,28 @@ export function mapHistoryMessages(
 ): TimelineEntry[] {
   const ordered = [...messages].sort((a, b) => (a.seq || 0) - (b.seq || 0));
   const entries: TimelineEntry[] = [];
+  const messagesById = new Map(ordered.map(msg => [msg.id, msg]));
+  const projections = new Map(ordered.filter(msg => msg.role === "assistant" && !msg.isStopPlaceholder).map(msg => [
+    msg.id,
+    projectChatHistory(msg.content, toolCallsByMsgId[msg.id] ?? [], thinkingByMsgId[msg.id] ?? [], !!msg.isInterrupted),
+  ]));
+  const steeringOwners = new Map<string, string>();
+  for (const [id, projection] of projections) {
+    for (const entry of projection.timeline) {
+      if (entry.kind === "steering" && !steeringOwners.has(entry.messageId)) steeringOwners.set(entry.messageId, id);
+    }
+  }
+  const renderedSteering = new Set<string>();
 
   for (const msg of ordered) {
     if (msg.isStopPlaceholder) continue;
 
     if (msg.role === "user") {
-      entries.push({ kind: "user", content: msg.content });
+      if (!steeringOwners.has(msg.id)) entries.push({ kind: "user", content: msg.content, messageId: msg.id, createdAt: msg.createdAt });
       continue;
     }
     if (msg.role !== "assistant") {
-      entries.push({ kind: "system", content: msg.content });
+      entries.push({ kind: "system", content: msg.content, messageId: msg.id, createdAt: msg.createdAt });
       continue;
     }
 
@@ -89,9 +102,8 @@ export function mapHistoryMessages(
       });
     }
 
-    const projection = projectChatHistory(
-      msg.content, toolCallsByMsgId[msg.id] ?? [], thinkingByMsgId[msg.id] ?? [], !!msg.isInterrupted,
-    );
+    const projection = projections.get(msg.id)!;
+    let lastReply: TimelineEntry | undefined;
     for (const entry of projection.timeline) {
       switch (entry.kind) {
         case "tool":
@@ -101,12 +113,27 @@ export function mapHistoryMessages(
           entries.push({ kind: "thinking", ...thinkingFields(entry.thinking) });
           break;
         case "text":
-          entries.push({ kind: "assistant", content: entry.content });
+          lastReply = { kind: "assistant", content: entry.content, messageId: msg.id, createdAt: msg.createdAt };
+          entries.push(lastReply);
           break;
         case "plan":
-          entries.push({ kind: "plan", content: entry.content });
+          entries.push({ kind: "plan", content: entry.content, createdAt: msg.createdAt });
           break;
+        case "steering": {
+          if (steeringOwners.get(entry.messageId) !== msg.id || renderedSteering.has(entry.messageId)) break;
+          renderedSteering.add(entry.messageId);
+          const message = messagesById.get(entry.messageId);
+          entries.push({
+            kind: "steering", messageId: entry.messageId,
+            content: message?.content || "", createdAt: message?.createdAt ?? msg.createdAt,
+          });
+          break;
+        }
       }
+    }
+    if (lastReply && msg.isInterrupted !== undefined) lastReply.isInterrupted = msg.isInterrupted;
+    if (!lastReply && msg.isInterrupted) {
+      entries.push({ kind: "assistant", content: "", messageId: msg.id, createdAt: msg.createdAt, isInterrupted: true });
     }
     // The CLI view groups these entries under their parent during rendering.
     const toolIds = new Set(projection.toolCalls.map(({ record }) => record.toolCallId));
@@ -118,4 +145,16 @@ export function mapHistoryMessages(
   }
 
   return entries;
+}
+
+export function getSessionPromptHistory(timeline: TimelineEntry[]): string[] {
+  const prompts: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of timeline) {
+    if ((entry.kind !== "user" && entry.kind !== "steering") || !entry.content.trim()) continue;
+    if (entry.messageId && seen.has(entry.messageId)) continue;
+    if (entry.messageId) seen.add(entry.messageId);
+    prompts.push(entry.content);
+  }
+  return prompts;
 }

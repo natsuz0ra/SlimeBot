@@ -350,3 +350,38 @@ func TestConfigValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestLearningScopesDoNotRestoreStreamOrResult(t *testing.T) {
+	s, _, ctx := setup(t)
+	const secret = "MaskedSecret123"
+	for _, scope := range []string{"memory", "skill_learning"} {
+		t.Run(scope, func(t *testing.T) {
+			ctx := llm.WithPrivacyScope(ctx, "session-one", scope, scope)
+			var placeholder string
+			next := fakeProvider{run: func(_ context.Context, _ llm.ModelRuntimeConfig, messages []llm.ChatMessage, _ []llm.ToolDef, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+				placeholder = placeholderRE.FindString(messages[0].Content)
+				if placeholder == "" || strings.Contains(messages[0].Content, secret) {
+					t.Fatalf("input was not masked: %q", messages[0].Content)
+				}
+				for _, emit := range []func(string) error{cb.OnChunk, cb.OnThinkingChunk} {
+					for _, part := range []string{placeholder[:4], placeholder[4:]} {
+						if err := emit(part); err != nil {
+							return nil, err
+						}
+					}
+				}
+				return &llm.StreamResult{AssistantMessage: llm.ChatMessage{Content: placeholder, ReasoningContent: placeholder}}, nil
+			}}
+			var text, reasoning strings.Builder
+			result, err := s.Wrap(next).StreamChatWithTools(ctx, llm.ModelRuntimeConfig{},
+				[]llm.ChatMessage{{Role: "user", Content: "password: " + secret}}, nil, llm.StreamCallbacks{
+					OnChunk: func(value string) error { text.WriteString(value); return nil },
+					OnThinkingChunk: func(value string) error { reasoning.WriteString(value); return nil },
+				})
+			if err != nil || text.String() != placeholder || reasoning.String() != placeholder ||
+				result.AssistantMessage.Content != placeholder || result.AssistantMessage.ReasoningContent != placeholder {
+				t.Fatalf("stream/result placeholders changed: %q %q %+v, %v", text.String(), reasoning.String(), result, err)
+			}
+		})
+	}
+}

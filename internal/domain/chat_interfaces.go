@@ -21,6 +21,12 @@ type ChatTurnCompleter interface {
 	CompleteChatTurn(ctx context.Context, input CompleteChatTurnInput) (*CompleteChatTurnResult, error)
 }
 
+type ChatLearningStore interface {
+	HasLearningSource(ctx context.Context, sessionID, messageID string) (bool, error)
+	SaveSkillLearning(ctx context.Context, sessionID, messageID string, activity SkillLearningActivity) (bool, error)
+	ListRecentSkillLearning(ctx context.Context, sessionID string, limit int) ([]Message, error)
+}
+
 // ChatStore is the data access surface for the main chat flow.
 type ChatStore interface {
 	GetSessionByID(ctx context.Context, id string) (*Session, error)

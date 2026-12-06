@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slimebot/internal/domain"
+	sbruntime "slimebot/internal/runtime"
 	"strings"
 	"sync"
 )
@@ -34,6 +35,7 @@ func git(ctx context.Context, dir string, env []string, args ...string) (string,
 }
 func gitRaw(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	c := exec.CommandContext(ctx, "git", args...)
+	sbruntime.HideConsoleWindow(c)
 	c.Dir = dir
 	c.Env = append(os.Environ(), env...)
 	b, e := c.CombinedOutput()
@@ -269,6 +271,7 @@ func (m *Manager) Integrate(ctx context.Context, a *domain.AgentArtifact) error 
 		return e
 	}
 	c := exec.CommandContext(ctx, "git", "apply", "--3way")
+	sbruntime.HideConsoleWindow(c)
 	c.Dir = preview
 	c.Stdin = strings.NewReader(patch)
 	if out, err := c.CombinedOutput(); err != nil && len(paths) > 0 {

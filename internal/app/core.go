@@ -232,7 +232,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		PrivacyService:   privacyService,
 		ComputerService:  computerService,
 		UsageService:     usageService,
-		VoiceService:     voicesvc.New(cfgStore, cfgStore),
+		VoiceService:     newVoiceService(cfgStore, chatService, providerFactory),
 		warmupDone:       make(chan struct{}),
 	}, nil
 }

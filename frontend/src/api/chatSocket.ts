@@ -48,6 +48,7 @@ export class ChatSocket {
   connect(handlers: ChatSocketHandlers) {
     this.handlers = handlers
     this.manualClose = false
+    this.reconnectAttempt = 0
     this.clearReconnectTimer()
 
     if (this.ws) {
@@ -143,25 +144,30 @@ export class ChatSocket {
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const url = `${protocol}//${location.host}/ws/chat`
     this.emitStatus('reconnecting')
-    this.ws = new WebSocket(url)
+    const socket = new WebSocket(url)
+    this.ws = socket
 
-    this.ws.onopen = () => {
+    socket.onopen = () => {
+      if (this.ws !== socket) return
       this.reconnectAttempt = 0
       this.emitStatus('connected')
       this.handlers?.onOpen?.()
-      this.startHeartbeat()
+      if (this.ws === socket) this.startHeartbeat(socket)
     }
 
-    this.ws.onmessage = (event) => {
+    socket.onmessage = (event) => {
+      if (this.ws !== socket) return
       const result = receiveChatSocketMessage(event.data, this.handlers)
       if (result.ok && result.event.type === 'pong') this.clearHeartbeatTimeout()
     }
 
-    this.ws.onerror = () => {
+    socket.onerror = () => {
+      if (this.ws !== socket) return
       this.handlers?.onSocketError?.('websocket error')
     }
 
-    this.ws.onclose = () => {
+    socket.onclose = () => {
+      if (this.ws !== socket) return
       this.clearHeartbeat()
       this.ws = null
       this.handlers?.onClose?.()
@@ -172,25 +178,26 @@ export class ChatSocket {
     }
   }
 
-  private startHeartbeat() {
+  private startHeartbeat(socket: WebSocket) {
     this.clearHeartbeat()
     this.heartbeatTimer = window.setInterval(() => {
-      this.sendHeartbeat()
+      if (this.ws === socket) this.sendHeartbeat(socket)
     }, this.HEARTBEAT_INTERVAL_MS)
   }
 
-  private sendHeartbeat() {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+  private sendHeartbeat(socket: WebSocket) {
+    if (socket.readyState !== WebSocket.OPEN) return
     try {
-      this.ws.send(JSON.stringify({ type: 'ping' }))
+      socket.send(JSON.stringify({ type: 'ping' }))
       this.clearHeartbeatTimeout()
       this.heartbeatTimeoutTimer = window.setTimeout(() => {
+        if (this.ws !== socket) return
         this.handlers?.onSocketError?.('heartbeat timeout')
-        this.ws?.close()
+        socket.close()
       }, this.HEARTBEAT_TIMEOUT_MS)
     } catch {
       this.handlers?.onSocketError?.('heartbeat send failed')
-      this.ws.close()
+      socket.close()
     }
   }
 
@@ -199,10 +206,12 @@ export class ChatSocket {
     this.clearReconnectTimer()
     const delay = Math.min(this.RECONNECT_BASE_DELAY_MS * 2 ** this.reconnectAttempt, this.RECONNECT_MAX_DELAY_MS)
     this.reconnectAttempt += 1
-    this.reconnectTimer = window.setTimeout(() => {
-      this.emitStatus('reconnecting')
+    const timer = window.setTimeout(() => {
+      if (this.reconnectTimer !== timer || this.manualClose) return
+      this.reconnectTimer = null
       this.openSocket()
     }, delay)
+    this.reconnectTimer = timer
   }
 
   private clearReconnectTimer() {

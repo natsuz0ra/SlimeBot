@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Key } from "ink";
-import { shouldInsertNewlineOnEnter } from "./useTextInput.js";
+import { navigatePromptHistory, shouldInsertNewlineOnEnter } from "./useTextInput.js";
 
 function key(overrides: Partial<Key> = {}): Key {
   return {
@@ -53,4 +53,17 @@ test("multiline input with submit handler submits on plain Enter", () => {
 test("single line input never inserts newline", () => {
   const shouldInsert = shouldInsertNewlineOnEnter(false, false, key({ ctrl: true }), "\n");
   assert.equal(shouldInsert, false);
+});
+
+test("prompt history navigates chronologically and restores the original draft and caret", () => {
+  const prompts = ["first", "second\nline"];
+  const newest = navigatePromptHistory(prompts, undefined, -1, "unsent draft", 6)!;
+  assert.equal(newest.value, "second\nline");
+  assert.equal(newest.offset, newest.value.length);
+  const oldest = navigatePromptHistory(prompts, newest.history, -1, newest.value, newest.offset)!;
+  assert.equal(oldest.value, "first");
+  assert.equal(navigatePromptHistory(prompts, oldest.history, -1, "first", 5), undefined);
+  const again = navigatePromptHistory(prompts, oldest.history, 1, "first", 5)!;
+  assert.deepEqual(navigatePromptHistory(prompts, again.history, 1, again.value, again.offset), { value: "unsent draft", offset: 6 });
+  assert.equal(navigatePromptHistory([], undefined, -1, "", 0), undefined);
 });

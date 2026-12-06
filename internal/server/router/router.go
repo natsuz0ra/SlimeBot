@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"slimebot/internal/auth"
+	"slimebot/internal/constants"
 	"slimebot/internal/server/controller"
 	"slimebot/internal/server/middleware"
 	"slimebot/internal/server/ws"
@@ -22,10 +24,20 @@ type RouterConfig struct {
 	// CLIToken authenticates the CLI bridge on loopback.
 	CLIToken string
 	// Headless, if true, skips SPA static file routes.
-	Headless bool
-	Daemon   bool
-	// DesktopToken authenticates only the desktop-owned loopback server.
+	Headless     bool
+	Daemon       bool
 	DesktopToken string
+	DesktopFiles fs.FS
+	Host         HostController
+}
+
+type HostController interface {
+	Heartbeat(http.ResponseWriter, *http.Request)
+	Release(http.ResponseWriter, *http.Request)
+	RegisterBrowser(http.ResponseWriter, *http.Request)
+	UnregisterBrowser(http.ResponseWriter, *http.Request)
+	Shutdown(http.ResponseWriter, *http.Request)
+	DesktopAttached() bool
 }
 
 // New builds the HTTP router with REST and WebSocket routes.
@@ -39,8 +51,18 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 	})
 
 	authmw := []func(http.Handler) http.Handler{middleware.RequireLocalToken(rc.CLIToken, rc.DesktopToken)}
-	if rc.Daemon {
+	shared := rc.CLIToken != "" && (rc.Daemon || rc.DesktopToken != "")
+	if shared {
 		authmw = append(authmw, middleware.DaemonCLIWorkspace)
+	}
+	if rc.Host != nil {
+		local := r.With(middleware.RequireLocalToken(rc.CLIToken, rc.DesktopToken))
+		local.Post("/api/host/clients", rc.Host.Heartbeat)
+		local.Delete("/api/host/clients/{clientId}", rc.Host.Release)
+		desktop := r.With(middleware.RequireLocalToken("", rc.DesktopToken))
+		desktop.Put("/api/desktop/browser-bridge", rc.Host.RegisterBrowser)
+		desktop.Delete("/api/desktop/browser-bridge", rc.Host.UnregisterBrowser)
+		desktop.Post("/api/host/shutdown", rc.Host.Shutdown)
 	}
 
 	// REST API
@@ -54,7 +76,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 		})
 
 		api.With(authmw...).Route("/", func(api chi.Router) {
-			if rc.Daemon {
+			if shared {
 				api.Get("/daemon/status", adapt(httpController.GetDaemonStatus))
 			}
 			api.Get("/sessions/search", adapt(httpController.SearchChats))
@@ -123,7 +145,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Delete("/terminal/sessions/{id}", adapt(httpController.DeleteTerminal))
 			api.Get("/voice/status", adapt(httpController.GetVoiceStatus))
 			api.Put("/voice/settings", adapt(httpController.UpdateVoiceSettings))
-			api.Post("/voice/transcribe", adapt(httpController.TranscribeVoice))
+			api.Post("/voice/finalize", adapt(httpController.FinalizeVoiceText))
 			api.Post("/settings/proxy/test", adapt(httpController.TestProxyConnection))
 			api.Get("/scheduled-tasks", adapt(httpController.ListScheduledTasks))
 			api.Get("/scheduled-tasks/delivery-targets", adapt(httpController.ListScheduledTaskDeliveryTargets))
@@ -143,6 +165,14 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Get("/update/job", adapt(httpController.GetUpdateJob))
 			if rc.DesktopToken == "" {
 				api.Post("/update/apply", adapt(httpController.ApplyUpdate))
+			} else if rc.Host != nil {
+				api.Post("/update/apply", func(w http.ResponseWriter, r *http.Request) {
+					if constants.ClientSurfaceFromContext(r.Context()) != constants.ClientSurfaceCLI || rc.Host.DesktopAttached() {
+						http.NotFound(w, r)
+						return
+					}
+					adapt(httpController.ApplyUpdate)(w, r)
+				})
 			}
 			api.Get("/agents-instructions", adapt(httpController.GetAgentsInstructions))
 			api.Put("/agents-instructions", adapt(httpController.UpdateAgentsInstructions))
@@ -196,9 +226,26 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 		wsController.Chat(w, req)
 	})
 
-	// SPA static files (skipped in headless mode)
-	if !rc.Headless {
-		r.Get("/*", serveSPA(staticFS))
+	// Explicit daemons serve the renderer only to authenticated Desktop requests.
+	if !rc.Headless || rc.Host != nil {
+		r.Get("/*", func(w http.ResponseWriter, req *http.Request) {
+			desktop := middleware.HasDesktopToken(req, rc.DesktopToken)
+			if !auth.IsLocalhost(req) || (rc.Headless && !desktop) {
+				http.NotFound(w, req)
+				return
+			}
+			files := staticFS
+			if desktop && rc.DesktopFiles != nil {
+				if _, err := fs.Stat(rc.DesktopFiles, "index.html"); err == nil {
+					files = rc.DesktopFiles
+				}
+			}
+			if files == nil {
+				http.NotFound(w, req)
+				return
+			}
+			serveSPA(files)(w, req)
+		})
 	}
 
 	return r

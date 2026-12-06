@@ -31,15 +31,13 @@ func DaemonCLIWorkspace(next http.Handler) http.Handler {
 func RequireLocalToken(cliToken, desktopToken string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if HasDesktopToken(r, desktopToken) {
+				ctx := context.WithValue(r.Context(), constants.ContextAuthUsername, "desktop")
+				next.ServeHTTP(w, r.WithContext(constants.WithClientSurface(ctx, constants.ClientSurfaceWeb)))
+				return
+			}
 			if auth.IsLocalhost(r) {
-				if desktopToken != "" {
-					token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-					if bearer && subtle.ConstantTimeCompare([]byte(token), []byte(desktopToken)) == 1 {
-						ctx := context.WithValue(r.Context(), constants.ContextAuthUsername, "desktop")
-						next.ServeHTTP(w, r.WithContext(constants.WithClientSurface(ctx, constants.ClientSurfaceWeb)))
-						return
-					}
-				} else if cliToken != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CLI-Token")), []byte(cliToken)) == 1 {
+				if cliToken != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CLI-Token")), []byte(cliToken)) == 1 {
 					ctx := context.WithValue(r.Context(), constants.ContextAuthUsername, "admin")
 					next.ServeHTTP(w, r.WithContext(constants.WithClientSurface(ctx, constants.ClientSurfaceCLI)))
 					return
@@ -48,4 +46,10 @@ func RequireLocalToken(cliToken, desktopToken string) func(http.Handler) http.Ha
 			apierrors.WriteJSONError(w, http.StatusUnauthorized, apierrors.APIError{Message: "Unauthorized."})
 		})
 	}
+}
+
+func HasDesktopToken(r *http.Request, desktopToken string) bool {
+	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return desktopToken != "" && bearer && auth.IsLocalhost(r) &&
+		subtle.ConstantTimeCompare([]byte(token), []byte(desktopToken)) == 1
 }

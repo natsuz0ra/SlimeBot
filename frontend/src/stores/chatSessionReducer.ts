@@ -201,6 +201,7 @@ function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
       const batch = next.replyBatches.find(item => item.id === existing.id)!
       const nextAssistant = cloneMessage(next, assistant.id)!
       nextAssistant.content = ''
+      nextAssistant.assistantTurnId = event.meta?.turnId
       batch.timeline = []
       batch.toolCalls = []
       batch.teamRuns = []
@@ -221,6 +222,7 @@ function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
     sessionId: event.sessionId,
     role: 'assistant',
     content: '',
+    assistantTurnId: event.meta?.turnId,
     createdAt: new Date(deps.now()).toISOString(),
   }]
   clearAssistantError(next, assistantMessageId)

@@ -38,7 +38,7 @@ module.exports = {
       NSMicrophoneUsageDescription: 'SlimeBot uses the microphone to transcribe voice input into the chat composer.',
     },
     singleArchFiles: 'node_modules/{@transcribe-cpp,@koromix}/**',
-    x64ArchFiles: 'Contents/Resources/bin/vendor/ripgrep/**',
+    x64ArchFiles: 'Contents/Resources/{bin/vendor/ripgrep/**,app.asar.unpacked/node_modules/{@transcribe-cpp,@koromix,koffi,transcribe-cpp}/**}',
     target: ['dmg'],
   },
   win: {

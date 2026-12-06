@@ -45,7 +45,8 @@ func newVoiceService(store *configstore.Store, chat *chatsvc.ChatService, factor
 		}
 		input, _ := json.Marshal(map[string]string{"transcript": transcript, "draftExcerpt": draft})
 		var text strings.Builder
-		_, err = provider.StreamChatWithTools(ctx, config, []llm.ChatMessage{
+		ctx = llm.WithPrivacyScope(ctx, "", "", "voice_cleanup")
+		result, err := provider.StreamChatWithTools(ctx, config, []llm.ChatMessage{
 			{Role: "system", Content: system},
 			{Role: "user", Content: string(input)},
 		}, nil, llm.StreamCallbacks{OnChunk: func(chunk string) error {
@@ -55,6 +56,12 @@ func newVoiceService(store *configstore.Store, chat *chatsvc.ChatService, factor
 			text.WriteString(chunk)
 			return nil
 		}})
+		if err == nil && text.Len() == 0 && result != nil {
+			if len(result.AssistantMessage.Content) > 24000 {
+				return "", errors.New("voice cleanup output is too long")
+			}
+			return result.AssistantMessage.Content, nil
+		}
 		return text.String(), err
 	})
 	return service

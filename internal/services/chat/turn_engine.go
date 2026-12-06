@@ -228,6 +228,7 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 	var planCompleted bool
 	var latestUsage llmsvc.TokenUsage
 	answer, err := s.agent.RunAgentLoop(ctx, state.modelConfig, sessionID, state.contextMessages, state.enabledMCPConfigs, activatedSkills, agentCallbacks, AgentLoopOptions{
+		allowBrowser:    state.session.Kind == domain.SessionKindChat && len(state.backgroundInput) == 0,
 		PlatformOrigin:  turn.request.PlatformOrigin,
 		Cooperative:     cooperative,
 		steering:        func() *turnInbox { v, _ := ctx.Value(turnInboxKey{}).(*turnInbox); return v }(),

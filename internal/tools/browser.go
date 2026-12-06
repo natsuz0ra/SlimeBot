@@ -3,6 +3,9 @@ package tools
 import (
 	"context"
 	"fmt"
+	"strings"
+
+	sandboxpolicy "slimebot/internal/sandbox"
 )
 
 // BrowserService operates on the session selected by the turn runtime.
@@ -69,6 +72,23 @@ func browserSchema(kind string, attributes ...any) map[string]any {
 }
 
 func (b browserTool) Execute(ctx context.Context, command string, params map[string]any) (*ExecuteResult, error) {
+	if policy, ok := sandboxpolicy.FromContext(ctx); ok {
+		if !policy.Network().Enabled {
+			return &ExecuteResult{Error: "Sandbox network is disabled."}, nil
+		}
+		if command == "open" || command == "navigate" {
+			if address, ok := params["url"].(string); ok && strings.TrimSpace(address) != "" {
+				address = strings.TrimSpace(address)
+				lower := strings.ToLower(address)
+				if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+					address = "https://" + address
+				}
+				if err := policy.CheckNetworkURL(address); err != nil {
+					return &ExecuteResult{Error: err.Error()}, nil
+				}
+			}
+		}
+	}
 	runtime := turnToolRuntimeFromContext(ctx)
 	if runtime.Browser == nil || runtime.SessionID == "" {
 		return &ExecuteResult{Error: "The built-in browser is unavailable without a connected SlimeBot Desktop window and conversation."}, nil

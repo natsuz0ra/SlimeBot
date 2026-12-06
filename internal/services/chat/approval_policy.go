@@ -109,24 +109,24 @@ var dangerousCommandRules = []commandRiskRule{
 }
 
 var sensitiveFileNames = map[string]struct{}{
-	".env":            {},
-	".npmrc":          {},
-	".netrc":          {},
-	".pypirc":         {},
-	".pgpass":         {},
+	".env":             {},
+	".npmrc":           {},
+	".netrc":           {},
+	".pypirc":          {},
+	".pgpass":          {},
 	".git-credentials": {},
-	".bashrc":         {},
-	".zshrc":          {},
-	".profile":        {},
-	".bash_profile":   {},
-	".zprofile":       {},
-	".zshenv":         {},
-	"id_rsa":          {},
-	"id_ed25519":      {},
-	"id_ecdsa":        {},
+	".bashrc":          {},
+	".zshrc":           {},
+	".profile":         {},
+	".bash_profile":    {},
+	".zprofile":        {},
+	".zshenv":          {},
+	"id_rsa":           {},
+	"id_ed25519":       {},
+	"id_ecdsa":         {},
 	"id_dsa":           {},
-	"authorized_keys": {},
-	"known_hosts":     {},
+	"authorized_keys":  {},
+	"known_hosts":      {},
 }
 
 func classifyToolActionRisk(invocation resolvedToolInvocation, params map[string]any, workingDir string) (toolRiskTier, string) {
@@ -147,6 +147,13 @@ func classifyToolActionRisk(invocation resolvedToolInvocation, params map[string
 		return classifyFileMutationRisk(params, workingDir)
 	case constants.ScheduleToolName:
 		return toolRiskReview, "scheduled task modification"
+	case "browser":
+		switch invocation.command {
+		case "status", "snapshot", "wait_for":
+			return toolRiskSafe, ""
+		default:
+			return toolRiskReview, "desktop browser automation action"
+		}
 	case "computer":
 		switch invocation.command {
 		case "observe", "list_windows", "list_apps", "wait":

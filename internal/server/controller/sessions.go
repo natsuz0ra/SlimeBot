@@ -148,6 +148,10 @@ func (h *HTTPController) SetBrowserSessionDiscard(discard func(string) error) {
 	h.browserSessionDiscard = discard
 }
 
+func (h *HTTPController) SetTurnLearningCleanup(forget func(string)) {
+	h.forgetTurnLearning = forget
+}
+
 // DeleteSession deletes a session and related rows.
 func (h *HTTPController) DeleteSession(c WebContext) {
 	id := c.Param("id")
@@ -172,7 +176,7 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 		}
 		h.checkpoints.CancelBackground(id)
 	}
-	mappingSessions := []string{id}
+	relatedSessions := []string{id}
 	if h.cooperative != nil {
 		as, err := h.cooperative.Store.ListAgentArtifacts(ctx, id)
 		if err != nil {
@@ -186,19 +190,19 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 				return
 			}
 		}
-		if h.privacy != nil {
+		if h.privacy != nil || h.browserSessionDiscard != nil {
 			agents, err := h.cooperative.Store.ListAgents(ctx, id)
 			if err != nil {
 				jsonInternalError(c, err)
 				return
 			}
 			for _, agent := range agents {
-				mappingSessions = append(mappingSessions, agent.SessionID)
+				relatedSessions = append(relatedSessions, agent.SessionID)
 			}
 		}
 	}
 	if h.privacy != nil {
-		for _, sessionID := range mappingSessions {
+		for _, sessionID := range relatedSessions {
 			if err := h.privacy.DestroySession(sessionID); err != nil {
 				jsonInternalError(c, err)
 				return
@@ -209,14 +213,19 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 		jsonInternalError(c, err)
 		return
 	}
+	if h.forgetTurnLearning != nil {
+		h.forgetTurnLearning(id)
+	}
 	if h.browserSessionDiscard != nil {
-		if err := h.browserSessionDiscard(id); err != nil {
-			logging.Warn("session_browser_cleanup_failed", "session", id, "err", err)
+		for _, sessionID := range relatedSessions {
+			if err := h.browserSessionDiscard(sessionID); err != nil {
+				logging.Warn("session_browser_cleanup_failed", "session", sessionID, "err", err)
+			}
 		}
 	}
 	if h.privacy != nil {
 		// Invalidate auxiliary requests that may have started before the DB commit.
-		for _, sessionID := range mappingSessions {
+		for _, sessionID := range relatedSessions {
 			if err := h.privacy.DestroySession(sessionID); err != nil {
 				logging.Warn("session_privacy_cleanup_failed", "session", sessionID, "err", err)
 			}

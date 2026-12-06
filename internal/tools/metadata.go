@@ -62,6 +62,10 @@ var metadataByTool = map[string]ToolMetadata{
 		Name:              "file_write",
 		ApprovalSensitive: true,
 	},
+	"browser": {
+		Name:              "browser",
+		ApprovalSensitive: true,
+	},
 	"computer": {
 		Name:              "computer",
 		ApprovalSensitive: true,

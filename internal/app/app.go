@@ -431,6 +431,7 @@ func wireHTTPController(core *Core) *controller.HTTPController {
 	httpController.SetScheduleService(core.ScheduleService)
 	httpController.SetTaskCenterService(core)
 	httpController.SetBackgroundTaskService(core.ChatService)
+	httpController.SetTurnLearningCleanup(core.ChatService.ForgetTurnLearning)
 	httpController.SetUsageService(core.UsageService)
 	httpController.SetPrivacyService(core.PrivacyService)
 	httpController.SetComputerService(core.ComputerService)

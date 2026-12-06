@@ -198,3 +198,46 @@ func TestVoiceFinalizeRejectsDisabledAndOversizedText(t *testing.T) {
 		t.Fatalf("oversized finalization: %v", err)
 	}
 }
+
+func TestVoiceSettingsNormalizeEmptyListsAndValidateStoredOptions(t *testing.T) {
+	store := testStore{}
+	service := New(store)
+	project := t.TempDir()
+	key, err := projectSettingKey(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store[keyOptions] = `{"microphonePriority":null,"vocabulary":null}`
+	store[key] = "null"
+	for _, scope := range [][]string{nil, {project}} {
+		status, err := service.Status(t.Context(), scope...)
+		if err != nil || status.Options.MicrophonePriority == nil || status.Options.Vocabulary == nil || status.ProjectVocabulary == nil {
+			t.Fatalf("invalid empty lists in status %+v: %v", status, err)
+		}
+	}
+
+	options := defaultOptions()
+	options.Vocabulary = nil
+	options.MicrophonePriority = nil
+	var empty []Word
+	err = service.UpdateSettings(t.Context(), UpdateInput{Options: &options, Project: project, ProjectVocabulary: &empty})
+	if err != nil || !strings.Contains(store[keyOptions], `"microphonePriority":[]`) ||
+		!strings.Contains(store[keyOptions], `"vocabulary":[]`) || store[key] != "" {
+		t.Fatalf("empty settings %+v: %v", store, err)
+	}
+
+	options.Vocabulary = []Word{{Term: "SlimeBot", Alias: "  "}}
+	if err := service.UpdateSettings(t.Context(), UpdateInput{Options: &options}); !errors.Is(err, apperrors.ErrInvalidInput) {
+		t.Fatalf("whitespace alias accepted: %v", err)
+	}
+	store[keyOptions] = `{"gesture":"corrupt"}`
+	if _, err := service.Status(t.Context()); err == nil {
+		t.Fatal("invalid saved options were accepted")
+	}
+}
+
+func TestRemoveFillerEndsAtASCIIPeriod(t *testing.T) {
+	if result := removeSpeechFillers("Um. Keep this.", "en", ""); result != "Keep this." {
+		t.Fatalf("unexpected filler cleanup: %q", result)
+	}
+}

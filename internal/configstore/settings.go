@@ -171,6 +171,8 @@ func (d *document) setSetting(key, value string) error {
 		if field.group != "" {
 			d.Settings[field.group] = jsonValue(group)
 		}
+	} else if value == "" && strings.HasPrefix(key, "voice_project_vocabulary_") {
+		delete(extra, key)
 	} else {
 		extra[key] = jsonValue(value)
 	}

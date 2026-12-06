@@ -30,6 +30,7 @@ func (h *HTTPController) UpdateVoiceSettings(c WebContext) {
 		return
 	}
 	var input voicesvc.UpdateInput
+	c.Request().Body = http.MaxBytesReader(c.Writer(), c.Request().Body, 768<<10)
 	if !bindJSONOrBadRequest(c, &input, "Invalid voice input settings.") {
 		return
 	}

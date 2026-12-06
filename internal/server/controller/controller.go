@@ -150,6 +150,7 @@ type HTTPController struct {
 	checkpoints      fileCheckpointService
 
 	browserSessionDiscard func(string) error
+	forgetTurnLearning    func(string)
 }
 
 func (h *HTTPController) SetPlatformManager(manager *platforms.Manager) {

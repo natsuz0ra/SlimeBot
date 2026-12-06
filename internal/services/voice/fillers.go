@@ -54,7 +54,7 @@ func removeSpeechFillers(text, language, correctionCue string) string {
 		start, end := match[0], match[1]
 		before, beforeSize := utf8.DecodeLastRuneInString(text[:start])
 		value := text[start:end]
-		word := strings.TrimRight(value, ",，。")
+		word := strings.TrimRight(value, ",，.。")
 		after, afterSize := utf8.DecodeRuneInString(text[start+len(word):])
 		bounded := func(r rune) bool { return unicode.In(r, unicode.L, unicode.N, unicode.Pc) }
 		if (beforeSize > 0 && bounded(before)) || (afterSize > 0 && bounded(after)) || (cue != "" && strings.EqualFold(word, cue)) {

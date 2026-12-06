@@ -128,10 +128,11 @@ func (s *Service) readProjectVocabulary(ctx context.Context, project string) ([]
 	}
 	options := defaultOptions()
 	options.Vocabulary = words
+	options.normalizeSlices()
 	if err := validateOptions(options); err != nil {
 		return nil, errors.New("invalid saved project voice vocabulary")
 	}
-	return words, nil
+	return options.Vocabulary, nil
 }
 
 func (s *Service) readSettings(ctx context.Context) (settings, error) {
@@ -152,7 +153,7 @@ func (s *Service) readSettings(ctx context.Context) (settings, error) {
 			values[key] = value
 		}
 	}
-	cfg := settings{enabled: true, language: "auto", model: strings.TrimSpace(values[keyModel]), options: defaultOptions()}
+	cfg := settings{enabled: true, language: "auto", model: strings.TrimSpace(values[keyModel]), options: defaultOptions(), projectVocabulary: []Word{}}
 	if enabled, err := strconv.ParseBool(values[keyEnabled]); err == nil {
 		cfg.enabled = enabled
 	}
@@ -161,8 +162,9 @@ func (s *Service) readSettings(ctx context.Context) (settings, error) {
 			return settings{}, errors.New("invalid saved voice options")
 		}
 	}
-	if cfg.options.Vocabulary == nil {
-		cfg.options.Vocabulary = []Word{}
+	cfg.options.normalizeSlices()
+	if err := validateOptions(cfg.options); err != nil {
+		return settings{}, errors.New("invalid saved voice options")
 	}
 	if language := strings.TrimSpace(values[keyLanguage]); language != "" {
 		cfg.language = language
@@ -214,11 +216,14 @@ func (s *Service) UpdateSettings(ctx context.Context, input UpdateInput) error {
 		if err := validateOptions(options); err != nil {
 			return err
 		}
-		raw, err := json.Marshal(*input.ProjectVocabulary)
-		if err != nil {
-			return err
+		values[projectKey] = ""
+		if len(options.Vocabulary) > 0 {
+			raw, err := json.Marshal(options.Vocabulary)
+			if err != nil {
+				return err
+			}
+			values[projectKey] = string(raw)
 		}
-		values[projectKey] = string(raw)
 	}
 	if input.Enabled != nil {
 		values[keyEnabled] = strconv.FormatBool(*input.Enabled)
@@ -227,10 +232,12 @@ func (s *Service) UpdateSettings(ctx context.Context, input UpdateInput) error {
 		return fmt.Errorf("%w: voice recognition is local only", apperrors.ErrInvalidInput)
 	}
 	if input.Options != nil {
-		if err := validateOptions(*input.Options); err != nil {
+		options := *input.Options
+		options.normalizeSlices()
+		if err := validateOptions(options); err != nil {
 			return err
 		}
-		raw, err := json.Marshal(input.Options)
+		raw, err := json.Marshal(options)
 		if err != nil {
 			return err
 		}

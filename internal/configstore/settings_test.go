@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"slimebot/internal/constants"
@@ -151,4 +152,14 @@ func TestSettingMapping(t *testing.T) {
 	checkEqual(t, true, on)
 	checkErr(t, store.SetSetting(ctx, constants.SettingDefaultModel, ""))
 	checkEqual(t, 0, len(readConfig(t, path).DefaultModel))
+}
+
+func TestEmptyProjectVoiceVocabularyRemovesExtraKey(t *testing.T) {
+	path := filepath.Join(configTestDir(t), "config.json")
+	store, err := Open(path, nil)
+	checkErr(t, err)
+	key := "voice_project_vocabulary_" + strings.Repeat("a", 64)
+	checkErr(t, store.SetSettings(t.Context(), map[string]string{key: `[{"term":"SlimeBot"}]`, "custom.flag": "keep"}))
+	checkErr(t, store.SetSettings(t.Context(), map[string]string{key: ""}))
+	checkJSON(t, `{"custom.flag":"keep"}`, string(readConfig(t, path).Settings["extra"]))
 }

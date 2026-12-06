@@ -42,6 +42,15 @@ func defaultOptions() Options {
 	return Options{Gesture: "both", Shortcut: "mod+shift+d", FilterSilence: true, Preview: true, Acceleration: "auto", Idle: "5min", MicrophonePriority: []string{}, Vocabulary: []Word{}}
 }
 
+func (options *Options) normalizeSlices() {
+	if options.MicrophonePriority == nil {
+		options.MicrophonePriority = []string{}
+	}
+	if options.Vocabulary == nil {
+		options.Vocabulary = []Word{}
+	}
+}
+
 func validateOptions(options Options) error {
 	fail := fmt.Errorf("%w: invalid voice recognition options", apperrors.ErrInvalidInput)
 	switch options.Gesture {
@@ -69,7 +78,8 @@ func validateOptions(options Options) error {
 		}
 	}
 	for _, word := range options.Vocabulary {
-		if strings.TrimSpace(word.Term) == "" || !validField(word.Term, 128) || !validField(word.Alias, 128) || len(word.Aliases) > 8 {
+		if strings.TrimSpace(word.Term) == "" || !validField(word.Term, 128) || !validField(word.Alias, 128) ||
+			(word.Alias != "" && strings.TrimSpace(word.Alias) == "") || len(word.Aliases) > 8 {
 			return fail
 		}
 		for _, alias := range word.Aliases {

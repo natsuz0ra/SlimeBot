@@ -207,7 +207,7 @@ func BuildToolDefs() []llmsvc.ToolDef {
 }
 
 // buildRuntimeToolDefs merges built-in, skill, and MCP tools and returns MCP name mapping.
-func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domain.MCPConfig, depth int) ([]llmsvc.ToolDef, map[string]mcp.ToolMeta, error) {
+func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domain.MCPConfig, depth int, allowBrowser bool) ([]llmsvc.ToolDef, map[string]mcp.ToolMeta, error) {
 	cacheKey := buildToolDefsCacheKey(configs, depth)
 	surface := constants.ClientSurfaceFromContext(ctx)
 	if surface != "" {
@@ -231,7 +231,8 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	} else {
 		cacheKey += "|memory:nil"
 	}
-	if a.browser != nil {
+	browserAvailable := a.browser != nil && depth == 0 && allowBrowser
+	if browserAvailable {
 		cacheKey += "|browser"
 	}
 	if defs, metaByFunc, ok := a.getCachedToolDefs(cacheKey); ok {
@@ -244,7 +245,7 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	if !memoryToolsEnabled {
 		defs = filterToolDefsByToolName(defs, constants.MemoryToolName)
 	}
-	if a.browser == nil {
+	if !browserAvailable {
 		defs = filterToolDefsByToolName(defs, "browser")
 	}
 	metaByFunc := make(map[string]mcp.ToolMeta)
@@ -430,7 +431,10 @@ func (a *AgentService) RunAgentLoop(
 	if scope.SessionID != sessionID {
 		ctx = llmsvc.WithPrivacyScope(ctx, sessionID, scope.RequestID, "agent")
 	}
-	toolDefs, mcpToolMeta, err := a.buildRuntimeToolDefs(ctx, mcpConfigs, opts.Depth)
+	browserAvailable := a.browser != nil && opts.allowBrowser && opts.Depth == 0 &&
+		scope.Source != "background" && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceWeb &&
+		!constants.IsMessagePlatformSessionID(sessionID)
+	toolDefs, mcpToolMeta, err := a.buildRuntimeToolDefs(ctx, mcpConfigs, opts.Depth, browserAvailable)
 	if err != nil {
 		return "", fmt.Errorf("failed to load MCP tools: %w", err)
 	}
@@ -485,6 +489,9 @@ func (a *AgentService) RunAgentLoop(
 		toolDefs = append(toolDefs, planTools...)
 	}
 	toolDefs, unavailableTools := contextRun.PinTools(toolDefs)
+	if !browserAvailable {
+		toolDefs = filterToolDefsByToolName(toolDefs, "browser")
+	}
 	var finalAnswer strings.Builder
 
 	if opts.Depth > 0 {
@@ -505,6 +512,9 @@ func (a *AgentService) RunAgentLoop(
 		runtime:          a.newTurnToolRuntime(ctx, sessionID, opts.SandboxPolicy, activatedSkills),
 	}
 	dispatcher.runtime.PlatformOrigin = opts.PlatformOrigin
+	if browserAvailable {
+		dispatcher.runtime.Browser = a.browser
+	}
 
 	appendChanges := func(changes []SteeringMessage) error {
 		for _, change := range changes {

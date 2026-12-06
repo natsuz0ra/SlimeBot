@@ -16,10 +16,13 @@ import (
 	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
 	memorysvc "slimebot/internal/services/memory"
+	"slimebot/internal/services/privacy"
 )
 
 var doNotRemember = regexp.MustCompile(`(?i)(别|不要|不用|无需|禁止).{0,8}(记住|记下来|写入记忆|保存.{0,6}(记忆|画像|偏好))|(do not|don't|never) (remember|(?:save|store).{0,16}(memory|preference|profile))`)
 var memoryPrivateValue = regexp.MustCompile(`(?i)(?:password|api[_ -]?key|secret|access[_ -]?token|密码|密钥)\s*[:=：]|bearer\s+[a-z0-9._-]{12,}|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
+
+var errMemoryReviewBudget = errors.New("memory review exceeds the model input budget")
 
 type memoryReviewChange struct {
 	Target   domain.MemoryTarget `json:"target"`
@@ -33,16 +36,34 @@ func (s *ChatService) reviewMemoryTurns(parent context.Context, store domain.Cha
 	const turnsPerReview = 6
 	for len(turns) > 0 {
 		size := min(turnsPerReview, len(turns))
-		if err := s.reviewMemoryBatch(parent, store, sessionID, turns[:size]); err != nil {
+		if pending, err := s.reviewMemoryBatch(parent, store, sessionID, turns[:size]); err != nil {
 			logging.Warn("memory_review_failed", "session", sessionID, "err", err)
-			return turns
+			return append(pending, turns[size:]...)
 		}
 		turns = turns[size:]
 	}
 	return nil
 }
 
-func (s *ChatService) reviewMemoryBatch(parent context.Context, store domain.ChatLearningStore, sessionID string, turns []learningTurn) error {
+func (s *ChatService) reviewMemoryBatch(parent context.Context, store domain.ChatLearningStore, sessionID string, turns []learningTurn) ([]learningTurn, error) {
+	err := s.reviewMemoryBatchOnce(parent, store, sessionID, turns)
+	if err == nil {
+		return nil, nil
+	}
+	if !errors.Is(err, errMemoryReviewBudget) && !errors.Is(err, privacy.ErrBlocked) {
+		return turns, err
+	}
+	if len(turns) == 1 {
+		return nil, nil
+	}
+	first, second := turns[:len(turns)/2], turns[len(turns)/2:]
+	if pending, err := s.reviewMemoryBatch(parent, store, sessionID, first); err != nil {
+		return append(pending, second...), err
+	}
+	return s.reviewMemoryBatch(parent, store, sessionID, second)
+}
+
+func (s *ChatService) reviewMemoryBatchOnce(parent context.Context, store domain.ChatLearningStore, sessionID string, turns []learningTurn) error {
 	last := turns[len(turns)-1]
 	ctx, cancel := context.WithTimeout(llmsvc.WithPrivacyScope(parent, sessionID, last.requestID, "memory"), 45*time.Second)
 	defer cancel()
@@ -80,19 +101,34 @@ func (s *ChatService) reviewMemoryBatch(parent context.Context, store domain.Cha
 	if len(transcript) == 0 {
 		return nil
 	}
-	if !snapshot.MemoryUserProfileEnabled {
-		snapshot.User.Entries = nil
+	protectEntries := func(entries []string) ([]string, error) {
+		protected := slices.Clone(entries)
+		for i, entry := range protected {
+			value, err := s.providerFactory.ProtectText(ctx, last.model, entry)
+			if err != nil {
+				return nil, err
+			}
+			protected[i] = value
+		}
+		return protected, nil
+	}
+	memoryEntries, err := protectEntries(snapshot.Memory.Entries)
+	if err != nil {
+		return err
+	}
+	var userEntries []string
+	if snapshot.MemoryUserProfileEnabled {
+		userEntries, err = protectEntries(snapshot.User.Entries)
+		if err != nil {
+			return err
+		}
 	}
 	payload, err := json.Marshal(struct {
 		Turns          []transcriptTurn `json:"turns"`
 		ExistingMemory []string         `json:"memory"`
 		ExistingUser   []string         `json:"user"`
 		UserEnabled    bool             `json:"user_enabled"`
-	}{transcript, snapshot.Memory.Entries, snapshot.User.Entries, snapshot.MemoryUserProfileEnabled})
-	if err != nil {
-		return err
-	}
-	input, err := s.providerFactory.ProtectText(ctx, last.model, string(payload))
+	}{transcript, memoryEntries, userEntries, snapshot.MemoryUserProfileEnabled})
 	if err != nil {
 		return err
 	}
@@ -105,20 +141,13 @@ Return only a JSON array (at most 6 items), or [] if nothing is worth saving.
 Each item has target ("memory" for confirmed durable project facts or "user" for enduring user preferences, habits or profile facts), text (a concise factual sentence), previous (the exact existing entry to replace, or ""), turn (the numbered source), and quote (an exact quote from that turn's user message).
 Use the user's own words as evidence. Never infer preferences from the assistant's words, one-off requests, examples, roleplay, or quoted third-party text. Skip temporary progress, sensitive personal information, identifiers, credentials, and unconfirmed conclusions. Qualify project conventions by the project name when clear. Skip user items when user_enabled is false.
 Compare existing entries by meaning. Leave equivalent entries alone and replace an existing entry only when user evidence corrects, changes, or meaningfully clarifies it. Never request deletion. Keep the language of the user's evidence.`
-	messages := []llmsvc.ChatMessage{{Role: "system", Content: reviewPrompt}, {Role: "user", Content: input}}
+	messages := []llmsvc.ChatMessage{{Role: "system", Content: reviewPrompt}, {Role: "user", Content: string(payload)}}
 	budget, err := contextsvc.RequestBudget(model)
 	if err != nil {
 		return err
 	}
 	if contextsvc.Estimate(messages, nil) > budget.HardInput {
-		if len(turns) == 1 {
-			return fmt.Errorf("memory review exceeds the model input budget")
-		}
-		midpoint := len(turns) / 2
-		if err := s.reviewMemoryBatch(parent, store, sessionID, turns[:midpoint]); err != nil {
-			return err
-		}
-		return s.reviewMemoryBatch(parent, store, sessionID, turns[midpoint:])
+		return errMemoryReviewBudget
 	}
 	provider, err := s.providerFactory.ResolveProvider(model.Provider)
 	if err != nil {
@@ -184,7 +213,8 @@ func validMemoryReviewChange(change memoryReviewChange, turn learningTurn, snaps
 	text, quote := strings.TrimSpace(change.Text), strings.TrimSpace(change.Quote)
 	if text == "" || utf8.RuneCountInString(text) > 400 || utf8.RuneCountInString(quote) < 4 ||
 		!strings.Contains(turn.goal, quote) || doNotRemember.MatchString(turn.goal) ||
-		strings.Contains(text, "{{SB_") || memoryPrivateValue.MatchString(text) || memoryPrivateValue.MatchString(quote) {
+		strings.Contains(text, "{{SB_") || strings.Contains(quote, "{{SB_") ||
+		strings.Contains(change.Previous, "{{SB_") || memoryPrivateValue.MatchString(text) || memoryPrivateValue.MatchString(quote) {
 		return false
 	}
 	var entries []string

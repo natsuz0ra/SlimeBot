@@ -32,6 +32,33 @@ func TestCreateSession_ReturnsBadRequestForMalformedJSON(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionClearsTurnLearningAfterCommit(t *testing.T) {
+	ctx := t.Context()
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "session_learning_cleanup"))
+	t.Cleanup(func() { _ = repo.Close() })
+	session, err := repo.CreateSession(ctx, "queued learning")
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := NewHTTPController(sessionsvc.NewSessionService(repo), nil, nil, nil, nil, nil, nil, nil, nil)
+	var forgotten []string
+	controller.SetTurnLearningCleanup(func(id string) {
+		forgotten = append(forgotten, id)
+		if _, err := repo.GetSessionByID(ctx, id); !errors.Is(err, apperrors.ErrNotFound) {
+			t.Errorf("learning cleanup ran before deletion committed: %v", err)
+		}
+	})
+	router := chi.NewRouter()
+	router.Delete("/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		controller.DeleteSession(NewChiContext(w, r))
+	})
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/sessions/"+session.ID, nil))
+	if response.Code != http.StatusNoContent || len(forgotten) != 1 || forgotten[0] != session.ID {
+		t.Fatalf("delete status = %d, learning cleanup calls = %v", response.Code, forgotten)
+	}
+}
+
 func TestLegacyPlatformSessionsCanBeRenamedAndDeleted(t *testing.T) {
 	ctx := context.Background()
 	repo := repositories.New(repositories.NewSQLiteDBTest(t, "legacy_platform_sessions"))

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"slimebot/internal/constants"
+
 	llmsvc "slimebot/internal/services/llm"
 	"slimebot/internal/tools"
 )
@@ -17,7 +19,7 @@ type browserUpgradeProvider struct {
 func (p *browserUpgradeProvider) StreamChatWithTools(_ context.Context, _ llmsvc.ModelRuntimeConfig, _ []llmsvc.ChatMessage, defs []llmsvc.ToolDef, callbacks llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error) {
 	p.calls++
 	p.defs = append(p.defs, append([]llmsvc.ToolDef(nil), defs...))
-	if p.calls == 2 {
+	if p.calls == 2 || p.calls == 4 {
 		return &llmsvc.StreamResult{Type: llmsvc.StreamResultToolCalls, ToolCalls: []llmsvc.ToolCallInfo{{ID: "browser-new-tool", Name: "browser__status", Arguments: "{}"}}}, nil
 	}
 	if callbacks.OnChunk != nil {
@@ -43,6 +45,7 @@ func TestExistingSessionReceivesAndExecutesNewBrowserTool(t *testing.T) {
 	provider := &browserUpgradeProvider{}
 	service := NewChatServiceWithDeps(ChatServiceDeps{Store: repo, ContextStore: repo, ProviderFactory: llmsvc.NewFactory(provider)})
 	first := turnTestRequest(t, repo)
+	first.Surface = constants.ClientSurfaceWeb
 	if _, err := service.RunTurn(context.Background(), first, AgentCallbacks{}); err != nil {
 		t.Fatal(err)
 	}
@@ -67,5 +70,35 @@ func TestExistingSessionReceivesAndExecutesNewBrowserTool(t *testing.T) {
 	}
 	if browser.sessionID != first.SessionID || browser.command != "status" {
 		t.Fatalf("browser executed in the wrong session: %q %q", browser.sessionID, browser.command)
+	}
+
+	for _, surface := range []string{constants.ClientSurfaceCLI, constants.ClientSurfaceMessaging, constants.ClientSurfaceScheduled} {
+		browser.command = ""
+		next := second
+		next.RequestID = surface + "-turn"
+		next.Surface = surface
+		firstCall := len(provider.defs)
+		if _, err := service.RunTurn(context.Background(), next, AgentCallbacks{}); err != nil {
+			t.Fatal(err)
+		}
+		if containsToolName(provider.defs[firstCall], "browser__status") || browser.command != "" {
+			t.Fatalf("%s turn exposed or dispatched a previously pinned browser tool", surface)
+		}
+	}
+}
+
+func TestBrowserApprovalClassification(t *testing.T) {
+	for _, mode := range []string{constants.ApprovalModeStandard, constants.ApprovalModeAutoReview} {
+		for _, command := range strings.Fields("status snapshot wait_for open navigate click type press scroll evaluate close") {
+			inv, err := resolveToolInvocation(llmsvc.ToolCallInfo{Name: "browser__" + command}, nil, mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			classified := applyAutoReviewClassification(inv, mode, nil, "")
+			readOnly := command == "status" || command == "snapshot" || command == "wait_for"
+			if classified.requiresApproval == readOnly || (classified.flaggedReason == "") != readOnly {
+				t.Errorf("%s %s: %+v", mode, command, classified)
+			}
+		}
 	}
 }

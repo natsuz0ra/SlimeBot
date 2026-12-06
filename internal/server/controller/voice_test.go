@@ -49,6 +49,7 @@ func TestVoiceHTTPRoutesAreLocalOnly(t *testing.T) {
 		t.Fatalf("initial status = %s, %v", initial.Body, err)
 	}
 	request(http.MethodPut, "settings", `{"provider":"openai"}`, true, http.StatusBadRequest)
+	request(http.MethodPut, "settings", `{"enabled":false,"unknown":"`+strings.Repeat("x", 768<<10)+`"}`, true, http.StatusBadRequest)
 	saved := request(http.MethodPut, "settings", `{"provider":"local","model":"moonshine-tiny","language":"zh"}`, true, http.StatusOK)
 	if err := json.Unmarshal(saved.Body.Bytes(), &status); err != nil || !status.Configured || status.EffectiveModel != "moonshine-tiny" {
 		t.Fatalf("updated status = %s, %v", saved.Body, err)

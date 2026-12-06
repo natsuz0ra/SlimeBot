@@ -114,6 +114,9 @@ func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc
 	if err != nil {
 		return b.rejectCall(ctx, call, "failed to parse tool invocation: "+err.Error())
 	}
+	if !resolved.isMCP && resolved.toolName == "browser" && b.runtime.Browser == nil {
+		return b.rejectCall(ctx, call, "The built-in browser is available only in interactive Desktop chats.")
+	}
 	admissionName := call.Name
 	if !resolved.isMCP {
 		admissionName = resolved.modelFuncName
@@ -342,7 +345,6 @@ func (a *AgentService) newTurnToolRuntime(ctx context.Context, sessionID string,
 		TodoState:               a.getSessionTodoState(sessionID),
 		ProcessManager:          a.getSessionProcessManager(sessionID),
 		Computer:                a.computer,
-		Browser:                 a.browser,
 		PlatformDeliveryTargets: a.platformDeliveryTargets,
 	}
 	if skills := a.skillRuntime.ForCLIWorkspace(ctx); skills != nil {

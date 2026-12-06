@@ -29,6 +29,8 @@ type learningSession struct {
 	memoryTurns      []learningTurn
 	skillTurns       []learningTurn
 	memoryReady      bool
+	memoryInterval   int
+	hasPreferenceCue bool
 	running          bool
 	touchedAt        time.Time
 	memoryRetryAfter time.Time
@@ -101,15 +103,29 @@ func (s *ChatService) queueTurnLearning(ctx context.Context, state *chatTurnStat
 }
 
 func (current *learningSession) addMemoryTurn(turn learningTurn, interval int) {
+	current.memoryInterval = interval
 	if interval == 0 {
 		current.memoryTurns = nil
 		current.memoryReady = false
+		current.hasPreferenceCue = false
 		current.memoryRetryAfter = time.Time{}
 		return
 	}
 	current.memoryTurns = appendLearningTurn(current.memoryTurns, turn)
+	current.hasPreferenceCue = current.hasPreferenceCue || durablePreferenceCue.MatchString(turn.goal)
 	if !time.Now().Before(current.memoryRetryAfter) {
-		current.memoryReady = current.memoryReady || len(current.memoryTurns) >= interval || durablePreferenceCue.MatchString(turn.goal)
+		current.memoryReady = current.memoryReady || len(current.memoryTurns) >= interval || current.hasPreferenceCue
+	}
+}
+
+// ForgetTurnLearning drops queued text for a deleted session.
+func (s *ChatService) ForgetTurnLearning(sessionID string) {
+	s.learningMu.Lock()
+	defer s.learningMu.Unlock()
+	if current := s.learningSessions[sessionID]; current != nil {
+		current.memoryTurns = nil
+		current.skillTurns = nil
+		delete(s.learningSessions, sessionID)
 	}
 }
 
@@ -122,12 +138,21 @@ func appendLearningTurn(turns []learningTurn, turn learningTurn) []learningTurn 
 }
 
 func (s *ChatService) runTurnLearning(ctx context.Context, store domain.ChatLearningStore, sessionID string, current *learningSession) {
+	stopped := false
+	defer func() {
+		if !stopped {
+			s.learningMu.Lock()
+			current.running = false
+			s.learningMu.Unlock()
+		}
+	}()
 	for ctx.Err() == nil {
 		s.learningMu.Lock()
 		var memoryTurns []learningTurn
 		if current.memoryReady {
 			memoryTurns, current.memoryTurns = current.memoryTurns, nil
 			current.memoryReady = false
+			current.hasPreferenceCue = false
 		}
 		var skillTurn learningTurn
 		if len(current.skillTurns) > 0 {
@@ -137,6 +162,7 @@ func (s *ChatService) runTurnLearning(ctx context.Context, store domain.ChatLear
 		}
 		if len(memoryTurns) == 0 && skillTurn.messageID == "" {
 			current.running = false
+			stopped = true
 			s.learningMu.Unlock()
 			return
 		}
@@ -149,11 +175,18 @@ func (s *ChatService) runTurnLearning(ctx context.Context, store domain.ChatLear
 		}
 		if len(memoryTurns) > 0 {
 			if retry := s.reviewMemoryTurns(ctx, store, sessionID, memoryTurns); len(retry) > 0 {
+				cfg, err := s.memory.Config(ctx)
 				s.learningMu.Lock()
-				pending := append(retry, current.memoryTurns...)
-				current.memoryTurns = pending[max(0, len(pending)-maxPendingLearningTurns):]
-				current.memoryRetryAfter = time.Now().Add(30 * time.Second)
-				current.memoryReady = false
+				if s.learningSessions[sessionID] == current && current.memoryInterval > 0 &&
+					ctx.Err() == nil && (err != nil || cfg.Enabled && cfg.NudgeInterval > 0) {
+					pending := append(retry, current.memoryTurns...)
+					current.memoryTurns = pending[max(0, len(pending)-maxPendingLearningTurns):]
+					for _, turn := range retry {
+						current.hasPreferenceCue = current.hasPreferenceCue || durablePreferenceCue.MatchString(turn.goal)
+					}
+					current.memoryRetryAfter = time.Now().Add(30 * time.Second)
+					current.memoryReady = false
+				}
 				s.learningMu.Unlock()
 			}
 		}

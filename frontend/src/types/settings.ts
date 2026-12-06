@@ -37,6 +37,7 @@ export interface AppSettings {
   memoryCharLimit?: number
   memoryUserCharLimit?: number
   memoryNudgeInterval?: number
+  skillAutoLearning?: boolean
 }
 
 export interface MemoryTargetState {

@@ -1,4 +1,4 @@
-import type { BackgroundTaskData, ChatWSDiagnostic, ChatWSEvent, ContextUsageWire, RuntimeTodoItem, SkillLearningData, ToolCallStatus } from './events.js'
+import type { BackgroundTaskData, ChatWSDiagnostic, ChatWSEvent, ContextUsageWire, RuntimeTodoItem, SkillLearningActivity, SkillLearningData, ToolCallStatus } from './events.js'
 
 export type { BackgroundTaskData, RuntimeTodoItem, RuntimeTodoStatus, SkillLearningData } from './events.js'
 
@@ -26,6 +26,7 @@ export type ChatEventHandlers = {
   onBackgroundError?: (error: string, sessionId?: string) => void
   onBackgroundTask?: (task: BackgroundTaskData, sessionId?: string) => void
   onBackgroundTasks?: (tasks: BackgroundTaskData[], sessionId?: string) => void
+  onSkillLearned?: (data: SkillLearningActivity & { messageId: string; turnId?: string }, sessionId?: string) => void
   onSteering?: (data: SteeringData, sessionId?: string) => void
   onSteeringApplied?: (data: SteeringData, sessionId?: string) => void
 
@@ -319,6 +320,11 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
   switch (data.type) {
     case 'background_error':
       handlers.onBackgroundError?.(data.error || 'Background continuation failed.', sid)
+      break
+    case 'skill_learned':
+      handlers.onSkillLearned?.({
+        messageId: data.messageId, turnId: data.turnId, skillId: data.skillId, skillName: data.skillName, action: data.action,
+      }, sid)
       break
     case 'background_tasks':
       handlers.onBackgroundTasks?.(data.tasks, sid)

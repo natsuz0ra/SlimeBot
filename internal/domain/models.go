@@ -55,13 +55,21 @@ type Message struct {
 	// AttachmentsJSON persists attachment metadata JSON (not file bytes).
 	AttachmentsJSON string `gorm:"type:text;not null;default:'[]'" json:"-"`
 	// TokenUsageJSON persists provider-reported usage for assistant messages.
-	TokenUsageJSON string `gorm:"type:text;not null;default:''" json:"-"`
+	TokenUsageJSON string                 `gorm:"type:text;not null;default:''" json:"-"`
+	SkillLearning  *SkillLearningActivity `gorm:"type:text;serializer:json" json:"skillLearning,omitempty"`
 	// Attachments is the runtime slice exposed to the frontend for attachment cards.
 	Attachments []MessageAttachment `gorm:"-" json:"attachments"`
 	// TokenUsage is provider-reported usage decoded from TokenUsageJSON.
 	TokenUsage *TokenUsage `gorm:"-" json:"-"`
 	CreatedAt  time.Time   `gorm:"index;index:idx_messages_session_created,priority:2" json:"createdAt"`
 	Seq        int64       `gorm:"not null;default:0;index:idx_messages_session_created,priority:3" json:"seq"`
+}
+
+// SkillLearningActivity records a successful automatic write for an assistant reply.
+type SkillLearningActivity struct {
+	SkillID   string `json:"skillId"`
+	SkillName string `json:"skillName"`
+	Action    string `json:"action"`
 }
 
 // MessageAttachment is attachment metadata for a message (no raw file bytes).
@@ -143,9 +151,9 @@ type LLMConfig struct {
 	ContextSize        int                 `gorm:"not null;default:1000000" json:"contextSize"`
 	ContextSizeSource  string              `gorm:"size:16;not null;default:'manual'" json:"contextSizeSource"`
 	// SupportsVision opts a model out of inline image input; nil keeps the default (images inline).
-	SupportsVision *bool `json:"supportsVision,omitempty"`
-	CreatedAt          time.Time           `json:"createdAt"`
-	UpdatedAt          time.Time           `json:"updatedAt"`
+	SupportsVision *bool     `json:"supportsVision,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
 // LLMProvider stores a named endpoint shared by its selectable models.

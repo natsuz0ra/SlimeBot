@@ -148,6 +148,12 @@
             "nudgeInterval": { "type": "integer" }
           }
         },
+        "skills": {
+          "type": "object",
+          "properties": {
+            "autoLearning": { "type": "boolean", "default": false }
+          }
+        },
         "terminal": {
           "type": "object",
           "properties": {

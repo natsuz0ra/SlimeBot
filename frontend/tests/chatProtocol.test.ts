@@ -57,6 +57,18 @@ test('reports explicit diagnostics for unknown and malformed WebSocket frames', 
   ])
 })
 
+test('routes an automatic skill notice separately from turn completion', () => {
+  const activity = { messageId: 'saved-reply', turnId: 'live-turn', skillId: 'verify', skillName: 'verify', action: 'update' }
+  const received: unknown[] = []
+  const handlers = {
+    onSkillLearned: (data: unknown, sessionId?: string) => received.push({ data, sessionId }),
+    onDone: () => assert.fail('a background notice cannot finish the active turn'),
+  }
+  assert.equal(dispatch(JSON.stringify({ type: 'skill_learned', sessionId: 'session-1', ...activity }), handlers), true)
+  assert.deepEqual(received, [{ data: activity, sessionId: 'session-1' }])
+  assert.equal(dispatch(JSON.stringify({ type: 'skill_learned', ...activity, action: 'failed' }), handlers), false)
+})
+
 const history = JSON.parse(readFileSync(new URL('../../shared/chat-protocol/fixtures/timeline.golden.json', import.meta.url), 'utf8'))
 const message = { id: 'message-1', sessionId: 'session-1', role: 'assistant' as const, createdAt: '2026-04-29T01:02:03Z' }
 

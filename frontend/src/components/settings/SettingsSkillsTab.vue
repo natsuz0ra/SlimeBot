@@ -1,14 +1,19 @@
 <script setup lang="ts">
+import { ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Plus, Trash2 } from 'lucide-vue-next'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { canDeleteSkill } from '@/utils/skills'
 import type { SkillItem } from '@/types/settings'
 
-defineProps<{
+const props = defineProps<{
   skillsRows: SkillItem[]
   skillsUploading: boolean
   skillsDropActive: boolean
+  focusedSkillId?: string
+  autoLearning: boolean
+  autoLearningSaving: boolean
 }>()
 
 const emit = defineEmits<{
@@ -18,9 +23,21 @@ const emit = defineEmits<{
   dragLeave: [event: DragEvent]
   delete: [id: string]
   toggleEnabled: [id: string, enabled: boolean]
+  'update:autoLearning': [enabled: boolean]
 }>()
 
 const { t } = useI18n()
+const learningLabel = useId()
+const learningHint = useId()
+const list = ref<HTMLElement>()
+
+watch([list, () => props.focusedSkillId, () => props.skillsRows], ([el, skillId]) => {
+  if (!el || !skillId) return
+  const row = Array.from(el.querySelectorAll<HTMLElement>('[data-skill-id]'))
+    .find(item => item.dataset.skillId === skillId)
+  row?.focus({ preventScroll: true })
+  row?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 
 function readChecked(event: Event) {
   return (event.target as HTMLInputElement).checked
@@ -29,6 +46,15 @@ function readChecked(event: Event) {
 
 <template>
   <div>
+    <div class="settings-card flex items-center gap-3 px-4 py-3.5 rounded-xl mb-4">
+      <div class="flex-1 min-w-0">
+        <div :id="learningLabel" class="settings-item-name">{{ t('skillAutoLearning') }}</div>
+        <p :id="learningHint" class="settings-item-sub mt-0.5">{{ t('skillAutoLearningHelp') }}</p>
+      </div>
+      <ToggleSwitch :model-value="autoLearning" :disabled="autoLearningSaving" role="switch"
+        :aria-checked="autoLearning" :aria-labelledby="learningLabel" :aria-describedby="learningHint"
+        @update:model-value="emit('update:autoLearning', $event)" />
+    </div>
     <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
       <p class="settings-item-sub">{{ t('skillsDescription') }}</p>
       <button
@@ -56,8 +82,10 @@ function readChecked(event: Event) {
     <slot name="file-input" />
 
     <div v-if="skillsRows.length === 0" class="empty-state text-center py-8 rounded-xl">{{ t('skillsEmpty') }}</div>
-    <div v-else class="flex flex-col gap-2">
-      <div v-for="item in skillsRows" :key="item.id" class="settings-card flex items-start gap-3 px-4 py-3.5 rounded-xl">
+    <div v-else ref="list" class="flex flex-col gap-2">
+      <div v-for="item in skillsRows" :key="item.id" class="settings-card skill-row flex items-start gap-3 px-4 py-3.5 rounded-xl"
+        :data-skill-id="item.id" :tabindex="item.id === focusedSkillId ? -1 : undefined"
+        :class="{ 'skill-row-focused': item.id === focusedSkillId }">
         <div class="flex-1 min-w-0">
           <div class="settings-item-name">{{ item.name }}</div>
           <div v-if="item.description" class="settings-item-sub mt-0.5">{{ item.description }}</div>
@@ -88,6 +116,11 @@ function readChecked(event: Event) {
 </template>
 
 <style scoped>
+.skill-row-focused {
+  border-color: var(--primary-alpha-40);
+  background: var(--primary-alpha-05);
+}
+
 .skill-badge {
   border: 1px solid var(--card-border);
   border-radius: 999px;

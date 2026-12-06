@@ -47,6 +47,7 @@ var settingFields = map[string]settingField{
 	constants.SettingMemoryCharLimit:                 {"memory", "charLimit", settingInt},
 	constants.SettingMemoryUserCharLimit:             {"memory", "userCharLimit", settingInt},
 	constants.SettingMemoryNudgeInterval:             {"memory", "nudgeInterval", settingInt},
+	constants.SettingSkillAutoLearning:               {"skills", "autoLearning", settingBool},
 	"terminal_enabled":                               {"terminal", "enabled", settingBool},
 	"terminal_default_shell":                         {"terminal", "defaultShell", settingString},
 	"voice_enabled":                                  {"voice", "enabled", settingBool},

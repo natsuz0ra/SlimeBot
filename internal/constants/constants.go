@@ -87,6 +87,7 @@ const (
 	SettingMemoryCharLimit                 = "memory.charLimit"
 	SettingMemoryUserCharLimit             = "memory.userCharLimit"
 	SettingMemoryNudgeInterval             = "memory.nudgeInterval"
+	SettingSkillAutoLearning               = "skills.autoLearning"
 
 	// Plan mode
 	PlanStartTool      = "plan_start"

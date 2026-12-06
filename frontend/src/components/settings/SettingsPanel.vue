@@ -55,6 +55,7 @@ const props = defineProps<{
   markUpdateNoticeRead: () => void
   setUpdateCheckResult: (result: UpdateCheckResult) => void
   initialTab?: SettingsTabKey
+  focusedSkillId?: string
   workingDirectory?: string
 }>()
 
@@ -139,6 +140,8 @@ watch(llmList, (models) => {
 const messagePlatformThinkingLevel = ref<ThinkingLevel>('off')
 const messagePlatformApprovalMode = ref<ApprovalMode>('standard')
 const memoryEnabled = ref(true)
+const skillAutoLearning = ref(false)
+const skillAutoLearningSaving = ref(false)
 const memoryUserProfileEnabled = ref(true)
 const memoryCharLimit = ref(2200)
 const memoryUserCharLimit = ref(1375)
@@ -299,6 +302,7 @@ async function loadData() {
     memoryCharLimit.value = appSettings.memoryCharLimit || 2200
     memoryUserCharLimit.value = appSettings.memoryUserCharLimit || 1375
     memoryNudgeInterval.value = appSettings.memoryNudgeInterval || 10
+    skillAutoLearning.value = appSettings.skillAutoLearning ?? false
     const [providers, models] = await Promise.all([llmAPI.providers(), llmAPI.list()])
     providerList.value = providers
     llmList.value = models
@@ -319,6 +323,19 @@ async function loadData() {
 
 async function loadMemorySnapshot() {
   memorySnapshot.value = await memoryAPI.get()
+}
+
+async function updateSkillAutoLearning(enabled: boolean) {
+  if (skillAutoLearningSaving.value) return
+  skillAutoLearningSaving.value = true
+  try {
+    await settingAPI.update({ skillAutoLearning: enabled })
+    skillAutoLearning.value = enabled
+  } catch {
+    toast.error(t('skillAutoLearningSaveFailed'))
+  } finally {
+    skillAutoLearningSaving.value = false
+  }
 }
 
 async function onLanguageChange(nextLanguage: LanguageCode) {
@@ -637,12 +654,16 @@ watch(tab, (nextTab) => {
           :skills-rows="skillsRows"
           :skills-uploading="skillsUploading"
           :skills-drop-active="skillsDropActive"
+          :focused-skill-id="focusedSkillId"
+          :auto-learning="skillAutoLearning"
+          :auto-learning-saving="skillAutoLearningSaving"
           @open-picker="openSkillsPicker"
           @drop="onSkillsDrop"
           @drag-over="onSkillsDragOver"
           @drag-leave="onSkillsDragLeave"
           @delete="deleteSkill"
           @toggle-enabled="toggleSkillEnabled"
+          @update:auto-learning="updateSkillAutoLearning"
         >
           <template #file-input>
             <input

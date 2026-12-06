@@ -1,5 +1,6 @@
 import { apiClient } from './client'
 import type { ToolCallStatus } from '@/types/chat'
+import type { SkillLearningActivity } from '../../../shared/chat-protocol/events.js'
 
 export type { ToolCallStatus } from '@/types/chat'
 
@@ -36,7 +37,9 @@ export interface MessageItem {
   seq?: number
   isInterrupted?: boolean
   isStopPlaceholder?: boolean
+  skillLearning?: SkillLearningActivity
   steeringTurnId?: string
+  assistantTurnId?: string
   attachments?: MessageAttachmentItem[]
   createdAt: string
 }

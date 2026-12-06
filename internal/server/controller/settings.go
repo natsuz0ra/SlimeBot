@@ -37,6 +37,7 @@ func (h *HTTPController) GetSettings(c WebContext) {
 		"memoryCharLimit":                 settings.MemoryCharLimit,
 		"memoryUserCharLimit":             settings.MemoryUserCharLimit,
 		"memoryNudgeInterval":             settings.MemoryNudgeInterval,
+		"skillAutoLearning":               settings.SkillAutoLearning,
 	})
 }
 
@@ -66,6 +67,7 @@ func (h *HTTPController) UpdateSettings(c WebContext) {
 		MemoryCharLimit                 *int      `json:"memoryCharLimit"`
 		MemoryUserCharLimit             *int      `json:"memoryUserCharLimit"`
 		MemoryNudgeInterval             *int      `json:"memoryNudgeInterval"`
+		SkillAutoLearning               *bool     `json:"skillAutoLearning"`
 	}
 	if !bindJSONOrBadRequest(c, &req, "Invalid request payload format.") {
 		return
@@ -93,6 +95,7 @@ func (h *HTTPController) UpdateSettings(c WebContext) {
 		MemoryCharLimit:                 req.MemoryCharLimit,
 		MemoryUserCharLimit:             req.MemoryUserCharLimit,
 		MemoryNudgeInterval:             req.MemoryNudgeInterval,
+		SkillAutoLearning:               req.SkillAutoLearning,
 	})
 	if err != nil {
 		jsonInternalError(c, err)

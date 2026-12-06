@@ -70,11 +70,11 @@ type ChatService struct {
 
 	contextHistoryRounds int
 
-	memoryReviewMu      sync.Mutex
-	memoryReviewTurns   map[string]int
-	memoryReviewTouched map[string]time.Time
-	skillLearningMu     sync.Mutex
-	skillLearningTurns  map[string]time.Time
+	learningMu         sync.Mutex
+	learningSessions   map[string]*learningSession
+	learningSlots      chan struct{}
+	skillLearningMu    sync.Mutex
+	skillLearningTurns map[string]time.Time
 }
 
 // withSessionCLIWorkspace scopes attached CLI turns to the saved session workspace.
@@ -155,8 +155,8 @@ func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 		skillsBySess:         make(map[string]map[string]struct{}),
 		turns:                make(map[string]bool),
 		skillTouchedAt:       make(map[string]time.Time),
-		memoryReviewTurns:    make(map[string]int),
-		memoryReviewTouched:  make(map[string]time.Time),
+		learningSessions:     make(map[string]*learningSession),
+		learningSlots:        make(chan struct{}, 2),
 		contextHistoryRounds: constants.DefaultContextHistoryRounds,
 	}
 	if deps.ContextStore != nil {

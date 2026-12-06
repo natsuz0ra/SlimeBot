@@ -67,6 +67,7 @@ const {
 const searchVisible = ref(false)
 const shortcutsHelpVisible = ref(false)
 const settingsInitialTab = ref<SettingsTabKey>('basic')
+const settingsSkillId = ref('')
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
 const rollingBackMessage = ref(false)
 const rollbackComposerSessionId = ref('')
@@ -594,8 +595,9 @@ async function jumpToUnloadedHistoryItem(item: HistoryNavItem) {
     toast.error(t('chatSearchOpenFailed'))
   }
 }
-function openSettings(initialTab: SettingsTabKey = 'basic') {
+function openSettings(initialTab: SettingsTabKey = 'basic', skillId = '') {
   settingsInitialTab.value = initialTab
+  settingsSkillId.value = skillId
   ui.settingsVisible = true
 }
 async function openSessionFromSettings(sessionId: string) {
@@ -1069,6 +1071,7 @@ onUnmounted(() => {
               @load-newer="store.currentSessionId && store.loadNewMessagesForSession(store.currentSessionId)"
               @jump-to-message="scroll.jumpToMessage"
               @jump-to-history-item="jumpToUnloadedHistoryItem"
+              @open-skill="openSettings('skills', $event)"
             />
           </div>
 
@@ -1249,6 +1252,7 @@ onUnmounted(() => {
     <SettingsModal
       v-model:visible="ui.settingsVisible"
       :initial-tab="settingsInitialTab"
+      :focused-skill-id="settingsSkillId"
       :working-directory="sessions.currentSession?.workingDirectory ?? ''"
       :has-update-notice="hasUnreadUpdate"
       :mark-update-notice-read="markUpdateNoticeRead"

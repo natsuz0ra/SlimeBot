@@ -232,6 +232,15 @@ func (s *ChatService) SubscribeSessionEvents(sessionID string) (<-chan any, func
 			ch <- event
 		}
 	}
+	if store, ok := b.service.store.(domain.ChatLearningStore); ok {
+		if learned, err := store.ListRecentSkillLearning(b.ctx, sessionID, 100); err == nil {
+			for _, item := range learned {
+				if item.SkillLearning != nil {
+					ch <- skillLearnedEventFor(sessionID, item.ID, item.RequestID, *item.SkillLearning)
+				}
+			}
+		}
+	}
 	b.mu.Unlock()
 	return ch, func() {
 		b.mu.Lock()
@@ -260,6 +269,8 @@ func (b *backgroundRuntime) publish(sessionID string, payload any) bool {
 		b.replay[sessionID] = &backgroundReplay{events: []json.RawMessage{owned}}
 	case BackgroundDoneEvent:
 		delete(b.replay, sessionID)
+	case skillLearnedEvent:
+		// The message history already persists this notice.
 	default:
 		failure, failed := event.(BackgroundErrorEvent)
 		if failed && failure.Type == "error" {

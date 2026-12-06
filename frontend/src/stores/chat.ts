@@ -191,6 +191,7 @@ export const useChatStore = defineStore('chat', () => {
   const contextUsage = bindRuntimeRef((runtime) => runtime.contextUsage)
   const contextCompacting = bindRuntimeRef((runtime) => runtime.contextCompacting)
   const replyBatches = bindRuntimeRef((runtime) => runtime.replyBatches)
+  const learnedSkills = computed(() => activeRuntime.value.learnedSkills.value)
   const currentBatchId = bindRuntimeRef((runtime) => runtime.currentBatchId)
   const pendingPlanConfirmation = bindRuntimeRef((runtime) => runtime.pendingPlanConfirmation)
   const pendingEditMessageId = bindRuntimeRef((runtime) => runtime.pendingEditMessageId)
@@ -733,6 +734,7 @@ export const useChatStore = defineStore('chat', () => {
     rollingBackMessage,
     isFailedUserMessage,
     replyBatches,
+    learnedSkills,
     currentBatchId,
     loadSessions,
     setSessionPinned,

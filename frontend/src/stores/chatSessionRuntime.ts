@@ -6,7 +6,7 @@ import { isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import type { HistoryNavItem, MessageItem, SessionHistoryPayload } from '@/api/chat'
 import { i18n } from '@/i18n'
 import { buildReplyBatchesFromHistory, type AssistantReplyBatch } from '@/utils/replyBatchBuilder'
-import { describeChatWSDiagnostic } from '../../../shared/chat-protocol/events.js'
+import { describeChatWSDiagnostic, type SkillLearningActivity } from '../../../shared/chat-protocol/events.js'
 import { getBatchApprovalToolCallIds } from '@/utils/toolApprovals'
 import { materializeStoppedMessages } from '@/utils/chatMessages'
 import { withAttachmentPreviews } from '@/utils/attachmentPreviews'
@@ -34,6 +34,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const hasNewerHistory = ref(false)
   const connectionRequested = ref(false)
   const messages = ref<MessageItem[]>([])
+  const learnedSkills = ref(new Map<string, SkillLearningActivity>())
   const historyNavItems = ref<HistoryNavItem[]>([])
   const TERMINAL_BACKGROUND_STATUSES = new Set(['completed', 'finished', 'failed', 'stopped', 'interrupted'])
   const backgroundTasks = ref<Record<string, BackgroundTaskData>>({})
@@ -420,6 +421,16 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       onBackgroundError: (error, sessionId) => {
         if (sessionId === currentSessionId.value) connectionError.value = error
       },
+      onSkillLearned: ({ messageId: savedId, turnId, ...activity }, sessionId) => {
+        if (sessionId !== currentSessionId.value) return
+        const messageId = (turnId && messages.value.find(message => message.assistantTurnId === turnId)?.id) || savedId
+        if (learnedSkills.value.has(messageId)) return
+        learnedSkills.value.set(messageId, activity)
+        if (learnedSkills.value.size > 200) {
+          const oldest = learnedSkills.value.keys().next().value
+          if (oldest) learnedSkills.value.delete(oldest)
+        }
+      },
       onBackgroundTasks: (tasks, sessionId) => {
         if (sessionId !== currentSessionId.value) return
         backgroundTasks.value = Object.fromEntries(
@@ -605,7 +616,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   return {
     sessionId: currentSessionId, ws, connectSocket, closeSocket, connectionRequested,
-    messages, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
+    messages, learnedSkills, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
     resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,
     rollingBackMessage, historyRollbackRevision, isEditableUserMessage, rollbackMessageForEdit,

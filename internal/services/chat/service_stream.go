@@ -529,8 +529,8 @@ func (s *ChatService) finalizeChatTurn(ctx context.Context, turn *chatTurn, resu
 		streamResult.SkillLearning = s.maybeLearnSkill(ctx, sessionID, requestID, assistant.ID, state, result, planMode)
 	}
 	if !planMode && !result.interrupted && strings.TrimSpace(result.answer) != "" {
-		if capabilities.memoryReview {
-			s.maybeTriggerMemoryReview(sessionID, state.modelConfig, state.userContent, result.answer)
+		if capabilities.memoryReview && result.executionErr == nil {
+			s.queueTurnLearning(ctx, state, assistant)
 		}
 		if capabilities.idleCompaction {
 			s.maybeTriggerIdleCompaction(sessionID, state.modelConfig, state.contextUsage)

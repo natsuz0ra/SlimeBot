@@ -48,6 +48,7 @@ export type ToolCallStatus = ValueOf<typeof isToolCallStatus>
 const todoItem = object({ id, content: string, status: oneOf('pending', 'in_progress', 'completed') })
 const backgroundTask = object({ taskId: id, processId: string, status: string, command: optional(string) })
 const skillLearning = object({ skillId: optional(string), status: string, message: string })
+const skillLearningActivity = { skillId: id, skillName: id, action: oneOf('create', 'update') }
 const contextLayer = object({ layer: string, tokens: number })
 
 // Legacy payloads and unscoped control frames may omit a session or timing metadata.
@@ -123,6 +124,7 @@ const eventShapes = {
   background_tasks: { tasks: array(backgroundTask) },
   background_task: { taskId: id, processId: optional(string), status: string, command: optional(string) },
   background_error: { error: string },
+  skill_learned: { messageId: id, turnId: optional(id), ...skillLearningActivity },
   steer_accepted: { change: steeringChange },
   steer_applied: { change: steeringChange },
   steer_rejected: { submissionId: optional(string), content: optional(string), error: string },
@@ -139,6 +141,7 @@ export type RuntimeTodoItem = ValueOf<typeof todoItem>
 export type RuntimeTodoStatus = RuntimeTodoItem['status']
 export type BackgroundTaskData = ValueOf<typeof backgroundTask>
 export type SkillLearningData = ValueOf<typeof skillLearning>
+export type SkillLearningActivity = ShapeValue<typeof skillLearningActivity>
 
 export type ChatWSDiagnostic =
   | { code: 'invalid_json' | 'invalid_message' }

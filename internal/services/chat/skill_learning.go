@@ -32,10 +32,10 @@ func explicitSkillLearningRequest(content string) bool {
 }
 
 func (s *ChatService) maybeLearnSkill(ctx context.Context, sessionID, requestID, assistantMessageID string, state *chatTurnState, result *chatTurnResult, planMode bool) *SkillLearningNotice {
-	if planMode || result.executionErr != nil || result.interrupted {
+	if s.skillLearning == nil || planMode || result.executionErr != nil || result.interrupted {
 		return nil
 	}
-	if state.session == nil || (state.session.Kind != "" && state.session.Kind != domain.SessionKindChat) || constants.IsMessagePlatformSessionID(sessionID) {
+	if !isLearningSession(state.session) {
 		return nil
 	}
 	if !explicitSkillLearningRequest(state.userContent) || !s.beginSkillLearningTurn(sessionID, state.userMessageID) {
@@ -65,6 +65,11 @@ func (s *ChatService) maybeLearnSkill(ctx context.Context, sessionID, requestID,
 	notice.Message = "Skill 学习写入未完成；主会话回答不受影响。"
 	logging.Warn("skill_learning_failed", "session", sessionID, "err", err)
 	return notice
+}
+
+func isLearningSession(session *domain.Session) bool {
+	return session != nil && (session.Kind == "" || session.Kind == domain.SessionKindChat) &&
+		!constants.IsMessagePlatformSessionID(session.ID)
 }
 
 func (s *ChatService) beginSkillLearningTurn(sessionID, userMessageID string) bool {

@@ -712,19 +712,24 @@ func TestRunAgentLoopMemoryToolIsSilentAndWrites(t *testing.T) {
 	}
 }
 
-func TestMemoryReviewCounterTriggersAtInterval(t *testing.T) {
-	svc := NewChatService(newTestRepo(t), nil, nil, nil, nil)
-	if svc.noteMemoryReviewTurn("session-memory-review", 3) {
-		t.Fatal("first turn should not trigger review")
+func TestMemoryReviewCollectsEveryTurnAndCanStartEarly(t *testing.T) {
+	current := &learningSession{}
+	current.addMemoryTurn(learningTurn{goal: "First message"}, 3)
+	current.addMemoryTurn(learningTurn{goal: "Second message"}, 3)
+	if current.memoryReady {
+		t.Fatal("review should wait for the configured interval")
 	}
-	if svc.noteMemoryReviewTurn("session-memory-review", 3) {
-		t.Fatal("second turn should not trigger review")
+	current.addMemoryTurn(learningTurn{goal: "Third message"}, 3)
+	if !current.memoryReady || len(current.memoryTurns) != 3 || current.memoryTurns[0].goal != "First message" {
+		t.Fatalf("review should include the entire interval: %#v", current)
 	}
-	if !svc.noteMemoryReviewTurn("session-memory-review", 3) {
-		t.Fatal("third turn should trigger review")
+	current.addMemoryTurn(learningTurn{}, 0)
+	if current.memoryReady || len(current.memoryTurns) != 0 {
+		t.Fatal("disabling memory should discard pending review")
 	}
-	if svc.noteMemoryReviewTurn("session-memory-review", 3) {
-		t.Fatal("counter should reset after triggering")
+	current.addMemoryTurn(learningTurn{goal: "以后用简体中文回复我"}, 3)
+	if !current.memoryReady {
+		t.Fatal("a durable preference cue should allow an early review")
 	}
 }
 

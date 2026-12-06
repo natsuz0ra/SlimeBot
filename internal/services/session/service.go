@@ -16,6 +16,7 @@ import (
 	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	sbruntime "slimebot/internal/runtime"
 )
 
 // SessionService orchestrates session use cases; controllers stay thin.
@@ -161,7 +162,9 @@ func xdgUserDirectories(home string) map[string]string {
 func WorkingDirectoryGitBranch(path string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "git", "-C", path, "symbolic-ref", "--quiet", "--short", "HEAD").Output()
+	cmd := exec.CommandContext(ctx, "git", "-C", path, "symbolic-ref", "--quiet", "--short", "HEAD")
+	sbruntime.HideConsoleWindow(cmd)
+	output, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

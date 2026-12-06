@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	sbruntime "slimebot/internal/runtime"
 )
 
 type stdioClient struct {
@@ -31,6 +33,7 @@ func newStdioClient(cfg *ServerConfig) (Client, error) {
 	}
 
 	cmd := exec.Command(command, cfg.Args...)
+	sbruntime.HideConsoleWindow(cmd)
 	if len(cfg.Env) > 0 {
 		cmd.Env = os.Environ()
 		for key, value := range cfg.Env {

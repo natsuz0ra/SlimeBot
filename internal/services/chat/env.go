@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	sbruntime "slimebot/internal/runtime"
 )
 
 // EnvInfo describes the host environment for the running service.
@@ -81,7 +83,9 @@ func (e *EnvInfo) FormatForPrompt() string {
 func detectOSVersion() string {
 	switch runtime.GOOS {
 	case "windows":
-		out, err := exec.Command("cmd", "/C", "ver").Output()
+		cmd := exec.Command("cmd", "/C", "ver")
+		sbruntime.HideConsoleWindow(cmd)
+		out, err := cmd.Output()
 		if err == nil {
 			return strings.TrimSpace(string(out))
 		}

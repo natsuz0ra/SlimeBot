@@ -572,7 +572,7 @@ watch(tab, (nextTab) => {
         class="flex-1 min-w-0 overflow-y-auto px-5 py-5 relative settings-content"
         :aria-labelledby="tab === 'voice' ? 'settings-voice-title' : tabTitleId"
       >
-        <h2 v-if="tab !== 'voice'" :id="tabTitleId" class="settings-page-title">{{ tabTitle }}</h2>
+        <h2 v-if="tab !== 'voice'" :id="tabTitleId" class="settings-page-title" :class="{ 'settings-page-title--basic': tab === 'basic' }">{{ tabTitle }}</h2>
         <div v-if="loading" class="absolute inset-0 flex items-center justify-center z-10" style="background: rgba(var(--bg-main), 0.7)">
           <LoadingSpinner />
         </div>

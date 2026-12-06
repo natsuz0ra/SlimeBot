@@ -59,6 +59,10 @@
   color: var(--text-primary);
 }
 
+.settings-page-title--basic {
+  margin-bottom: 8px;
+}
+
 .settings-section-title {
   font-size: 15px;
   font-weight: 600;

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -144,6 +145,54 @@ func TestGeminiClassifiesContextErrors(t *testing.T) {
 	}
 }
 
-func writeEvent(w http.ResponseWriter, data string) {
+func TestGeminiStreamCompletion(t *testing.T) {
+	const (
+		text         = `{"candidates":[{"content":{"parts":[{"text":"Hello"}]}}]}`
+		stop         = `{"candidates":[{"finishReason":"STOP"}]}`
+		maxTokens    = `{"candidates":[{"finishReason":"MAX_TOKENS"}]}`
+		unspecified  = `{"candidates":[{"finishReason":"FINISH_REASON_UNSPECIFIED"}]}`
+		usage        = `{"usageMetadata":{"candidatesTokenCount":4}}`
+		emptyPart    = `{"candidates":[{"content":{"parts":[{}]}}]}`
+		unnamedCall  = `{"candidates":[{"content":{"parts":[{"functionCall":{"args":{}}}]}}]}`
+		partialFrame = `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup","args":{"query":`
+		incomplete   = "Model stream ended before completion"
+	)
+	for _, tc := range []struct {
+		name       string
+		events     []string
+		wantFinish string
+		wantError  string
+	}{
+		{"keeps finish reason through trailing frames", []string{text, stop, unspecified, usage}, "stop", ""},
+		{"preserves token limit reason", []string{text, maxTokens}, "length", ""},
+		{"done marker with output", []string{text, "[DONE]"}, "stop", ""},
+		{"partial text", []string{text}, "", incomplete},
+		{"partial text with usage", []string{text, usage}, "", incomplete},
+		{"unspecified reason", []string{text, unspecified}, "", incomplete},
+		{"done marker with empty content", []string{emptyPart, "[DONE]"}, "", incomplete},
+		{"usage without candidate", []string{usage}, "", "Gemini stream returned no candidate"},
+		{"unnamed function call", []string{unnamedCall, stop}, "", "Gemini stream returned a function call without a name"},
+		{"truncated function call frame", []string{text, partialFrame}, "", "decode Gemini stream"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stream strings.Builder
+			for _, event := range tc.events {
+				writeEvent(&stream, event)
+			}
+			result, err := readStream(strings.NewReader(stream.String()), 0, llm.StreamCallbacks{})
+			if tc.wantError != "" {
+				if result != nil || err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("expected error %q, got result=%+v err=%v", tc.wantError, result, err)
+				}
+				return
+			}
+			if err != nil || result == nil || result.FinishReason != tc.wantFinish || result.AssistantMessage.Content != "Hello" {
+				t.Fatalf("expected finish reason %q and text, got result=%+v err=%v", tc.wantFinish, result, err)
+			}
+		})
+	}
+}
+
+func writeEvent(w io.Writer, data string) {
 	fmt.Fprintf(w, "data: %s\n\n", data)
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"slimebot/internal/logging"
 	llmsvc "slimebot/internal/services/llm"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -117,17 +118,19 @@ func streamMessages(ctx context.Context, client anthropic.Client, params anthrop
 
 	// Streaming accumulation state
 	var (
-		textBuilder       strings.Builder
-		thinkingBlocks    []llmsvc.ThinkingBlockInfo
-		thinkingBuilder   strings.Builder
-		thinkingSignature strings.Builder
-		redactedThinking  string
-		toolUseBlocks     []pendingToolUse
-		currentToolUseIdx = -1
-		inThinkingBlock   = false
-		finishReason      string
-		messageStopped    bool
-		tokenUsage        llmsvc.TokenUsage
+		textBuilder         strings.Builder
+		thinkingBlocks      []llmsvc.ThinkingBlockInfo
+		thinkingBuilder     strings.Builder
+		thinkingSignature   strings.Builder
+		redactedThinking    string
+		toolUseBlocks       []pendingToolUse
+		currentToolUseIdx   = -1
+		inThinkingBlock     = false
+		finishReason        string
+		messageStopped      bool
+		deltaHasOutputUsage bool
+		tokenUsage          llmsvc.TokenUsage
+		eventCount          int
 	)
 
 	finishThinkingBlock := func() {
@@ -150,6 +153,7 @@ func streamMessages(ctx context.Context, client anthropic.Client, params anthrop
 	}
 
 	for stream.Next() {
+		eventCount++
 		*sawStreamEvent = true
 		event := stream.Current()
 
@@ -231,7 +235,10 @@ func streamMessages(ctx context.Context, client anthropic.Client, params anthrop
 		case "message_stop":
 			messageStopped = true
 		case "message_delta":
-			finishReason = string(event.Delta.StopReason)
+			if reason := strings.TrimSpace(string(event.Delta.StopReason)); reason != "" {
+				finishReason = reason
+			}
+			deltaHasOutputUsage = deltaHasOutputUsage || event.Usage.OutputTokens > 0
 			mergeAnthropicUsage(&tokenUsage, event.Usage.InputTokens, event.Usage.OutputTokens, event.Usage.CacheCreationInputTokens, event.Usage.CacheReadInputTokens)
 		}
 	}
@@ -240,26 +247,45 @@ func streamMessages(ctx context.Context, client anthropic.Client, params anthrop
 		return nil, fmt.Errorf("Model request failed: %w", err)
 	}
 
-	if !messageStopped || finishReason == "" {
-		return nil, fmt.Errorf("Model stream ended before message completion")
+	var calls []llmsvc.ToolCallInfo
+	toolCallsComplete := true
+	for _, tu := range toolUseBlocks {
+		args := firstNonEmpty(tu.InputJSON, tu.InitialJSON)
+		if strings.TrimSpace(tu.Name) == "" || (args != "" && !json.Valid([]byte(args))) {
+			toolCallsComplete = false
+			break
+		}
+		calls = append(calls, llmsvc.ToolCallInfo{
+			ID:        tu.ID,
+			Name:      tu.Name,
+			Arguments: firstNonEmpty(strings.TrimSpace(args), "{}"),
+		})
 	}
 
-	// If there are tool_use blocks, return tool call results
-	if len(toolUseBlocks) > 0 {
-		var calls []llmsvc.ToolCallInfo
-		text := strings.TrimSpace(textBuilder.String())
-		for _, tu := range toolUseBlocks {
-			inputJSON := normalizeInputJSON(firstNonEmpty(tu.InputJSON, tu.InitialJSON))
-			calls = append(calls, llmsvc.ToolCallInfo{
-				ID:        tu.ID,
-				Name:      tu.Name,
-				Arguments: inputJSON,
-			})
+	hasOutput := textBuilder.Len() > 0 || len(thinkingBlocks) > 0 || len(calls) > 0
+	// Output tokens in message_start can precede generation of the content blocks.
+	canInferFinish := (messageStopped || deltaHasOutputUsage) && hasOutput
+	if !toolCallsComplete || (finishReason == "" && !canInferFinish) {
+		logging.Warn("anthropic_stream_incomplete", "model", params.Model, "events", eventCount,
+			"message_stopped", messageStopped, "finish_reason", finishReason, "text_bytes", textBuilder.Len(),
+			"thinking_blocks", len(thinkingBlocks), "tool_calls", len(toolUseBlocks), "output_tokens", tokenUsage.OutputTokens)
+		return nil, fmt.Errorf("Model stream ended before message completion")
+	}
+	if finishReason == "" {
+		finishReason = "end_turn"
+		if len(calls) > 0 {
+			finishReason = "tool_use"
 		}
-		// Build assistant message for downstream context
+		logging.Warn("anthropic_stream_inferred_finish", "model", params.Model, "events", eventCount,
+			"inferred", finishReason, "message_stopped", messageStopped, "output_tokens", tokenUsage.OutputTokens)
+	} else if !messageStopped {
+		logging.Warn("anthropic_stream_missing_message_stop", "model", params.Model, "events", eventCount, "finish_reason", finishReason)
+	}
+
+	if len(calls) > 0 {
 		assistantMsg := llmsvc.ChatMessage{
 			Role:           "assistant",
-			Content:        text,
+			Content:        strings.TrimSpace(textBuilder.String()),
 			ThinkingBlocks: thinkingBlocks,
 			ToolCalls:      calls,
 		}
@@ -317,18 +343,6 @@ func initialToolInputJSON(raw string) string {
 		return ""
 	}
 	return string(event.ContentBlock.Input)
-}
-
-// normalizeInputJSON ensures accumulated JSON fragments form valid JSON.
-func normalizeInputJSON(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "{}"
-	}
-	if !json.Valid([]byte(s)) {
-		return "{}"
-	}
-	return s
 }
 
 func firstNonEmpty(values ...string) string {

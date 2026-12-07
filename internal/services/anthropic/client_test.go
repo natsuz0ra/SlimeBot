@@ -159,6 +159,80 @@ func TestStreamingPreservesInitialBlocksAndOptionalCallback(t *testing.T) {
 	}
 }
 
+func TestAnthropicStreamCompletion(t *testing.T) {
+	const (
+		messageStart = `{"type":"message_start","message":{"usage":{"input_tokens":5,"output_tokens":1}}}`
+		textStart    = `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"Hello"}}`
+		blockStop    = `{"type":"content_block_stop","index":0}`
+		messageStop  = `{"type":"message_stop"}`
+		endTurn      = `{"type":"message_delta","delta":{"stop_reason":"end_turn"}}`
+		usageOnly    = `{"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":9}}`
+		toolStart    = `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_1","name":"lookup","input":{}}}`
+		toolDelta    = `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"hello\"}"}}`
+		partialTool  = `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":"}}`
+		toolStop     = `{"type":"message_delta","delta":{"stop_reason":"tool_use"}}`
+		unnamedTool  = `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_1","input":{}}}`
+	)
+	for _, tc := range []struct {
+		name            string
+		events          []string
+		wantFinish      string
+		wantOutputUsage int
+	}{
+		{"keeps explicit reason after trailing usage", []string{textStart, blockStop, endTurn, usageOnly, messageStop}, "end_turn", 9},
+		{"explicit reason without message stop", []string{textStart, blockStop, endTurn}, "end_turn", 0},
+		{"message stop and usage without a reason", []string{textStart, blockStop, usageOnly, messageStop}, "end_turn", 9},
+		{"message stop without usage or a reason", []string{textStart, blockStop, messageStop}, "end_turn", 0},
+		{"final usage without message stop", []string{textStart, blockStop, usageOnly}, "end_turn", 9},
+		{"infers tool use", []string{toolStart, toolDelta, blockStop, usageOnly, messageStop}, "tool_use", 9},
+		{"partial text", []string{textStart}, "", 0},
+		{"initial usage with partial text", []string{messageStart, textStart}, "", 0},
+		{"no usable output", []string{usageOnly, messageStop}, "", 0},
+		{"truncated tool with explicit reason", []string{toolStart, partialTool, toolStop, messageStop}, "", 0},
+		{"truncated tool with final usage", []string{toolStart, partialTool, usageOnly}, "", 0},
+		{"unnamed tool", []string{unnamedTool, blockStop, toolStop, messageStop}, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				for _, event := range tc.events {
+					var e struct {
+						Type string `json:"type"`
+					}
+					if err := json.Unmarshal([]byte(event), &e); err != nil {
+						t.Error(err)
+						return
+					}
+					fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, event)
+				}
+			}))
+			defer server.Close()
+			result, err := NewAnthropicClient().StreamChatWithTools(context.Background(), llmsvc.ModelRuntimeConfig{
+				BaseURL: server.URL, APIKey: "test", Model: "claude-test",
+			}, []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}, nil, llmsvc.StreamCallbacks{})
+			if tc.wantFinish == "" {
+				if result != nil || err == nil || err.Error() != "Model stream ended before message completion" {
+					t.Fatalf("expected an incomplete stream error, got result=%+v err=%v", result, err)
+				}
+				return
+			}
+			if err != nil || result == nil || result.FinishReason != tc.wantFinish {
+				t.Fatalf("expected finish reason %q, got result=%+v err=%v", tc.wantFinish, result, err)
+			}
+			if tc.wantOutputUsage > 0 && (result.TokenUsage == nil || result.TokenUsage.OutputTokens != tc.wantOutputUsage) {
+				t.Fatalf("expected %d output tokens, got %+v", tc.wantOutputUsage, result.TokenUsage)
+			}
+			if tc.wantFinish == "tool_use" {
+				if result.Type != llmsvc.StreamResultToolCalls || len(result.ToolCalls) != 1 || result.ToolCalls[0].Arguments != `{"query":"hello"}` {
+					t.Fatalf("tool call was lost: %+v", result)
+				}
+			} else if result.AssistantMessage.Content != "Hello" {
+				t.Fatalf("text was lost: %+v", result)
+			}
+		})
+	}
+}
+
 func TestAnthropicStreamingAuthenticationModes(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "ambient-secret")
 	t.Setenv("ANTHROPIC_AUTH_TOKEN", "ambient-token")

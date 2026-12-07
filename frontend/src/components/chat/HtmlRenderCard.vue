@@ -148,8 +148,9 @@ onUnmounted(() => {
         <Copy v-else :size="14" aria-hidden="true" />
       </button>
     </div>
-    <AppDialog v-if="expanded" v-model:visible="expanded" :title="render.title" width="min(92vw, 1100px)" hide-footer>
+    <AppDialog v-model:visible="expanded" :title="render.title" width="min(92vw, 1100px)" hide-footer>
       <iframe
+        v-if="expandedDocument"
         ref="expandedFrame"
         class="html-render-frame rounded-xl"
         :title="render.title"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Puzzle } from 'lucide-vue-next'
+import { Check, Loader2, Puzzle } from 'lucide-vue-next'
 import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
@@ -88,6 +88,19 @@ const skillActivities = computed(() => {
     if (message.skillLearning) activities.set(message.id, message.skillLearning)
   }
   return activities
+})
+const messageRows = computed(() => {
+  const rows = new Map(visibleMessages.value.map(item => [item.id, {
+    item, activities: [] as typeof store.contextCompactionActivities,
+  }]))
+  const unanchored: typeof store.contextCompactionActivities = []
+  for (const activity of store.contextCompactionActivities) {
+    const anchor = activity.afterMessageId
+    const row = anchor ? rows.get(steeringOwners.value.get(anchor) ?? anchor) : undefined
+    const activities = row?.activities ?? unanchored
+    activities.push(activity)
+  }
+  return unanchored.length ? [...rows.values(), { item: null, activities: unanchored }] : [...rows.values()]
 })
 const history = computed<Array<HistoryNavItem | MessageItem>>(() => {
   const nav = props.historyNavItems
@@ -204,14 +217,15 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
   <section :ref="setScroller" class="messages-section scroll-area min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6" :class="{ 'has-history-nav': history.length > 1 }">
     <div ref="content" class="chat-messages-body flex min-w-0 flex-col gap-5 max-w-[760px] mx-auto">
       <div
-        v-for="item in visibleMessages"
-        :key="item.id"
-        :data-message-id="item.id"
-        :data-history-message="item.role === 'user' ? item.id : undefined"
-        :class="{ 'search-message-focus': item.role !== 'user' && item.id === focusedMessageId }"
+        v-for="{ item, activities } in messageRows"
+        :key="item?.id ?? 'unanchored-compaction'"
+        :data-message-id="item?.id"
+        :data-history-message="item?.role === 'user' ? item.id : undefined"
+        :class="{ 'search-message-focus': item && item.role !== 'user' && item.id === focusedMessageId }"
         class="message-anchor min-w-0"
       >
         <ChatMessageItem
+          v-if="item"
           :item="item"
           :animate="!prependedMessageIds.has(item.id)"
           :focused="item.id === focusedMessageId || item.id === highlightedMessageId"
@@ -226,13 +240,20 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
             </div>
           </template>
         </ChatMessageItem>
-        <div v-if="skillActivities.has(item.id) && !store.isStreamingMessage(item.id)" class="skill-activity">
+        <div v-if="item && skillActivities.has(item.id) && !store.isStreamingMessage(item.id)" class="skill-activity">
           <button type="button" class="skill-activity-button"
             @click="emit('openSkill', skillActivities.get(item.id)!.skillId)">
             <Puzzle :size="14" aria-hidden="true" />
             <span>{{ t(skillActivities.get(item.id)!.action === 'create' ? 'skillAutoCreated' : 'skillAutoUpdated',
               { name: skillActivities.get(item.id)!.skillName }) }}</span>
           </button>
+        </div>
+        <div v-for="activity in activities" :key="activity.id" class="context-compaction-activity" role="status">
+          <span class="context-compaction-label">
+            <Loader2 v-if="activity.state === 'compacting'" :size="14" class="animate-spin-icon" aria-hidden="true" />
+            <Check v-else :size="14" aria-hidden="true" />
+            {{ t(activity.state === 'compacting' ? 'contextCompactingActivity' : 'contextCompactedActivity') }}
+          </span>
         </div>
       </div>
       <button v-if="hasNewerHistory" type="button" class="search-latest-link" :disabled="loadingNewerMessages" @click="emit('loadNewer')">{{ t('chatSearchNewer') }}</button>
@@ -271,18 +292,19 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 <style scoped>
 .chat-messages-body { padding-block-end: var(--chat-composer-height, 0px); }
 .messages-section.is-following-bottom { overflow-anchor: none; }
-.skill-activity {
+.skill-activity, .context-compaction-activity {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-top: 16px;
 }
-.skill-activity::before, .skill-activity::after {
+.skill-activity::before, .skill-activity::after,
+.context-compaction-activity::before, .context-compaction-activity::after {
   content: '';
   flex: 1;
   border-top: 1px solid var(--border-subtle);
 }
-.skill-activity-button {
+.skill-activity-button, .context-compaction-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -291,9 +313,9 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
   font-size: 12px;
   text-align: center;
   overflow-wrap: anywhere;
-  cursor: pointer;
 }
-.skill-activity-button svg { flex-shrink: 0; }
+.skill-activity-button { cursor: pointer; }
+.skill-activity-button svg, .context-compaction-label svg { flex-shrink: 0; }
 .skill-activity-button:hover, .skill-activity-button:focus-visible { color: var(--sb-brand); }
 .message-anchor { scroll-margin-block: 24px; border-radius: 14px; }
 .steering-message { padding-block: 4px 18px; padding-inline: 4px; }

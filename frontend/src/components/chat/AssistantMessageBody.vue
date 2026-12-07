@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Transition, computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { AlertCircle } from 'lucide-vue-next'
 import ReplyToolSegment from '@/components/chat/ReplyToolSegment.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import PlanBlock from '@/components/chat/PlanBlock.vue'
@@ -10,6 +11,7 @@ import MessageImagePreviews from '@/components/chat/MessageImagePreviews.vue'
 import { getAssistantMessageImages, renderMarkdown } from '@/utils/markdown'
 import { formatMessageTime } from '@/utils/messageTime'
 import type { MessageItem, ToolCallItem } from '@/api/chat'
+import type { ReplyTimelineEntry } from '@/types/chat'
 import { useChatContext } from '@/composables/chat/useChatContext'
 import { getReplyRows, getReplyTimestampVisibility, splitReplyActivity, type ReplyToolSegmentStep } from '@/utils/replyActivity'
 import { embedAgentTeamsInTimeline } from '@/utils/agentTeam'
@@ -32,7 +34,15 @@ const isStreaming = computed(() => ctx.isStreamingMessage(props.item.id))
 const isExpanded = computed(() => isStreaming.value || !ctx.isReplyToolCollapsed(props.item.id))
 const replyBatch = computed(() => store.replyBatches.find((batch) => batch.assistantMessageId === props.item.id))
 const agentTeams = computed(() => replyBatch.value?.teamRuns ?? [])
-const fullTimeline = computed(() => embedAgentTeamsInTimeline(ctx.getReplyTimeline(props.item.id), agentTeams.value))
+const fullTimeline = computed(() => {
+  const { id, content } = props.item
+  const timeline = ctx.getReplyTimeline(id)
+  if (timeline.length === 0 && ctx.isAssistantErrorMessage(id)) {
+    const notice: ReplyTimelineEntry = { id, kind: 'notice', tone: 'error', content }
+    return [notice]
+  }
+  return embedAgentTeamsInTimeline(timeline, agentTeams.value)
+})
 const sections = computed(() => splitReplyActivity(fullTimeline.value))
 const showCollapseBar = computed(() => sections.value.activity.some(row => row.kind === 'tools'
   || ['thinking', 'text', 'agent_team'].includes(row.entry.kind)))
@@ -228,9 +238,16 @@ onUnmounted(() => {
               @error.capture="handleMarkdownError"
             />
 
-            <div v-else-if="row.entry.kind === 'notice'" class="assistant-context-notice">
-              {{ row.entry.content }}
-            </div>
+            <template v-else-if="row.entry.kind === 'notice'">
+              <div v-if="row.entry.tone === 'error'" class="assistant-error-card" role="alert">
+                <AlertCircle class="assistant-error-icon" :size="16" aria-hidden="true" />
+                <div class="min-w-0">
+                  <div class="assistant-error-title">{{ t('assistantReplyFailed') }}</div>
+                  <div class="assistant-error-detail">{{ row.entry.content }}</div>
+                </div>
+              </div>
+              <div v-else class="assistant-context-notice">{{ row.entry.content }}</div>
+            </template>
 
             <PlanBlock
               v-else-if="row.entry.kind === 'plan'"
@@ -471,6 +488,40 @@ onUnmounted(() => {
   font-weight: 560;
   line-height: 1.35;
   padding: 6px 9px;
+}
+
+.assistant-error-card {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  border: 1px solid var(--tool-error-border);
+  border-radius: 10px;
+  background: var(--tool-error-bg);
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.assistant-error-icon,
+.assistant-error-title {
+  color: var(--tool-error-text);
+}
+
+.assistant-error-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.assistant-error-title {
+  font-weight: 600;
+}
+
+.assistant-error-detail {
+  margin-top: 2px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .assistant-reply-segment--activity .assistant-process-text {

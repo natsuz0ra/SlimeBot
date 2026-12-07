@@ -6,6 +6,8 @@ export type { ToolCallStatus } from '@/types/chat'
 
 export { MESSAGE_PLATFORM_SESSION_ID } from '@/utils/messagePlatformSessions'
 
+const CONTEXT_COMPACT_TIMEOUT_MS = 60_000
+
 export interface SessionItem {
   id: string
   name: string
@@ -277,7 +279,9 @@ export const sessionAPI = {
       })
     ).data,
   compactContext: async (id: string, modelId: string) =>
-    (await apiClient.post<ContextCompactionResult>(`/api/sessions/${id}/context/compact`, { modelId })).data,
+    (await apiClient.post<ContextCompactionResult>(`/api/sessions/${id}/context/compact`, { modelId }, {
+      timeout: CONTEXT_COMPACT_TIMEOUT_MS,
+    })).data,
   stopBackgroundTask: async (taskId: string) =>
     (await apiClient.post(`/api/background-tasks/${encodeURIComponent(taskId)}/actions`, { action: 'stop' })).data,
   uploadAttachments: async (id: string, files: File[]) => {

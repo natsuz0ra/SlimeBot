@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createServer } from 'vite'
+import { i18n } from '../src/i18n'
 import {
   CONTEXT_SIZE_DEFAULT,
   CONTEXT_SIZE_MAX,
@@ -12,6 +14,38 @@ import {
   formatContextTokenCount,
   sliderToContextSize,
 } from '../src/utils/contextSize'
+
+test('manual context compaction uses a one-minute timeout', async t => {
+  const server = await createServer({ server: { middlewareMode: true, ws: false }, appType: 'custom' })
+  t.after(() => server.close())
+  const { apiClient } = await server.ssrLoadModule('/src/api/client.ts') as typeof import('../src/api/client')
+  const { sessionAPI } = await server.ssrLoadModule('/src/api/chat.ts') as typeof import('../src/api/chat')
+  const response = { sessionId: 'a', compacted: true }
+  apiClient.defaults.adapter = async config => {
+    assert.equal(config.method, 'post')
+    assert.equal(config.url, '/api/sessions/a/context/compact')
+    assert.deepEqual(JSON.parse(config.data), { modelId: 'model' })
+    assert.equal(config.timeout, 60_000)
+    return { data: response, status: 200, statusText: 'OK', headers: {}, config }
+  }
+  assert.deepEqual(await sessionAPI.compactContext('a', 'model'), response)
+  assert.equal(apiClient.defaults.timeout, 15_000)
+})
+
+test('context compaction copy uses consistent terminology in both locales', () => {
+  const chinese = i18n.global.getLocaleMessage('zh-CN')
+  const english = i18n.global.getLocaleMessage('en-US')
+  for (const [key, value] of Object.entries(chinese)) {
+    if (key.startsWith('context') && typeof value === 'string') assert.doesNotMatch(value, /整理/, key)
+  }
+  for (const [key, value] of Object.entries(english)) {
+    if (key.startsWith('context') && typeof value === 'string') assert.doesNotMatch(value, /organiz/i, key)
+  }
+  assert.equal(chinese.contextCompactingActivity, '正在压缩上下文')
+  assert.equal(chinese.contextCompactedActivity, '已完成上下文压缩')
+  assert.equal(english.contextCompactingActivity, 'Compacting context')
+  assert.equal(english.contextCompactedActivity, 'Context compaction completed')
+})
 
 test('clampContextSize keeps values in the supported range', () => {
   assert.equal(clampContextSize(4_000), CONTEXT_SIZE_MIN)

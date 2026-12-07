@@ -308,16 +308,13 @@ function reduceError(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
     return next
   }
 
-  finalizeOpenReplyRuntimeState(batch, event.error || 'Execution cancelled.', deps.now())
-  const assistant = cloneMessage(next, batch.assistantMessageId)
-  if (assistant) {
-    assistant.content = errorMessage
-    if (!next.assistantErrorIds.has(assistant.id)) {
-      next.assistantErrorIds = new Set(next.assistantErrorIds).add(assistant.id)
-    }
-  }
-  batch.timeline.push({ id: deps.createId(), kind: 'notice', content: errorMessage })
-  finalizeReplyBatchTiming(batch, deps.now())
+  const finishedAt = deps.now()
+  finalizeOpenReplyRuntimeState(batch, event.error || 'Execution cancelled.', finishedAt)
+  next.assistantErrorIds = new Set(next.assistantErrorIds).add(batch.assistantMessageId)
+  batch.timeline.push({ id: deps.createId(), kind: 'notice', tone: 'error', content: errorMessage })
+  finalizeReplyBatchTiming(batch, finishedAt)
+  // Keep partial text visible even when a tool call followed it.
+  batch.collapsed = false
   next.currentBatchId = ''
   return next
 }

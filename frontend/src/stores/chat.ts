@@ -143,7 +143,7 @@ export const useChatStore = defineStore('chat', () => {
     for (const [id, runtime] of sessionRuntimes) {
       if (sessionRuntimes.size <= 20) break
       const latest = runtime.messages.value[runtime.messages.value.length - 1]
-      if (id === currentSessionId.value || runtime.waiting.value || runtime.rollingBackMessage.value || runtime.backgroundTaskCount.value > 0 || runtime.pendingPlanConfirmation.value || unreadSessionIds.value.has(id) || (latest && runtime.assistantErrorIds.value.has(latest.id))) continue
+      if (id === currentSessionId.value || runtime.waiting.value || runtime.contextCompacting.value || runtime.rollingBackMessage.value || runtime.backgroundTaskCount.value > 0 || runtime.pendingPlanConfirmation.value || unreadSessionIds.value.has(id) || (latest && runtime.assistantErrorIds.value.has(latest.id))) continue
       runtime.closeSocket()
       sessionRuntimes.delete(id)
       sessionMetadata.delete(id)
@@ -190,6 +190,7 @@ export const useChatStore = defineStore('chat', () => {
   const promptSuggestion = bindRuntimeRef((runtime) => runtime.promptSuggestion)
   const contextUsage = bindRuntimeRef((runtime) => runtime.contextUsage)
   const contextCompacting = bindRuntimeRef((runtime) => runtime.contextCompacting)
+  const contextCompactionActivities = computed(() => activeRuntime.value.contextCompactionActivities.value)
   const replyBatches = bindRuntimeRef((runtime) => runtime.replyBatches)
   const learnedSkills = computed(() => activeRuntime.value.learnedSkills.value)
   const currentBatchId = bindRuntimeRef((runtime) => runtime.currentBatchId)
@@ -335,7 +336,7 @@ export const useChatStore = defineStore('chat', () => {
     const cached = sessionRuntimes.get(id)
     const rollbackRevision = cached?.historyRollbackRevision.value
     const latestCachedMessage = cached?.messages.value[cached.messages.value.length - 1]
-    const preserveRuntime = () => cached && (cached.waiting.value || cached.backgroundTaskCount.value > 0 || cached.pendingPlanConfirmation.value || (latestCachedMessage && cached.assistantErrorIds.value.has(latestCachedMessage.id)))
+    const preserveRuntime = () => cached && (cached.waiting.value || cached.contextCompacting.value || cached.backgroundTaskCount.value > 0 || cached.pendingPlanConfirmation.value || (latestCachedMessage && cached.assistantErrorIds.value.has(latestCachedMessage.id)))
     if (preserveRuntime() && cached && cached.messages.value.length > 0 && (!target?.messageId || cached.messages.value.some((item) => item.id === target.messageId))) {
       releaseIdleSocket(id)
       currentSessionId.value = id
@@ -788,6 +789,7 @@ export const useChatStore = defineStore('chat', () => {
     clearPromptSuggestion,
     contextUsage,
     contextCompacting,
+    contextCompactionActivities,
     refreshContextUsage,
     clearContextUsage,
     compactContext,

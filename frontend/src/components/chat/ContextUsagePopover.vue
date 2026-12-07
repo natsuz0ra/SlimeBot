@@ -48,6 +48,10 @@ function onDocumentPointerDown(event: PointerEvent) {
 function onDocumentKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') open.value = false
 }
+function compact() {
+  open.value = false
+  emit('compact')
+}
 watch(() => props.usage.sessionId, () => { open.value = false })
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown)
@@ -120,7 +124,7 @@ onUnmounted(() => {
           type="button"
           class="context-compact-button"
           :disabled="disabled || compacting"
-          @click="emit('compact')"
+          @click="compact"
         >
           {{ compacting ? t('contextStatusCompacting') : t('contextCompactAction') }}
         </button>

@@ -6,8 +6,18 @@ const listSource = readFileSync(new URL('../src/components/chat/ChatMessageList.
 const itemSource = readFileSync(new URL('../src/components/chat/ChatMessageItem.vue', import.meta.url), 'utf8')
 const assistantBodySource = readFileSync(new URL('../src/components/chat/AssistantMessageBody.vue', import.meta.url), 'utf8')
 
+test('assistant failure details use the same inline alert for streamed and standalone replies', () => {
+  assert.doesNotMatch(itemSource, /error-bubble/)
+  assert.match(assistantBodySource, /timeline\.length === 0 && ctx\.isAssistantErrorMessage\(id\)[\s\S]*?kind: 'notice', tone: 'error', content/)
+  assert.match(assistantBodySource, /row\.entry\.tone === 'error'" class="assistant-error-card" role="alert"/)
+  assert.match(assistantBodySource, /<AlertCircle[^>]*:size="16" aria-hidden="true"/)
+  assert.match(assistantBodySource, /class="assistant-error-title">\{\{ t\('assistantReplyFailed'\) \}\}/)
+  assert.match(assistantBodySource, /\.assistant-error-card\s*\{[^}]*var\(--tool-error-border\)[^}]*var\(--tool-error-bg\)[^}]*padding:\s*10px 12px;/)
+  assert.match(assistantBodySource, /\.assistant-error-detail\s*\{[^}]*overflow-wrap:\s*anywhere;/)
+})
+
 test('history and search focus highlight user bubbles, including steering messages', () => {
-  assert.match(listSource, /'search-message-focus': item\.role !== 'user' && item\.id === focusedMessageId/)
+  assert.match(listSource, /'search-message-focus': item && item\.role !== 'user' && item\.id === focusedMessageId/)
   assert.match(listSource, /:focused="item\.id === focusedMessageId \|\| item\.id === highlightedMessageId"/)
   assert.match(listSource, /:focused="messageId === focusedMessageId \|\| messageId === highlightedMessageId"/)
   assert.match(itemSource, /'user-bubble rounded-2xl rounded-tr-sm',\s*focused \? 'user-bubble--focused'/)

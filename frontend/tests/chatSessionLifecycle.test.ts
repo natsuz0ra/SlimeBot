@@ -381,45 +381,141 @@ test('reopening a draft keeps its WebSocket and updates the working directory', 
   assert.deepEqual(statusChanges, [])
 })
 
-test('manual context compaction stays with its session while navigating', async () => {
+const contextUsage = {
+  sessionId: 'a', modelConfigId: 'model', usedTokens: 120, totalTokens: 1000,
+  usedPercent: 12, availablePercent: 88, isCompacted: false, state: 'ready',
+} as const
+const compactedUsage = {
+  ...contextUsage, isCompacted: true, compactedAt: '2026-04-29T01:02:03.123456789Z',
+}
+
+test('manual context compaction stays with its session while navigating', async t => {
   const store = useChatStore()
+  t.after(() => store.disconnectSocket())
   await select(store, 'a')
   let finishCompaction!: (result: import('../src/api/chat').ContextCompactionResult) => void
-  sessionAPI.compactContext = () => new Promise(resolve => { finishCompaction = resolve })
+  t.mock.method(sessionAPI, 'compactContext', () => new Promise(resolve => { finishCompaction = resolve }))
   const compacting = store.compactContext('model')
   assert.equal(store.contextCompacting, true)
+  assert.equal(store.contextCompactionActivities[0]?.afterMessageId, undefined)
+  assert.equal(store.contextCompactionActivities[0]?.state, 'compacting')
   await select(store, 'b')
-  finishCompaction({
-    sessionId: 'a', modelConfigId: 'model', usedTokens: 120, totalTokens: 1000,
-    usedPercent: 12, availablePercent: 88, isCompacted: true, state: 'ready', compacted: true,
-  })
+  assert.deepEqual(store.contextCompactionActivities, [])
+  await select(store, 'a')
+  assert.equal(store.contextCompactionActivities[0]?.state, 'compacting')
+  await select(store, 'b')
+  finishCompaction({ ...compactedUsage, compacted: true })
   assert.equal(await compacting, true)
   assert.equal(store.contextUsage, null)
+  assert.deepEqual(store.contextCompactionActivities, [])
   await select(store, 'a')
-  sessionAPI.contextUsage = async () => ({
-    sessionId: 'a', modelConfigId: 'model', usedTokens: 120, totalTokens: 1000,
-    usedPercent: 12, availablePercent: 88, isCompacted: true, state: 'ready',
-  })
+  t.mock.method(sessionAPI, 'contextUsage', async () => compactedUsage)
   await store.refreshContextUsage('model')
   assert.equal(store.contextCompacting, false)
   assert.equal(store.contextUsage?.sessionId, 'a')
   assert.equal(store.contextUsage?.usedTokens, 120)
-  store.disconnectSocket()
 })
 
-test('manual context compaction reports a no-op without a success toast', async () => {
-  const store = useChatStore()
-  await select(store, 'a')
-  toastState.items.splice(0)
-  sessionAPI.compactContext = async id => ({
-    sessionId: id, modelConfigId: 'model', usedTokens: 120, totalTokens: 1000,
-    usedPercent: 12, availablePercent: 88, isCompacted: false, state: 'ready', compacted: false,
+for (const { first, compactedAt } of [
+  { first: 'http', compactedAt: compactedUsage.compactedAt },
+  { first: 'websocket', compactedAt: compactedUsage.compactedAt },
+  { first: 'http' },
+  { first: 'websocket' },
+]) {
+  const timestamp = compactedAt ? 'with a timestamp' : 'without a timestamp'
+  test(`manual context compaction renders one completed activity when ${first} finishes first ${timestamp}`, async t => {
+    const store = useChatStore()
+    t.after(() => store.disconnectSocket())
+    histories.set('a', {
+      messages: [{ id: 'latest', sessionId: 'a', role: 'user', content: 'Hello', createdAt: '' }],
+      toolCallsByAssistantMessageId: {}, hasMore: false,
+    })
+    const socket = await select(store, 'a')
+    let finish!: (result: import('../src/api/chat').ContextCompactionResult) => void
+    t.mock.method(sessionAPI, 'compactContext', () => new Promise(resolve => { finish = resolve }))
+    const request = store.compactContext('model')
+    const started = { ...store.contextCompactionActivities[0] }
+    assert.equal(started.state, 'compacting')
+    assert.equal(started.afterMessageId, 'latest')
+
+    const usage = { ...compactedUsage, compactedAt }
+    const finishByWebSocket = () => {
+      socket.emit('context_usage', 'a', usage)
+      socket.emit('context_compacted', 'a', { usage })
+    }
+    if (first === 'websocket') finishByWebSocket()
+    finish({ ...usage, compacted: true })
+    assert.equal(await request, true)
+    if (first === 'http') finishByWebSocket()
+
+    assert.deepEqual(store.contextCompactionActivities, [{
+      ...started, state: 'completed', compactedAt,
+    }])
   })
-  assert.equal(await store.compactContext('model'), false)
-  assert.equal(toastState.items.at(-1)?.type, 'info')
-  assert.equal(store.contextCompacting, false)
-  store.disconnectSocket()
+}
+
+for (const outcome of ['noop', 'failed'] as const) {
+  test(`manual context compaction removes the activity on ${outcome}`, async t => {
+    const store = useChatStore()
+    t.after(() => store.disconnectSocket())
+    await select(store, 'a')
+    toastState.items.splice(0)
+    t.mock.method(sessionAPI, 'compactContext', async () => {
+      if (outcome === 'failed') throw new Error('request failed')
+      return { ...contextUsage, compacted: false }
+    })
+
+    const request = store.compactContext('model')
+    assert.equal(store.contextCompactionActivities[0]?.state, 'compacting')
+    assert.equal(await request, false)
+    assert.deepEqual(store.contextCompactionActivities, [])
+    assert.equal(toastState.items.at(-1)?.type, outcome === 'noop' ? 'info' : 'error')
+    assert.equal(store.contextCompacting, false)
+  })
+}
+
+test('automatic context compaction completes in the stream and idle completion can arrive without a start', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const socket = await select(store, 'a')
+  await store.sendMessage('Hello', 'model')
+  socket.emit('start', 'a')
+  socket.emit('context_usage', 'a', { ...contextUsage, state: 'compacting' })
+  socket.emit('context_usage', 'a', { ...contextUsage, state: 'compacting' })
+  assert.equal(store.contextCompactionActivities.length, 1)
+  const started = { ...store.contextCompactionActivities[0] }
+  assert.equal(started.state, 'compacting')
+  assert.equal(started.afterMessageId, store.messages.at(-1)?.id)
+  socket.emit('context_compacted', 'a', { usage: compactedUsage })
+  socket.emit('done', 'a', { answer: 'Hello' })
+
+  assert.deepEqual(store.contextCompactionActivities, [{
+    ...started, state: 'completed', compactedAt: compactedUsage.compactedAt,
+  }])
+  assert.equal(store.replyBatches.some(batch => batch.timeline.some(entry => entry.kind === 'notice')), false)
+  socket.emit('context_compacted', 'a', { usage: {
+    ...compactedUsage, compactedAt: '2026-04-29T02:02:03Z', compactionReason: 'idle',
+  } })
+  assert.equal(store.contextCompactionActivities.length, 2)
+  assert.equal(store.contextCompactionActivities[1]?.state, 'completed')
+  assert.equal(store.contextCompactionActivities[1]?.afterMessageId, store.messages.at(-1)?.id)
 })
+
+for (const end of ['context_usage', 'done', 'error'] as const) {
+  test(`automatic context compaction clears an unfinished activity on ${end}`, async t => {
+    const store = useChatStore()
+    t.after(() => store.disconnectSocket())
+    const socket = await select(store, 'a')
+    await store.sendMessage('Hello', 'model')
+    socket.emit('start', 'a')
+    socket.emit('context_usage', 'a', { ...contextUsage, state: 'compacting' })
+    assert.equal(store.contextCompactionActivities[0]?.state, 'compacting')
+    const payloads = { context_usage: { ...contextUsage, state: 'cooldown' }, done: { answer: 'Hello' }, error: { error: 'failed' } }
+    socket.emit(end, 'a', payloads[end])
+    assert.deepEqual(store.contextCompactionActivities, [])
+    assert.notEqual(store.contextUsage?.state, 'compacting')
+  })
+}
 
 test('background chunks and completion stay with their session; reading clears the unread dot', async () => {
   const store = useChatStore()
@@ -535,10 +631,50 @@ test('background errors become unread and cannot clear another session’s runni
   assert.equal(store.runningSessionIds.has('a'), false)
   assert.equal(store.unreadSessionIds.has('a'), true)
   await store.selectSession('a')
-  assert.match(store.messages.at(-1)!.content, /provider failed/)
+  assert.equal(store.messages.at(-1)?.content, '')
+  assert.deepEqual(store.replyBatches.at(-1)?.timeline.map(({ kind }) => kind), ['notice'])
+  const notice = store.replyBatches.at(-1)?.timeline.at(-1)
+  assert.equal(notice?.kind === 'notice' && notice.tone, 'error')
+  assert.equal(notice?.kind === 'notice' && notice.content, 'provider failed')
   assert.equal(store.isAssistantErrorMessage(store.messages.at(-1)!.id), true)
   store.disconnectSocket()
 })
+
+for (const started of [false, true]) {
+  test(`continuing a conversation retains the error ${started ? 'after partial streaming' : 'before streaming'}`, async t => {
+    const store = useChatStore()
+    t.after(() => store.disconnectSocket())
+    const socket = await select(store, 'a')
+    await store.sendMessage('First question', 'model')
+    if (started) {
+      socket.emit('start', 'a')
+      socket.emit('chunk', 'a', { content: 'Partial reply' })
+    }
+    socket.emit('error', 'a', { error: 'provider failed' })
+    const failed = store.messages.at(-1)!
+    const failedBatch = store.replyBatches.find(batch => batch.assistantMessageId === failed.id)
+
+    assert.equal(failed.content, started ? 'Partial reply' : 'provider failed')
+    if (started) {
+      assert.deepEqual(failedBatch?.timeline.map(entry => entry.kind), ['text', 'notice'])
+      const notice = failedBatch?.timeline.at(-1)
+      assert.equal(notice?.kind === 'notice' && notice.tone, 'error')
+      assert.equal(notice?.kind === 'notice' && notice.content, 'provider failed')
+    } else {
+      assert.equal(failedBatch, undefined)
+    }
+
+    assert.equal(await store.sendMessage('Follow-up', 'model'), true)
+    assert.equal(socket.sent.at(-1)?.content, 'Follow-up')
+    socket.emit('start', 'a')
+    socket.emit('done', 'a', { answer: 'Next reply' })
+
+    assert.equal(store.messages.find(message => message.id === failed.id), failed)
+    assert.equal(store.replyBatches.find(batch => batch.assistantMessageId === failed.id), failedBatch)
+    assert.equal(store.isAssistantErrorMessage(failed.id), true)
+    assert.equal(store.messages.at(-1)?.content, 'Next reply')
+  })
+}
 
 test('a send with attachments stays bound to its session while upload awaits', async () => {
   const store = useChatStore()

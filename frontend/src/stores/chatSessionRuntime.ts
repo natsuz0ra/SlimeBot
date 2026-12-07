@@ -22,6 +22,13 @@ import {
   type ChatRuntimeState,
 } from './chatSessionReducer'
 
+interface ContextCompactionActivity {
+  id: string
+  afterMessageId?: string
+  state: 'compacting' | 'completed'
+  compactedAt?: string
+}
+
 export function createChatSessionRuntime(sessionId: string | undefined, callbacks: {
   onCompleted: (id: string) => void
   onTitle: (id: string, title: string) => void
@@ -58,6 +65,9 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const promptSuggestion = ref('')
   const contextUsage = ref<ContextUsageData | null>(null)
   const contextCompacting = ref(false)
+  const contextCompactionActivities = ref<ContextCompactionActivity[]>([])
+  let pendingCompactionCompletion: ContextCompactionActivity | undefined
+  let manualCompactionActivity: ContextCompactionActivity | undefined
   const toast = useToast()
 
   const replyBatches = ref<AssistantReplyBatch[]>([])
@@ -126,6 +136,9 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     failedUserMessageIds.value.clear()
     pendingQuestions.value = null
     pendingEditMessageId.value = ''
+    contextCompactionActivities.value = []
+    pendingCompactionCompletion = undefined
+    manualCompactionActivity = undefined
     clearRuntimeTodos()
     clearPromptSuggestion()
   }
@@ -196,18 +209,71 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   function applyContextUsage(usage: ContextUsageData, sessionId?: string) {
     const targetSessionId = sessionId || usage.sessionId
     if (!targetSessionId || targetSessionId !== currentSessionId.value) return
+    if (usage.state === 'compacting') {
+      startContextCompactionActivity()
+    } else {
+      const active = activeContextCompactionActivity()
+      // The server publishes usage before the matching completion event.
+      if (active && usage.compactedAt && usage.compactedAt !== contextUsage.value?.compactedAt) {
+        pendingCompactionCompletion = { ...active, compactedAt: usage.compactedAt }
+      }
+      removeContextCompactionActivity(active)
+    }
     contextUsage.value = { ...usage, sessionId: targetSessionId }
   }
 
-  function appendContextCompactedNotice(sessionId?: string) {
-    if (!sessionId || sessionId !== currentSessionId.value) return
-    flushBufferedChunks()
-    const batch = getCurrentBatch()
-    if (!batch) return
-    const content = i18n.global.t('contextCompactedNotice') as string
-    const lastNotice = [...batch.timeline].reverse().find((entry) => entry.kind === 'notice')
-    if (lastNotice?.kind === 'notice' && lastNotice.content === content) return
-    batch.timeline.push({ id: createClientId(), kind: 'notice', content })
+  function activeContextCompactionActivity() {
+    return contextCompactionActivities.value.find(activity => activity.state === 'compacting')
+  }
+
+  function newContextCompactionActivity(): ContextCompactionActivity {
+    return {
+      id: createClientId(), afterMessageId: messages.value[messages.value.length - 1]?.id, state: 'compacting',
+    }
+  }
+
+  function startContextCompactionActivity() {
+    const active = activeContextCompactionActivity()
+    if (active) return active
+    if (!contextCompacting.value) manualCompactionActivity = undefined
+    const activity = newContextCompactionActivity()
+    contextCompactionActivities.value.push(activity)
+    return activity
+  }
+
+  function removeContextCompactionActivity(activity = activeContextCompactionActivity()) {
+    if (!activity) return
+    const index = contextCompactionActivities.value.findIndex(item => item.id === activity.id && item.state === 'compacting')
+    if (index >= 0) contextCompactionActivities.value.splice(index, 1)
+  }
+
+  function completeContextCompactionActivity(usage: ContextUsageData, started?: ContextCompactionActivity) {
+    const activities = contextCompactionActivities.value
+    const compactedAt = usage.compactedAt
+    if (compactedAt && activities.some(item => item.compactedAt === compactedAt)) return
+    const priorCompletion = activities.find(item => item.id === started?.id && item.state === 'completed')
+    if (priorCompletion && (!compactedAt || !priorCompletion.compactedAt)) {
+      priorCompletion.compactedAt ||= compactedAt
+      return
+    }
+
+    const pending = pendingCompactionCompletion
+    const activity = started ?? (pending && pending.compactedAt === compactedAt ? pending : activeContextCompactionActivity())
+    if (pending?.id === activity?.id) pendingCompactionCompletion = undefined
+    const completed: ContextCompactionActivity = {
+      ...(activity ?? newContextCompactionActivity()),
+      ...(priorCompletion ? { id: createClientId() } : {}),
+      state: 'completed', compactedAt,
+    }
+    const index = activities.findIndex(item => item.id === completed.id)
+    if (index >= 0) activities[index] = completed
+    else activities.push(completed)
+  }
+
+  function clearContextCompactionStatus() {
+    pendingCompactionCompletion = undefined
+    removeContextCompactionActivity()
+    if (contextUsage.value?.state === 'compacting') contextUsage.value = { ...contextUsage.value, state: 'ready' }
   }
 
   async function refreshContextUsage(modelId: string) {
@@ -229,13 +295,16 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     const sessionId = currentSessionId.value
     if (!sessionId || !modelId || isMessagePlatformSessionId(sessionId) || contextCompacting.value || waiting.value) return false
     contextCompacting.value = true
-    if (contextUsage.value) applyContextUsage({ ...contextUsage.value, state: 'compacting' }, sessionId)
+    const activity = startContextCompactionActivity()
+    manualCompactionActivity = activity
+    if (contextUsage.value) contextUsage.value = { ...contextUsage.value, state: 'compacting' }
     try {
       const { compacted, ...usage } = await sessionAPI.compactContext(sessionId, modelId)
+      if (!compacted) manualCompactionActivity = undefined
       if (currentSessionId.value === sessionId) {
         contextUsage.value = { ...usage, state: 'ready' }
         if (compacted) {
-          appendContextCompactedNotice(sessionId)
+          completeContextCompactionActivity(usage, activity)
           toast.success(i18n.global.t('contextCompactSuccess') as string)
         } else {
           toast.info(i18n.global.t('contextCompactNoop') as string)
@@ -243,12 +312,14 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       }
       return compacted
     } catch {
+      manualCompactionActivity = undefined
       if (currentSessionId.value === sessionId) {
         if (contextUsage.value) contextUsage.value = { ...contextUsage.value, state: 'ready' }
         toast.error(i18n.global.t('contextCompactFailed') as string)
       }
       return false
     } finally {
+      removeContextCompactionActivity(activity)
       contextCompacting.value = false
     }
   }
@@ -319,8 +390,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   function formatAssistantError(rawError: string) {
-    const safeError = rawError?.trim() || 'unknown error'
-    return i18n.global.t('assistantReplyFailed', { error: safeError }) as string
+    return rawError.trim() || i18n.global.t('assistantReplyUnknownError')
   }
 
   function isAssistantErrorMessage(messageId: string) {
@@ -485,6 +555,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onDone: async (sessionId, answer, meta) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
+        clearContextCompactionStatus()
         clearActiveBackgroundTurn()
         applyRuntimeEvent({ type: 'done', sessionId, answer, meta })
         if (meta?.skillLearning) {
@@ -498,6 +569,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onError: (error, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
+        clearContextCompactionStatus()
         clearActiveBackgroundTurn()
         applyRuntimeEvent({ type: 'error', sessionId, error })
         clearPromptSuggestion()
@@ -559,8 +631,12 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       onTodoUpdate: applyRuntimeTodoUpdate,
       onContextUsage: applyContextUsage,
       onContextCompacted: (usage, sessionId) => {
-        applyContextUsage(usage, sessionId)
-        appendContextCompactedNotice(sessionId)
+        const targetSessionId = sessionId || usage.sessionId
+        if (!targetSessionId || targetSessionId !== currentSessionId.value) return
+        contextUsage.value = { ...usage, sessionId: targetSessionId, state: 'ready' }
+        const manual = !usage.compactionReason || usage.compactionReason === 'manual' ? manualCompactionActivity : undefined
+        completeContextCompactionActivity(usage, usage.compactedAt ? undefined : manual)
+        if (manual) manualCompactionActivity = undefined
       },
       onPlanStart: (sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
@@ -578,6 +654,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         console.warn(describeChatWSDiagnostic(diagnostic))
       },
       onSocketError: (error) => {
+        if (!contextCompacting.value) clearContextCompactionStatus()
         clearActiveBackgroundTurn()
         applyRuntimeEvent({ type: 'connection_closed', error })
         pendingEditMessageId.value = ''
@@ -586,6 +663,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onClose: () => {
         if (!connectionRequested.value) return
+        if (!contextCompacting.value) clearContextCompactionStatus()
         clearActiveBackgroundTurn()
         applyRuntimeEvent({ type: 'connection_closed' })
         clearRuntimeTodos()
@@ -616,7 +694,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   return {
     sessionId: currentSessionId, ws, connectSocket, closeSocket, connectionRequested,
-    messages, learnedSkills, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
+    messages, learnedSkills, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, contextCompactionActivities, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
     resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,
     rollingBackMessage, historyRollbackRevision, isEditableUserMessage, rollbackMessageForEdit,

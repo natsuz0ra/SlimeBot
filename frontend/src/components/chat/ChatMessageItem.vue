@@ -199,9 +199,6 @@ function onEditMessage() {
                 item.attachments && item.attachments.length > 0 ? 'py-2.5' : 'py-2',
               ]
             : 'w-full',
-          item.role === 'assistant' && ctx.isAssistantErrorMessage(item.id)
-            ? 'error-bubble rounded-xl px-4 py-3'
-            : '',
         ]"
       >
         <AssistantMessageBody v-if="item.role === 'assistant'" :item="item">

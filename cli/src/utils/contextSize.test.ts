@@ -55,8 +55,8 @@ test("adjustContextSize clamps keyboard deltas", () => {
 test("context status shows estimated and busy states without wrapping narrow terminals", () => {
   const usage = { usedTokens: 4000, totalTokens: 8000, usedPercent: 50, source: "estimated" as const, state: "compacting" as const };
   assert.equal(formatContextUsageStatus(usage, 18), "CTX 50%");
-  assert.equal(formatContextUsageStatus(usage, 30), "CTX 50% · organizing");
-  assert.match(formatContextUsageStatus(usage, 100), /organizing.*est\./);
+  assert.equal(formatContextUsageStatus(usage, 30), "CTX 50% · compacting");
+  assert.match(formatContextUsageStatus(usage, 100), /compacting.*est\./);
 });
 
 test("renderContextSizeBar returns stable width", () => {

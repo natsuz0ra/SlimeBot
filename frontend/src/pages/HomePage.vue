@@ -982,7 +982,7 @@ onUnmounted(() => {
             </div>
           </Transition>
           <!-- ───── Empty session: welcome + composer ───── -->
-          <template v-if="ui.isEmptySession && store.currentSessionId !== rollbackComposerSessionId">
+          <template v-if="ui.isEmptySession && store.currentSessionId !== rollbackComposerSessionId && store.contextCompactionActivities.length === 0">
           <div class="welcome-stage flex-1 flex flex-col items-center justify-center px-4 pb-8">
             <!-- Loading -->
             <div v-if="ui.loading" class="sb-text-muted flex items-center gap-2 text-sm mb-8">

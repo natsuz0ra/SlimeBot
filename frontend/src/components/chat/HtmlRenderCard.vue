@@ -9,7 +9,7 @@ import { useToast } from '@/composables/useToast'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import {
   HTML_RENDER_SANDBOX, htmlRenderThemeCSS, readHtmlRenderHeight, rememberHtmlRenderHeight,
-  rememberedHtmlRenderHeight, wrapHtmlRender, type HtmlRender,
+  rememberedHtmlRenderHeight, rememberHtmlRenderSource, rememberedHtmlRenderSource, wrapHtmlRender, type HtmlRender,
 } from '@/utils/htmlRender'
 
 const props = defineProps<{
@@ -48,18 +48,26 @@ watch(isDark, () => {
   sendTheme(expandedFrame.value, expandedToken)
 }, { flush: 'post' })
 
-watch(() => [props.sessionId, props.render.id] as const, async ([sessionId, renderId], _, onCleanup) => {
+watch([() => props.sessionId, () => props.render.id] as const, async ([sessionId, renderId], _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
-  html.value = undefined
-  inlineDocument.value = ''
   expanded.value = false
   failed.value = false
   copied.value = false
   inlineHeight.value = rememberedHtmlRenderHeight(props.render)
+  const cached = rememberedHtmlRenderSource(sessionId, renderId)
+  if (cached !== undefined) {
+    html.value = cached
+    inlineToken = crypto.randomUUID()
+    inlineDocument.value = wrapHtmlRender(cached, inlineToken, currentTheme())
+    return
+  }
+  html.value = undefined
+  inlineDocument.value = ''
   try {
     const source = await sessionAPI.getHtmlRender(sessionId, renderId)
     if (!current) return
+    rememberHtmlRenderSource(sessionId, renderId, source)
     html.value = source
     inlineToken = crypto.randomUUID()
     inlineDocument.value = wrapHtmlRender(source, inlineToken, currentTheme())

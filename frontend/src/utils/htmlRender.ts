@@ -12,6 +12,7 @@ export interface HtmlRender {
 
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const measuredContentHeights = new Map<string, number>()
+const cachedHtmlSources = new Map<string, string>()
 
 export function clampHtmlRenderHeight(height: number, expanded = false): number {
   if (!Number.isFinite(height)) return HTML_RENDER_DEFAULT_HEIGHT
@@ -52,6 +53,20 @@ export function rememberHtmlRenderHeight(id: string, height: number) {
   if (measuredContentHeights.size > 200) {
     const oldest = measuredContentHeights.keys().next().value
     if (oldest !== undefined) measuredContentHeights.delete(oldest)
+  }
+}
+
+export function rememberedHtmlRenderSource(sessionId: string, id: string): string | undefined {
+  return cachedHtmlSources.get(`${sessionId}:${id}`)
+}
+
+export function rememberHtmlRenderSource(sessionId: string, id: string, source: string) {
+  const key = `${sessionId}:${id}`
+  cachedHtmlSources.delete(key)
+  cachedHtmlSources.set(key, source)
+  if (cachedHtmlSources.size > 50) {
+    const oldest = cachedHtmlSources.keys().next().value
+    if (oldest !== undefined) cachedHtmlSources.delete(oldest)
   }
 }
 

@@ -12,6 +12,7 @@ interface UseCliSocketProps {
   socketRef: React.MutableRefObject<CLISocket | null>;
   sessionRef: React.MutableRefObject<SessionSelection>;
   liveAssistantRef: React.MutableRefObject<string>;
+  completedTurnCount: React.MutableRefObject<number>;
   planStartedRef: React.MutableRefObject<boolean>;
   preambleShownRef: React.MutableRefObject<string>;
   dispatch: React.Dispatch<AppAction>;
@@ -29,6 +30,7 @@ export function useCliSocket({
   socketRef,
   sessionRef,
   liveAssistantRef,
+  completedTurnCount,
   planStartedRef,
   preambleShownRef,
   dispatch,
@@ -46,8 +48,8 @@ export function useCliSocket({
     socket.connect(apiURL, cliToken, {
       acceptSession: (sessionId) => sessionId === sessionRef.current.id,
       onOpen: (reconnected) => {
-        const { id } = sessionRef.current;
-        if (reconnected && id) resyncSessionHistory(id, true);
+        const { id, watchPending } = sessionRef.current;
+        if (reconnected && id && !watchPending) resyncSessionHistory(id, true);
       },
       onClose: () => {
         invalidateSessionRequests();
@@ -120,11 +122,12 @@ export function useCliSocket({
       onSessionTitle: (title, sessionId) => {
         const trimmed = title.trim();
         if (!trimmed || !sessionId || sessionId !== sessionRef.current.id) return;
-        sessionRef.current = { ...sessionRef.current, name: trimmed };
+        sessionRef.current.name = trimmed;
         dispatch({ type: "APPLY_SESSION_TITLE", sessionId, title: trimmed });
         applyTerminalTitle(trimmed);
       },
       onDone: (_sid, _answer, meta) => {
+        completedTurnCount.current++;
         socket.activeTurnId = "";
         dispatch({
           type: "STREAM_DONE",
@@ -404,7 +407,7 @@ export function useCliSocket({
         dispatch({ type: "PLAN_START" });
       },
     });
-    socket.watchSession(sessionRef.current.id);
+    socket.watchSession(sessionRef.current.watchPending ? "" : sessionRef.current.id);
 
     return () => {
       invalidateSessionRequests();
@@ -417,6 +420,7 @@ export function useCliSocket({
     socketRef,
     sessionRef,
     liveAssistantRef,
+    completedTurnCount,
     planStartedRef,
     preambleShownRef,
     dispatch,

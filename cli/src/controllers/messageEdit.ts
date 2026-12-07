@@ -49,7 +49,7 @@ export async function rollbackMessageForEdit(
     pages.flatMap(page => page.teamMemberRuns ?? []),
   );
   apply([
-    { type: "LOAD_HISTORY", entries },
+    { type: "LOAD_HISTORY", entries, replace: true },
     { type: "SET_INPUT_WITH_KEY", value: result.content },
     { type: "CLOSE_MENU" },
   ]);

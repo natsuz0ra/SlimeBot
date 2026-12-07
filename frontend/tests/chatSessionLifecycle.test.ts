@@ -147,6 +147,78 @@ test('reconnecting replays an active foreground turn into its original assistant
   assert.equal(store.replyBatches.length, 1)
 })
 
+for (const cached of [false, true]) {
+  test(`selecting a ${cached ? 'cached' : 'new'} session loads history before remote replay`, async t => {
+    const store = useChatStore()
+    t.after(() => store.disconnectSocket())
+    t.mock.method(sessionAPI, 'historyNav', async () => [])
+    if (cached) await select(store, 'a')
+    await select(store, 'b')
+    const socketCount = MockWebSocket.instances.length
+    const createdAt = '2026-04-29T01:00:00Z'
+    const prior = { id: 'prior', sessionId: 'a', role: 'assistant', content: 'Prior answer', seq: 1, createdAt } as const
+    const missed = { ...prior, id: 'missed', content: 'Answer saved before subscribing', seq: 2 }
+    const prompt = { ...prior, id: 'live', role: 'user', content: 'Remote prompt', seq: 3 } as const
+    let resolveHistory!: (history: import('../src/api/chat').SessionHistoryPayload) => void
+    t.mock.method(sessionAPI, 'history', () => new Promise(resolve => { resolveHistory = resolve }))
+    const selecting = store.selectSession('a')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(store.currentSessionId, 'b')
+    assert.equal(MockWebSocket.instances.length, socketCount)
+    resolveHistory({ messages: [prior], toolCallsByAssistantMessageId: {}, hasMore: false })
+    await selecting
+    const socket = MockWebSocket.instances.at(-1)!
+    socket.open()
+    socket.emit('background_tasks', 'a', { tasks: [] })
+    socket.emit('user_message', 'a', { messageId: prompt.id, content: prompt.content, seq: prompt.seq, createdAt })
+    socket.emit('start', 'a')
+    socket.emit('chunk', 'a', { content: 'Remote partial answer' })
+    resolveHistory({ messages: [missed, prompt], toolCallsByAssistantMessageId: {}, hasMore: false })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(store.messages.map(message => message.content), ['Prior answer', missed.content, 'Remote prompt', 'Remote partial answer'])
+    assert.deepEqual(store.replyBatches.map(batch => batch.assistantMessageId), [prior.id, missed.id, store.messages.at(-1)?.id])
+    assert.equal(store.waiting, true)
+  })
+}
+
+test('reconnect restores missing history while a replayed turn is still streaming', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'historyNav', async () => [])
+  let retry!: () => void
+  Object.assign(window, { setTimeout: (callback: () => void) => { retry = callback; return 1 } })
+  const original = await select(store, 'a')
+  const createdAt = '2026-04-29T01:00:00Z'
+  const prompt = { id: 'live', sessionId: 'a', role: 'user', content: 'Remote prompt', seq: 3, createdAt } as const
+  const userEvent = { messageId: prompt.id, content: prompt.content, seq: prompt.seq, createdAt }
+  original.emit('user_message', 'a', userEvent)
+  original.emit('start', 'a')
+  original.emit('chunk', 'a', { content: 'Original partial answer' })
+  const assistantId = store.messages.at(-1)?.id
+  original.close()
+  retry()
+
+  let resolveHistory!: (history: import('../src/api/chat').SessionHistoryPayload) => void
+  t.mock.method(sessionAPI, 'history', () => new Promise(resolve => { resolveHistory = resolve }))
+  const socket = MockWebSocket.instances.at(-1)!
+  socket.open()
+  socket.emit('background_tasks', 'a', { tasks: [] })
+  socket.emit('user_message', 'a', userEvent)
+  socket.emit('start', 'a')
+  socket.emit('chunk', 'a', { content: 'Replayed partial answer' })
+  const priorPrompt = { ...prompt, id: 'prior-prompt', content: 'Earlier question', seq: 1 }
+  const priorReply = { ...prompt, id: 'prior-reply', role: 'assistant' as const, content: 'Earlier answer', seq: 2 }
+  resolveHistory({ messages: [priorPrompt, priorReply, prompt], toolCallsByAssistantMessageId: {}, hasMore: false })
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.deepEqual(store.messages.map(message => message.id), [priorPrompt.id, priorReply.id, prompt.id, assistantId])
+  assert.equal(store.messages.at(-1)?.content, 'Replayed partial answer')
+  assert.equal(store.waiting, true)
+  assert.deepEqual(store.replyBatches.map(batch => batch.assistantMessageId), [priorReply.id, assistantId])
+  socket.emit('chunk', 'a', { content: ' continues' })
+  assert.equal(store.messages.at(-1)?.content, 'Replayed partial answer continues')
+})
+
 async function mountNetworkNotice(t: TestContext, store: ReturnType<typeof useChatStore>) {
   const { useHomeNetworkNotice } = await server.ssrLoadModule('/src/composables/home/useHomeNetworkNotice.ts') as typeof import('../src/composables/home/useHomeNetworkNotice')
   const { i18n } = await server.ssrLoadModule('/src/i18n.ts') as typeof import('../src/i18n')

@@ -325,12 +325,20 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
       };
     }
     case "USER_MESSAGE": {
-      if (state.timeline.some(entry => entry.messageId === action.messageId)) return state;
       const latestUser = [...state.timeline].reverse().find(entry => entry.kind === "user");
       const pending = latestUser && !latestUser.messageId ? latestUser : undefined;
       const matches = pending && (action.submissionId
         ? pending.clientSubmissionId === action.submissionId
         : !pending.clientSubmissionId && pending.content === action.content);
+      if (state.timeline.some(entry => entry.messageId === action.messageId)) {
+        if (!matches) return state;
+        const index = state.timeline.indexOf(pending);
+        return {
+          ...state,
+          timeline: state.timeline.filter(entry => entry !== pending),
+          turnTimelineStart: state.turnTimelineStart - Number(index < state.turnTimelineStart),
+        };
+      }
       const entry = { kind: "user" as const, messageId: action.messageId, content: action.content, createdAt: action.createdAt };
       const timeline = state.timeline.slice();
       const index = pending ? timeline.indexOf(pending) : timeline.length;
@@ -461,15 +469,38 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         markedApprovalIds: exists ? state.markedApprovalIds.filter(id => id !== action.toolCallId) : [...state.markedApprovalIds, action.toolCallId],
       };
     }
-    case "LOAD_HISTORY":
-      return {
-        ...state,
-        timeline: action.afterReconnect
-          ? [...finalizeOpenRuntimeEntries(action.entries, SOCKET_INTERRUPTION), { kind: "system", content: "WebSocket reconnected. Session history refreshed." }]
-          : [...action.entries],
-        timelineExtraRows: 0,
+    case "LOAD_HISTORY": {
+      const reconnectNotice: TimelineEntry[] = action.afterReconnect
+        ? [{ kind: "system", content: "WebSocket reconnected. Session history refreshed." }]
+        : [];
+      const history = {
         historyHasMore: action.hasMore ?? false,
         historyCursor: action.cursor,
+      };
+      if (!action.replace && (state.streaming || state.assistantWaiting)) {
+        const start = state.turnTimelineStart;
+        // The user prompt arrives before STREAM_START. Keep it with the live turn.
+        const liveStart = state.timeline[start - 1]?.kind === "user" ? start - 1 : start;
+        const live = state.timeline.slice(liveStart);
+        const promptId = live[0]?.kind === "user" ? live[0].messageId : undefined;
+        const promptIndex = promptId ? action.entries.findIndex(entry => entry.messageId === promptId) : -1;
+        const liveIds = new Set(live.filter(entry => entry.messageId).map(entry => entry.messageId));
+        const persisted = action.entries
+          .slice(0, promptIndex >= 0 ? promptIndex : undefined)
+          .filter(entry => !entry.messageId || !liveIds.has(entry.messageId));
+        const timeline = [...persisted, ...reconnectNotice, ...live];
+        return {
+          ...state, ...history, timeline,
+          turnTimelineStart: persisted.length + reconnectNotice.length + start - liveStart,
+        };
+      }
+      return {
+        ...state, ...history,
+        timeline: [
+          ...(action.afterReconnect ? finalizeOpenRuntimeEntries(action.entries, SOCKET_INTERRUPTION) : action.entries),
+          ...reconnectNotice,
+        ],
+        timelineExtraRows: 0,
         streaming: false,
         assistantWaiting: false,
         liveAssistant: "",
@@ -477,6 +508,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         planReceived: false,
         ...clearTurnStats(),
       };
+    }
     case "PREPEND_HISTORY":
       if (action.entries.length === 0 && !action.hasMore) return state;
       return {

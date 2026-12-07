@@ -35,6 +35,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   onSessionsChanged: () => Promise<void>
   onBackgroundSnapshot: (id: string) => void
   onBackgroundIdle: (id: string) => void
+  onReconnect: (id: string) => void
   onSessionSync: (id: string) => void
 }) {
   const currentSessionId = ref(sessionId)
@@ -521,7 +522,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
             .filter(task => !TERMINAL_BACKGROUND_STATUSES.has(task.status))
             .map(task => [task.taskId, task]),
         )
-        if (sessionId && reconnecting) callbacks.onSessionSync(sessionId)
+        if (sessionId && reconnecting) callbacks.onReconnect(sessionId)
         else if (sessionId && !waiting.value) callbacks.onBackgroundSnapshot(sessionId)
         reconnecting = false
       },

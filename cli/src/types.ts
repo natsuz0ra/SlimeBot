@@ -788,7 +788,7 @@ export type AppAction =
   | { type: "SET_APPROVAL_MODE"; mode: ApprovalMode }
   | { type: "SET_THINKING_LEVEL"; level: ThinkingLevel }
   | { type: "SET_SUBAGENT_MODEL"; modelId: string; modelName: string }
-  | { type: "LOAD_HISTORY"; entries: TimelineEntry[]; afterReconnect?: boolean; hasMore?: boolean; cursor?: { createdAt: string; seq: number } }
+  | { type: "LOAD_HISTORY"; entries: TimelineEntry[]; afterReconnect?: boolean; replace?: boolean; hasMore?: boolean; cursor?: { createdAt: string; seq: number } }
   | { type: "PREPEND_HISTORY"; entries: TimelineEntry[]; hasMore: boolean; cursor?: { createdAt: string; seq: number } }
   | { type: "TIMELINE_WINDOW_DELTA"; delta: number }
   | { type: "TIMELINE_WINDOW_RESET" }

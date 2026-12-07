@@ -75,6 +75,34 @@ test("socket disconnect settles active chat, thinking, tools, and approval UI", 
   assert.match(state.timeline[1].content, /reconnected/i);
 });
 
+test("history arriving during a live turn preserves its prompt, tools and streamed reply", () => {
+  const prior = { kind: "assistant" as const, messageId: "prior", content: "Prior answer" };
+  const prompt = { messageId: "prompt", content: "Current prompt", createdAt: "2026-12-01T00:00:00Z" };
+  let state = reduce(initState(), { type: "USER_MESSAGE", ...prompt });
+  state = reduce(state, { type: "STREAM_START", turnId: "active", startedAt: 1_000 });
+  const tool = { kind: "tool" as const, toolCallId: "call", status: "executing" as const, content: "" };
+  state = reduce(state, { type: "UPSERT_TOOL_ENTRY", entry: tool });
+  const history = { type: "LOAD_HISTORY" as const, entries: [prior, { kind: "user" as const, ...prompt }] };
+
+  state = reduce(state, history);
+  assert.equal(state.assistantWaiting, true);
+  assert.equal(state.turnTimelineStart, 2);
+  state = reduce(state, { type: "STREAM_CHUNK", chunk: "Partial reply" });
+  state = reduce(state, history);
+  assert.deepEqual(state.timeline.map(entry => entry.messageId || entry.toolCallId), ["prior", "prompt", "call"]);
+  assert.equal(state.streaming, true);
+  assert.equal(state.turnId, "active");
+  assert.equal(state.turnStartedAt, 1_000);
+  assert.equal(state.turnTimelineStart, 2);
+  assert.equal(state.liveAssistant, "Partial reply");
+  assert.equal(state.timeline.at(-1)?.status, "executing");
+
+  state = reduce(state, { type: "LOAD_HISTORY", entries: [], replace: true });
+  assert.deepEqual(state.timeline, []);
+  assert.equal(state.streaming, false);
+  assert.equal(state.liveAssistant, "");
+});
+
 test("Team reducer accepts member events before team_start and updates terminal state", () => {
 	let state = reduce(initState(), {
 		type: "UPSERT_TEAM_MEMBER",

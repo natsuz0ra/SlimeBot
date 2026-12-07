@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
-import { sessionAPI, type ChatSearchHit, type MessageAttachmentItem, type MessageItem, type SessionItem, type UploadedAttachmentItem } from '@/api/chat'
+import { sessionAPI, type ChatSearchHit, type MessageAttachmentItem, type MessageItem, type SessionHistoryPayload, type SessionItem, type UploadedAttachmentItem } from '@/api/chat'
 import { isMessagePlatformSessionId, isRoutedPlatformSessionId } from '@/utils/messagePlatformSessions'
 import { i18n } from '@/i18n'
 import { createClientId } from '@/utils/uuid'
@@ -56,6 +56,10 @@ export const useChatStore = defineStore('chat', () => {
       onBackgroundIdle: (id) => {
         if (currentSessionId.value !== id) sessionRuntimes.get(id)?.closeSocket()
       },
+      onReconnect: (id) => {
+        historyReloads.add(id)
+        void reloadSessionHistory(id, true)
+      },
       onSessionSync: (id) => {
         const runtime = sessionRuntimes.get(id)
         if (!runtime) return
@@ -110,12 +114,20 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function reloadSessionHistory(id: string) {
+  async function reloadSessionHistory(id: string, afterReconnect = false) {
     const runtime = sessionRuntimes.get(id)
-    if (!runtime || runtime.waiting.value || runtime.rollingBackMessage.value) return
+    if (!runtime || runtime.rollingBackMessage.value || (runtime.waiting.value && !afterReconnect)) return
     const revision = ++runtime.historyRollbackRevision.value
+    const messagesBefore = runtime.messages.value
     const history = await sessionAPI.history(id, { limit: INITIAL_HISTORY_PAGE_SIZE }).catch(() => undefined)
-    if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision || runtime.waiting.value) return
+    if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision || runtime.rollingBackMessage.value) return
+    if (runtime.waiting.value || runtime.messages.value !== messagesBefore) {
+      if (afterReconnect && history) {
+        if (mergeLiveSessionHistory(runtime, id, history)) runtime.hasMoreHistory.value = history.hasMore
+        void refreshHistoryNav(id)
+      }
+      return
+    }
     historyReloads.delete(id)
     if (!history) return
     runtime.messages.value = materializeHistory(id, history.messages)
@@ -125,6 +137,29 @@ export const useChatStore = defineStore('chat', () => {
     runtime.hasMoreHistory.value = history.hasMore
     runtime.rebuildReplyBatchesFromHistory(id, history)
     void refreshHistoryNav(id)
+  }
+
+  function mergeLiveSessionHistory(runtime: ReturnType<typeof createSessionRuntime>, id: string, history: SessionHistoryPayload) {
+    const existing = runtime.messages.value
+    const existingIDs = new Set(existing.map(item => item.id))
+    const merged = [...existing]
+    const batch = runtime.replyBatches.value.find(item => item.id === runtime.currentBatchId.value)
+    for (const item of materializeHistory(id, history.messages)) {
+      if (existingIDs.has(item.id)) continue
+      existingIDs.add(item.id)
+      const index = merged.findIndex(message =>
+        message.id === batch?.assistantMessageId || (message.seq !== undefined && item.seq !== undefined && message.seq > item.seq))
+      merged.splice(index === -1 ? merged.length : index, 0, item)
+    }
+    if (merged.length !== existing.length) runtime.messages.value = merged
+    const previousBatches = runtime.replyBatches.value
+    runtime.mergeReplyBatchesFromHistory(id, history, 'prepend')
+    if (runtime.replyBatches.value !== previousBatches) {
+      const messageOrder = new Map(merged.map((item, index) => [item.id, index]))
+      runtime.replyBatches.value.sort((left, right) =>
+        (messageOrder.get(left.assistantMessageId) ?? merged.length) - (messageOrder.get(right.assistantMessageId) ?? merged.length))
+    }
+    return merged[0]?.id !== existing[0]?.id
   }
 
   async function refreshHistoryNav(id: string) {
@@ -357,7 +392,7 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function selectSession(id: string, target?: ChatSearchHit) {
+  async function selectSession(id: string, target?: ChatSearchHit): Promise<void> {
     const generation = ++historyGeneration
     loadingOlderHistory.value = false
     loadingNewerMessages.value = false
@@ -383,7 +418,8 @@ export const useChatStore = defineStore('chat', () => {
       const newer = target?.messageId ? await sessionAPI.history(id, {
         limit: INITIAL_HISTORY_PAGE_SIZE, after: target.createdAt, afterSeq: target.seq,
       }) : undefined
-      if (generation !== historyGeneration || rollbackRevision !== cached?.historyRollbackRevision.value) return
+      if (generation !== historyGeneration) return
+      if (rollbackRevision !== cached?.historyRollbackRevision.value) return selectSession(id, target)
       if (target?.messageId && !history.messages.some((item) => item.id === target.messageId)) {
         throw new Error('Search result no longer exists')
       }
@@ -396,8 +432,11 @@ export const useChatStore = defineStore('chat', () => {
       currentSessionId.value = id
       // Search may load an older page while the live reply continues. Keep its runtime intact.
       if (preserveRuntime() && cached) {
-        prependUniqueMessages(materializeHistory(id, history.messages))
-        mergeReplyBatchesFromHistory(id, history, 'prepend')
+        if (!target?.messageId) mergeLiveSessionHistory(cached, id, history)
+        else {
+          prependUniqueMessages(materializeHistory(id, history.messages))
+          mergeReplyBatchesFromHistory(id, history, 'prepend')
+        }
         if (newer) {
           prependUniqueMessages(materializeHistory(id, newer.messages))
           mergeReplyBatchesFromHistory(id, newer, 'prepend')
@@ -482,11 +521,14 @@ export const useChatStore = defineStore('chat', () => {
         ? { limit: 50, after: latest.createdAt, afterSeq: latest.seq }
         : { limit: INITIAL_HISTORY_PAGE_SIZE })
       if (currentSessionId.value !== sessionId || generation !== historyGeneration || revision !== runtime.historyRollbackRevision.value) return false
-      if (fromBackgroundSnapshot && (activeRuntime.value.waiting.value || messages.value[messages.value.length - 1]?.id !== latest?.id)) return false
       if (latest) hasNewerHistory.value = history.hasMore
       else hasMoreHistory.value = history.hasMore
-      appendUniqueMessages(materializeHistory(sessionId, history.messages))
-      mergeReplyBatchesFromHistory(sessionId, history, 'append')
+      if (fromBackgroundSnapshot && (runtime.waiting.value || messages.value[messages.value.length - 1]?.id !== latest?.id)) {
+        mergeLiveSessionHistory(runtime, sessionId, history)
+      } else {
+        appendUniqueMessages(materializeHistory(sessionId, history.messages))
+        mergeReplyBatchesFromHistory(sessionId, history, 'append')
+      }
       void refreshHistoryNav(sessionId)
       return history.messages.length > 0
     } finally {

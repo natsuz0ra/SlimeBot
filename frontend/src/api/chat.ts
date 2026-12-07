@@ -6,7 +6,7 @@ export type { ToolCallStatus } from '@/types/chat'
 
 export { MESSAGE_PLATFORM_SESSION_ID } from '@/utils/messagePlatformSessions'
 
-const CONTEXT_COMPACT_TIMEOUT_MS = 60_000
+const CONTEXT_COMPACT_TIMEOUT_MS = 120_000
 
 export interface SessionItem {
   id: string

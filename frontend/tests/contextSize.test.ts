@@ -15,7 +15,7 @@ import {
   sliderToContextSize,
 } from '../src/utils/contextSize'
 
-test('manual context compaction uses a one-minute timeout', async t => {
+test('manual context compaction uses a two-minute timeout', async t => {
   const server = await createServer({ server: { middlewareMode: true, ws: false }, appType: 'custom' })
   t.after(() => server.close())
   const { apiClient } = await server.ssrLoadModule('/src/api/client.ts') as typeof import('../src/api/client')
@@ -25,7 +25,7 @@ test('manual context compaction uses a one-minute timeout', async t => {
     assert.equal(config.method, 'post')
     assert.equal(config.url, '/api/sessions/a/context/compact')
     assert.deepEqual(JSON.parse(config.data), { modelId: 'model' })
-    assert.equal(config.timeout, 60_000)
+    assert.equal(config.timeout, 120_000)
     return { data: response, status: 200, statusText: 'OK', headers: {}, config }
   }
   assert.deepEqual(await sessionAPI.compactContext('a', 'model'), response)

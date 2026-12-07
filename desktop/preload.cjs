@@ -17,7 +17,7 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
   revealFile: filePath => ipcRenderer.invoke('desktop:reveal-file', filePath),
   updateCheck: (force = false) => ipcRenderer.invoke('desktop:update-check', force),
   updateJob: () => ipcRenderer.invoke('desktop:update-job'),
-  updateApply: () => ipcRenderer.invoke('desktop:update-apply'),
+  updateApply: installTarget => ipcRenderer.invoke('desktop:update-apply', installTarget),
   cli: Object.freeze({
     status: () => ipcRenderer.invoke('desktop:cli-status'),
     install: () => ipcRenderer.invoke('desktop:cli-install'),
@@ -69,5 +69,15 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
     const listener = () => callback()
     ipcRenderer.on('desktop:close-requested', listener)
     return () => ipcRenderer.removeListener('desktop:close-requested', listener)
+  },
+  onAppClosing: callback => {
+    const listener = () => callback()
+    ipcRenderer.on('desktop:app-closing', listener)
+    return () => ipcRenderer.removeListener('desktop:app-closing', listener)
+  },
+  onAppClosingCancelled: callback => {
+    const listener = (_event, error) => callback(error)
+    ipcRenderer.on('desktop:app-closing-cancelled', listener)
+    return () => ipcRenderer.removeListener('desktop:app-closing-cancelled', listener)
   },
 }))

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import { i18n } from '../src/i18n'
 import {
   isUpdateJobActive,
   normalizeUpdateCheck,
@@ -147,6 +148,44 @@ test('update settings tab uses one primary update action without duplicate progr
   assert.doesNotMatch(source, /@click="checkUpdate\(true\)"/)
   assert.doesNotMatch(source, /v-if="showApplyAction"/)
   assert.doesNotMatch(source, /applying\.value \|\| shouldShowTerminalJob\.value\) && progressLabel\.value/)
+})
+
+test('both ready update entry points use the same modal with locked dismissal while starting', () => {
+  const home = readFileSync(resolve(import.meta.dirname, '../src/pages/HomePage.vue'), 'utf8')
+  const settings = readFileSync(resolve(import.meta.dirname, '../src/components/settings/SettingsUpdateTab.vue'), 'utf8')
+  const dialog = readFileSync(resolve(import.meta.dirname, '../src/components/settings/UpdateInstallDialog.vue'), 'utf8')
+  assert.match(home, /job.phase === 'ready'\) quickInstallJob.value = job/)
+  assert.match(home, /<UpdateInstallDialog\s+v-if="quickInstallJob"/)
+  assert.match(settings, /<UpdateInstallDialog\s+v-model:visible="installDialogVisible"/)
+  assert.match(dialog, /variant="glass"\s+width="420px"/)
+  assert.match(dialog, /:show-close="!submitting"\s+:close-on-mask="!submitting"\s+:close-on-esc="!submitting"/)
+  assert.match(dialog, /\{\{ current \}\} → \{\{ latest \}\}/)
+  assert.match(dialog, /isWindows \? 'updateConfirmImpactWindows' : 'updateConfirmImpact'/)
+  assert.match(dialog, /t\('updateInstallLater'\)/)
+  assert.match(dialog, /<LoadingSpinner v-if="submitting"/)
+})
+
+test('renderer lifecycle suppresses core service notices on unload and confirmed quit', () => {
+  const app = readFileSync(resolve(import.meta.dirname, '../src/App.vue'), 'utf8')
+  assert.match(app, /onAppClosing\?\.\(beginClosing\)/)
+  assert.match(app, /onAppClosingCancelled\?\.\(cancelClosing\)/)
+  assert.match(app, /addEventListener\('beforeunload', beginClosing\)/)
+  assert.match(app, /addEventListener\('pagehide', beginClosing\)/)
+  assert.match(app, /payload.action === 'quit'\) beginClosing\(\)[\s\S]+await respond\(payload\)/)
+})
+
+test('core service badges, warnings and send labels are localized separately', () => {
+  const keys = ['networkReconnecting', 'networkDisconnected', 'networkReconnectingToast', 'networkDisconnectedToast', 'sendBlockedOffline']
+  const labels = (locale: 'zh-CN' | 'en-US') => {
+    const messages = i18n.global.getLocaleMessage(locale) as Record<string, string>
+    return keys.map(key => messages[key])
+  }
+  assert.deepEqual(labels('zh-CN'), [
+    '核心服务重连中', '核心服务已断开', '核心服务连接中断，正在尝试重连…', '核心服务连接已断开', '核心服务未连接，暂时无法发送',
+  ])
+  assert.deepEqual(labels('en-US'), [
+    'Reconnecting core service', 'Core service disconnected', 'Core service connection lost, reconnecting…', 'Core service disconnected', 'Core service unavailable, unable to send',
+  ])
 })
 
 test('about settings tab keeps only static about content', () => {

@@ -15,8 +15,10 @@ export const updateAPI = {
     const data = (await apiClient.get<Partial<UpdateJobStatus>>('/api/update/job')).data
     return normalizeUpdateJob(data)
   },
-  apply: async (targetVersion?: string): Promise<UpdateJobStatus> => {
-    if (window.slimebotDesktop) return normalizeUpdateJob(await window.slimebotDesktop.updateApply())
+  apply: async (targetVersion?: string, installConfirmed = false): Promise<UpdateJobStatus> => {
+    if (window.slimebotDesktop) {
+      return normalizeUpdateJob(await window.slimebotDesktop.updateApply(installConfirmed ? targetVersion : undefined))
+    }
     const data = (await apiClient.post<Partial<UpdateJobStatus>>('/api/update/apply', {
       targetVersion: targetVersion || '',
     })).data

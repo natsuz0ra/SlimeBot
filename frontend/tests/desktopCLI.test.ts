@@ -7,7 +7,7 @@ import { renderToString } from 'vue/server-renderer'
 import { i18n } from '../src/i18n'
 import type { DesktopCLI, MacCLIStatus } from '../src/types/desktopCLI'
 
-const source = readFileSync(new URL('../src/components/settings/SettingsBasicTab.vue', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../src/components/settings/SettingsBasicTab.vue', import.meta.url), 'utf8').replaceAll('\r\n', '\n')
 const template = parse(source).descriptor.template!.content
 const cliStart = template.indexOf('<div v-if="isMacDesktop"')
 const cliEnd = template.indexOf('\n      </div>\n    </section>', cliStart)

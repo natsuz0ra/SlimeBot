@@ -26,7 +26,12 @@ function setupDesktop(t, {
 } = {}) {
   let now = Date.parse('2026-12-05T00:00:00Z')
   const origin = 'http://127.0.0.1:1234'
-  const sender = { mainFrame: { url: `${origin}/` } }
+  const ipcEvents = new EventEmitter()
+  const sender = {
+    mainFrame: { url: `${origin}/` },
+    isDestroyed: () => false,
+    send: (channel, ...args) => ipcEvents.emit(channel, {}, ...args),
+  }
   const handlers = new Map()
   const autoUpdater = new EventEmitter()
   autoUpdater.checkForUpdates = t.mock.fn(async () => null)
@@ -47,7 +52,11 @@ function setupDesktop(t, {
     app: { isPackaged, getVersion: () => version, getPath: name => `/test/${name}`, requestSingleInstanceLock: () => false, quit() {}, exit },
     dialog: { showMessageBox },
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
-    ipcRenderer: { invoke: (channel, ...args) => handlers.get(channel)({ sender, senderFrame: sender.mainFrame }, ...args) },
+    ipcRenderer: {
+      invoke: (channel, ...args) => handlers.get(channel)({ sender, senderFrame: sender.mainFrame }, ...args),
+      on: ipcEvents.on.bind(ipcEvents),
+      removeListener: ipcEvents.removeListener.bind(ipcEvents),
+    },
     contextBridge: { exposeInMainWorld: (_name, value) => { desktop = value } },
   }
   const fetch = t.mock.fn()
@@ -67,7 +76,7 @@ function setupDesktop(t, {
     AbortSignal, URL, fetch, origin, sender, backendConnection, hideWindow, loadURL, reconnectRenderer, updateResources,
     setTimeout: scheduleTimeout,
   }
-  runInNewContext(`${mainSource}
+  const quit = runInNewContext(`${mainSource}
     window = { webContents: sender, hide: hideWindow, loadURL }
     backend = backendConnection
     backendOrigin = rendererOrigin = origin
@@ -80,12 +89,16 @@ function setupDesktop(t, {
     }
     registerUpdates()
     registerMacCLI()
+    requestQuit
   `, context, { filename: 'main.cjs' })
   runInNewContext(preloadSource, context, { filename: 'preload.cjs' })
   return {
     check: desktop.updateCheck,
     job: desktop.updateJob,
     apply: desktop.updateApply,
+    quit,
+    onAppClosing: desktop.onAppClosing,
+    onAppClosingCancelled: desktop.onAppClosingCancelled,
     autoUpdater, createMacUpdater, installMacUpdate, showMessageBox, scheduleTimeout, hideWindow, loadURL, exit,
     cli: desktop.cli, handlers, cliStatus, installCLI, uninstallCLI,
     fetch,
@@ -229,7 +242,7 @@ test('preview check compares stable version components numerically', async t => 
   }
 })
 
-test('unsigned Windows desktop enables in-app download progress and silent install over local host', async t => {
+test('unsigned Windows desktop shows installer progress only after confirming the staged version', async t => {
   const events = []
   let finishShutdown
   const backendConnection = {
@@ -241,6 +254,7 @@ test('unsigned Windows desktop enables in-app download progress and silent insta
   }
   let finishDownload
   const app = setupDesktop(t, { version: '2.2.0', autoUpdate: true, signed: false, backendConnection })
+  t.after(app.onAppClosing(() => { events.push('closing') }))
   app.autoUpdater.checkForUpdates.mock.mockImplementationOnce(async () => {
     const info = {
       version: '2.2.1',
@@ -272,19 +286,55 @@ test('unsigned Windows desktop enables in-app download progress and silent insta
   app.autoUpdater.emit('update-downloaded')
   assert.equal((await app.job()).phase, 'ready')
 
-  const applying = app.apply()
+  assert.equal((await app.apply()).phase, 'ready')
+  assert.equal((await app.apply('v2.2.2')).phase, 'ready')
+  assert.deepEqual(events, [])
+  const applying = app.apply('v2.2.1')
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(app.showMessageBox.mock.callCount(), 1)
-  assert.equal(app.showMessageBox.mock.calls[0].arguments[1].message, 'Install update and restart?')
-  assert.deepEqual(events, ['detach', 'shutdown'])
+  assert.equal((await app.apply('v2.2.1')).phase, 'installing')
+  assert.equal(app.showMessageBox.mock.callCount(), 0)
+  assert.deepEqual(events, ['closing', 'detach', 'shutdown'])
   assert.equal(app.autoUpdater.quitAndInstall.mock.callCount(), 0)
 
   finishShutdown()
   assert.equal((await applying).phase, 'installing')
-  assert.deepEqual(app.scheduleTimeout.mock.calls.map(call => call.arguments[1]), [100])
-  const [install] = app.scheduleTimeout.mock.calls[0].arguments
-  install()
-  assert.deepEqual(app.autoUpdater.quitAndInstall.mock.calls.map(call => [...call.arguments]), [[true, true]])
+  assert.deepEqual(app.autoUpdater.quitAndInstall.mock.calls.map(call => [...call.arguments]), [[false, true]])
+  assert.equal(app.autoUpdater.autoRunAppAfterInstall, true)
+})
+
+test('quit signals the renderer before detaching from the service', async t => {
+  const events = []
+  const app = setupDesktop(t, { backendConnection: { detach: async () => events.push('detach') } })
+  t.after(app.onAppClosing(() => { events.push('closing') }))
+  app.showMessageBox.mock.mockImplementationOnce(async () => ({ response: 0 }))
+  await app.quit()
+  assert.deepEqual(events, [])
+  await app.quit()
+  assert.deepEqual(events, ['closing', 'detach'])
+})
+
+test('Windows updater failure restores the service and the ready job', async t => {
+  const events = []
+  const app = setupDesktop(t, {
+    autoUpdate: true,
+    reconnectRenderer: async () => {
+      events.push('recovered')
+      return 'http://127.0.0.1:1234'
+    },
+  })
+  t.after(app.onAppClosing(() => { events.push('closing') }))
+  t.after(app.onAppClosingCancelled(() => { events.push('resumed') }))
+  app.autoUpdater.emit('update-available', { version: '2.2.3' })
+  await app.apply()
+  app.autoUpdater.emit('update-downloaded')
+  app.autoUpdater.quitAndInstall.mock.mockImplementationOnce(() => {
+    app.autoUpdater.emit('error', new Error('Could not start installer'))
+  })
+  const result = await app.apply('v2.2.3')
+  assert.equal(result.phase, 'ready')
+  assert.equal(result.error, 'Could not start installer')
+  assert.deepEqual(events, ['closing', 'recovered', 'resumed'])
+  assert.equal((await app.apply('v2.2.3')).phase, 'installing')
 })
 
 test('auto-update falls back to formatted updater HTML notes when GitHub API fails', async t => {
@@ -370,7 +420,9 @@ test('unsigned macOS downloads and installs through the self-updater', async t =
   finishDownload()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal((await app.job()).phase, 'ready')
-  assert.equal((await app.apply()).phase, 'installing')
+  assert.equal((await app.apply()).phase, 'ready')
+  assert.equal((await app.apply('v2.2.1')).phase, 'installing')
+  assert.equal(app.showMessageBox.mock.callCount(), 0)
   assert.deepEqual(events, ['detach', 'shutdown', 'dispose', 'close bridge', 'close speech', 'launch helper'])
   assert.deepEqual({ ...app.installMacUpdate.mock.calls[0].arguments[0] }, { ...staged, pid: 123 })
   assert.equal(app.exit.mock.callCount(), 0)
@@ -387,21 +439,26 @@ test('macOS update recovery reconnects after backend or elevation failures and a
     autoUpdate: true, platform: 'darwin', macUpdater, reconnectRenderer,
     backendConnection: { detach: async () => {}, shutdown },
   })
+  const closingCancelled = t.mock.fn()
+  t.after(app.onAppClosingCancelled(closingCancelled))
   await app.check()
   await app.apply()
   await new Promise(resolve => setImmediate(resolve))
-  const backendFailure = await app.apply()
+  const backendFailure = await app.apply('v2.2.1')
   assert.equal(backendFailure.phase, 'ready')
   assert.equal(backendFailure.error, 'backend shutdown failed')
   assert.equal(app.installMacUpdate.mock.callCount(), 0)
   app.installMacUpdate.mock.mockImplementationOnce(async () => { throw new Error('Administrator authorization was canceled') })
-  const elevationFailure = await app.apply()
+  const elevationFailure = await app.apply('v2.2.1')
   assert.equal(elevationFailure.phase, 'ready')
   assert.match(elevationFailure.error, /canceled/)
   assert.equal(reconnectRenderer.mock.callCount(), 2)
   assert.equal(app.scheduleTimeout.mock.callCount(), 0)
-  assert.match(app.showMessageBox.mock.calls.at(-1).arguments[1].detail, /canceled/)
-  assert.equal((await app.apply()).phase, 'installing')
+  assert.deepEqual(closingCancelled.mock.calls.map(call => call.arguments[0]), [
+    'backend shutdown failed', 'Administrator authorization was canceled',
+  ])
+  assert.equal(app.showMessageBox.mock.callCount(), 0)
+  assert.equal((await app.apply('v2.2.1')).phase, 'installing')
   assert.equal(macUpdater.download.mock.callCount(), 1)
 })
 

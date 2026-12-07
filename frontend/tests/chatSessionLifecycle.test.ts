@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test, type TestContext } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
-import { createRenderer, nextTick, watch } from 'vue'
+import { createRenderer, nextTick, ssrContextKey, watch, type ComponentOptions } from 'vue'
 import { createServer, type ViteDevServer } from 'vite'
 
 let server: ViteDevServer
@@ -246,6 +246,103 @@ async function mountNetworkNotice(t: TestContext, store: ReturnType<typeof useCh
   return { warning, badge: () => badge }
 }
 
+test('app closing clears the core service notice timer and suspends sockets until recovery', async t => {
+  const timers = new Map<number, () => void>()
+  let timerId = 0
+  t.mock.method(window, 'setTimeout', (callback: () => void) => {
+    timers.set(++timerId, callback)
+    return timerId
+  })
+  t.mock.method(window, 'clearTimeout', (id: number) => timers.delete(id))
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const { badge, warning } = await mountNetworkNotice(t, store)
+
+  store.connectSocket()
+  await nextTick()
+  assert.equal(timers.size, 1)
+  const pendingNotice = [...timers.values()][0]!
+  store.setAppClosing(true)
+  assert.equal(timers.size, 0)
+  assert.equal(MockWebSocket.instances[0]?.closed, true)
+  store.connectSocket()
+  pendingNotice()
+  await nextTick()
+  assert.equal(MockWebSocket.instances.length, 1)
+  assert.equal(badge(), '')
+  assert.equal(warning.mock.callCount(), 0)
+
+  store.setAppClosing(false)
+  const resumed = MockWebSocket.instances[1]!
+  resumed.open()
+  await nextTick()
+  resumed.close()
+  await nextTick()
+  assert.equal(badge(), '核心服务重连中')
+  assert.deepEqual(warning.mock.calls.map(call => call.arguments), [['核心服务连接中断，正在尝试重连…']])
+
+  store.setAppClosing(true)
+  await nextTick()
+  assert.equal(badge(), '')
+  assert.equal(warning.mock.callCount(), 1)
+  assert.equal(timers.size, 0)
+})
+
+test('a ready update opens confirmation and an installer rejection resumes chat', async t => {
+  const { i18n } = await server.ssrLoadModule('/src/i18n.ts') as typeof import('../src/i18n')
+  const { default: settingsTab } = await server.ssrLoadModule('/src/components/settings/SettingsUpdateTab.vue')
+  const { default: installDialog } = await server.ssrLoadModule('/src/components/settings/UpdateInstallDialog.vue')
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const socket = await select(store, 'a')
+  const pending = Promise.withResolvers<never>()
+  const updateApply = t.mock.fn((target?: string) => {
+    assert.equal(target, 'v2.2.3')
+    assert.equal(store.appClosing, true)
+    assert.equal(socket.closed, true)
+    return pending.promise
+  })
+  Object.assign(window.slimebotDesktop!, {
+    platform: 'win32',
+    updateCheck: async () => ({ current: 'v2.2.2', latest: 'v2.2.3', updateAvailable: true, canApply: true }),
+    updateJob: async () => ({ phase: 'ready', target: 'v2.2.3' }),
+    updateApply,
+  })
+  const renderer = createRenderer({
+    createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
+    setText: () => {}, setElementText: () => {}, insert: () => {}, remove: () => {},
+    patchProp: () => {}, parentNode: () => null, nextSibling: () => null,
+  })
+  function mountSetup(component: ComponentOptions, props?: Record<string, unknown>) {
+    const app = renderer.createApp({ ...component, render: () => null }, props)
+    app.use(i18n)
+    app.provide(ssrContextKey, {})
+    const instance = app.mount({})
+    t.after(() => app.unmount())
+    return instance.$.setupState
+  }
+  const settings = mountSetup(settingsTab)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(settings.installDialogVisible, false)
+  await settings.runPrimaryUpdateAction()
+  assert.equal(settings.installDialogVisible, true)
+  assert.equal(updateApply.mock.callCount(), 0)
+  assert.equal(store.appClosing, false)
+
+  const dialog = mountSetup(installDialog, { visible: true, current: 'v2.2.2', latest: 'v2.2.3' })
+  assert.equal(dialog.submitting, false)
+  const applying = dialog.installUpdate()
+  assert.equal(dialog.submitting, true)
+  await dialog.installUpdate()
+  assert.equal(updateApply.mock.callCount(), 1)
+  pending.reject(new Error('Could not start installer'))
+  await applying
+  assert.equal(dialog.submitting, false)
+  assert.equal(dialog.errorMessage, i18n.global.t('updateApplyFailed'))
+  assert.equal(store.appClosing, false)
+  assert.equal(MockWebSocket.instances.length, 2)
+})
+
 test('jumping to older history and back to latest keeps the session connected without a network notice', async t => {
   const store = useChatStore()
   const { warning, badge } = await mountNetworkNotice(t, store)
@@ -292,8 +389,8 @@ test('jumping to older history and back to latest keeps the session connected wi
 
   socket.close()
   await nextTick()
-  assert.equal(badge(), '网络重连中')
-  assert.deepEqual(warning.mock.calls.map(call => call.arguments), [['网络重连中']])
+  assert.equal(badge(), '核心服务重连中')
+  assert.deepEqual(warning.mock.calls.map(call => call.arguments), [['核心服务连接中断，正在尝试重连…']])
 })
 
 for (const last of [false, true]) {
@@ -335,7 +432,7 @@ for (const last of [false, true]) {
 
     draft.close()
     await nextTick()
-    assert.equal(badge(), '网络重连中')
+    assert.equal(badge(), '核心服务重连中')
     assert.equal(warning.mock.callCount(), 1)
     const retry = [...timers.values()].find(timer => timer.delay === 1000)?.callback
     assert.ok(retry)

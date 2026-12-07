@@ -72,10 +72,12 @@ export const useChatStore = defineStore('chat', () => {
 
   const planMode = ref(false)
   const chatViewActive = ref(false)
+  const appClosing = ref(false)
   let socketEnabled = false
   const unreadSessionIds = ref(new Set<string>())
   const historyReloads = new Set<string>()
   const sessionRuntimes = shallowReactive(new Map<string, ReturnType<typeof createSessionRuntime>>())
+  const suspendedRuntimes = new Set<ReturnType<typeof createSessionRuntime>>()
   const draftRuntime = shallowRef(createSessionRuntime())
   const activeRuntime = computed(() => {
     const id = currentSessionId.value
@@ -192,7 +194,25 @@ export const useChatStore = defineStore('chat', () => {
 
   function connectSocket() {
     socketEnabled = true
-    activeRuntime.value.connectSocket()
+    if (!appClosing.value) activeRuntime.value.connectSocket()
+  }
+
+  function setAppClosing(closing: boolean) {
+    if (appClosing.value === closing) return
+    appClosing.value = closing
+    if (closing) {
+      for (const runtime of [draftRuntime.value, ...sessionRuntimes.values()]) {
+        if (!runtime.connectionRequested.value) continue
+        suspendedRuntimes.add(runtime)
+        runtime.closeSocket(true)
+      }
+      return
+    }
+    for (const runtime of sessionRuntimes.values()) {
+      if (suspendedRuntimes.has(runtime)) runtime.connectSocket()
+    }
+    suspendedRuntimes.clear()
+    if (socketEnabled) connectSocket()
   }
 
   function releaseIdleSocket(nextSessionId?: string) {
@@ -730,6 +750,7 @@ export const useChatStore = defineStore('chat', () => {
 
   function disconnectSocket() {
     socketEnabled = false
+    suspendedRuntimes.clear()
     for (const runtime of sessionRuntimes.values()) runtime.closeSocket()
     sessionRuntimes.clear()
     sessionMetadata.clear()
@@ -795,6 +816,8 @@ export const useChatStore = defineStore('chat', () => {
     loadingOlderHistory,
     connectionStatus,
     connectionRequested,
+    appClosing,
+    setAppClosing,
     isSocketReady,
     isAssistantErrorMessage,
     isStreamingMessage,

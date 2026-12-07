@@ -1,6 +1,6 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { useToast } from '@/composables/useToast'
-import { useChatStore } from '@/stores/chat'
+import type { useToast } from '@/composables/useToast'
+import type { useChatStore } from '@/stores/chat'
 
 const INITIAL_CONNECTION_NOTICE_DELAY_MS = 1500
 
@@ -16,7 +16,7 @@ export function useHomeNetworkNotice(options: {
   let initialConnectionNoticeTimer: number | undefined
 
   const shouldShowConnectionNotice = computed(() => {
-    if (!store.connectionRequested) return false
+    if (store.appClosing || !store.connectionRequested) return false
     if (store.connectionStatus === 'connected') return false
     return hasConnectedOnce.value || showInitialConnectionNotice.value
   })
@@ -28,8 +28,9 @@ export function useHomeNetworkNotice(options: {
     return ''
   })
 
-  function showWarning(message: string) {
-    toast.warning(message)
+  function showWarning(status: typeof store.connectionStatus) {
+    if (store.appClosing) return
+    toast.warning(t(status === 'reconnecting' ? 'networkReconnectingToast' : 'networkDisconnectedToast'))
   }
 
   function clearInitialConnectionNoticeTimer() {
@@ -44,22 +45,22 @@ export function useHomeNetworkNotice(options: {
     const timer = window.setTimeout(() => {
       if (initialConnectionNoticeTimer !== timer) return
       initialConnectionNoticeTimer = undefined
-      if (sessionId !== store.currentSessionId || !store.connectionRequested || store.connectionStatus === 'connected') return
+      if (store.appClosing || sessionId !== store.currentSessionId || !store.connectionRequested || store.connectionStatus === 'connected') return
       showInitialConnectionNotice.value = true
-      showWarning(t(store.connectionStatus === 'reconnecting' ? 'networkReconnecting' : 'networkDisconnected'))
+      showWarning(store.connectionStatus)
     }, INITIAL_CONNECTION_NOTICE_DELAY_MS)
     initialConnectionNoticeTimer = timer
   }
 
   watch(
-    [() => store.connectionStatus, () => store.currentSessionId, () => store.connectionRequested],
-    ([status, sessionId, requested], [previousStatus, previousSessionId]) => {
-      if (!requested || sessionId !== previousSessionId) {
+    [() => store.connectionStatus, () => store.currentSessionId, () => store.connectionRequested, () => store.appClosing],
+    ([status, sessionId, requested, closing], [previousStatus, previousSessionId]) => {
+      if (closing || !requested || sessionId !== previousSessionId) {
         hasConnectedOnce.value = false
         showInitialConnectionNotice.value = false
         clearInitialConnectionNoticeTimer()
       }
-      if (!requested) return
+      if (closing || !requested) return
       if (status === 'connected') {
         hasConnectedOnce.value = true
         showInitialConnectionNotice.value = false
@@ -70,10 +71,18 @@ export function useHomeNetworkNotice(options: {
         scheduleInitialConnectionNotice(sessionId)
         return
       }
-      if (status !== previousStatus) showWarning(t(status === 'reconnecting' ? 'networkReconnecting' : 'networkDisconnected'))
+      if (status !== previousStatus) showWarning(status)
     },
     { immediate: true },
   )
+
+  watch(() => store.appClosing, closing => {
+    if (closing) {
+      hasConnectedOnce.value = false
+      showInitialConnectionNotice.value = false
+      clearInitialConnectionNoticeTimer()
+    }
+  }, { flush: 'sync' })
 
   onUnmounted(() => {
     clearInitialConnectionNoticeTimer()

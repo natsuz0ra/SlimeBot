@@ -1,10 +1,11 @@
 {
   "name": "frontend",
   "private": true,
-  "version": "2.2.2",
+  "version": "2.2.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.app.json",
     "build": "vue-tsc -b && vite build",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
     "preview": "vite preview"

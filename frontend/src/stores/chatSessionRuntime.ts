@@ -712,8 +712,9 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     })
   }
 
-  function closeSocket() {
+  function closeSocket(reconnectOnResume = false) {
     flushBufferedChunks()
+    if (reconnectOnResume) reconnecting = true
     connectionRequested.value = false
     ws.close()
   }

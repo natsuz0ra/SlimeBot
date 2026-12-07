@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"slimebot/internal/domain"
+	"slimebot/internal/logging"
 	llmsvc "slimebot/internal/services/llm"
 
 	"github.com/openai/openai-go/v3"
@@ -187,43 +188,81 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 	}
 	parser := thoughtParser{onText: emitText, onThought: emitThought}
 	var tokenUsage llmsvc.TokenUsage
-	sawStreamEvent := false
+	var chunkCount, idChanges int
+	var finishReason string
+	var hasChoice bool
 
 	for stream.Next() {
-		sawStreamEvent = true
+		chunkCount++
 		chunk := stream.Current()
+		// The SDK rejects chunks whose ID differs from the accumulated ID.
+		if acc.ID != "" && chunk.ID != acc.ID {
+			idChanges++
+			chunk.ID = acc.ID
+		}
 		acc.AddChunk(chunk)
 		if usage := compatibleUsage(chunk.Usage); !usage.IsZero() {
 			tokenUsage = usage
 		}
 
 		if len(chunk.Choices) > 0 {
-			delta := chunk.Choices[0].Delta
+			hasChoice = true
+			choice := chunk.Choices[0]
+			// Trailing empty deltas can clear the SDK's accumulated finish reason.
+			if reason := strings.TrimSpace(string(choice.FinishReason)); reason != "" {
+				finishReason = reason
+			}
 
+			delta := choice.Delta
 			if reasoning := extractReasoningContent(delta); reasoning != "" {
 				if err := emitThought(reasoning); err != nil {
-					return nil, sawStreamEvent, err
+					return nil, true, err
 				}
 			}
 			if err := parser.feed(delta.Content, false); err != nil {
-				return nil, sawStreamEvent, err
+				return nil, true, err
 			}
 		}
 	}
+	sawStreamEvent := chunkCount > 0
 	if err := stream.Err(); err != nil {
 		return nil, sawStreamEvent, fmt.Errorf("Model request failed: %w", err)
-	}
-
-	if len(acc.Choices) == 0 {
-		return nil, sawStreamEvent, fmt.Errorf("Model stream ended without a completion")
 	}
 
 	if err := parser.feed("", true); err != nil {
 		return nil, sawStreamEvent, err
 	}
+	if !hasChoice || len(acc.Choices) == 0 {
+		return nil, sawStreamEvent, fmt.Errorf("Model stream ended without a completion")
+	}
 	choice := acc.Choices[0]
-	if choice.FinishReason == "" {
-		return nil, sawStreamEvent, fmt.Errorf("Model stream ended before completion")
+	if finishReason == "" {
+		finishReason = strings.TrimSpace(string(choice.FinishReason))
+	}
+	if finishReason == "" {
+		toolCallsComplete := true
+		for _, tc := range choice.Message.ToolCalls {
+			args := strings.TrimSpace(tc.Function.Arguments)
+			if strings.TrimSpace(tc.Function.Name) == "" || (args != "" && !json.Valid([]byte(tc.Function.Arguments))) {
+				toolCallsComplete = false
+				break
+			}
+		}
+		hasUsage := !tokenUsage.IsZero()
+		usageConfirmsCompletion := hasUsage && (tokenUsage.OutputTokens > 0 || tokenUsage.TotalTokens > 0)
+		hasOutput := textBuf.Len() > 0 || reasoningBuf.Len() > 0 || len(choice.Message.ToolCalls) > 0
+		if !usageConfirmsCompletion || !hasOutput || !toolCallsComplete {
+			logging.Warn("openai_stream_incomplete", "model", params.Model, "chunks", chunkCount,
+				"text_bytes", textBuf.Len(), "reasoning_bytes", reasoningBuf.Len(), "tool_calls", len(choice.Message.ToolCalls),
+				"has_usage", hasUsage, "id_changes", idChanges)
+			return nil, sawStreamEvent, fmt.Errorf("Model stream ended before completion")
+		}
+		finishReason = "stop"
+		if len(choice.Message.ToolCalls) > 0 {
+			finishReason = "tool_calls"
+		}
+		logging.Warn("openai_stream_inferred_finish", "model", params.Model, "chunks", chunkCount,
+			"inferred", finishReason, "output_tokens", tokenUsage.OutputTokens, "id_changes", idChanges)
 	}
 	if len(choice.Message.ToolCalls) > 0 {
 		var calls []llmsvc.ToolCallInfo
@@ -239,7 +278,7 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 			})
 		}
 		return &llmsvc.StreamResult{
-			FinishReason: string(choice.FinishReason),
+			FinishReason: finishReason,
 			Type:         llmsvc.StreamResultToolCalls,
 			TokenUsage:   nonZeroUsage(tokenUsage),
 			ToolCalls:    calls,
@@ -252,7 +291,7 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 		}, sawStreamEvent, nil
 	}
 
-	return &llmsvc.StreamResult{Type: llmsvc.StreamResultText, FinishReason: string(choice.FinishReason), TokenUsage: nonZeroUsage(tokenUsage), AssistantMessage: llmsvc.ChatMessage{Role: "assistant", Content: textBuf.String(), ReasoningContent: reasoningBuf.String()}}, sawStreamEvent, nil
+	return &llmsvc.StreamResult{Type: llmsvc.StreamResultText, FinishReason: finishReason, TokenUsage: nonZeroUsage(tokenUsage), AssistantMessage: llmsvc.ChatMessage{Role: "assistant", Content: textBuf.String(), ReasoningContent: reasoningBuf.String()}}, sawStreamEvent, nil
 }
 
 func tokenUsageFromOpenAIChunkUsage(promptTokens, cachedTokens, completionTokens, totalTokens int64) llmsvc.TokenUsage {

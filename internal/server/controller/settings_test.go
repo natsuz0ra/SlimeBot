@@ -42,7 +42,7 @@ func (s *settingsServiceStub) TestProxy(_ context.Context, raw string) (*setting
 
 func TestProxyConnectionReturnsDiagnosticsAndValidationErrors(t *testing.T) {
 	stub := &settingsServiceStub{proxyResult: &settingssvc.ProxyTestResult{
-		Success: false, Route: "proxy", TargetURL: "https://api.github.com", LatencyMs: 12, ErrorCode: "refused",
+		Success: false, Route: "proxy", TargetURL: "https://www.gstatic.com/generate_204", LatencyMs: 12, ErrorCode: "refused",
 	}}
 	handler := NewHTTPController(nil, stub, nil, nil, nil, nil, nil, nil, nil)
 	for _, test := range []struct {
@@ -63,7 +63,7 @@ func TestProxyConnectionReturnsDiagnosticsAndValidationErrors(t *testing.T) {
 		}
 		if test.status == http.StatusOK {
 			var result settingssvc.ProxyTestResult
-			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.ErrorCode != "refused" || result.Route != "proxy" || stub.proxy != "http://127.0.0.1:7890" {
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.ErrorCode != "refused" || result.Route != "proxy" || result.TargetURL != stub.proxyResult.TargetURL || stub.proxy != "http://127.0.0.1:7890" {
 				t.Fatalf("diagnostic response = %+v, %v", result, err)
 			}
 		}

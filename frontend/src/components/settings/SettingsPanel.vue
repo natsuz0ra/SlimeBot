@@ -867,10 +867,14 @@ watch(tab, (nextTab) => {
     @cancel="closeWebSearchDialog"
   >
     <div class="flex flex-col gap-1.5">
-      <label class="settings-dialog-label">{{ t('apiKey') }}</label>
+      <label for="settings-web-search-key" class="settings-dialog-label">{{ t('apiKey') }}</label>
       <AppPasswordInput
+        id="settings-web-search-key"
         v-model="webSearchKey"
+        placeholder="tvly-..."
+        aria-describedby="settings-web-search-key-hint"
       />
+      <p id="settings-web-search-key-hint" class="settings-item-sub">{{ t('webSearchApiKeyHint') }}</p>
     </div>
   </AppDialog>
 

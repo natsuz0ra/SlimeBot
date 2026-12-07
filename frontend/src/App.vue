@@ -6,17 +6,42 @@ import DesktopCloseDialog from '@/components/home/DesktopCloseDialog.vue'
 import ImageLightbox from '@/components/chat/ImageLightbox.vue'
 import { useTheme } from '@/composables/useTheme'
 import { useLanguagePreference } from '@/composables/useLanguagePreference'
+import { useToast } from '@/composables/useToast'
+import { useChatStore } from '@/stores/chat'
 
 const { init } = useTheme()
 const { loadLanguage } = useLanguagePreference()
 const route = useRoute()
+const store = useChatStore()
+const toast = useToast()
 const skipFadeForChatSwitch = ref(false)
 const closeDialogVisible = ref(false)
-let disposeCloseListener: (() => void) | undefined
+let disposeDesktopListeners: (() => void)[] = []
+
+function beginClosing() {
+  store.setAppClosing(true)
+}
+
+function cancelClosing(error?: string) {
+  if (!store.appClosing && error) toast.error(error)
+  store.setAppClosing(false)
+}
+
+function onPageShow(event: PageTransitionEvent) {
+  if (event.persisted) cancelClosing()
+}
 
 async function handleCloseConfirm(payload: { action: 'tray' | 'quit'; remember: boolean }) {
   closeDialogVisible.value = false
-  await window.slimebotDesktop?.respondClose?.(payload)
+  const respond = window.slimebotDesktop?.respondClose
+  if (!respond) return
+  if (payload.action === 'quit') beginClosing()
+  try {
+    await respond(payload)
+  } catch (error) {
+    if (payload.action === 'quit') cancelClosing()
+    if (error instanceof Error) toast.error(error.message)
+  }
 }
 
 function normalizePath(pathLike: string | undefined) {
@@ -51,13 +76,22 @@ watch(
 onMounted(() => {
   init()
   void loadLanguage({ allowRemote: true })
-  disposeCloseListener = window.slimebotDesktop?.onCloseRequested?.(() => {
-    closeDialogVisible.value = true
-  })
+  const desktop = window.slimebotDesktop
+  disposeDesktopListeners = [
+    desktop?.onCloseRequested?.(() => { closeDialogVisible.value = true }),
+    desktop?.onAppClosing?.(beginClosing),
+    desktop?.onAppClosingCancelled?.(cancelClosing),
+  ].filter(listener => listener !== undefined)
+  window.addEventListener('beforeunload', beginClosing)
+  window.addEventListener('pagehide', beginClosing)
+  window.addEventListener('pageshow', onPageShow)
 })
 
 onUnmounted(() => {
-  disposeCloseListener?.()
+  disposeDesktopListeners.forEach(dispose => dispose())
+  window.removeEventListener('beforeunload', beginClosing)
+  window.removeEventListener('pagehide', beginClosing)
+  window.removeEventListener('pageshow', onPageShow)
 })
 </script>
 

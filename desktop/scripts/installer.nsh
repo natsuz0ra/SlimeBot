@@ -82,9 +82,24 @@ Var cliPathCheckbox
     ${EndIf}
   ${EndIf}
   ${If} ${Silent}
+  ${OrIf} ${isUpdated}
     !insertmacro restoreInstallLanguage
   ${EndIf}
+  ${If} ${isUpdated}
+    SetAutoClose true
+  ${EndIf}
   ClearErrors
+!macroend
+
+!macro customInstallMode
+  ; Preserve the registry-backed install mode chosen by initMultiUser.
+  ${If} ${isUpdated}
+    ${If} $installMode == "all"
+      StrCpy $isForceMachineInstall "1"
+    ${Else}
+      StrCpy $isForceCurrentInstall "1"
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 !macro customPageAfterChangeDir

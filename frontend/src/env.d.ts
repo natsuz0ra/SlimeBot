@@ -16,7 +16,7 @@ interface Window {
     revealFile: (filePath: string) => Promise<void>
     updateCheck: (force?: boolean) => Promise<import('@/types/update').UpdateCheckResult>
     updateJob: () => Promise<import('@/types/update').UpdateJobStatus>
-    updateApply: () => Promise<import('@/types/update').UpdateJobStatus>
+    updateApply: (installTarget?: string) => Promise<import('@/types/update').UpdateJobStatus>
     cli?: import('@/types/desktopCLI').DesktopCLI
     chooseWorkingDirectory: (currentPath?: string) => Promise<string>
     notify?: (body: string) => Promise<boolean>
@@ -27,5 +27,7 @@ interface Window {
     setCloseBehavior?: (behavior: DesktopCloseBehavior) => Promise<DesktopCloseBehavior>
     respondClose?: (payload: { action: 'tray' | 'quit'; remember: boolean }) => Promise<void>
     onCloseRequested?: (callback: () => void) => () => void
+    onAppClosing?: (callback: () => void) => () => void
+    onAppClosingCancelled?: (callback: (error: string) => void) => () => void
   }
 }

@@ -32,6 +32,8 @@ import { useHomeShortcuts } from '@/composables/home/useHomeShortcuts'
 import { useHomeTransitions } from '@/composables/home/useHomeTransitions'
 import { useResizablePanel } from '@/composables/home/useResizablePanel'
 import { useUpdateNotice } from '@/composables/useUpdateNotice'
+import UpdateInstallDialog from '@/components/settings/UpdateInstallDialog.vue'
+import type { UpdateJobStatus } from '@/types/update'
 import { imageLightboxState } from '@/composables/useImageLightbox'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
@@ -668,16 +670,21 @@ const {
   setUpdateCheckResult,
   markUpdateNoticeRead,
 } = useUpdateNotice()
+const quickInstallJob = ref<UpdateJobStatus | null>(null)
 async function triggerQuickUpdate() {
-  openSettings('update')
-  if (!updateCheckResult.value?.updateAvailable || !updateCheckResult.value.canApply) return
+  const update = updateCheckResult.value
   try {
-    const job = await updateAPI.job()
-    if (job.phase === 'idle' || job.phase === 'failed' || job.phase === 'ready') {
-      await updateAPI.apply(updateCheckResult.value.latest)
+    if (update?.updateAvailable && update.canApply) {
+      let job = await updateAPI.job()
+      if (job.phase === 'idle' || job.phase === 'failed') {
+        job = await updateAPI.apply(update.latest)
+      }
+      if (job.phase === 'ready') quickInstallJob.value = job
     }
   } catch (err: unknown) {
     toast.error(err instanceof Error ? err.message : t('updateApplyFailed'))
+  } finally {
+    openSettings('update')
   }
 }
 const {
@@ -1263,6 +1270,14 @@ onUnmounted(() => {
       :set-update-check-result="setUpdateCheckResult"
       @refresh-model-options="models.refreshModelOptions"
       @open-session="openSessionFromSettings"
+    />
+
+    <UpdateInstallDialog
+      v-if="quickInstallJob"
+      :visible="true"
+      :current="quickInstallJob.current || updateCheckResult?.current || ''"
+      :latest="quickInstallJob.target || updateLatestVersion"
+      @update:visible="quickInstallJob = null"
     />
 
     <HomeDialogs

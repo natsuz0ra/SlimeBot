@@ -537,12 +537,19 @@ async function requestQuit(force = false) {
       return
     }
   }
+  if (quitting) return
   quitting = true
+  sendAppLifecycle('desktop:app-closing')
   await stopBackend()
   browserBridge?.close()
   speech?.close()
   await devServer?.close()
   app.quit()
+}
+
+function sendAppLifecycle(channel, ...args) {
+  const contents = window?.webContents
+  if (contents && !contents.isDestroyed()) contents.send(channel, ...args)
 }
 
 function registerSecurity() {
@@ -616,7 +623,7 @@ function registerSecurity() {
     if (action !== 'tray' && action !== 'quit') throw new Error('Invalid close action')
     if (payload?.remember) writeCloseBehavior(action)
     if (action === 'tray') hideWindowToTray()
-    else void requestQuit(true)
+    else return requestQuit(true)
   })
   ipcMain.handle('desktop:write-clipboard', (event, text) => {
     verifySender(event)
@@ -755,9 +762,10 @@ function reportDownloadProgress(progress) {
   setJob({ phase: 'downloading', downloadedBytes: progress.transferred, totalBytes: progress.total, progressPercent: Math.trunc(progress.percent) })
 }
 
-function registerNativeUpdateEvents() {
+function registerNativeUpdateEvents(restoreInstall) {
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
+  autoUpdater.autoRunAppAfterInstall = true
   autoUpdater.on('update-available', info => {
     updateInfo = info
     updateAvailable = true
@@ -771,12 +779,17 @@ function registerNativeUpdateEvents() {
   autoUpdater.on('download-progress', reportDownloadProgress)
   autoUpdater.on('update-downloaded', () => setJob({ phase: 'ready', progressPercent: 100 }))
   autoUpdater.on('error', error => {
+    if (quitting && job.phase === 'installing') {
+      void restoreInstall(error)
+      return
+    }
     updateError = error?.message || String(error)
     setJob({ phase: 'failed', error: updateError })
   })
 }
 
-async function restoreAfterMacUpdate(error) {
+async function restoreAfterUpdate(error) {
+  quitting = false
   try {
     const previousOrigin = rendererOrigin
     const origin = await startRenderer()
@@ -784,18 +797,19 @@ async function restoreAfterMacUpdate(error) {
     if (!window) makeWindow(origin)
   } catch (reconnectError) {
     void recover(reconnectError)
-    return
   }
-  void dialog.showMessageBox(window, {
-    type: 'error', title: 'SlimeBot',
-    message: label('未能安装 SlimeBot 更新', 'Could not install the SlimeBot update'),
-    detail: error?.message || String(error),
-  })
+  setJob({ phase: 'ready', error: error?.message || String(error) })
+  sendAppLifecycle('desktop:app-closing-cancelled', job.error)
 }
 
 function registerUpdates() {
   const native = canUseNativeAutoUpdater()
-  if (native) registerNativeUpdateEvents()
+  let restoring
+  function restoreInstall(error) {
+    restoring ??= restoreAfterUpdate(error).finally(() => { restoring = undefined })
+    return restoring
+  }
+  if (native) registerNativeUpdateEvents(restoreInstall)
   const macUpdater = canUseMacSelfUpdater() ? createMacUpdater({
     currentVersion: app.getVersion(), execPath: process.execPath, tempDir: app.getPath('temp'), label,
     releaseNotes: latest => resolveAutoUpdateReleaseNotes(latest),
@@ -827,47 +841,38 @@ function registerUpdates() {
       publishedAt: info?.releaseDate || '', assetName: '', manualHint: '',
     }
   })
-  ipcMain.handle('desktop:update-job', event => { verifySender(event); return job })
-  ipcMain.handle('desktop:update-apply', async event => {
-    verifySender(event)
+  ipcMain.handle('desktop:update-job', event => { verifyRendererSender(event); return job })
+  ipcMain.handle('desktop:update-apply', async (event, installTarget) => {
+    verifyRendererSender(event)
     if (!native && !macUpdater) throw new Error(manualUpdateHint())
-    if (confirming || job.phase === 'installing') return job
+    if (confirming || restoring || quitting || quitPending || job.phase === 'installing') return job
     if (job.phase === 'ready') {
+      if (typeof installTarget !== 'string' || installTarget !== job.target) return job
       confirming = true
+      setJob({ phase: 'installing', error: '' })
+      quitting = true
       try {
-        const result = await dialog.showMessageBox(window, {
-          type: 'question', title: 'SlimeBot',
-          message: label('安装更新并重启？', 'Install update and restart?'),
-          detail: label('消息平台和后台任务会在重启期间中断。', 'Message platforms and background tasks will pause during restart.'),
-          buttons: [label('取消', 'Cancel'), label('安装并重启', 'Install and Restart')],
-          defaultId: 1, cancelId: 0,
-        })
-        if (result.response !== 1) return job
-        setJob({ phase: 'installing', error: '' })
-        quitting = true
-        try {
-          await stopBackend(true)
-          browserHost?.dispose()
-          browserBridge?.close()
-          browserBridge = undefined
-          await speech?.close()
-          if (macUpdater) {
-            await installAndRestart({ ...stagedMacUpdate, pid: process.pid }, { label })
-            setTimeout(() => app.exit(0), 100)
-          } else {
-            setTimeout(() => autoUpdater.quitAndInstall(true, true), 100)
-          }
-        } catch (error) {
-          quitting = false
-          setJob({ phase: 'ready', error: error?.message || String(error) })
-          if (macUpdater) await restoreAfterMacUpdate(error)
-          else void recover(error)
+        sendAppLifecycle('desktop:app-closing')
+        await stopBackend(true)
+        browserHost?.dispose()
+        browserBridge?.close()
+        browserBridge = undefined
+        await speech?.close()
+        if (macUpdater) {
+          await installAndRestart({ ...stagedMacUpdate, pid: process.pid }, { label })
+          setTimeout(() => app.exit(0), 100)
+        } else {
+          autoUpdater.quitAndInstall(false, true)
+          await restoring
         }
+      } catch (error) {
+        await restoreInstall(error)
       } finally {
         confirming = false
       }
       return job
     }
+    if (installTarget !== undefined) return job
     if (updateDownload) return job
     if (macCheckPending) throw new Error(label('请等待更新检查完成', 'Wait for the update check to finish'))
     const target = macUpdater ? (macCheck?.canApply && macCheck.latest) : (updateAvailable && updateInfo?.version && `v${updateInfo.version}`)
@@ -1041,11 +1046,16 @@ async function installMacCLIInPath() {
   void dialog.showMessageBox({ type, title: 'SlimeBot', message, detail })
 }
 
-function verifySender(event) {
-  if (!window || !backendOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
+function verifyRendererSender(event) {
+  if (!window || !rendererOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
     !event.senderFrame.url.startsWith(`${rendererOrigin}/`)) {
     throw new Error('Untrusted desktop request')
   }
+}
+
+function verifySender(event) {
+  verifyRendererSender(event)
+  if (!backendOrigin) throw new Error('Local service is unavailable')
 }
 
 if (!app.requestSingleInstanceLock()) {

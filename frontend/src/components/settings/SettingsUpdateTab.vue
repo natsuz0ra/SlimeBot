@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { CircleAlert, CircleCheck, Download, ExternalLink, RefreshCw } from 'lucide-vue-next'
 
 import { updateAPI } from '@/api/update'
+import UpdateInstallDialog from '@/components/settings/UpdateInstallDialog.vue'
 import type { UpdateCheckResult, UpdateJobStatus } from '@/types/update'
 import { isUpdateJobActive, normalizeUpdateJob, selectLocalizedReleaseNotes, updateJobProgressPercent, updateJobStatusLabelKey, updatePhaseTone } from '@/utils/updateStatus'
 import { renderMarkdown } from '@/utils/markdown'
@@ -19,13 +20,15 @@ const checkResult = ref<UpdateCheckResult | null>(null)
 const job = ref<UpdateJobStatus>(normalizeUpdateJob(null))
 const checking = ref(false)
 const applying = ref(false)
+const installDialogVisible = ref(false)
 const errorMessage = ref('')
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const hasUpdate = computed(() => Boolean(checkResult.value?.updateAvailable))
 const hasActiveUpdateJob = computed(() => isUpdateJobActive(job.value.phase))
-const shouldShowTerminalJob = computed(() => job.value.phase === 'ready' || (!hasUpdate.value && (job.value.phase === 'succeeded' || job.value.phase === 'failed')))
-const canApplyUpdate = computed(() => Boolean(checkResult.value?.canApply) && !checking.value && !applying.value && !hasActiveUpdateJob.value)
+const readyToInstall = computed(() => job.value.phase === 'ready')
+const shouldShowTerminalJob = computed(() => readyToInstall.value || (!hasUpdate.value && (job.value.phase === 'succeeded' || job.value.phase === 'failed')))
+const canApplyUpdate = computed(() => (readyToInstall.value || Boolean(checkResult.value?.canApply)) && !checking.value && !applying.value && !hasActiveUpdateJob.value)
 const releaseNotes = computed(() => {
   const notes = selectLocalizedReleaseNotes(checkResult.value?.releaseNotes || '', locale.value)
   if (!notes) return ''
@@ -91,10 +94,11 @@ const heroDescription = computed(() => {
   return t('updateAvailable')
 })
 const primaryActionLabel = computed(() => {
-  if (hasUpdate.value) return applying.value ? t('updateApplying') : job.value.phase === 'ready' ? t('updateInstallRestart') : t('downloadUpdate')
+  if (readyToInstall.value) return t('updateInstallRestart')
+  if (hasUpdate.value) return applying.value ? t('updateApplying') : t('downloadUpdate')
   return checking.value ? t('updateChecking') : t('checkUpdate')
 })
-const primaryActionIcon = computed(() => hasUpdate.value ? Download : RefreshCw)
+const primaryActionIcon = computed(() => hasUpdate.value || readyToInstall.value ? Download : RefreshCw)
 const showManualCommand = computed(() => Boolean(manualHint.value || (checkResult.value && hasUpdate.value && !checkResult.value.canApply)))
 const releaseSummaryVisible = computed(() => Boolean(releaseNotes.value))
 
@@ -157,6 +161,10 @@ async function applyUpdate() {
 }
 
 async function runPrimaryUpdateAction() {
+  if (readyToInstall.value) {
+    installDialogVisible.value = true
+    return
+  }
   if (hasUpdate.value) {
     await applyUpdate()
     return
@@ -179,6 +187,11 @@ onUnmounted(stopPolling)
 
 <template>
   <div>
+    <UpdateInstallDialog
+      v-model:visible="installDialogVisible"
+      :current="job.current || currentVersionText"
+      :latest="job.target || latestVersionText"
+    />
     <div class="update-card">
       <div class="update-hero-card">
         <div class="update-hero-main">
@@ -204,7 +217,7 @@ onUnmounted(stopPolling)
           <button
             type="button"
             class="update-btn update-btn-primary"
-            :disabled="hasUpdate ? !canApplyUpdate : checking || applying"
+            :disabled="hasUpdate || readyToInstall ? !canApplyUpdate : checking || applying"
             @click="runPrimaryUpdateAction"
           >
             <component :is="primaryActionIcon" :size="15" :stroke-width="1.75" aria-hidden="true" />

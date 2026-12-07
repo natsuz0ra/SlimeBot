@@ -36,12 +36,17 @@ const silentGuardedLanguageSelector = languageSelector.replace(
   '        !insertmacro MUI_LANGDLL_DISPLAY',
   '      ${AndIfNot} ${Silent}\n        !insertmacro MUI_LANGDLL_DISPLAY',
 )
+const updateGuardedLanguageSelector = silentGuardedLanguageSelector.replace(
+  '      ${AndIfNot} ${Silent}',
+  '      ${AndIfNot} ${Silent}\n      ${AndIfNot} ${isUpdated}',
+)
 
 patchTemplate('installer.nsi', [
-  ['  !ifdef DISPLAY_LANG_SELECTOR\n    !insertmacro MUI_LANGDLL_DISPLAY\n  !endif', silentGuardedLanguageSelector],
+  ['  !ifdef DISPLAY_LANG_SELECTOR\n    !insertmacro MUI_LANGDLL_DISPLAY\n  !endif', updateGuardedLanguageSelector],
   ['"Unable to elevate, error $0"', '"$(ERROR_ELEVATION)"'],
   withSilentDefault('MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "$(ERROR_ELEVATION)"'),
-], source => source.replace(languageSelector, silentGuardedLanguageSelector))
+], source => source.replace(silentGuardedLanguageSelector, updateGuardedLanguageSelector)
+  .replace(languageSelector, updateGuardedLanguageSelector))
 
 patchTemplate('common.nsh', [
   withSilentDefault('MessageBox MB_OK "$(win7Required)"'),
@@ -49,12 +54,36 @@ patchTemplate('common.nsh', [
 ])
 
 patchTemplate('multiUserUi.nsh', [
+  ['!ifmacrodef customInstallmode', '!ifmacrodef customInstallMode'],
   ['"Unable to elevate, error $0"', '"$(ERROR_ELEVATION)"'],
   ['"Logon service not running, aborting!"', '"$(ERROR_LOGON_SERVICE)"'],
 ])
 
+patchTemplate('assistedInstaller.nsh', [
+  ['      ${If} $0 == ""', '      ${If} $0 == ""\n      ${AndIfNot} ${isUpdated}'],
+  ['    !insertmacro MUI_PAGE_FINISH', '    !insertmacro skipPageIfUpdated\n    !insertmacro MUI_PAGE_FINISH'],
+])
+
 patchTemplate('installSection.nsh', [
   ['Var /GLOBAL keepShortcuts', 'SetDetailsPrint none\n\nVar /GLOBAL keepShortcuts'],
+  [
+    [
+      '# for assisted installer run only if silent, because assisted installer has run after finish option',
+      '  ${if} ${isForceRun}',
+      '  ${andIf} ${Silent}',
+      '    !insertmacro doStartApp',
+      '  ${endIf}',
+    ].join('\n'),
+    [
+      '# The assisted installer skips the Finish page on updates.',
+      '  ${if} ${Silent}',
+      '  ${orIf} ${isUpdated}',
+      '    ${if} ${isForceRun}',
+      '      !insertmacro doStartApp',
+      '    ${endIf}',
+      '  ${endIf}',
+    ].join('\n'),
+  ],
 ], source => source.replace('  SetDetailsPrint none\n', '  SetDetailsPrint both\n'))
 
 // The shared extraction template is also used by portable builds without the custom include.

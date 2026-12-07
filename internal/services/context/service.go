@@ -583,14 +583,14 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 			r.snapshot.Head.CompactionCooldownUntil = &r.cooldownUntil
 			logging.Warn("context_checkpoint_failed", "scope", r.scope, "attempt", cp.ID, "reason", "summary_or_commit_failed", "commit_failed", commitFailed, "ms", time.Since(attemptStart).Milliseconds(), "summary_cache_hit", hit)
 			if commitFailed || force {
-				return p, fmt.Errorf("上下文整理失败: %w", summaryErr)
+				return p, fmt.Errorf("上下文压缩失败: %w", summaryErr)
 			}
 			if tokens > b.HardInput {
 				if err := emergencyPrune(); err != nil {
 					return p, err
 				}
 				if tokens > b.HardInput {
-					return p, fmt.Errorf("上下文整理失败: %w", summaryErr)
+					return p, fmt.Errorf("上下文压缩失败: %w", summaryErr)
 				}
 			}
 			break

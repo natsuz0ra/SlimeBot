@@ -2,6 +2,25 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { renderMarkdown } from '../src/utils/markdown'
 
+test('user Markdown renders file references in prose and leaves code and links intact', () => {
+  const code = '@code/example.png 你好** [src](C:\\work\\file.ts)'
+  const content = '## Review\n\n**@src/file_name.ts** and @"docs/a < b.md"\n\n'
+    + '[link to @service](https://example.com) ' + '\x60@inline/file.ts\x60\n\n'
+    + '> \x60\x60\x60text\n> ' + code + '\n> \x60\x60\x60'
+  const html = renderMarkdown(content, { codeCopyButton: true, fileReferences: 'clickable' })
+  assert.match(html, /<h2>Review<\/h2>/)
+  assert.match(html, /<strong><button type="button" data-message-file-path="src\/file_name\.ts"/)
+  assert.match(html, /data-message-file-path="docs\/a &lt; b\.md"/)
+  assert.match(html, />link to @service<\/a>/)
+  assert.match(html, /<code>@inline\/file\.ts<\/code>/)
+  assert.ok(html.includes(code))
+  assert.match(html, /markdown-code-copy-btn/)
+  assert.equal([...html.matchAll(/data-message-file-path=/g)].length, 2)
+  const staticHtml = renderMarkdown('**@src/file.ts**', { fileReferences: 'static' })
+  assert.match(staticHtml, /<strong><span class="message-file-token"/)
+  assert.doesNotMatch(staticHtml, /data-message-file-path/)
+})
+
 test('Markdown renders local paths as inspector links without navigable file URLs', () => {
   const fileUri = renderMarkdown('[source](file:///C:/work/src/file.ts#L10-L20)')
   assert.match(fileUri, /<a href="#" class="markdown-file-link" data-local-file-path="C:\/work\/src\/file.ts" data-line-start="10" data-line-end="20" data-sb-tooltip="C:\/work\/src\/file\.ts:10-20">source<\/a>/)

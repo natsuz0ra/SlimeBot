@@ -1,9 +1,9 @@
 package ws
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slimebot/internal/constants"
@@ -27,7 +27,9 @@ import (
 type Controller struct {
 	terminal         *terminal.Manager
 	terminalSettings func(context.Context) (settingssvc.TerminalSettings, error)
-	wakeBrokers      sync.Map
+	brokersMu        sync.Mutex
+	sessionBrokers   map[string]*approvalBroker
+	sessionCancelers sync.Map
 	chatService      *chatsvc.ChatService
 	planService      *plansvc.PlanService
 	upgrader         websocket.Upgrader
@@ -55,44 +57,34 @@ type chatIncoming struct {
 	SubagentModelID string   `json:"subagentModelId"` // User-selected subagent model override (empty = inherit)
 }
 
-var wsChunkBufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
-
 type activeChatCanceler struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
 }
 
-// Set stores the cancel func for the active chat.
-func (a *activeChatCanceler) Set(cancel context.CancelFunc) {
+func (a *activeChatCanceler) finish() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.cancel = cancel
-}
-
-// Clear clears the active cancel func if it matches.
-func (a *activeChatCanceler) Clear(cancel context.CancelFunc) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	_ = cancel
 	a.cancel = nil
 }
 
-// Cancel cancels the active chat; returns false if none is active.
-func (a *activeChatCanceler) Cancel() bool {
+func (a *activeChatCanceler) stop(notify func()) bool {
 	a.mu.Lock()
-	cancel := a.cancel
-	a.mu.Unlock()
-	if cancel == nil {
+	defer a.mu.Unlock()
+	if a.cancel == nil {
 		return false
 	}
-	cancel()
+	notify()
+	a.cancel()
+	a.cancel = nil
 	return true
 }
 
 func NewController(chatService *chatsvc.ChatService, planService *plansvc.PlanService) *Controller {
 	w := &Controller{
-		chatService: chatService,
-		planService: planService,
+		chatService:    chatService,
+		planService:    planService,
+		sessionBrokers: make(map[string]*approvalBroker),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
@@ -110,26 +102,10 @@ func NewController(chatService *chatsvc.ChatService, planService *plansvc.PlanSe
 		},
 	}
 	if chatService != nil {
-		chatService.SetBackgroundCallbacks(func(sessionID string, publish func(any) bool) chatsvc.AgentCallbacks {
-			broker := newApprovalBroker()
+		chatService.SetBackgroundCallbacks(func(sessionID string, publish func(any) bool) (chatsvc.AgentCallbacks, func()) {
+			broker, release := w.acquireBroker(sessionID)
 			var first time.Time
-			send := func(payload any) bool {
-				var approval wsToolApproval
-				switch event := payload.(type) {
-				case wsToolCallStart:
-					approval = event.wsToolApproval
-				case wsToolApprovalRequired:
-					approval = event.wsToolApproval
-				case wsToolCallResult:
-					broker.Remove(event.ToolCallID)
-				}
-				if approval.RequiresApproval {
-					w.wakeBrokers.Store(sessionID, broker)
-					broker.Register(approval.ToolCallID)
-				}
-				return publish(payload)
-			}
-			return w.buildCallbacks(send, broker, sessionID, &first, time.Now)
+			return w.buildCallbacks(publish, broker, sessionID, &first, time.Now), release
 		})
 	}
 
@@ -137,24 +113,35 @@ func NewController(chatService *chatsvc.ChatService, planService *plansvc.PlanSe
 
 }
 
-// approvalBroker holds channels for tool-call approval.
-type approvalBroker struct {
-	// Guards channels map during concurrent access.
-	mu sync.Mutex
-	// toolCallID -> channel for approval response.
-	channels map[string]chan chatsvc.ApprovalResponse
-	// toolCallID -> approval response that arrived before WaitApproval registered.
-	pending map[string]chatsvc.ApprovalResponse
-}
-
-func newApprovalBroker() *approvalBroker {
-	return &approvalBroker{
-		channels: make(map[string]chan chatsvc.ApprovalResponse),
-		pending:  make(map[string]chatsvc.ApprovalResponse),
+func (w *Controller) acquireBroker(sessionID string) (*approvalBroker, func()) {
+	w.brokersMu.Lock()
+	broker := w.sessionBrokers[sessionID]
+	if broker == nil {
+		broker = newApprovalBroker()
+		w.sessionBrokers[sessionID] = broker
+	}
+	broker.refs++
+	w.brokersMu.Unlock()
+	return broker, func() {
+		w.brokersMu.Lock()
+		defer w.brokersMu.Unlock()
+		broker.refs--
+		if broker.refs == 0 {
+			delete(w.sessionBrokers, sessionID)
+		}
 	}
 }
 
-// Register registers an approval channel for a tool call; returns the receive channel.
+type approvalBroker struct {
+	refs     int // Guarded by Controller.brokersMu.
+	mu       sync.Mutex
+	channels map[string]chan chatsvc.ApprovalResponse
+}
+
+func newApprovalBroker() *approvalBroker {
+	return &approvalBroker{channels: make(map[string]chan chatsvc.ApprovalResponse)}
+}
+
 func (b *approvalBroker) Register(toolCallID string) chan chatsvc.ApprovalResponse {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -162,52 +149,42 @@ func (b *approvalBroker) Register(toolCallID string) chan chatsvc.ApprovalRespon
 		return existing
 	}
 	ch := make(chan chatsvc.ApprovalResponse, 1)
-	if resp, ok := b.pending[toolCallID]; ok {
-		ch <- resp
-		delete(b.pending, toolCallID)
-		return ch
-	}
 	b.channels[toolCallID] = ch
 	return ch
 }
 
-// Resolve delivers an approval result to the registered channel.
-func (b *approvalBroker) Resolve(toolCallID string, resp chatsvc.ApprovalResponse) {
+func (b *approvalBroker) resolve(toolCallID string, resp chatsvc.ApprovalResponse) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if ch, ok := b.channels[toolCallID]; ok {
-		select {
-		case ch <- resp:
-		default:
-		}
-		delete(b.channels, toolCallID)
-		return
-	}
-	b.pending[toolCallID] = resp
-}
-
-// ResolveRegistered routes only a known background approval, without retaining
-// unrelated foreground responses in a process-wide pending map.
-func (b *approvalBroker) ResolveRegistered(toolCallID string, resp chatsvc.ApprovalResponse) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	ch := b.channels[toolCallID]
-	if ch == nil {
-		return false
-	}
 	select {
-	case ch <- resp:
+	case b.channels[toolCallID] <- resp:
 	default:
 	}
-	return true
 }
 
-// Remove drops the approval channel for a tool call (timeout or cancel).
 func (b *approvalBroker) Remove(toolCallID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.channels, toolCallID)
-	delete(b.pending, toolCallID)
+}
+
+func watchedControlSession(requested, watched string) string {
+	if requested == "" || requested == watched {
+		return watched
+	}
+	return ""
+}
+
+func (w *Controller) stopSession(sessionID string) {
+	if value, ok := w.sessionCancelers.Load(sessionID); ok {
+		if value.(*activeChatCanceler).stop(func() {
+			w.chatService.PublishSessionEvent(sessionID, wsStopping{wsSessionEvent{"stopping", sessionID}})
+		}) {
+			w.chatService.CancelBackground(sessionID)
+			return
+		}
+	}
+	w.chatService.StopBackground(sessionID)
 }
 
 // Chat handles a WebSocket: upgrades HTTP, starts read/write loops and chat loop.
@@ -218,13 +195,15 @@ func (w *Controller) Chat(wr http.ResponseWriter, req *http.Request) {
 	}
 	defer conn.Close()
 
-	sessionCtx, cancelSession := context.WithCancel(req.Context())
-	defer cancelSession()
+	sessionCtx, cancel := context.WithCancel(req.Context())
+	closeSession := func() {
+		cancel()
+		_ = conn.Close()
+	}
+	defer closeSession()
 
 	writeCh := make(chan any, constants.WSWriteChannelBuf)
 	chatCh := make(chan chatIncoming, constants.WSChatChannelBuf)
-	broker := newApprovalBroker()
-	activeCancel := &activeChatCanceler{}
 
 	enqueue := func(payload any) bool {
 		select {
@@ -262,7 +241,12 @@ func (w *Controller) Chat(wr http.ResponseWriter, req *http.Request) {
 					return
 				case event, ok := <-events:
 					if !ok {
-						cancelSession()
+						if ctx.Err() == nil {
+							closeSession()
+						}
+						return
+					}
+					if ctx.Err() != nil {
 						return
 					}
 					if !enqueue(event) {
@@ -273,9 +257,15 @@ func (w *Controller) Chat(wr http.ResponseWriter, req *http.Request) {
 		}()
 	}
 	currentSession := func() string { watchMu.Lock(); defer watchMu.Unlock(); return watched }
-	w.startWriteLoop(sessionCtx, cancelSession, conn, writeCh)
-	w.startReadLoop(sessionCtx, cancelSession, conn, enqueue, chatCh, broker, activeCancel, watch, currentSession)
-	w.runChatLoop(sessionCtx, enqueue, chatCh, broker, activeCancel)
+	w.startWriteLoop(sessionCtx, closeSession, conn, writeCh)
+	w.startReadLoop(sessionCtx, closeSession, conn, enqueue, chatCh, watch, currentSession)
+	w.runChatLoop(sessionCtx, enqueue, chatCh, watch)
+	closeSession()
+	for incoming := range chatCh {
+		if incoming.dequeued != nil {
+			incoming.dequeued()
+		}
+	}
 }
 
 // startWriteLoop runs a dedicated writer goroutine for ordered WebSocket sends.
@@ -307,13 +297,12 @@ func (w *Controller) startReadLoop(
 	conn *websocket.Conn,
 	enqueue func(any) bool,
 	chatCh chan<- chatIncoming,
-	broker *approvalBroker,
-	activeCancel *activeChatCanceler,
 	watch func(string),
 	currentSession func() string,
 ) {
 	// Read goroutine parses and routes; chat runs serially in the main loop.
 	go func() {
+		defer close(chatCh)
 		for {
 			_, payload, err := conn.ReadMessage()
 			if err != nil {
@@ -336,11 +325,10 @@ func (w *Controller) startReadLoop(
 					incoming.ThinkingLevel = llmsvc.ThinkingLevelOff
 				}
 			}
-			if incoming.Type == "chat" || incoming.Type == "chat_edit" || incoming.Type == "watch_session" {
-				watch(strings.TrimSpace(incoming.SessionID))
-			}
+			incoming.SessionID = strings.TrimSpace(incoming.SessionID)
 			switch incoming.Type {
 			case "watch_session":
+				watch(incoming.SessionID)
 				continue
 			case "background_cancel":
 				w.chatService.CancelBackground(strings.TrimSpace(incoming.SessionID))
@@ -354,19 +342,14 @@ func (w *Controller) startReadLoop(
 			case "tool_approve":
 				if incoming.ToolCallID != "" && incoming.Approved != nil {
 					response := chatsvc.ApprovalResponse{ToolCallID: incoming.ToolCallID, Approved: *incoming.Approved, Answers: incoming.Answers}
-					sessionID := incoming.SessionID
-					if sessionID == "" {
-						sessionID = currentSession()
+					if sessionID := watchedControlSession(incoming.SessionID, currentSession()); sessionID != "" {
+						w.brokersMu.Lock()
+						broker := w.sessionBrokers[sessionID]
+						w.brokersMu.Unlock()
+						if broker != nil {
+							broker.resolve(incoming.ToolCallID, response)
+						}
 					}
-					if value, ok := w.wakeBrokers.Load(sessionID); ok && value.(*approvalBroker).ResolveRegistered(incoming.ToolCallID, response) {
-						continue
-					}
-
-					broker.Resolve(incoming.ToolCallID, chatsvc.ApprovalResponse{
-						ToolCallID: incoming.ToolCallID,
-						Approved:   *incoming.Approved,
-						Answers:    incoming.Answers,
-					})
 				}
 			case "steer":
 				accepted, err := w.chatService.Steer(sessionCtx, strings.TrimSpace(incoming.SessionID), incoming.TurnID, incoming.SubmissionID, incoming.Content)
@@ -374,68 +357,36 @@ func (w *Controller) startReadLoop(
 					_ = enqueue(wsSteerRejected{wsSessionEvent: wsSessionEvent{"steer_rejected", incoming.SessionID}, SubmissionID: incoming.SubmissionID, Content: incoming.Content, Error: err.Error()})
 					continue
 				}
-				_ = enqueue(wsSteerAccepted{wsSessionEvent: wsSessionEvent{"steer_accepted", incoming.SessionID}, Change: accepted})
+				w.chatService.PublishSessionEvent(incoming.SessionID, wsSteerAccepted{wsSessionEvent: wsSessionEvent{"steer_accepted", incoming.SessionID}, Change: accepted})
 			case "stop":
-				w.chatService.CancelBackground(strings.TrimSpace(incoming.SessionID))
-				// User stopped this stream: cancel chatCtx only, keep WebSocket open.
-				if activeCancel.Cancel() {
-					_ = enqueue(wsStopping{wsSessionEvent{"stopping", incoming.SessionID}})
+				if sessionID := watchedControlSession(incoming.SessionID, currentSession()); sessionID != "" {
+					w.stopSession(sessionID)
 				}
-			case "plan_approve":
-				if incoming.PlanID != "" {
-					plan, planErr := w.planService.UpdatePlanStatus(incoming.PlanID, constants.PlanStatusApproved)
-					if planErr != nil {
-						_ = enqueue(wsError{Type: "error", Error: "Plan not found."})
-						continue
-					}
-					_ = enqueue(wsPlanStatus{Type: "plan_status", PlanID: plan.ID, Status: plan.Status})
-					execContent := "Execute the following approved plan:\n\n" + plan.Content
-					execIncoming := chatIncoming{
-						Type:           "chat",
-						SessionID:      incoming.SessionID,
-						Content:        execContent,
-						DisplayContent: incoming.DisplayContent,
-						ModelID:        incoming.ModelID,
-						PlanMode:       false,
-					}
-					select {
-					case <-sessionCtx.Done():
-						return
-					case chatCh <- execIncoming:
-					}
-				}
-			case "plan_reject":
-				if incoming.PlanID != "" {
-					_, _ = w.planService.UpdatePlanStatus(incoming.PlanID, constants.PlanStatusRejected)
-					_ = enqueue(wsPlanStatus{Type: "plan_status", PlanID: incoming.PlanID, Status: constants.PlanStatusRejected})
-				}
-			case "plan_modify":
-				if incoming.PlanID != "" {
-					_, _ = w.planService.UpdatePlanStatus(incoming.PlanID, constants.PlanStatusRejected)
-					_ = enqueue(wsPlanStatus{Type: "plan_status", PlanID: incoming.PlanID, Status: constants.PlanStatusRejected})
-				}
-				modifyIncoming := chatIncoming{
-					Type:          "chat",
-					SessionID:     incoming.SessionID,
-					Content:       incoming.Content,
-					ModelID:       incoming.ModelID,
-					PlanMode:      true,
-					ThinkingLevel: incoming.ThinkingLevel,
-				}
-				select {
-				case <-sessionCtx.Done():
-					return
-				case chatCh <- modifyIncoming:
-				}
-			case "chat_edit":
-				if strings.TrimSpace(incoming.Content) == "" || strings.TrimSpace(incoming.MessageID) == "" {
+			case "plan_approve", "plan_reject", "plan_modify":
+				sessionID := watchedControlSession(incoming.SessionID, currentSession())
+				if sessionID == "" || w.planService == nil {
 					continue
 				}
-				select {
-				case <-sessionCtx.Done():
-					return
-				case chatCh <- incoming:
+				status := constants.PlanStatusRejected
+				if incoming.Type == "plan_approve" {
+					status = constants.PlanStatusApproved
 				}
+				plan, err := w.planService.ResolvePendingPlan(incoming.PlanID, sessionID, status)
+				if err != nil {
+					_ = enqueue(wsError{Type: "error", SessionID: new(sessionID), Error: err.Error(), RequestRejected: true})
+					continue
+				}
+				w.chatService.PublishSessionEvent(sessionID, wsPlanStatus{wsSessionEvent{"plan_status", sessionID}, plan.ID, plan.Status})
+				if incoming.Type == "plan_reject" {
+					continue
+				}
+				if incoming.Type == "plan_approve" {
+					incoming.Content = "Execute the following approved plan:\n\n" + plan.Content
+				}
+				incoming.PlanMode = incoming.Type == "plan_modify"
+				incoming.Type = "chat"
+				incoming.SessionID = sessionID
+				fallthrough
 			case "chat", "":
 				if strings.TrimSpace(incoming.Content) == "" && len(incoming.AttachmentIDs) == 0 {
 					continue
@@ -444,6 +395,15 @@ func (w *Controller) startReadLoop(
 				select {
 				case <-sessionCtx.Done():
 					incoming.dequeued()
+					return
+				case chatCh <- incoming:
+				}
+			case "chat_edit":
+				if strings.TrimSpace(incoming.Content) == "" || strings.TrimSpace(incoming.MessageID) == "" {
+					continue
+				}
+				select {
+				case <-sessionCtx.Done():
 					return
 				case chatCh <- incoming:
 				}
@@ -462,15 +422,23 @@ func (w *Controller) runChatLoop(
 	sessionCtx context.Context,
 	enqueue func(any) bool,
 	chatCh <-chan chatIncoming,
-	broker *approvalBroker,
-	activeCancel *activeChatCanceler,
+	watch func(string),
 ) {
 	for {
 		select {
 		case <-sessionCtx.Done():
 			return
-		case incoming := <-chatCh:
-			if !w.handleChatIncoming(sessionCtx, enqueue, broker, activeCancel, incoming) {
+		case incoming, ok := <-chatCh:
+			if !ok {
+				return
+			}
+			if sessionCtx.Err() != nil {
+				if incoming.dequeued != nil {
+					incoming.dequeued()
+				}
+				return
+			}
+			if !w.handleChatIncoming(sessionCtx, enqueue, watch, incoming) {
 				return
 			}
 		}
@@ -481,8 +449,7 @@ func (w *Controller) runChatLoop(
 func (w *Controller) handleChatIncoming(
 	sessionCtx context.Context,
 	enqueue func(any) bool,
-	broker *approvalBroker,
-	activeCancel *activeChatCanceler,
+	watch func(string),
 	incoming chatIncoming,
 ) bool {
 	if incoming.dequeued != nil {
@@ -505,6 +472,14 @@ func (w *Controller) handleChatIncoming(
 		return false
 	}
 
+	watch(session.ID)
+	rejectBusyTurn := func() bool {
+		return enqueue(wsError{
+			Type: "error", SessionID: new(session.ID), Error: chatsvc.ErrTurnBusy.Error(),
+			RequestRejected: true, SubmissionID: incoming.SubmissionID,
+		})
+	}
+
 	startSentAt := time.Now()
 	var firstChunkSentAt time.Time
 	requestID := uuid.NewString()
@@ -513,30 +488,33 @@ func (w *Controller) handleChatIncoming(
 	defer close(delivered)
 	chatCtx = chatsvc.WithTurnDelivery(chatCtx, delivered)
 
-	activeCancel.Set(cancel)
-	defer activeCancel.Clear(cancel)
 	defer cancel()
-	taskEnqueue := func(payload any) bool {
-		if sessionCtx.Err() != nil {
-			return true
-		}
-		ok := enqueue(payload)
-		return ok || sessionCtx.Err() != nil
+	active := &activeChatCanceler{cancel: cancel}
+	if _, loaded := w.sessionCancelers.LoadOrStore(session.ID, active); loaded {
+		return rejectBusyTurn()
 	}
-	callbacks := w.buildCallbacks(taskEnqueue, broker, session.ID, &firstChunkSentAt, time.Now)
-	startPayload := func(at time.Time) wsStart {
-		return buildChatStartPayload(session.ID, requestID, at)
+	defer w.sessionCancelers.CompareAndDelete(session.ID, active)
+	broker, releaseBroker := w.acquireBroker(session.ID)
+	defer releaseBroker()
+	publish := func(payload any) bool {
+		return w.chatService.PublishSessionEvent(session.ID, payload)
 	}
-	if incoming.Type != "chat_edit" {
-		callbacks.OnTurnStarted = func(string) error {
-			if incoming.dequeued != nil {
-				incoming.dequeued()
-			}
-			if !taskEnqueue(startPayload(receivedAt)) {
-				return context.Canceled
-			}
-			return nil
+	callbacks := w.buildCallbacks(publish, broker, session.ID, &firstChunkSentAt, time.Now)
+	callbacks.OnUserMessage = func(msg domain.Message) error {
+		publish(buildUserMessagePayload(msg, incoming.SubmissionID))
+		return nil
+	}
+	callbacks.OnTurnStarted = func(turnID string) error {
+		if incoming.dequeued != nil {
+			incoming.dequeued()
 		}
+		startedAt := receivedAt
+		if incoming.Type == "chat_edit" {
+			startedAt = time.Now()
+		}
+		startSentAt = time.Now()
+		publish(buildChatStartPayload(session.ID, turnID, startedAt))
+		return nil
 	}
 
 	if agentID := strings.TrimSpace(incoming.ACPAgentID); agentID != "" {
@@ -548,53 +526,45 @@ func (w *Controller) handleChatIncoming(
 		AttachmentIDs: incoming.AttachmentIDs, ThinkingLevel: incoming.ThinkingLevel, PlanMode: incoming.PlanMode,
 		SubagentModelID: incoming.SubagentModelID,
 	}
-	startEnqueued := false
 	if incoming.Type == "chat_edit" {
 		request.EditMessageID = incoming.MessageID
 		callbacks.OnMessageEdited = func(messageID, content string, createdAt time.Time) error {
-			if !enqueue(buildMessageEditedPayload(session.ID, messageID, content, createdAt)) {
-				return context.Canceled
-			}
-			startSentAt = time.Now()
-			startEnqueued = true
-			if !enqueue(startPayload(startSentAt)) {
-				return context.Canceled
-			}
+			publish(buildMessageEditedPayload(session.ID, messageID, content, createdAt))
 			return nil
 		}
 	}
 	streamResult, err := w.chatService.RunTurn(chatCtx, request, callbacks)
+	active.finish()
 	cancel()
-
-	if err != nil {
-		return enqueue(wsError{Type: "error", SessionID: new(session.ID), Error: err.Error()})
+	if errors.Is(err, chatsvc.ErrTurnBusy) {
+		return rejectBusyTurn()
 	}
-	if incoming.Type == "chat_edit" && !startEnqueued {
-		startSentAt = time.Now()
-		if !enqueue(startPayload(startSentAt)) {
-			return false
-		}
+	if err != nil {
+		return publish(wsError{Type: "error", SessionID: new(session.ID), Error: err.Error()})
 	}
 	if streamResult.PushFailed || streamResult.ExecutionError != "" {
-		if !enqueue(wsError{Type: "error", SessionID: new(session.ID), Error: "Streaming interrupted, but the message has been saved."}) {
+		if !publish(wsError{Type: "error", SessionID: new(session.ID), Error: "Streaming interrupted, but the message has been saved."}) {
 			return false
 		}
 	}
-	doneSentAt := time.Now()
-	donePayload := buildChatDonePayload(session.ID, streamResult, receivedAt, doneSentAt)
-	if !enqueue(donePayload) {
-		return false
-	}
+	var usageEvents []any
 	if strings.TrimSpace(incoming.ModelID) != "" {
-		usage, compactedNow, usageErr := w.chatService.GetContextUsageDetailed(sessionCtx, session.ID, incoming.ModelID)
+		usageCtx, cancelUsage := context.WithTimeout(context.WithoutCancel(sessionCtx), constants.WSChatTimeout)
+		usage, compactedNow, usageErr := w.chatService.GetContextUsageDetailed(usageCtx, session.ID, incoming.ModelID)
+		cancelUsage()
 		if usageErr != nil {
 			logging.Warn("ws_context_usage_refresh_failed", "session", session.ID, "error", usageErr)
 		} else {
-			for _, payload := range buildPostDoneContextUsagePayloads(session.ID, usage, compactedNow) {
-				if !enqueue(payload) {
-					return false
-				}
-			}
+			usageEvents = buildPostDoneContextUsagePayloads(session.ID, usage, compactedNow)
+		}
+	}
+	doneSentAt := time.Now()
+	if !publish(buildChatDonePayload(session.ID, streamResult, receivedAt, doneSentAt)) {
+		return false
+	}
+	for _, payload := range usageEvents {
+		if !publish(payload) {
+			return false
 		}
 	}
 
@@ -661,6 +631,9 @@ func (w *Controller) buildCallbacks(
 			return emit(buildTodoUpdatePayload(sessionID, update, now()))
 		},
 		OnToolCallStart: func(req chatsvc.ApprovalRequest) error {
+			if req.RequiresApproval {
+				broker.Register(req.ToolCallID)
+			}
 			return emit(wsToolCallStart{
 				wsSessionEvent: wsSessionEvent{"tool_call_start", sessionID},
 				wsToolApproval: toolApproval(req),
@@ -684,6 +657,9 @@ func (w *Controller) buildCallbacks(
 			})
 		},
 		OnToolApprovalRequired: func(req chatsvc.ApprovalRequest) error {
+			if req.RequiresApproval {
+				broker.Register(req.ToolCallID)
+			}
 			return emit(wsToolApprovalRequired{
 				wsSessionEvent: wsSessionEvent{"tool_call_approval_required", sessionID},
 				wsToolApproval: toolApproval(req), RequiredAt: stamp(),
@@ -700,6 +676,7 @@ func (w *Controller) buildCallbacks(
 			}
 		},
 		OnToolCallResult: func(result chatsvc.ToolCallResult) error {
+			broker.Remove(result.ToolCallID)
 			return emit(wsToolCallResult{
 				wsSessionEvent: wsSessionEvent{"tool_call_result", sessionID},
 				wsToolIdentity: wsToolIdentity{
@@ -750,21 +727,8 @@ func (w *Controller) buildCallbacks(
 }
 
 func writePayload(conn *websocket.Conn, payload any) error {
-	switch v := payload.(type) {
-	case *wsOutChunk:
-		buf := wsChunkBufPool.Get().(*bytes.Buffer)
-		buf.Reset()
-		enc := json.NewEncoder(buf)
-		enc.SetEscapeHTML(false)
-		_ = enc.Encode(v)
-		b := buf.Bytes()
-		if len(b) > 0 && b[len(b)-1] == '\n' {
-			b = b[:len(b)-1]
-		}
-		err := conn.WriteMessage(websocket.TextMessage, b)
-		wsChunkBufPool.Put(buf)
-		return err
-	default:
-		return conn.WriteJSON(payload)
+	if event, ok := payload.(json.RawMessage); ok {
+		return conn.WriteMessage(websocket.TextMessage, event)
 	}
+	return conn.WriteJSON(payload)
 }

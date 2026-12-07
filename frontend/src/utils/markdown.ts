@@ -3,6 +3,7 @@ import hljs from 'highlight.js/lib/common'
 import MarkdownIt from 'markdown-it'
 import { isShellLanguage } from './terminalLink'
 import { decodeFileUrlToPath, parseLocalFileLink } from './localFileLink'
+import { splitMessageFileReferences } from '../../../shared/chat-protocol/messageFileReferences.js'
 
 function escapeHtml(value: string): string {
   return value
@@ -197,9 +198,41 @@ md.linkify.matchAtStart = text => {
 
 interface MarkdownRenderEnv {
   codeCopyButton?: boolean
+  codeCopyLabel?: string
   terminalLabel?: string
   sessionId?: string
   streaming?: boolean
+  fileReferences?: 'clickable' | 'static'
+}
+
+// Markdown's inline parser consumes backticks and link destinations itself. Recognize
+// mentions as tokens only in prose, before emphasis can split underscores in paths.
+md.inline.ruler.before('escape', 'message_file_reference', (state, silent) => {
+  const env: MarkdownRenderEnv = state.env
+  const { src, pos, posMax, linkLevel } = state as typeof state & { linkLevel: number }
+  if (!env.fileReferences || linkLevel > 0 || src[pos] !== '@') return false
+  const emphasis = src[pos - 1] === '_' && /(?:^|[\s[(])_+$/.test(src.slice(0, pos))
+  if (!emphasis && /[a-zA-Z0-9_.+/@-]/.test(src[pos - 1] ?? '')) return false
+  const candidate = /^@(?:"(?:\\.|[^"\r\n])*"|[^\s@"()[\]{},，。；\u200b\x60*~<>]+)/.exec(src.slice(pos, posMax))?.[0]
+  if (!candidate) return false
+  const raw = emphasis && !candidate.startsWith('@"')
+    ? candidate.replace(/_+$/, '') : candidate
+  const reference = splitMessageFileReferences(raw)[0]
+  if (reference?.kind !== 'reference') return false
+  if (!silent) state.push('message_file_reference', '', 0).meta = reference
+  state.pos += raw.length
+  return true
+})
+
+md.renderer.rules.message_file_reference = (tokens, index, _options, env: MarkdownRenderEnv) => {
+  const { path, name } = tokens[index]!.meta as { path: string; name: string }
+  const tooltip = path === name ? name : name + '\n' + path
+  const clickable = env.fileReferences === 'clickable'
+  const tag = clickable ? 'button' : 'span'
+  const action = clickable ? ' type="button" data-message-file-path="' + escapeHtml(path) + '"' : ''
+  return '<' + tag + action + ' class="message-file-token" data-sb-tooltip="' + escapeHtml(tooltip) + '">'
+    + '<span class="message-file-token-icon message-file-token-icon--markdown" aria-hidden="true"></span>'
+    + '<span class="message-file-token-link">' + escapeHtml(name) + '</span></' + tag + '>'
 }
 
 const defaultLinkOpenRule =
@@ -266,7 +299,8 @@ md.renderer.rules.fence = (tokens, idx, _options, env: MarkdownRenderEnv) => {
   const terminal = env.terminalLabel && isShellLanguage(language)
     ? `<button type="button" class="markdown-code-terminal-btn" data-code-lang="${escapeHtml(language)}" title="${escapeHtml(env.terminalLabel)}" aria-label="${escapeHtml(env.terminalLabel)}">›_</button>`
     : ''
-  return `<div class="${blockClass}">${codeMarkup}<div class="markdown-code-actions">${terminal}<button type="button" class="markdown-code-copy-btn" title="Copy code" aria-label="Copy code"></button></div></div>`
+  const copyLabel = escapeHtml(env.codeCopyLabel ?? 'Copy code')
+  return `<div class="${blockClass}">${codeMarkup}<div class="markdown-code-actions">${terminal}<button type="button" class="markdown-code-copy-btn" title="${copyLabel}" aria-label="${copyLabel}"></button></div></div>`
 }
 
 /**
@@ -332,6 +366,30 @@ function preprocessCJKEmphasis(text: string): string {
   return text
     .replace(/([\u2e80-\u9fff\uff00-\uffef])(\*{1,3})/g, '$1\u200B$2')
     .replace(/(\*{1,3})([\u2e80-\u9fff\uff00-\uffef])/g, '$1\u200B$2')
+}
+
+md.core.ruler.before('inline', 'user_markdown_prose', state => {
+  const env: MarkdownRenderEnv = state.env
+  if (!env.fileReferences) return
+  for (const token of state.tokens) {
+    if (token.type !== 'inline') continue
+    // Preserve inline code exactly while retaining the renderer's CJK emphasis handling.
+    const source = preprocessMarkdownPaths(token.content)
+    let cursor = 0
+    let prose = ''
+    for (const span of source.matchAll(/(?<!\x60)(\x60+)(?!\x60)[\s\S]*?(?<!\x60)\1(?!\x60)/g)) {
+      prose += preprocessCJKEmphasis(source.slice(cursor, span.index)) + span[0]
+      cursor = span.index + span[0].length
+    }
+    token.content = prose + preprocessCJKEmphasis(source.slice(cursor))
+  }
+})
+
+export function getMarkdownFileReferencePaths(content: string): string[] {
+  if (!content.includes('@')) return []
+  return md.parse(content, { fileReferences: 'static' }).flatMap(token =>
+    token.children?.flatMap(child => child.type === 'message_file_reference' ? [child.meta.path as string] : []) ?? [],
+  )
 }
 
 export function collectMessageImages(
@@ -409,6 +467,7 @@ function sanitizeHtml(raw: string): string {
       'data-image-alt',
       'data-image-original',
       'data-local-file-path',
+      'data-message-file-path',
       'data-line-start',
       'data-line-end',
       'data-sb-tooltip',
@@ -419,10 +478,10 @@ function sanitizeHtml(raw: string): string {
 
 export function renderMarkdown(content: string, options: MarkdownRenderEnv = {}): string {
   const source = content || ''
-  const cacheKey = `${options.codeCopyButton ? '1' : '0'}|${options.streaming ? '1' : '0'}|${options.terminalLabel ?? ''}|${options.sessionId ?? ''}\0${source}`
+  const cacheKey = `${options.codeCopyButton ? '1' : '0'}|${options.streaming ? '1' : '0'}|${options.terminalLabel ?? ''}|${options.sessionId ?? ''}|${options.fileReferences ?? ''}|${options.codeCopyLabel ?? ''}\0${source}`
   const cached = lruGet(renderCache, cacheKey)
   if (cached !== undefined) return cached
-  const prepared = preprocessCJKEmphasis(preprocessMarkdownPaths(source))
+  const prepared = options.fileReferences ? source : preprocessCJKEmphasis(preprocessMarkdownPaths(source))
   const raw = md.render(prepared, options)
   const sanitized = sanitizeHtml(raw)
   lruSet(renderCache, cacheKey, sanitized, RENDER_CACHE_LIMIT)

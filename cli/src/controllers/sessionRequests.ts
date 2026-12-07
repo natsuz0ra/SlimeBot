@@ -2,6 +2,7 @@ export interface SessionSelection {
   id: string;
   name: string;
   generation: number;
+  watchPending?: boolean;
 }
 
 export function captureSessionRequest(

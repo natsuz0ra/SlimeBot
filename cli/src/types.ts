@@ -451,6 +451,7 @@ export interface TimelineEntry {
   kind: "user" | "assistant" | "system" | "tool" | "thinking" | "plan" | "team" | "steering";
   content: string;
   messageId?: string;
+  clientSubmissionId?: string;
   createdAt?: string;
   durationMs?: number;
   isInterrupted?: boolean;
@@ -592,6 +593,8 @@ export interface AppState {
   modelThinking?: ThinkingCapability;
   approvalMode: ApprovalMode;
   timeline: TimelineEntry[];
+  turnId?: string;
+  disconnectedTurn?: { id: string; timelineStart: number };
   /** Extra display rows revealed above the default timeline window (PgUp/PgDn). */
   timelineExtraRows: number;
   /** Older history pages that can still be fetched for the current session. */
@@ -726,7 +729,7 @@ export type AppAction =
   | { type: "SET_SESSION_NAME"; sessionName: string }
   | { type: "APPLY_SESSION_TITLE"; sessionId?: string; title: string }
   | { type: "SET_MODEL"; modelId: string; modelName: string; thinking?: ThinkingCapability }
-  | { type: "STREAM_START"; startedAt?: number; prompt?: string }
+  | { type: "STREAM_START"; startedAt?: number; prompt?: string; turnId?: string }
   | { type: "STREAM_CHUNK"; chunk: string }
   | { type: "STREAM_DONE"; error: string | null; finishedAt?: number; durationMs?: number; isInterrupted?: boolean }
   | { type: "SOCKET_DISCONNECTED" }
@@ -744,6 +747,8 @@ export type AppAction =
   | { type: "APPEND_SUBAGENT_STREAM"; parentToolCallId: string; content: string }
   | { type: "SUBAGENT_DONE"; parentToolCallId: string; error?: string; finishedAt?: number }
   | { type: "APPEND_ENTRY"; entry: TimelineEntry }
+  | { type: "USER_MESSAGE"; messageId: string; submissionId?: string; content: string; createdAt: string }
+  | { type: "MESSAGE_EDITED"; messageId: string; content: string; createdAt?: string }
   | { type: "RESET_SESSION" }
   | { type: "CLEAR_TIMELINE" }
   | { type: "SET_MENU"; kind: MenuKind; title: string; items: MenuItem[]; hint: string }
@@ -783,7 +788,7 @@ export type AppAction =
   | { type: "SET_APPROVAL_MODE"; mode: ApprovalMode }
   | { type: "SET_THINKING_LEVEL"; level: ThinkingLevel }
   | { type: "SET_SUBAGENT_MODEL"; modelId: string; modelName: string }
-  | { type: "LOAD_HISTORY"; entries: TimelineEntry[]; afterReconnect?: boolean; hasMore?: boolean; cursor?: { createdAt: string; seq: number } }
+  | { type: "LOAD_HISTORY"; entries: TimelineEntry[]; afterReconnect?: boolean; replace?: boolean; hasMore?: boolean; cursor?: { createdAt: string; seq: number } }
   | { type: "PREPEND_HISTORY"; entries: TimelineEntry[]; hasMore: boolean; cursor?: { createdAt: string; seq: number } }
   | { type: "TIMELINE_WINDOW_DELTA"; delta: number }
   | { type: "TIMELINE_WINDOW_RESET" }
@@ -794,7 +799,7 @@ export type AppAction =
   | { type: "SET_PLAN_CONFIRMATION"; planId: string; content: string }
   | { type: "PLAN_CONFIRM_NAV"; delta: number }
   | { type: "SET_PLAN_MODIFY_INPUT"; value: string }
-  | { type: "CLEAR_PLAN_CONFIRMATION" }
+  | { type: "CLEAR_PLAN_CONFIRMATION"; planId?: string }
   | { type: "PLAN_CHUNK"; chunk: string }
   | { type: "PLAN_BODY"; planBody: string; narration?: string }
   | { type: "PLAN_START" }

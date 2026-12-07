@@ -74,6 +74,23 @@
     "sessionId": "",
     "error": "sessionId is required"
   },
+  "user_message": {
+    "type": "user_message",
+    "sessionId": "session-1",
+    "messageId": "message-1",
+    "submissionId": "submission-1",
+    "content": "hello",
+    "createdAt": "2026-04-29T01:02:03.123456789Z",
+    "seq": 1,
+    "attachments": [
+      {"name": "note.txt", "ext": "txt", "sizeBytes": 5, "mimeType": "text/plain", "iconType": "text"}
+    ]
+  },
+  "session_sync": {
+    "type": "session_sync",
+    "sessionId": "session-1",
+    "reason": "rollback"
+  },
   "message_edited": {
     "type": "message_edited",
     "sessionId": "session-1",
@@ -271,6 +288,7 @@
   },
   "plan_status": {
     "type": "plan_status",
+    "sessionId": "session-1",
     "planId": "plan-1",
     "status": "approved"
   },

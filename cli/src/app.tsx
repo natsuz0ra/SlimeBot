@@ -136,6 +136,9 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const messageEditPending = useRef(false);
   const socketRef = useRef<CLISocket | null>(null);
   const sessionRef = useRef<SessionSelection>({ id: "", name: "", generation: 0 });
+  // A turn invalidates requests such as context usage, while its history remains valid.
+  const sessionHistoryRevision = useRef(0);
+  const completedTurnCount = useRef(0);
   const modelIdRef = useRef(state.modelId);
   const liveAssistantRef = useRef("");
   const planModeRef = useRef(false);
@@ -168,10 +171,13 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     sessionRef.current.generation++;
   }, []);
 
-  const setCurrentSession = useCallback((id: string, name = "") => {
+  const setCurrentSession = useCallback((id: string, name = "", watchPending = false) => {
     if (id !== sessionRef.current.id) setBackgroundTaskCount(0);
-    sessionRef.current = { id, name, generation: sessionRef.current.generation + 1 };
-    socketRef.current?.watchSession(id);
+    sessionHistoryRevision.current++;
+    const selection = { id, name, generation: sessionRef.current.generation + 1, watchPending };
+    sessionRef.current = selection;
+    socketRef.current?.watchSession(watchPending ? "" : id);
+    return selection;
   }, []);
 
   const refreshContextUsage = useCallback(async (sessionId: string, modelId: string) => {
@@ -679,9 +685,18 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   }, []);
 
   const syncSessionHistory = useCallback(async (sessionId: string, afterReconnect = false) => {
+    if (sessionId !== sessionRef.current.id) return;
+    const revision = ++sessionHistoryRevision.current;
     await applySessionResponse(
-      captureSessionRequest(sessionRef, sessionId),
-      () => apiRef.current.getSessionMessages(sessionId, HISTORY_PAGE_SIZE),
+      () => revision === sessionHistoryRevision.current,
+      async () => {
+        // A response captured before done can be missing the newly persisted reply.
+        for (;;) {
+          const completion = completedTurnCount.current;
+          const history = await apiRef.current.getSessionMessages(sessionId, HISTORY_PAGE_SIZE);
+          if (revision !== sessionHistoryRevision.current || completion === completedTurnCount.current) return history;
+        }
+      },
       (history) => {
         const entries = mapHistoryMessages(
           history.messages,
@@ -748,9 +763,9 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     dispatch({ type: "TIMELINE_WINDOW_DELTA", delta: page });
   }, [loadOlderHistory]);
 
-  const resyncSessionHistory = useCallback((sessionId: string) => {
+  const resyncSessionHistory = useCallback((sessionId: string, afterReconnect = false) => {
     invalidateSessionRequests();
-    void syncSessionHistory(sessionId, true);
+    void syncSessionHistory(sessionId, afterReconnect);
   }, [invalidateSessionRequests, syncSessionHistory]);
 
   const openMessageEditMenu = useCallback(async () => {
@@ -786,6 +801,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       await rollbackMessageForEdit(apiRef.current, target, (actions) => {
         if (!isCurrent()) return;
         invalidateSessionRequests();
+        sessionHistoryRevision.current++;
         for (const action of actions) dispatch(action);
         redrawTerminal();
         void refreshContextUsage(sessionId, modelIdRef.current);
@@ -799,13 +815,17 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
 
   const switchSession = useCallback(async (session: Session) => {
     const changed = session.id !== sessionRef.current.id;
-    setCurrentSession(session.id, session.name);
+    const selection = setCurrentSession(session.id, session.name, changed || sessionRef.current.watchPending);
     dispatch({ type: "SET_SESSION", sessionId: session.id, sessionName: session.name } as AppAction);
-    if (changed) dispatch({ type: "LOAD_HISTORY", entries: [] });
+    if (changed) dispatch({ type: "LOAD_HISTORY", entries: [], replace: true });
     dispatch({ type: "CLOSE_MENU" } as AppAction);
     applyTerminalTitle(session.name);
     redrawTerminal();
     await syncSessionHistory(session.id);
+    if (sessionRef.current === selection && selection.watchPending) {
+      selection.watchPending = false;
+      socketRef.current?.watchSession(session.id);
+    }
   }, [applyTerminalTitle, redrawTerminal, setCurrentSession, syncSessionHistory]);
 
   const handleMenuSelect = useCallback(async (item: MenuItem | undefined) => {
@@ -1178,11 +1198,12 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     }
 
     invalidateSessionRequests();
-    dispatch({ type: "APPEND_ENTRY", entry: { kind: "user", content, createdAt: new Date().toISOString() } } as AppAction);
+    const submissionId = randomUUID();
+    dispatch({ type: "APPEND_ENTRY", entry: { kind: "user", content, createdAt: new Date().toISOString(), clientSubmissionId: submissionId } });
     dispatch({ type: "STREAM_START", prompt: content });
 
     const sendToSocket = (sid: string): boolean => {
-      return socketRef.current?.send(content, sid, state.modelId, state.thinkingLevel, state.planMode, state.subagentModelId) || false;
+      return socketRef.current?.send(content, sid, state.modelId, state.thinkingLevel, state.planMode, state.subagentModelId, submissionId) || false;
     };
 
     if (!sessionId) {
@@ -1404,12 +1425,14 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     socketRef,
     sessionRef,
     liveAssistantRef,
+    completedTurnCount,
     planStartedRef,
     preambleShownRef,
     dispatch,
     refreshSessionName,
     invalidateSessionRequests,
     resyncSessionHistory,
+    messageEditPending,
     applyTerminalTitle,
     onBackgroundCountChange: setBackgroundTaskCount,
   });
@@ -1736,7 +1759,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
             const cancelAnswers = JSON.stringify(
               state.qaQuestions.map((q: { id: string }) => ({ questionId: q.id, selectedOption: -2, customAnswer: "" })),
             );
-            socketRef.current?.sendToolApproval(state.qaToolCallId, true, cancelAnswers);
+            socketRef.current?.sendToolApproval(state.qaToolCallId, true, cancelAnswers, state.sessionId);
             dispatch({ type: "CLEAR_QA" } as AppAction);
           }}
           columns={width}

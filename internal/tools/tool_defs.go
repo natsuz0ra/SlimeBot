@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 
+	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 )
 
@@ -14,6 +15,9 @@ func ModelFunctionName(toolName, command string) string {
 	if toolName == "todo" && command == "update" {
 		return TodoUpdateFunctionName
 	}
+	if meta, ok := MetadataForTool(toolName); ok && meta.StableName && meta.Name == toolName && meta.DefaultCommand == command {
+		return toolName
+	}
 	return toolName + "__" + command
 }
 
@@ -21,7 +25,8 @@ func ModelFunctionName(toolName, command string) string {
 func BuildRegistryToolDefs() []domain.ToolDef {
 	var defs []domain.ToolDef
 	for _, t := range All() {
-		if IsStableNameTool(t.Name()) {
+		// Special tool definitions are assembled with their turn-specific options.
+		if t.Name() == constants.ActivateSkillTool || t.Name() == constants.RunSubagentTool {
 			continue
 		}
 		for _, cmd := range t.Commands() {

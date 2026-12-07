@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const proxyTestTarget = "https://api.github.com"
+const proxyTestTarget = "https://www.gstatic.com/generate_204"
 
 // Winsock reports the native WSAECONNREFUSED code on Windows.
 const winsockConnectionRefused = syscall.Errno(10061)

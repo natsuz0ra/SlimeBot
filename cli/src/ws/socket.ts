@@ -73,7 +73,7 @@ export class CLISocket {
     openSocket();
   }
 
-  send(content: string, sessionId: string, modelId: string, thinkingLevel: string = "off", planMode: boolean = false, subagentModelId: string = ""): boolean {
+  send(content: string, sessionId: string, modelId: string, thinkingLevel: string = "off", planMode: boolean = false, subagentModelId: string = "", submissionId?: string): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     this.ws.send(
       JSON.stringify({
@@ -85,6 +85,7 @@ export class CLISocket {
         thinkingLevel,
         planMode,
         subagentModelId,
+        submissionId,
       }),
     );
     return true;
@@ -119,9 +120,9 @@ export class CLISocket {
     return true;
   }
 
-  sendToolApproval(toolCallId: string, approved: boolean, answers?: string): boolean {
+  sendToolApproval(toolCallId: string, approved: boolean, answers?: string, sessionId = this.watchedSessionId ?? undefined): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
-    const payload: Record<string, unknown> = { type: "tool_approve", toolCallId, approved };
+    const payload: Record<string, unknown> = { type: "tool_approve", toolCallId, approved, sessionId };
     if (answers) payload.answers = answers;
     this.ws.send(JSON.stringify(payload));
     return true;

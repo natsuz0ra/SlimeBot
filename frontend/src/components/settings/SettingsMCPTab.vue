@@ -50,8 +50,9 @@ function schemaText(tool: MCPToolItem) {
 
 <template>
   <div>
-    <div class="flex justify-end mb-4">
-      <button type="button" class="btn-primary action-btn flex items-center gap-1.5 px-3 py-1.5 rounded-xl cursor-pointer settings-action-text" @click="emit('add')">
+    <div class="flex items-center justify-between gap-4 mb-4">
+      <p class="settings-item-sub m-0 flex-1 min-w-0">{{ t('mcpDescription') }}</p>
+      <button type="button" class="btn-primary action-btn flex items-center gap-1.5 px-3 py-1.5 rounded-xl cursor-pointer settings-action-text flex-shrink-0" @click="emit('add')">
         <Plus :size="13" :stroke-width="1.75" aria-hidden="true" />
         {{ t('add') }}
       </button>

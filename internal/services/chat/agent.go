@@ -32,6 +32,7 @@ type AgentService struct {
 	memory                  *memorysvc.Service
 	computer                tools.ComputerService
 	browser                 tools.BrowserService
+	htmlRenders             *tools.HTMLRenderStore
 	schedule                *schedulesvc.Service
 	platformDeliveryTargets domain.PlatformDeliveryTargetLister
 	skillRuntime            *skillsvc.SkillRuntimeService

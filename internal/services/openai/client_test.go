@@ -171,6 +171,82 @@ func TestStreamingNormalizesEmptyToolArgumentsAfterAccumulation(t *testing.T) {
 	}
 }
 
+func TestStreamingCompatibleCompletion(t *testing.T) {
+	const (
+		content   = `{"id":"c","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}`
+		stop      = `{"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`
+		empty     = `{"id":"c","choices":[{"index":0,"delta":{},"finish_reason":null}]}`
+		usage     = `{"id":"c","choices":[],"usage":{"completion_tokens":2}}`
+		total     = `{"id":"c","choices":[],"usage":{"total_tokens":7}}`
+		toolStart = `{"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call","type":"function","function":{"name":"lookup","arguments":"{\"n\":"}}]}}]}`
+		toolEnd   = `{"id":"rotated","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]}}]}`
+	)
+	for _, tt := range []struct {
+		name        string
+		events      []string
+		wantFinish  string
+		wantContent string
+		wantArgs    string
+	}{
+		{
+			name: "trailing null finish reason", events: []string{content, stop, empty, "[DONE]"},
+			wantFinish: "stop", wantContent: "ok",
+		},
+		{
+			name: "missing final chunk ID", events: []string{content, `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`, "[DONE]"},
+			wantFinish: "stop", wantContent: "ok",
+		},
+		{
+			name: "rotated ID on tool delta", events: []string{toolStart, toolEnd, `{"id":"rotated","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, "[DONE]"},
+			wantFinish: "tool_calls", wantArgs: `{"n":1}`,
+		},
+		{
+			name: "clean EOF with output tokens", events: []string{content, usage},
+			wantFinish: "stop", wantContent: "ok",
+		},
+		{
+			name: "clean EOF with complete tool call and total tokens", events: []string{toolStart, toolEnd, total},
+			wantFinish: "tool_calls", wantArgs: `{"n":1}`,
+		},
+		{
+			name: "clean EOF without usage", events: []string{content},
+		},
+		{
+			name: "clean EOF with truncated tool arguments", events: []string{toolStart, usage},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				for _, event := range tt.events {
+					fmt.Fprintf(w, "data: %s\n\n", event)
+				}
+			}))
+			defer server.Close()
+			cfg := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI, BaseURL: server.URL, Model: "test", ContextSize: 8192}
+			result, err := NewOpenAIClient().StreamChatWithTools(t.Context(), cfg, []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}, nil, llmsvc.StreamCallbacks{})
+			if tt.wantFinish == "" {
+				if err == nil || err.Error() != "Model stream ended before completion" || result != nil {
+					t.Fatalf("result = %+v, error = %v, want incomplete stream error", result, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.FinishReason != tt.wantFinish || result.AssistantMessage.Content != tt.wantContent {
+				t.Fatalf("result = %+v, want finish reason %q and content %q", result, tt.wantFinish, tt.wantContent)
+			}
+			if tt.wantArgs != "" {
+				want := llmsvc.ToolCallInfo{ID: "call", Name: "lookup", Arguments: tt.wantArgs}
+				if result.Type != llmsvc.StreamResultToolCalls || len(result.ToolCalls) != 1 || result.ToolCalls[0] != want {
+					t.Fatalf("result = %+v, want tool call %+v", result, want)
+				}
+			}
+		})
+	}
+}
+
 func TestStreamingOutputBudgetAndFinishReason(t *testing.T) {
 	for _, finish := range []string{"stop", "length"} {
 		t.Run(finish, func(t *testing.T) {

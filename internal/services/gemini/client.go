@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"slimebot/internal/logging"
 	"slimebot/internal/services/llm"
 )
 
@@ -188,6 +189,16 @@ func readStream(r io.Reader, lastCallNumber int, callbacks llm.StreamCallbacks) 
 	if !state.sawCandidate {
 		return nil, fmt.Errorf("Gemini stream returned no candidate")
 	}
+	if state.finish == "" {
+		hasOutput := state.text.Len() > 0 || state.thoughts.Len() > 0 || len(state.calls) > 0
+		// Gemini usage metadata can accompany intermediate chunks.
+		if !done || !hasOutput {
+			logging.Warn("gemini_stream_incomplete", "done", done, "text_bytes", state.text.Len(),
+				"thought_bytes", state.thoughts.Len(), "tool_calls", len(state.calls), "has_usage", state.usage != nil)
+			return nil, fmt.Errorf("Model stream ended before completion")
+		}
+		state.finish = "stop"
+	}
 	result := &llm.StreamResult{
 		FinishReason: state.finish, TokenUsage: state.usage, ToolCalls: state.calls,
 		AssistantMessage: llm.ChatMessage{Role: "assistant", Content: state.text.String(), ReasoningContent: state.thoughts.String(), ToolCalls: state.calls},
@@ -212,17 +223,19 @@ func (s *streamState) apply(frame response, callbacks llm.StreamCallbacks) error
 		return nil
 	}
 	candidate := frame.Candidates[0]
-	if candidate.FinishReason != "" {
-		switch candidate.FinishReason {
-		case "MAX_TOKENS":
-			s.finish = "length"
-		default:
-			s.finish = strings.ToLower(candidate.FinishReason)
-		}
+	switch reason := strings.TrimSpace(candidate.FinishReason); reason {
+	case "", "FINISH_REASON_UNSPECIFIED":
+	case "MAX_TOKENS":
+		s.finish = "length"
+	default:
+		s.finish = strings.ToLower(reason)
 	}
-	s.sawCandidate = s.sawCandidate || len(candidate.Content.Parts) > 0 || candidate.FinishReason != ""
+	s.sawCandidate = s.sawCandidate || len(candidate.Content.Parts) > 0 || s.finish != ""
 	for _, p := range candidate.Content.Parts {
 		if call := p.FunctionCall; call != nil {
+			if strings.TrimSpace(call.Name) == "" {
+				return fmt.Errorf("Gemini stream returned a function call without a name")
+			}
 			s.callNumber++
 			args := "{}"
 			if len(call.Args) > 0 {

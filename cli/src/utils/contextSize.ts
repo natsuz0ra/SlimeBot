@@ -40,7 +40,7 @@ export function formatContextUsageStatus(
   const bar = meter && width >= 20 ? "[" + "█".repeat(filled) + "░".repeat(8 - filled) + "] " : "";
   const base = "CTX " + bar + percent + "%";
   if (width < 24) return base;
-  const stateLabel = usage.state === "compacting" ? " · organizing" : usage.state === "cooldown" ? " · cooldown" : "";
+  const stateLabel = usage.state === "compacting" ? " · compacting" : usage.state === "cooldown" ? " · cooldown" : "";
   const status = `${base}${stateLabel}`;
   const full = `${status} · ${formatContextTokenCount(usage.usedTokens)}/${formatContextTokenCount(usage.totalTokens)}${usage.isCompacted ? " · compacted" : ""}${usage.source === "estimated" ? " · est." : ""}`;
   if (width < status.length) return base;

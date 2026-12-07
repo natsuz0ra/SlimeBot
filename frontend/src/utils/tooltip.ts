@@ -1,3 +1,5 @@
+export const TOOLTIP_HOVER_DELAY_MS = 500
+
 export type TooltipPlacement = 'top' | 'bottom' | 'left' | 'right'
 
 export type TooltipBinding = string | null | undefined | {

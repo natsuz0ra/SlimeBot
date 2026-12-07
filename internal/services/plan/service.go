@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"slimebot/internal/constants"
@@ -29,6 +30,7 @@ type PlanFrontmatter struct {
 // PlanService manages plan files on disk under ~/.slimebot/plans/.
 type PlanService struct {
 	plansDir string
+	mu       sync.Mutex
 }
 
 // NewPlanService creates the service and ensures the plans directory exists.
@@ -102,10 +104,24 @@ func (s *PlanService) ListPlans() ([]domain.Plan, error) {
 
 // UpdatePlanStatus changes the plan's status and optionally sets ApprovedAt.
 func (s *PlanService) UpdatePlanStatus(planID, status string) (*domain.Plan, error) {
+	return s.updatePlanStatus(planID, "", status)
+}
+
+// ResolvePendingPlan applies a decision once and checks that the plan belongs to the session.
+func (s *PlanService) ResolvePendingPlan(planID, sessionID, status string) (*domain.Plan, error) {
+	return s.updatePlanStatus(planID, sessionID, status)
+}
+
+func (s *PlanService) updatePlanStatus(planID, sessionID, status string) (*domain.Plan, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	filePath := s.planFilePath(planID)
 	p, err := readPlanFile(filePath)
 	if err != nil {
 		return nil, err
+	}
+	if sessionID != "" && (p.SessionID != sessionID || p.Status != constants.PlanStatusPending) {
+		return nil, fmt.Errorf("plan is no longer pending for this session")
 	}
 
 	p.Status = status

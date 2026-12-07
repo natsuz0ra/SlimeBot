@@ -59,6 +59,7 @@ type TurnToolRuntime struct {
 	Schedule                ScheduleService
 	Computer                ComputerService
 	Browser                 BrowserService
+	HTMLRenders             *HTMLRenderStore
 	PlatformOrigin          *domain.ScheduledTaskDeliveryOrigin
 	PlatformDeliveryTargets domain.PlatformDeliveryTargetLister
 	SubagentRunner          SubagentRunner

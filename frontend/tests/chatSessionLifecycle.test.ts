@@ -74,6 +74,151 @@ async function select(store: ReturnType<typeof useChatStore>, id: string) {
   return socket
 }
 
+test('session broadcasts reconcile local prompts, add remote prompts and reload after a remote rollback', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'historyNav', async () => [])
+  const socket = await select(store, 'a')
+  await store.sendMessage('same prompt', 'model')
+  const submissionId = socket.sent.at(-1)?.submissionId
+  assert.ok(submissionId)
+  const createdAt = '2026-04-29T01:02:03Z'
+  const local = { messageId: 'saved-local', submissionId, content: 'same prompt', seq: 1, createdAt }
+  socket.emit('user_message', 'a', local)
+  socket.emit('user_message', 'a', local)
+  socket.emit('user_message', 'a', {
+    messageId: 'saved-remote', content: 'same prompt', seq: 2, createdAt,
+    attachments: [{ id: 'image', name: 'image.png', ext: 'png', sizeBytes: 5, mimeType: 'image/png', iconType: 'image', contentHash: 'hash' }],
+  })
+  socket.emit('user_message', 'b', { ...local, messageId: 'other-session' })
+  assert.deepEqual(store.messages.map(item => item.id), ['saved-local', 'saved-remote'])
+  assert.equal(store.messages[0]?.createdAt, createdAt)
+  assert.equal(store.messages[1]?.attachments?.[0]?.previewUrl, '/api/sessions/a/attachments/image')
+  assert.ok(store.historyNavItems.some(item => item.id === 'saved-remote'))
+  socket.emit('start', 'a')
+  socket.emit('start', 'a')
+  assert.equal(store.replyBatches.length, 1)
+  socket.emit('tool_call_start', 'a', {
+    toolCallId: 'question', toolName: 'ask_questions', requiresApproval: true,
+    params: { questions: JSON.stringify([{ id: 'q', question: 'Continue?', options: ['yes'] }]) },
+  })
+  assert.equal(store.pendingQuestions?.toolCallId, 'question')
+  socket.emit('tool_call_result', 'a', { toolCallId: 'question', status: 'completed' })
+  assert.equal(store.pendingQuestions, null)
+  socket.emit('done', 'a', { answer: 'answer', planId: 'plan', planBody: '# Plan' })
+  assert.equal(store.pendingPlanConfirmation?.planId, 'plan')
+  socket.emit('plan_status', 'b', { planId: 'plan', status: 'approved' })
+  assert.equal(store.pendingPlanConfirmation?.planId, 'plan')
+  socket.emit('plan_status', 'a', { planId: 'plan', status: 'approved' })
+  assert.equal(store.pendingPlanConfirmation, null)
+
+  const kept = { id: 'saved-local', sessionId: 'a', role: 'user', content: 'same prompt', seq: 1, createdAt } as const
+  histories.set('a', { messages: [kept], toolCallsByAssistantMessageId: {}, hasMore: false })
+  socket.emit('session_sync', 'b', { reason: 'rollback' })
+  assert.equal(store.messages.length, 3)
+  socket.emit('session_sync', 'a', { reason: 'rollback' })
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.deepEqual(store.messages.map(item => item.id), ['saved-local'])
+  assert.equal(store.replyBatches.length, 0)
+})
+
+test('reconnecting replays an active foreground turn into its original assistant bubble', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  let retry: (() => void) | undefined
+  Object.assign(window, { setTimeout: (callback: () => void) => { retry = callback; return 1 } })
+  const original = await select(store, 'a')
+  const user = { messageId: 'user-live', content: 'Live prompt', seq: 1, createdAt: '2026-04-29T01:00:00Z' }
+  original.emit('user_message', 'a', user)
+  original.emit('start', 'a')
+  original.emit('chunk', 'a', { content: 'partial' })
+  const assistantId = store.messages.at(-1)?.id
+  original.close()
+
+  assert.ok(retry)
+  retry()
+  const reconnected = MockWebSocket.instances.at(-1)!
+  reconnected.open()
+  reconnected.emit('user_message', 'a', user)
+  reconnected.emit('start', 'a')
+  reconnected.emit('chunk', 'a', { content: 'partial and complete' })
+  assert.deepEqual(store.messages.map(item => item.id), ['user-live', assistantId])
+  assert.equal(store.messages.at(-1)?.content, 'partial and complete')
+  assert.equal(store.replyBatches.length, 1)
+})
+
+for (const cached of [false, true]) {
+  test(`selecting a ${cached ? 'cached' : 'new'} session loads history before remote replay`, async t => {
+    const store = useChatStore()
+    t.after(() => store.disconnectSocket())
+    t.mock.method(sessionAPI, 'historyNav', async () => [])
+    if (cached) await select(store, 'a')
+    await select(store, 'b')
+    const socketCount = MockWebSocket.instances.length
+    const createdAt = '2026-04-29T01:00:00Z'
+    const prior = { id: 'prior', sessionId: 'a', role: 'assistant', content: 'Prior answer', seq: 1, createdAt } as const
+    const missed = { ...prior, id: 'missed', content: 'Answer saved before subscribing', seq: 2 }
+    const prompt = { ...prior, id: 'live', role: 'user', content: 'Remote prompt', seq: 3 } as const
+    let resolveHistory!: (history: import('../src/api/chat').SessionHistoryPayload) => void
+    t.mock.method(sessionAPI, 'history', () => new Promise(resolve => { resolveHistory = resolve }))
+    const selecting = store.selectSession('a')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(store.currentSessionId, 'b')
+    assert.equal(MockWebSocket.instances.length, socketCount)
+    resolveHistory({ messages: [prior], toolCallsByAssistantMessageId: {}, hasMore: false })
+    await selecting
+    const socket = MockWebSocket.instances.at(-1)!
+    socket.open()
+    socket.emit('background_tasks', 'a', { tasks: [] })
+    socket.emit('user_message', 'a', { messageId: prompt.id, content: prompt.content, seq: prompt.seq, createdAt })
+    socket.emit('start', 'a')
+    socket.emit('chunk', 'a', { content: 'Remote partial answer' })
+    resolveHistory({ messages: [missed, prompt], toolCallsByAssistantMessageId: {}, hasMore: false })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(store.messages.map(message => message.content), ['Prior answer', missed.content, 'Remote prompt', 'Remote partial answer'])
+    assert.deepEqual(store.replyBatches.map(batch => batch.assistantMessageId), [prior.id, missed.id, store.messages.at(-1)?.id])
+    assert.equal(store.waiting, true)
+  })
+}
+
+test('reconnect restores missing history while a replayed turn is still streaming', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'historyNav', async () => [])
+  let retry!: () => void
+  Object.assign(window, { setTimeout: (callback: () => void) => { retry = callback; return 1 } })
+  const original = await select(store, 'a')
+  const createdAt = '2026-04-29T01:00:00Z'
+  const prompt = { id: 'live', sessionId: 'a', role: 'user', content: 'Remote prompt', seq: 3, createdAt } as const
+  const userEvent = { messageId: prompt.id, content: prompt.content, seq: prompt.seq, createdAt }
+  original.emit('user_message', 'a', userEvent)
+  original.emit('start', 'a')
+  original.emit('chunk', 'a', { content: 'Original partial answer' })
+  const assistantId = store.messages.at(-1)?.id
+  original.close()
+  retry()
+
+  let resolveHistory!: (history: import('../src/api/chat').SessionHistoryPayload) => void
+  t.mock.method(sessionAPI, 'history', () => new Promise(resolve => { resolveHistory = resolve }))
+  const socket = MockWebSocket.instances.at(-1)!
+  socket.open()
+  socket.emit('background_tasks', 'a', { tasks: [] })
+  socket.emit('user_message', 'a', userEvent)
+  socket.emit('start', 'a')
+  socket.emit('chunk', 'a', { content: 'Replayed partial answer' })
+  const priorPrompt = { ...prompt, id: 'prior-prompt', content: 'Earlier question', seq: 1 }
+  const priorReply = { ...prompt, id: 'prior-reply', role: 'assistant' as const, content: 'Earlier answer', seq: 2 }
+  resolveHistory({ messages: [priorPrompt, priorReply, prompt], toolCallsByAssistantMessageId: {}, hasMore: false })
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.deepEqual(store.messages.map(message => message.id), [priorPrompt.id, priorReply.id, prompt.id, assistantId])
+  assert.equal(store.messages.at(-1)?.content, 'Replayed partial answer')
+  assert.equal(store.waiting, true)
+  assert.deepEqual(store.replyBatches.map(batch => batch.assistantMessageId), [priorReply.id, assistantId])
+  socket.emit('chunk', 'a', { content: ' continues' })
+  assert.equal(store.messages.at(-1)?.content, 'Replayed partial answer continues')
+})
+
 async function mountNetworkNotice(t: TestContext, store: ReturnType<typeof useChatStore>) {
   const { useHomeNetworkNotice } = await server.ssrLoadModule('/src/composables/home/useHomeNetworkNotice.ts') as typeof import('../src/composables/home/useHomeNetworkNotice')
   const { i18n } = await server.ssrLoadModule('/src/i18n.ts') as typeof import('../src/i18n')
@@ -381,45 +526,141 @@ test('reopening a draft keeps its WebSocket and updates the working directory', 
   assert.deepEqual(statusChanges, [])
 })
 
-test('manual context compaction stays with its session while navigating', async () => {
+const contextUsage = {
+  sessionId: 'a', modelConfigId: 'model', usedTokens: 120, totalTokens: 1000,
+  usedPercent: 12, availablePercent: 88, isCompacted: false, state: 'ready',
+} as const
+const compactedUsage = {
+  ...contextUsage, isCompacted: true, compactedAt: '2026-04-29T01:02:03.123456789Z',
+}
+
+test('manual context compaction stays with its session while navigating', async t => {
   const store = useChatStore()
+  t.after(() => store.disconnectSocket())
   await select(store, 'a')
   let finishCompaction!: (result: import('../src/api/chat').ContextCompactionResult) => void
-  sessionAPI.compactContext = () => new Promise(resolve => { finishCompaction = resolve })
+  t.mock.method(sessionAPI, 'compactContext', () => new Promise(resolve => { finishCompaction = resolve }))
   const compacting = store.compactContext('model')
   assert.equal(store.contextCompacting, true)
+  assert.equal(store.contextCompactionActivities[0]?.afterMessageId, undefined)
+  assert.equal(store.contextCompactionActivities[0]?.state, 'compacting')
   await select(store, 'b')
-  finishCompaction({
-    sessionId: 'a', modelConfigId: 'model', usedTokens: 120, totalTokens: 1000,
-    usedPercent: 12, availablePercent: 88, isCompacted: true, state: 'ready', compacted: true,
-  })
+  assert.deepEqual(store.contextCompactionActivities, [])
+  await select(store, 'a')
+  assert.equal(store.contextCompactionActivities[0]?.state, 'compacting')
+  await select(store, 'b')
+  finishCompaction({ ...compactedUsage, compacted: true })
   assert.equal(await compacting, true)
   assert.equal(store.contextUsage, null)
+  assert.deepEqual(store.contextCompactionActivities, [])
   await select(store, 'a')
-  sessionAPI.contextUsage = async () => ({
-    sessionId: 'a', modelConfigId: 'model', usedTokens: 120, totalTokens: 1000,
-    usedPercent: 12, availablePercent: 88, isCompacted: true, state: 'ready',
-  })
+  t.mock.method(sessionAPI, 'contextUsage', async () => compactedUsage)
   await store.refreshContextUsage('model')
   assert.equal(store.contextCompacting, false)
   assert.equal(store.contextUsage?.sessionId, 'a')
   assert.equal(store.contextUsage?.usedTokens, 120)
-  store.disconnectSocket()
 })
 
-test('manual context compaction reports a no-op without a success toast', async () => {
-  const store = useChatStore()
-  await select(store, 'a')
-  toastState.items.splice(0)
-  sessionAPI.compactContext = async id => ({
-    sessionId: id, modelConfigId: 'model', usedTokens: 120, totalTokens: 1000,
-    usedPercent: 12, availablePercent: 88, isCompacted: false, state: 'ready', compacted: false,
+for (const { first, compactedAt } of [
+  { first: 'http', compactedAt: compactedUsage.compactedAt },
+  { first: 'websocket', compactedAt: compactedUsage.compactedAt },
+  { first: 'http' },
+  { first: 'websocket' },
+]) {
+  const timestamp = compactedAt ? 'with a timestamp' : 'without a timestamp'
+  test(`manual context compaction renders one completed activity when ${first} finishes first ${timestamp}`, async t => {
+    const store = useChatStore()
+    t.after(() => store.disconnectSocket())
+    histories.set('a', {
+      messages: [{ id: 'latest', sessionId: 'a', role: 'user', content: 'Hello', createdAt: '' }],
+      toolCallsByAssistantMessageId: {}, hasMore: false,
+    })
+    const socket = await select(store, 'a')
+    let finish!: (result: import('../src/api/chat').ContextCompactionResult) => void
+    t.mock.method(sessionAPI, 'compactContext', () => new Promise(resolve => { finish = resolve }))
+    const request = store.compactContext('model')
+    const started = { ...store.contextCompactionActivities[0] }
+    assert.equal(started.state, 'compacting')
+    assert.equal(started.afterMessageId, 'latest')
+
+    const usage = { ...compactedUsage, compactedAt }
+    const finishByWebSocket = () => {
+      socket.emit('context_usage', 'a', usage)
+      socket.emit('context_compacted', 'a', { usage })
+    }
+    if (first === 'websocket') finishByWebSocket()
+    finish({ ...usage, compacted: true })
+    assert.equal(await request, true)
+    if (first === 'http') finishByWebSocket()
+
+    assert.deepEqual(store.contextCompactionActivities, [{
+      ...started, state: 'completed', compactedAt,
+    }])
   })
-  assert.equal(await store.compactContext('model'), false)
-  assert.equal(toastState.items.at(-1)?.type, 'info')
-  assert.equal(store.contextCompacting, false)
-  store.disconnectSocket()
+}
+
+for (const outcome of ['noop', 'failed'] as const) {
+  test(`manual context compaction removes the activity on ${outcome}`, async t => {
+    const store = useChatStore()
+    t.after(() => store.disconnectSocket())
+    await select(store, 'a')
+    toastState.items.splice(0)
+    t.mock.method(sessionAPI, 'compactContext', async () => {
+      if (outcome === 'failed') throw new Error('request failed')
+      return { ...contextUsage, compacted: false }
+    })
+
+    const request = store.compactContext('model')
+    assert.equal(store.contextCompactionActivities[0]?.state, 'compacting')
+    assert.equal(await request, false)
+    assert.deepEqual(store.contextCompactionActivities, [])
+    assert.equal(toastState.items.at(-1)?.type, outcome === 'noop' ? 'info' : 'error')
+    assert.equal(store.contextCompacting, false)
+  })
+}
+
+test('automatic context compaction completes in the stream and idle completion can arrive without a start', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const socket = await select(store, 'a')
+  await store.sendMessage('Hello', 'model')
+  socket.emit('start', 'a')
+  socket.emit('context_usage', 'a', { ...contextUsage, state: 'compacting' })
+  socket.emit('context_usage', 'a', { ...contextUsage, state: 'compacting' })
+  assert.equal(store.contextCompactionActivities.length, 1)
+  const started = { ...store.contextCompactionActivities[0] }
+  assert.equal(started.state, 'compacting')
+  assert.equal(started.afterMessageId, store.messages.at(-1)?.id)
+  socket.emit('context_compacted', 'a', { usage: compactedUsage })
+  socket.emit('done', 'a', { answer: 'Hello' })
+
+  assert.deepEqual(store.contextCompactionActivities, [{
+    ...started, state: 'completed', compactedAt: compactedUsage.compactedAt,
+  }])
+  assert.equal(store.replyBatches.some(batch => batch.timeline.some(entry => entry.kind === 'notice')), false)
+  socket.emit('context_compacted', 'a', { usage: {
+    ...compactedUsage, compactedAt: '2026-04-29T02:02:03Z', compactionReason: 'idle',
+  } })
+  assert.equal(store.contextCompactionActivities.length, 2)
+  assert.equal(store.contextCompactionActivities[1]?.state, 'completed')
+  assert.equal(store.contextCompactionActivities[1]?.afterMessageId, store.messages.at(-1)?.id)
 })
+
+for (const end of ['context_usage', 'done', 'error'] as const) {
+  test(`automatic context compaction clears an unfinished activity on ${end}`, async t => {
+    const store = useChatStore()
+    t.after(() => store.disconnectSocket())
+    const socket = await select(store, 'a')
+    await store.sendMessage('Hello', 'model')
+    socket.emit('start', 'a')
+    socket.emit('context_usage', 'a', { ...contextUsage, state: 'compacting' })
+    assert.equal(store.contextCompactionActivities[0]?.state, 'compacting')
+    const payloads = { context_usage: { ...contextUsage, state: 'cooldown' }, done: { answer: 'Hello' }, error: { error: 'failed' } }
+    socket.emit(end, 'a', payloads[end])
+    assert.deepEqual(store.contextCompactionActivities, [])
+    assert.notEqual(store.contextUsage?.state, 'compacting')
+  })
+}
 
 test('background chunks and completion stay with their session; reading clears the unread dot', async () => {
   const store = useChatStore()
@@ -491,6 +732,7 @@ test('background questions, approvals, todos and plans survive navigation', asyn
   assert.deepEqual(store.pendingApprovalToolCallIds, ['shell'])
   store.submitQuestionAnswers('question', 'yes')
   assert.equal(a.sent.at(-1)?.type, 'tool_approve')
+  assert.equal(a.sent.at(-1)?.sessionId, 'a')
   assert.equal(a.sent.at(-1)?.answers, 'yes')
   await store.selectSession('b')
   a.emit('done', 'a', { answer: 'plan', planId: 'plan-a', planBody: '# Plan A' })
@@ -535,10 +777,50 @@ test('background errors become unread and cannot clear another session’s runni
   assert.equal(store.runningSessionIds.has('a'), false)
   assert.equal(store.unreadSessionIds.has('a'), true)
   await store.selectSession('a')
-  assert.match(store.messages.at(-1)!.content, /provider failed/)
+  assert.equal(store.messages.at(-1)?.content, '')
+  assert.deepEqual(store.replyBatches.at(-1)?.timeline.map(({ kind }) => kind), ['notice'])
+  const notice = store.replyBatches.at(-1)?.timeline.at(-1)
+  assert.equal(notice?.kind === 'notice' && notice.tone, 'error')
+  assert.equal(notice?.kind === 'notice' && notice.content, 'provider failed')
   assert.equal(store.isAssistantErrorMessage(store.messages.at(-1)!.id), true)
   store.disconnectSocket()
 })
+
+for (const started of [false, true]) {
+  test(`continuing a conversation retains the error ${started ? 'after partial streaming' : 'before streaming'}`, async t => {
+    const store = useChatStore()
+    t.after(() => store.disconnectSocket())
+    const socket = await select(store, 'a')
+    await store.sendMessage('First question', 'model')
+    if (started) {
+      socket.emit('start', 'a')
+      socket.emit('chunk', 'a', { content: 'Partial reply' })
+    }
+    socket.emit('error', 'a', { error: 'provider failed' })
+    const failed = store.messages.at(-1)!
+    const failedBatch = store.replyBatches.find(batch => batch.assistantMessageId === failed.id)
+
+    assert.equal(failed.content, started ? 'Partial reply' : 'provider failed')
+    if (started) {
+      assert.deepEqual(failedBatch?.timeline.map(entry => entry.kind), ['text', 'notice'])
+      const notice = failedBatch?.timeline.at(-1)
+      assert.equal(notice?.kind === 'notice' && notice.tone, 'error')
+      assert.equal(notice?.kind === 'notice' && notice.content, 'provider failed')
+    } else {
+      assert.equal(failedBatch, undefined)
+    }
+
+    assert.equal(await store.sendMessage('Follow-up', 'model'), true)
+    assert.equal(socket.sent.at(-1)?.content, 'Follow-up')
+    socket.emit('start', 'a')
+    socket.emit('done', 'a', { answer: 'Next reply' })
+
+    assert.equal(store.messages.find(message => message.id === failed.id), failed)
+    assert.equal(store.replyBatches.find(batch => batch.assistantMessageId === failed.id), failedBatch)
+    assert.equal(store.isAssistantErrorMessage(failed.id), true)
+    assert.equal(store.messages.at(-1)?.content, 'Next reply')
+  })
+}
 
 test('a send with attachments stays bound to its session while upload awaits', async () => {
   const store = useChatStore()

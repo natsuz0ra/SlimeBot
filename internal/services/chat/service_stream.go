@@ -67,7 +67,7 @@ type chatTurnState struct {
 	enabledMCPConfigs []domain.MCPConfig
 	attachments       []UploadedAttachment
 	userContent       string
-	userCreatedAt     time.Time
+	userMessage       *domain.Message
 	activatedSkillIDs []string
 }
 
@@ -187,16 +187,20 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	}
 	state := &chatTurnState{engine: engine, session: session}
 	defer func() { s.cleanupTurnAttachments(state.attachments) }()
-	if err := engine.prepare(ctx, s, state, req); err != nil {
-		return nil, err
-	}
-
+	prepareErr := engine.prepare(ctx, s, state, req)
 	turn := s.newChatTurn(req, state, callbacks)
 	events := turn.events
-	localContext := engine.capabilities().localContext
-	if req.EditMessageID != "" && events.OnMessageEdited != nil {
-		_ = events.OnMessageEdited(req.EditMessageID, state.userContent, state.userCreatedAt)
+	if user := state.userMessage; user != nil {
+		if req.EditMessageID != "" && events.OnMessageEdited != nil {
+			_ = events.OnMessageEdited(user.ID, user.Content, user.CreatedAt)
+		} else if req.EditMessageID == "" && events.OnUserMessage != nil {
+			_ = events.OnUserMessage(*user)
+		}
 	}
+	if prepareErr != nil {
+		return nil, prepareErr
+	}
+	localContext := engine.capabilities().localContext
 	if localContext {
 		state.contextRun, err = s.beginContextRun(ctx, sessionID, requestID, state)
 		if err != nil {

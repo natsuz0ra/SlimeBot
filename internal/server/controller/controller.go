@@ -22,6 +22,7 @@ import (
 	subagentsvc "slimebot/internal/services/subagent"
 	"slimebot/internal/services/terminal"
 	voicesvc "slimebot/internal/services/voice"
+	"slimebot/internal/tools"
 	"slimebot/internal/updater"
 )
 
@@ -127,6 +128,7 @@ type HTTPController struct {
 	skillPackage     skillPackageService
 	skillRuntime     skillRuntimeService
 	chatUploads      chatUploadService
+	htmlRenders      *tools.HTMLRenderStore
 	settings         settingsService
 	memory           memoryService
 	agents           agentsInstructionsService
@@ -151,6 +153,11 @@ type HTTPController struct {
 
 	browserSessionDiscard func(string) error
 	forgetTurnLearning    func(string)
+	publishSessionSync    func(string, string)
+}
+
+func (h *HTTPController) SetSessionSyncPublisher(publish func(string, string)) {
+	h.publishSessionSync = publish
 }
 
 func (h *HTTPController) SetPlatformManager(manager *platforms.Manager) {

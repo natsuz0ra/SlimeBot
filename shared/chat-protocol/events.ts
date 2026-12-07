@@ -49,6 +49,10 @@ const todoItem = object({ id, content: string, status: oneOf('pending', 'in_prog
 const backgroundTask = object({ taskId: id, processId: string, status: string, command: optional(string) })
 const skillLearning = object({ skillId: optional(string), status: string, message: string })
 const skillLearningActivity = { skillId: id, skillName: id, action: oneOf('create', 'update') }
+const messageAttachment = object({
+  id: optional(string), name: string, ext: string, sizeBytes: number, mimeType: string,
+  category: optional(string), iconType: string, contentHash: optional(string),
+})
 const contextLayer = object({ layer: string, tokens: number })
 
 // Legacy payloads and unscoped control frames may omit a session or timing metadata.
@@ -89,8 +93,10 @@ const eventShapes = {
     planId: optional(string), planBody: optional(string), narration: optional(string),
     finishedAt: optional(string), durationMs: optional(number), skillLearning: optional(skillLearning),
   },
-  error: { error: string },
+  error: { error: string, requestRejected: optional(boolean), submissionId: optional(string) },
   message_edited: { messageId: id, content: string, createdAt: optional(string) },
+  user_message: { sessionId: id, messageId: id, submissionId: optional(string), content: string, createdAt: string, seq: number, attachments: optional(array(messageAttachment)) },
+  session_sync: { sessionId: id, reason: string },
   session_title: { title: string },
   prompt_suggestion: { suggestion: string },
   thinking_start: { ...agent, startedAt: optional(string) },

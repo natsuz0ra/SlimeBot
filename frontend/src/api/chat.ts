@@ -6,6 +6,8 @@ export type { ToolCallStatus } from '@/types/chat'
 
 export { MESSAGE_PLATFORM_SESSION_ID } from '@/utils/messagePlatformSessions'
 
+const CONTEXT_COMPACT_TIMEOUT_MS = 120_000
+
 export interface SessionItem {
   id: string
   name: string
@@ -30,6 +32,7 @@ export type ChatSearchScope = 'all' | 'titles' | 'messages'
 export interface ChatSearchResponse { hits: ChatSearchHit[]; hasMore: boolean }
 
 export interface MessageItem {
+  clientSubmissionId?: string
   id: string
   sessionId: string
   role: 'user' | 'assistant' | 'system'
@@ -247,6 +250,8 @@ export interface SubagentThinkingItem {
 }
 
 export const sessionAPI = {
+  getHtmlRender: async (sessionId: string, renderId: string): Promise<string> =>
+    (await apiClient.get<string>(`/api/sessions/${encodeURIComponent(sessionId)}/html-renders/${encodeURIComponent(renderId)}`, { responseType: 'text' })).data,
   pin: async (id: string, pinned: boolean) => (await apiClient.patch<SessionItem>(`/api/sessions/${encodeURIComponent(id)}/pin`, { pinned })).data,
   get: async (id: string) => (await apiClient.get<SessionItem>(`/api/sessions/${id}`)).data,
   search: async (q: string, scope: ChatSearchScope, offset = 0, signal?: AbortSignal) =>
@@ -277,7 +282,9 @@ export const sessionAPI = {
       })
     ).data,
   compactContext: async (id: string, modelId: string) =>
-    (await apiClient.post<ContextCompactionResult>(`/api/sessions/${id}/context/compact`, { modelId })).data,
+    (await apiClient.post<ContextCompactionResult>(`/api/sessions/${id}/context/compact`, { modelId }, {
+      timeout: CONTEXT_COMPACT_TIMEOUT_MS,
+    })).data,
   stopBackgroundTask: async (taskId: string) =>
     (await apiClient.post(`/api/background-tasks/${encodeURIComponent(taskId)}/actions`, { action: 'stop' })).data,
   uploadAttachments: async (id: string, files: File[]) => {

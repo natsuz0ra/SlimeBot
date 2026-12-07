@@ -168,6 +168,17 @@ test('restores persisted file mentions as atomic tokens and preserves the origin
   assert.equal(isComposerVisuallyEmpty(root), true)
 })
 
+test('restoring a formatted draft keeps its file chips and Markdown delimiters intact', () => {
+  const value = '**Read @docs/a.md** and ~~@old.md~~'
+  const root = element('DIV')
+  renderFileReferencesToComposer(root, value)
+  const tokens = Array.from(root.childNodes).filter((node): node is HTMLElement =>
+    node.nodeType === 1 && (node as HTMLElement).className === 'composer-file-token',
+  )
+  assert.deepEqual(tokens.map(node => node.dataset.fileRefPath), ['docs/a.md', 'old.md'])
+  assert.equal(serializeComposerNodes(root), value)
+})
+
 test('maps caret offsets before and after atomic tokens and inside text', () => {
   const tail = text('cd')
   const root = element('DIV', text('ab'), token('docs/a.txt'), tail)

@@ -274,7 +274,10 @@ onMounted(() => {
           </div>
         </div>
         <div class="basic-row">
-          <span class="basic-label">{{ t('webSearchSetting') }}</span>
+          <div>
+            <div class="basic-label">{{ t('webSearchSetting') }}</div>
+            <p class="basic-description">{{ t('webSearchDescription') }}</p>
+          </div>
           <button type="button" class="account-edit-btn settings-action-text basic-button" @click="emit('openWebSearch')">
             {{ t('settingsEditAction') }}
           </button>

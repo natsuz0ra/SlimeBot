@@ -131,11 +131,11 @@ func (externalACPTurnEngine) prepare(ctx context.Context, s *ChatService, state 
 		if err != nil {
 			return err
 		}
+		state.userMessage = user
 		if err := s.acp.ClearBinding(ctx, req.SessionID, state.session.ACPAgentID); err != nil {
 			return err
 		}
 		state.session.ACPRemoteSessionID = ""
-		state.userCreatedAt = user.CreatedAt
 	} else {
 		state.attachments, err = s.resolveTurnAttachments(req.SessionID, req.AttachmentIDs)
 		if err != nil {
@@ -145,7 +145,7 @@ func (externalACPTurnEngine) prepare(ctx context.Context, s *ChatService, state 
 		if err != nil {
 			return err
 		}
-		state.userCreatedAt = req.ReceivedAt
+		state.userMessage = user
 	}
 	state.userMessageID = user.ID
 	state.userContent = req.Content

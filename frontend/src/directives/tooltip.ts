@@ -2,6 +2,7 @@ import type { DirectiveBinding, ObjectDirective } from 'vue'
 import {
   computeTooltipPosition,
   normalizeTooltipBinding,
+  TOOLTIP_HOVER_DELAY_MS,
   type TooltipBinding,
   type TooltipConfig,
 } from '../utils/tooltip'
@@ -13,7 +14,6 @@ interface TooltipTarget {
 }
 
 const tooltipId = 'sb-tooltip'
-const hoverDelay = 200
 const targets = new WeakMap<Element, TooltipTarget>()
 let tooltip: HTMLDivElement | undefined
 let active: TooltipTarget | undefined
@@ -88,7 +88,7 @@ function activate(target: TooltipTarget, immediate: boolean) {
   window.addEventListener('resize', hide)
   window.addEventListener('keydown', onKeyDown, true)
   if (immediate || target.config.instant) show()
-  else timer = window.setTimeout(show, hoverDelay)
+  else timer = window.setTimeout(show, TOOLTIP_HOVER_DELAY_MS)
 }
 
 function syncTarget(element: Element, binding: DirectiveBinding<TooltipBinding>) {

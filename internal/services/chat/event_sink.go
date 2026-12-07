@@ -37,6 +37,7 @@ func notifyEvent[T any](s *EventSink, send func(T) error) func(T) error {
 
 func (s *EventSink) adapt(cb AgentCallbacks) AgentCallbacks {
 	cb.OnTurnStarted = notifyEvent(s, cb.OnTurnStarted)
+	cb.OnUserMessage = notifyEvent(s, cb.OnUserMessage)
 	cb.OnPrivacy = notifyEvent(s, cb.OnPrivacy)
 	cb.OnChunk = notifyEvent(s, cb.OnChunk)
 	cb.OnSteeringApplied = notifyEvent(s, cb.OnSteeringApplied)

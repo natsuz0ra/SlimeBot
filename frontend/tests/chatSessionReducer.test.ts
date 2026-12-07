@@ -18,7 +18,7 @@ function testDeps(): ChatRuntimeReducerDeps {
   return {
     createId: () => `runtime-${++id}`,
     now: () => Date.parse('2026-04-29T01:00:09Z'),
-    formatAssistantError: error => `Reply failed: ${error}`,
+    formatAssistantError: error => error.trim() || 'Unknown error',
     stoppedPlaceholder: () => 'Stopped.',
   }
 }
@@ -198,17 +198,39 @@ test('streaming preserves historical messages and untouched error sets', () => {
 
 test('runtime reducer records errors without mutating the previous state', () => {
   const previous = startRuntime()
-  const withText = reduceChatRuntimeEvent(previous, { type: 'chunk', chunk: 'partial' }, testDeps())
-  const next = reduceChatRuntimeEvent(withText, {
+  const deps = testDeps()
+  const withText = reduceChatRuntimeEvent(previous, { type: 'chunk', chunk: 'partial' }, deps)
+  const withTool = reduceChatRuntimeEvent(withText, {
+    type: 'tool_call_start',
+    data: { toolCallId: 'tool', toolName: 'file_read', command: 'read', params: {}, requiresApproval: false },
+  }, deps)
+  const next = reduceChatRuntimeEvent(withTool, {
     type: 'error', sessionId: 'session-consistency', error: 'provider failed',
-  }, testDeps())
+  }, deps)
 
-  assert.equal(withText.messages[0]?.content, 'partial')
-  assert.equal(withText.currentBatchId !== '', true)
-  assert.equal(next.messages[0]?.content, 'Reply failed: provider failed')
+  assert.equal(next.messages[0], withTool.messages[0])
+  assert.equal(next.messages[0]?.content, 'partial')
+  assert.equal(withTool.replyBatches[0]?.toolCalls[0]?.status, 'executing')
+  assert.equal(next.replyBatches[0]?.toolCalls[0]?.status, 'error')
+  assert.deepEqual(next.replyBatches[0]?.timeline.map(entry => entry.kind), ['text', 'tool_start', 'tool_result', 'notice'])
+  const notice = next.replyBatches[0]?.timeline.at(-1)
+  assert.equal(notice?.kind === 'notice' && notice.tone, 'error')
+  assert.equal(notice?.kind === 'notice' && notice.content, 'provider failed')
+  assert.equal(next.replyBatches[0]?.collapsed, false)
   assert.equal(next.assistantErrorIds.has(next.messages[0]!.id), true)
   assert.equal(next.currentBatchId, '')
   assert.equal(next.waiting, false)
+})
+
+test('runtime reducer records a standalone failure before a reply starts', () => {
+  const next = reduceChatRuntimeEvent(createEmptyChatRuntimeState(), {
+    type: 'error', sessionId: 'session-consistency', error: ' ',
+  }, testDeps())
+
+  assert.equal(next.replyBatches.length, 0)
+  assert.equal(next.messages[0]?.role, 'assistant')
+  assert.equal(next.messages[0]?.content, 'Unknown error')
+  assert.equal(next.assistantErrorIds.has(next.messages[0]!.id), true)
 })
 
 test('runtime reducer keeps plan body separate from done confirmation and reply timing', () => {

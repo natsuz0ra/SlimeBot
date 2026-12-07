@@ -12,12 +12,14 @@ interface UseCliSocketProps {
   socketRef: React.MutableRefObject<CLISocket | null>;
   sessionRef: React.MutableRefObject<SessionSelection>;
   liveAssistantRef: React.MutableRefObject<string>;
+  completedTurnCount: React.MutableRefObject<number>;
   planStartedRef: React.MutableRefObject<boolean>;
   preambleShownRef: React.MutableRefObject<string>;
   dispatch: React.Dispatch<AppAction>;
   refreshSessionName: (sessionId: string) => Promise<void>;
   invalidateSessionRequests: () => void;
-  resyncSessionHistory: (sessionId: string) => void;
+  resyncSessionHistory: (sessionId: string, afterReconnect?: boolean) => void;
+  messageEditPending: React.MutableRefObject<boolean>;
   applyTerminalTitle: (sessionName?: string) => void;
   onBackgroundCountChange?: (count: number) => void;
 }
@@ -28,12 +30,14 @@ export function useCliSocket({
   socketRef,
   sessionRef,
   liveAssistantRef,
+  completedTurnCount,
   planStartedRef,
   preambleShownRef,
   dispatch,
   refreshSessionName,
   invalidateSessionRequests,
   resyncSessionHistory,
+  messageEditPending,
   applyTerminalTitle,
   onBackgroundCountChange,
 }: UseCliSocketProps): void {
@@ -44,8 +48,8 @@ export function useCliSocket({
     socket.connect(apiURL, cliToken, {
       acceptSession: (sessionId) => sessionId === sessionRef.current.id,
       onOpen: (reconnected) => {
-        const { id } = sessionRef.current;
-        if (reconnected && id) resyncSessionHistory(id);
+        const { id, watchPending } = sessionRef.current;
+        if (reconnected && id && !watchPending) resyncSessionHistory(id, true);
       },
       onClose: () => {
         invalidateSessionRequests();
@@ -76,12 +80,27 @@ export function useCliSocket({
         if (sessionId !== sessionRef.current.id) return;
         void refreshSessionName(sessionId);
       },
-      onStart: (_sid, meta) => {
+      onUserMessage: (data, sid) => {
+        if (sid === sessionRef.current.id) dispatch({ type: "USER_MESSAGE", ...data });
+      },
+      onMessageEdited: (data, sid) => {
+        if (sid === sessionRef.current.id) dispatch({ type: "MESSAGE_EDITED", ...data });
+      },
+      onSessionSync: (reason, sid) => {
+        if (sid !== sessionRef.current.id || (reason === "rollback" && messageEditPending.current)) return;
+        dispatch({ type: "CLEAR_PLAN_CONFIRMATION" });
+        resyncSessionHistory(sid);
+      },
+      onPlanStatus: (planId, status, sid) => {
+        if (sid === sessionRef.current.id && status !== "pending") dispatch({ type: "CLEAR_PLAN_CONFIRMATION", planId });
+      },
+      onStart: (sid, meta) => {
+        if (sid !== sessionRef.current.id || (meta?.turnId && socket.activeTurnId === meta.turnId)) return;
         invalidateSessionRequests();
         socket.activeTurnId = meta?.turnId || "";
         planStartedRef.current = false;
         preambleShownRef.current = "";
-        dispatch({ type: "STREAM_START", startedAt: parseChatTimestamp(meta?.startedAt) });
+        dispatch({ type: "STREAM_START", turnId: meta?.turnId, startedAt: parseChatTimestamp(meta?.startedAt) });
       },
       onSteering: (data, sid) => {
         if (sid !== sessionRef.current.id) return;
@@ -103,11 +122,12 @@ export function useCliSocket({
       onSessionTitle: (title, sessionId) => {
         const trimmed = title.trim();
         if (!trimmed || !sessionId || sessionId !== sessionRef.current.id) return;
-        sessionRef.current = { ...sessionRef.current, name: trimmed };
+        sessionRef.current.name = trimmed;
         dispatch({ type: "APPLY_SESSION_TITLE", sessionId, title: trimmed });
         applyTerminalTitle(trimmed);
       },
       onDone: (_sid, _answer, meta) => {
+        completedTurnCount.current++;
         socket.activeTurnId = "";
         dispatch({
           type: "STREAM_DONE",
@@ -140,7 +160,11 @@ export function useCliSocket({
           void refreshSessionName(current.id);
         }
       },
-      onError: (error) => {
+      onError: (error, _sid, rejection) => {
+        if (rejection && socket.activeTurnId) {
+          dispatch({ type: "APPEND_ENTRY", entry: { kind: "system", content: `Error: ${error}` } });
+          return;
+        }
         socket.activeTurnId = "";
         dispatch({ type: "STREAM_DONE", error });
       },
@@ -383,7 +407,7 @@ export function useCliSocket({
         dispatch({ type: "PLAN_START" });
       },
     });
-    socket.watchSession(sessionRef.current.id);
+    socket.watchSession(sessionRef.current.watchPending ? "" : sessionRef.current.id);
 
     return () => {
       invalidateSessionRequests();
@@ -396,12 +420,14 @@ export function useCliSocket({
     socketRef,
     sessionRef,
     liveAssistantRef,
+    completedTurnCount,
     planStartedRef,
     preambleShownRef,
     dispatch,
     refreshSessionName,
     invalidateSessionRequests,
     resyncSessionHistory,
+    messageEditPending,
     applyTerminalTitle,
     onBackgroundCountChange,
   ]);

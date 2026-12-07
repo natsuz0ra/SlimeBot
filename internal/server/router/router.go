@@ -124,6 +124,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Get("/sessions/{id}/history-nav", adapt(httpController.ListHistoryNav))
 			api.Post("/sessions/{id}/attachments", adapt(httpController.UploadSessionAttachments))
 			api.Get("/sessions/{id}/attachments/{attachmentId}", adapt(httpController.GetSessionAttachment))
+			api.Get("/sessions/{id}/html-renders/{renderId}", adapt(httpController.GetSessionHTMLRender))
 
 			api.Get("/settings", adapt(httpController.GetSettings))
 			api.Get("/privacy", adapt(httpController.GetPrivacy))

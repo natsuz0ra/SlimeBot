@@ -16,6 +16,20 @@ import (
 	"time"
 )
 
+func TestProxyConnectivityTarget(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != "www.gstatic.com:443" {
+			t.Errorf("unexpected proxy request: %s %s", r.Method, r.Host)
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer proxy.Close()
+	result, err := NewSettingsService(nil).TestProxy(context.Background(), proxy.URL)
+	if err != nil || result.TargetURL != "https://www.gstatic.com/generate_204" || result.ErrorCode != "proxy_http" {
+		t.Fatalf("probe result = %+v, %v", result, err)
+	}
+}
+
 func TestProxyUsesDraftWithoutChangingLiveProxy(t *testing.T) {
 	liveProxy := "http://127.0.0.1:12345"
 	if err := runtime.SetProxyURL(liveProxy); err != nil {

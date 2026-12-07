@@ -10,6 +10,7 @@ const BUILTIN_TOOL_NAMES = new Set([
   "file_read",
   "file_write",
   "http_request",
+  "html_render",
   "process",
   "run_subagent",
   "glob",
@@ -53,6 +54,7 @@ export function getToolSummaryParamKeys(
   const tool = toolName.trim().toLowerCase();
   const cmd = command.trim().toLowerCase();
   if (tool === "") return [];
+  if (tool === "html_render") return ["title", "html"];
 
   if (isFileToolName(tool)) {
     const keys: string[] = [];
@@ -110,6 +112,8 @@ export function formatToolCallSummary(
 ): string {
   const tool = toolName.trim().toLowerCase();
   const cmd = command.trim().toLowerCase();
+
+  if (tool === "html_render") return normalizedParam(params, "title");
 
   if (isFileToolName(tool)) {
     return fileToolSummaryFromParams(tool, params);

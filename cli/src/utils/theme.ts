@@ -38,7 +38,7 @@ export const CLI_THEME = {
   plan: "#f59e0b",
 } as const;
 
-const starlight = { fallback: CLI_THEME.accent, wave: ["#6366f1", "#8b5cf6", "#0ea5e9"] } as const;
+const starlight = { fallback: CLI_THEME.accent, wave: ["#a78bfa", "#c4b5fd", "#f5f3ff"] } as const;
 
 export const CLI_STATUS_COLORS = {
   waiting: starlight,

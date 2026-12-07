@@ -249,12 +249,6 @@ textarea::placeholder {
   white-space: nowrap;
 }
 
-.error-bubble {
-  background: var(--danger-alpha-08);
-  border: 1px solid var(--danger-alpha-20);
-  color: var(--color-danger);
-}
-
 .tool-summary-btn {
   background: var(--tool-summary-bg);
   border: 1px solid var(--tool-summary-border);

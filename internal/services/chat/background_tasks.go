@@ -102,9 +102,16 @@ type BackgroundErrorEvent struct {
 	Error     string `json:"error"`
 }
 
-type backgroundReplay struct {
-	events []json.RawMessage
-	bytes  int
+type SessionSyncEvent struct {
+	Type      string `json:"type"`
+	SessionID string `json:"sessionId"`
+	Reason    string `json:"reason"`
+}
+
+type sessionReplay struct {
+	events  []json.RawMessage
+	bytes   int
+	started bool
 }
 type backgroundRuntime struct {
 	service      *ChatService
@@ -118,10 +125,10 @@ type backgroundRuntime struct {
 	workers      map[string]bool
 	epochs       map[string]uint64
 	tasks        map[string]map[string]backgroundTask
-	replay       map[string]*backgroundReplay
+	replay       map[string]*sessionReplay
 	activeCancel map[string]context.CancelFunc
 	activeTaskID map[string]string
-	factory      func(string, func(any) bool) AgentCallbacks
+	factory      func(string, func(any) bool) (AgentCallbacks, func())
 	wg           sync.WaitGroup
 	running      int
 }
@@ -138,7 +145,7 @@ func backgroundTaskStatus(status string) bool {
 func (s *ChatService) backgrounds() *backgroundRuntime {
 	s.backgroundOnce.Do(func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		s.background = &backgroundRuntime{service: s, ctx: ctx, cancel: cancel, subscribers: map[string]map[chan any]struct{}{}, queued: map[string]int{}, queueDone: map[string]chan struct{}{}, queues: map[string][]backgroundWake{}, workers: map[string]bool{}, epochs: map[string]uint64{}, tasks: map[string]map[string]backgroundTask{}, replay: map[string]*backgroundReplay{}, activeCancel: map[string]context.CancelFunc{}, activeTaskID: map[string]string{}}
+		s.background = &backgroundRuntime{service: s, ctx: ctx, cancel: cancel, subscribers: map[string]map[chan any]struct{}{}, queued: map[string]int{}, queueDone: map[string]chan struct{}{}, queues: map[string][]backgroundWake{}, workers: map[string]bool{}, epochs: map[string]uint64{}, tasks: map[string]map[string]backgroundTask{}, replay: map[string]*sessionReplay{}, activeCancel: map[string]context.CancelFunc{}, activeTaskID: map[string]string{}}
 	})
 	return s.background
 }
@@ -204,11 +211,19 @@ func (s *ChatService) QueueForeground(sessionID string) func() {
 	}
 }
 
-func (s *ChatService) SetBackgroundCallbacks(factory func(string, func(any) bool) AgentCallbacks) {
+func (s *ChatService) SetBackgroundCallbacks(factory func(string, func(any) bool) (AgentCallbacks, func())) {
 	b := s.backgrounds()
 	b.mu.Lock()
 	b.factory = factory
 	b.mu.Unlock()
+}
+
+func (s *ChatService) PublishSessionEvent(sessionID string, payload any) bool {
+	return s.backgrounds().publish(sessionID, payload)
+}
+
+func (s *ChatService) PublishSessionSync(sessionID, reason string) {
+	s.PublishSessionEvent(sessionID, SessionSyncEvent{Type: "session_sync", SessionID: sessionID, Reason: reason})
 }
 
 func (s *ChatService) SubscribeSessionEvents(sessionID string) (<-chan any, func()) {
@@ -297,27 +312,41 @@ func (b *backgroundRuntime) publish(sessionID string, payload any) bool {
 	if err != nil {
 		return false
 	}
-	// Store a serialized snapshot so replay owns chunk payloads and metadata.
-	owned := json.RawMessage(encoded)
+	var header struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(encoded, &header); err != nil {
+		return false
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	switch event := payload.(type) {
-	case BackgroundStartEvent:
-		b.replay[sessionID] = &backgroundReplay{events: []json.RawMessage{owned}}
-	case BackgroundDoneEvent:
-		delete(b.replay, sessionID)
-	case skillLearnedEvent:
-		// The message history already persists this notice.
-	default:
-		failure, failed := event.(BackgroundErrorEvent)
-		if failed && failure.Type == "error" {
-			delete(b.replay, sessionID)
-		} else if current := b.replay[sessionID]; current != nil {
-			if len(current.events) < 400 && current.bytes+len(encoded) < 4<<20 {
-				current.events = append(current.events, owned)
-				current.bytes += len(encoded)
-			}
+	b.publishLocked(sessionID, header.Type, encoded)
+	return true // A disconnected viewer never cancels the persisted turn.
+}
+
+func (b *backgroundRuntime) publishLocked(sessionID, kind string, owned json.RawMessage) {
+	current := b.replay[sessionID]
+	switch kind {
+	case "user_message", "message_edited":
+		if current == nil {
+			current = &sessionReplay{}
+			b.replay[sessionID] = current
 		}
+	case "start":
+		if current == nil || current.started {
+			current = &sessionReplay{}
+			b.replay[sessionID] = current
+		}
+		current.started = true
+	case "done", "error":
+		delete(b.replay, sessionID)
+		current = nil
+	case "skill_learned", "session_sync":
+		current = nil
+	}
+	if current != nil && len(current.events) < 400 && current.bytes+len(owned) <= 4<<20 {
+		current.events = append(current.events, owned)
+		current.bytes += len(owned)
 	}
 	for ch := range b.subscribers[sessionID] {
 		select {
@@ -327,7 +356,6 @@ func (b *backgroundRuntime) publish(sessionID string, payload any) bool {
 			close(ch)
 		}
 	}
-	return true // A disconnected viewer never cancels the persisted continuation.
 }
 
 func (b *backgroundRuntime) task(sessionID string, task backgroundTask) {
@@ -586,8 +614,9 @@ func (b *backgroundRuntime) work(sessionID string) {
 			b.activeTaskID[sessionID] = wake.taskID
 			b.mu.Unlock()
 			callbacks := AgentCallbacks{}
+			releaseCallbacks := func() {}
 			if factory != nil {
-				callbacks = factory(sessionID, func(event any) bool { return b.publish(sessionID, event) })
+				callbacks, releaseCallbacks = factory(sessionID, func(event any) bool { return b.publish(sessionID, event) })
 			}
 			started := time.Now()
 			startedRun := false
@@ -597,12 +626,15 @@ func (b *backgroundRuntime) work(sessionID string) {
 				b.publish(sessionID, BackgroundStartEvent{Type: "start", SessionID: sessionID, TurnID: turnID, StartedAt: started.Format(time.RFC3339Nano), Background: true})
 				return nil
 			}
-			result, err := b.service.resumeBackground(wakeCtx, wake, callbacks)
+			delivered := make(chan struct{})
+			result, err := b.service.resumeBackground(WithTurnDelivery(wakeCtx, delivered), wake, callbacks)
+			releaseCallbacks()
 			b.mu.Lock()
 			delete(b.activeCancel, sessionID)
 			delete(b.activeTaskID, sessionID)
 			b.mu.Unlock()
 			if errors.Is(err, ErrTurnBusy) {
+				close(delivered)
 				select {
 				case <-ctx.Done():
 				case <-time.After(50 * time.Millisecond):
@@ -627,6 +659,7 @@ func (b *backgroundRuntime) work(sessionID string) {
 				})
 				b.task(sessionID, backgroundTask{domain.BackgroundTask{ID: wake.taskID, ProcessID: wake.event.ID, SessionID: sessionID, Status: domain.BackgroundStatusCompleted}})
 			}
+			close(delivered)
 			break
 		}
 		if !handled {
@@ -637,10 +670,23 @@ func (b *backgroundRuntime) work(sessionID string) {
 }
 
 func (s *ChatService) CancelBackground(sessionID string) {
+	s.cancelBackground(sessionID, false)
+}
+
+// StopBackground broadcasts that an active continuation is stopping.
+func (s *ChatService) StopBackground(sessionID string) {
+	s.cancelBackground(sessionID, true)
+}
+
+func (s *ChatService) cancelBackground(sessionID string, notify bool) {
 	b := s.backgrounds()
 	b.mu.Lock()
 	b.epochs[sessionID]++
 	cancel := b.activeCancel[sessionID]
+	if cancel != nil && notify {
+		event, _ := json.Marshal(map[string]string{"type": "stopping", "sessionId": sessionID})
+		b.publishLocked(sessionID, "stopping", event)
+	}
 	b.queues[sessionID] = nil
 	items := make(map[string]backgroundTask, len(b.tasks[sessionID]))
 	for id, item := range b.tasks[sessionID] {
@@ -648,6 +694,9 @@ func (s *ChatService) CancelBackground(sessionID string) {
 	}
 	delete(b.tasks, sessionID)
 	b.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if store, ok := b.service.store.(domain.BackgroundTaskStore); ok {
 		if persisted, err := store.ListBackgroundTasks(context.Background(), sessionID, 100); err == nil {
 			for _, item := range persisted {
@@ -660,9 +709,6 @@ func (s *ChatService) CancelBackground(sessionID string) {
 				}
 			}
 		}
-	}
-	if cancel != nil {
-		cancel()
 	}
 	s.agent.readFilesMu.Lock()
 	manager := s.agent.processesBySess[sessionID]

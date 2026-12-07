@@ -10,7 +10,7 @@ import { APIClient } from "./api/client.js";
 import { CLISocket, type WSHandlers } from "./ws/socket.js";
 import { App, formatModelLine, getChatFooterHint, handleChatShortcut, timelineWindowRows } from "./app";
 import { getSessionPromptHistory, mapHistoryMessages } from "./utils/history";
-import type { Message, ThinkingHistoryItem, ToolCallHistoryItem } from "./types";
+import type { Message, SessionHistoryPayload, ThinkingHistoryItem, ToolCallHistoryItem } from "./types";
 
 test("formatModelLine uses the configured provider name", () => {
   assert.equal(formatModelLine({ providerName: " DeepSeek ", provider: "openai", model: "deepseek-v4.1-flash" }), "DeepSeek · deepseek-v4.1-flash");
@@ -622,6 +622,93 @@ test("session history places steering inside its owning reply, preserving timest
   assert.deepEqual(getSessionPromptHistory(entries), ["Start", "Change direction"]);
 });
 
+test("opening and reconnecting to a remote turn keeps history and one copy of its prompt", async (t) => {
+  const session = { id: "remote", name: "Remote conversation", updatedAt: "2026-12-06T10:11:00Z" };
+  const prior: Message = { id: "prior", sessionId: session.id, role: "assistant", content: "Prior reply", seq: 2, createdAt: session.updatedAt };
+  const prompt: Message = { ...prior, id: "live", role: "user", content: "Remote prompt", seq: 3 };
+  const history: SessionHistoryPayload = {
+    messages: [prior, prompt], toolCallsByAssistantMessageId: {}, thinkingByAssistantMessageId: {}, hasMore: false,
+  };
+  t.mock.method(APIClient.prototype, "getSettings", async () => ({}));
+  t.mock.method(APIClient.prototype, "listLLMConfigs", async () => []);
+  t.mock.method(APIClient.prototype, "getUpdateCheck", async () => ({}));
+  t.mock.method(APIClient.prototype, "listSessions", async () => ({ sessions: [session], total: 1 }));
+  let resolveHistory!: (value: SessionHistoryPayload) => void;
+  const loadHistory = t.mock.method(APIClient.prototype, "getSessionMessages", () =>
+    new Promise<SessionHistoryPayload>(resolve => { resolveHistory = resolve; }));
+  let handlers!: WSHandlers;
+  let socket!: CLISocket;
+  t.mock.method(CLISocket.prototype, "connect", function (this: CLISocket, _url: string, _token: string, callbacks: WSHandlers) {
+    handlers = callbacks;
+    socket = this;
+  });
+  function replay(chunk: string) {
+    handlers.onUserMessage?.({ messageId: prompt.id, content: prompt.content, seq: prompt.seq!, createdAt: prompt.createdAt }, session.id);
+    handlers.onStart?.(session.id, { turnId: "remote-turn" });
+    handlers.onChunk?.(chunk, session.id);
+  }
+  const watchSession = t.mock.method(CLISocket.prototype, "watchSession", (id: string) => {
+    if (id === session.id) replay("Live partial reply");
+    return true;
+  });
+
+  const stdout = Object.assign(new PassThrough(), { columns: 80, rows: 24 });
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const stderr = new PassThrough();
+  let frame = "";
+  stdout.on("data", chunk => { frame = stripAnsi(chunk.toString()); });
+  const instance = renderSync(React.createElement(App, { apiURL: "http://localhost", cliToken: "test", version: "2.2.0" }),
+    { stdout: stdout as never, stdin: stdin as never, stderr: stderr as never, exitOnCtrlC: false, patchConsole: false });
+  try {
+    for (const key of ["/session", "\r", "\r"]) {
+      stdin.write(key);
+      await delay(60);
+    }
+    assert.equal(loadHistory.mock.callCount(), 1);
+    assert.equal(watchSession.mock.calls.some(call => call.arguments[0] === session.id), false);
+    resolveHistory(history);
+    await delay(60);
+    assert.match(frame, /Prior reply/);
+    assert.match(frame, /Live partial reply/);
+    assert.equal(frame.match(/Remote prompt/g)?.length, 1);
+
+    socket.activeTurnId = "";
+    handlers.onClose?.();
+    handlers.onOpen?.(true);
+    assert.equal(loadHistory.mock.callCount(), 2);
+    replay("Replayed partial reply");
+    resolveHistory({ ...history, messages: [{ ...prior, id: "earlier", role: "user", content: "Earlier question", seq: 1 }, ...history.messages] });
+    await delay(60);
+    assert.match(frame, /Earlier question/);
+    assert.match(frame, /Prior reply/);
+    assert.match(frame, /Replayed partial reply/);
+    assert.doesNotMatch(frame, /Live partial reply/);
+    assert.equal(frame.match(/Remote prompt/g)?.length, 1);
+
+    socket.activeTurnId = "";
+    handlers.onClose?.();
+    handlers.onOpen?.(true);
+    assert.equal(loadHistory.mock.callCount(), 3);
+    replay("Final remote reply");
+    handlers.onDone?.(session.id);
+    resolveHistory(history);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(loadHistory.mock.callCount(), 4);
+    const finished = { ...prior, id: "finished", seq: 4, content: "Final remote reply" };
+    resolveHistory({ ...history, messages: [...history.messages, finished] });
+    await delay(60);
+    assert.match(frame, /Prior reply/);
+    assert.equal(frame.match(/Remote prompt/g)?.length, 1);
+    assert.equal(frame.match(/Final remote reply/g)?.length, 1);
+  } finally {
+    instance.unmount();
+    instance.cleanup();
+    stdin.destroy();
+    stdout.destroy();
+    stderr.destroy();
+  }
+});
+
 test("Ink composer preserves its draft and a full subview repaints a scrolled chat", async (t) => {
   const session = { id: "chat", name: "Ink test", updatedAt: "2026-12-06T10:11:00Z" };
   t.mock.method(APIClient.prototype, "getSettings", async () => ({ defaultModel: "model" }));
@@ -721,6 +808,9 @@ test("Ink chat puts context at the bottom and removes conversation content from 
   t.mock.method(APIClient.prototype, "searchWorkspaceFiles", async () => ["layout-file.ts"]);
   t.mock.method(APIClient.prototype, "createSession", async () => session);
   t.mock.method(APIClient.prototype, "listSessions", async () => ({ sessions: [session], total: 1 }));
+  const reloadHistory = t.mock.method(APIClient.prototype, "getSessionMessages", async () => ({
+    messages: [{ id: "kept", sessionId: session.id, role: "user" as const, content: "Kept history", seq: 1, createdAt: session.updatedAt }],
+  }));
   let socketHandlers: WSHandlers | undefined;
   t.mock.method(CLISocket.prototype, "connect", (_url: string, _token: string, handlers: WSHandlers) => {
     socketHandlers = handlers;
@@ -829,7 +919,9 @@ test("Ink chat puts context at the bottom and removes conversation content from 
     socketHandlers?.onDone?.(session.id, undefined, { planId: "plan", planBody: "Test plan" });
     await delay(60);
     assertConversationDialog(/Plan Generated/);
-    await press("\x1b");
+    socketHandlers?.onPlanStatus?.("plan", "approved", session.id);
+    await delay(60);
+    assert.doesNotMatch(frame, /Plan Generated/);
     socketHandlers?.onToolCallStart?.({
       toolCallId: "question", toolName: "ask_questions", command: "", requiresApproval: true,
       params: { questions: JSON.stringify([{ id: "question", question: "Pick a format", options: ["Text"] }]) },
@@ -844,6 +936,12 @@ test("Ink chat puts context at the bottom and removes conversation content from 
     const narrowLines = frame.split("\n");
     assert.match(narrowLines.at(-2)!, /^CTX \[████░░░░\] 50%$/, frame);
     assert.match(narrowLines.at(-1)!, /^Tools\+ · Thinking$/, frame);
+    socketHandlers?.onDone?.(session.id);
+    socketHandlers?.onSessionSync?.("rollback", session.id);
+    await delay(60);
+    assert.equal(reloadHistory.mock.callCount(), 1);
+    assert.match(frame, /Kept history/);
+    assert.doesNotMatch(frame, /Timeline marker|Session history refreshed/);
   } finally {
     if (originalColumns) Object.defineProperty(process.stdout, "columns", originalColumns);
     else Reflect.deleteProperty(process.stdout, "columns");

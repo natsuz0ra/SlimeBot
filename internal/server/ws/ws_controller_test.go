@@ -42,9 +42,10 @@ func TestBuildMessageEditedPayload(t *testing.T) {
 	}
 }
 
-func TestApprovalBrokerDeliversResponseResolvedBeforeRegister(t *testing.T) {
+func TestApprovalBrokerDeliversResponseBeforeWait(t *testing.T) {
 	broker := newApprovalBroker()
-	broker.Resolve("call-fast", chatsvc.ApprovalResponse{
+	broker.Register("call-fast")
+	broker.resolve("call-fast", chatsvc.ApprovalResponse{
 		ToolCallID: "call-fast",
 		Approved:   true,
 	})

@@ -3,8 +3,10 @@ import type { ReplyTimelineEntry } from '@/types/chat'
 import { getToolCallCommandLabel, getToolCallLabel, getToolCallStatusLabel } from '../composables/chat/useToolCallDisplay'
 import { findAgentTeamPendingTool, type EmbeddedTimelineEntry } from './agentTeam'
 import { buildLightweightToolDisplay, type LightweightToolDisplay } from './toolDisplay'
+import type { HtmlRender } from './htmlRender'
 
-type TimelineEntry = EmbeddedTimelineEntry<ReplyTimelineEntry>
+type HtmlRenderEntry = { kind: 'html_render'; id: string; render: HtmlRender }
+type TimelineEntry = EmbeddedTimelineEntry<ReplyTimelineEntry> | HtmlRenderEntry
 type DisplayEntry = Exclude<TimelineEntry, { kind: 'tool_result' }>
 type ReplyThinkingStep = { kind: 'thinking'; id: string; entry: Extract<TimelineEntry, { kind: 'thinking' }> }
 type ReplyActivityStep = ReplyThinkingStep | { kind: 'tool'; id: string; toolCallId: string }
@@ -25,14 +27,31 @@ export function omitTodoUpdateTimeline(timeline: ReplyTimelineEntry[], tools: To
   return timeline.filter(entry => !('toolCallId' in entry) || !hiddenIds.has(entry.toolCallId))
 }
 
-function isReplyOutput(entry: TimelineEntry): entry is Extract<TimelineEntry, { kind: 'text' | 'plan' | 'notice' }> {
-  return entry.kind === 'text' || entry.kind === 'plan' || entry.kind === 'notice'
+function isReplyOutput(entry: TimelineEntry): entry is Extract<TimelineEntry, { kind: 'text' | 'plan' | 'notice' | 'html_render' }> {
+  return entry.kind === 'text' || entry.kind === 'plan' || entry.kind === 'notice' || entry.kind === 'html_render'
 }
 
-export function splitReplyActivity(timeline: TimelineEntry[]) {
-  const entries = timeline.filter((entry): entry is DisplayEntry => (
-    entry.kind !== 'tool_result' && (entry.kind !== 'text' || entry.content.trim() !== '')
-  ))
+export function splitReplyActivity(
+  timeline: EmbeddedTimelineEntry<ReplyTimelineEntry>[],
+  renders: ReadonlyMap<string, HtmlRender> = new Map(),
+) {
+  const remaining = new Map(renders)
+  const entries: DisplayEntry[] = []
+  function addRender(render: HtmlRender) {
+    entries.push({ kind: 'html_render', id: `html-render:${render.id}`, render })
+  }
+  for (const entry of timeline) {
+    if (entry.kind === 'tool_result') {
+      const render = remaining.get(entry.toolCallId)
+      if (render) {
+        remaining.delete(entry.toolCallId)
+        addRender(render)
+      }
+    } else if (entry.kind !== 'text' || entry.content.trim() !== '') {
+      entries.push(entry)
+    }
+  }
+  for (const render of remaining.values()) addRender(render)
   // Only a trailing run of visible response entries is the answer. Earlier prose
   // stays in sequence with the work that followed it.
   let outputStart = entries.length
@@ -83,7 +102,7 @@ export function getReplyRows(
   function staysVisible(row: ReplyActivityRow) {
     if (row.kind === 'tools') return toolSegments.get(row.id)?.needsApproval ?? false
     const entry = row.entry
-    if (entry.kind === 'notice' || entry.kind === 'plan' || entry.kind === 'steering') return true
+    if (entry.kind === 'notice' || entry.kind === 'plan' || entry.kind === 'steering' || entry.kind === 'html_render') return true
     return entry.kind === 'agent_team' && entry.team.members.some(member => findAgentTeamPendingTool(member, tools))
   }
 

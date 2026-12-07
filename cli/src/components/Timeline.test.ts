@@ -17,6 +17,7 @@ import {
   formatToolOutputLines,
   formatToolParamLines,
   formatToolStatusPart,
+  formatToolTitle,
   formatTimelineToolInvocation,
   formatToolActivityHeader,
   formatToolActivitySummary,
@@ -302,6 +303,14 @@ test("batch file edits retain file, added and removed counts and expand metadata
   assert.match(lines[0]!, /2 files · \+2\/-2 ✓$/);
   assert.match(lines.join("\n"), /a\.ts.*\n.*old a/);
   assert.match(lines.join("\n"), /b\.ts.*\n.*old b/);
+});
+
+test("HTML visuals show their titles without printing markup in the timeline", async () => {
+  const entry = tool({ toolName: "html_render", command: "render", params: { title: "Sales chart", html: "<p>chart</p>" } });
+  assert.equal(formatToolTitle(entry), "HTML Visual: Sales chart");
+  assert.doesNotMatch(formatToolParamLines(entry, 80, true).join("\n"), /<p>chart<\/p>/);
+  const { lines } = await paintTimeline([tool({ toolName: "exec", command: "run" }), entry]);
+  assert.match(lines.join("\n"), /HTML Visual: Sales chart/);
 });
 
 test("nested JSON parameters only appear on expansion with their own section label", () => {

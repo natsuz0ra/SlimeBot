@@ -28,6 +28,7 @@ const TOOL_LABELS = new Map(Object.entries({
   glob: "Searched", grep: "Searched", search_file: "Searched", search_files: "Searched",
   web_search: "Searched", search: "Searched", web_extract: "Fetched", http_request: "Fetched", fetch: "Fetched",
   run_subagent: "Delegated", ask_questions: "Asked", skills: "Used", todo: "Updated",
+  html_render: "HTML Visual",
 }));
 const TOOL_DETAIL_LINES = 8;
 export const TOOL_DETAIL_PREFIX = `  ${CLI_SYMBOLS.border} `;
@@ -52,6 +53,7 @@ export function formatToolTitle(entry: TimelineEntry, resultPath?: string): stri
   const summary = light?.target ?? (typeof title === "string" ? title : formatToolCallSummary(name, entry.command || "", entry.params));
   const target = isFileToolEntry(entry) ? (typeof fileTarget === "string" ? fileTarget : "") : summary;
   const cleanTarget = firstLine(target);
+  if (name === "html_render") return cleanTarget ? `${label}: ${cleanTarget}` : label;
   return cleanTarget && cleanTarget.toLowerCase() !== name && cleanTarget !== label ? `${label} ${cleanTarget}` : label;
 }
 
@@ -197,6 +199,7 @@ function formatSearchResultSummary(name: string, raw: string): string {
 export function formatToolParamLines(entry: TimelineEntry, maxWidth: number, expanded = false, limit = TOOL_DETAIL_LINES): string[] {
   if (!expanded) return [];
   const params = { ...entry.params };
+  if (entry.toolName === "html_render") delete params.html;
   const invocation = getToolCommandParam(params);
   const commandLines = formatToolDetailSection("Command", invocation, maxWidth, limit);
   if (params.command === invocation) delete params.command;
@@ -440,7 +443,8 @@ export function buildTimelineDisplayRows(entries: TimelineEntry[]): TimelineDisp
     const id = entry.toolCallId;
     if (entry.kind === "tool" && ((id && teamMemberToolIds.has(id)) || (entry.parentToolCallId && toolsById.has(entry.parentToolCallId)))) continue;
     const nestedTools = id ? childrenByParent.get(id) : undefined;
-    if (entry.kind === "tool" && !entry.parentToolCallId && !nestedTools && !isRunSubagentEntry(entry) && entry.toolName !== "ask_questions") {
+    if (entry.kind === "tool" && !entry.parentToolCallId && !nestedTools && !isRunSubagentEntry(entry)
+      && entry.toolName !== "ask_questions" && entry.toolName !== "html_render") {
       const light = buildLightweightToolDisplay(entry);
       const { status } = readTimelineToolResult(entry);
       items.push(light ? { ...light, status } : {

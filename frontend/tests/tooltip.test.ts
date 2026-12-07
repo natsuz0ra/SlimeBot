@@ -120,6 +120,7 @@ test('desktop templates keep dialog headings while retiring native and legacy bl
     if (!path.endsWith('.vue')) continue
 
     const template = parse(source, { filename: path }).descriptor.template?.content ?? ''
-    assert.doesNotMatch(template.replace(/<AppDialog\b[^>]*>/g, ''), /\s(?:v-bind:|:)?title\s*=/, path)
+    // Dialog titles and iframe titles are accessible names for their content.
+    assert.doesNotMatch(template.replace(/<(?:AppDialog|iframe)\b[^>]*>/g, ''), /\s(?:v-bind:|:)?title\s*=/, path)
   }
 })

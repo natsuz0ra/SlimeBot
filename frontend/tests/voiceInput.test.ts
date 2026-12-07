@@ -117,7 +117,7 @@ test('desktop grants media permission to the trusted renderer for audio capture 
   assert.ok(registration)
   const rendererOrigin = 'http://127.0.0.1:1234'
   const webContents = { getURL: () => `${rendererOrigin}/chat` }
-  type Details = { requestingUrl?: string; mediaTypes?: string[] }
+  type Details = { isMainFrame?: boolean; requestingUrl?: string; mediaTypes?: string[] }
   type Handler = (contents: typeof webContents, permission: string, callback: (allowed: boolean) => void, details?: Details) => void
   let handle: Handler | undefined
   runInNewContext(registration, {
@@ -128,7 +128,7 @@ test('desktop grants media permission to the trusted renderer for audio capture 
   assert.ok(handle)
   const request = (permission: string, details: Details, contents = webContents) => {
     let granted: boolean | undefined
-    handle?.(contents, permission, value => { granted = value }, details)
+    handle?.(contents, permission, value => { granted = value }, { isMainFrame: true, ...details })
     return granted
   }
   assert.equal(request('media', { mediaTypes: ['audio'] }), true)
@@ -140,4 +140,6 @@ test('desktop grants media permission to the trusted renderer for audio capture 
   assert.equal(request('media', { mediaTypes: ['audio'] }, { ...webContents }), false)
   assert.equal(request('geolocation', {}), false)
   assert.equal(request('clipboard-write', {}), true)
+  assert.equal(request('media', { isMainFrame: false, mediaTypes: ['audio'] }), false)
+  assert.equal(request('clipboard-write', { isMainFrame: false }), false)
 })

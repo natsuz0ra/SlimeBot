@@ -190,7 +190,7 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 				return
 			}
 		}
-		if h.privacy != nil || h.browserSessionDiscard != nil {
+		if h.privacy != nil || h.browserSessionDiscard != nil || h.htmlRenders != nil {
 			agents, err := h.cooperative.Store.ListAgents(ctx, id)
 			if err != nil {
 				jsonInternalError(c, err)
@@ -239,6 +239,13 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 	if h.chatUploads != nil {
 		if err := h.chatUploads.PurgeSession(id); err != nil {
 			logging.Warn("session_attachment_cleanup_failed", "session", id, "err", err)
+		}
+	}
+	if h.htmlRenders != nil {
+		for _, sessionID := range relatedSessions {
+			if err := h.htmlRenders.PurgeSession(sessionID); err != nil {
+				logging.Warn("session_html_render_cleanup_failed", "session", sessionID, "err", err)
+			}
 		}
 	}
 	c.Status(http.StatusNoContent)

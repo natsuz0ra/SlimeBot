@@ -198,6 +198,20 @@ function applyCaret(document: Document, position: DomPosition) {
   selection.addRange(range)
 }
 
+export function setSerializedSelection(root: HTMLElement, start: number, end: number) {
+  const children = Array.from(root.childNodes)
+  const from = positionInNodes(root, children, start)
+  const to = positionInNodes(root, children, end)
+  const document = root.ownerDocument
+  const selection = document.defaultView?.getSelection()
+  if (!from || !to || !selection) return
+  const range = document.createRange()
+  range.setStart(from.node, from.offset)
+  range.setEnd(to.node, to.offset)
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
 function ensureTrailingBreak(root: HTMLElement, node: Node) {
   if (node.parentNode !== root || root.lastChild !== node || !node.textContent?.endsWith('\n')) return
   root.appendChild(root.ownerDocument.createElement('br'))
@@ -225,7 +239,7 @@ export function replaceSerializedRangeWithText(
   range.setEnd(endPosition.node, endPosition.offset)
   range.deleteContents()
   if (!replacement) {
-    applyCaret(document, startPosition)
+    applyCaret(document, { node: range.startContainer, offset: range.startOffset })
     return
   }
   const text = document.createTextNode(replacement)
@@ -364,19 +378,35 @@ export function renderPlainTextToComposer(root: HTMLElement, value: string) {
 
 export function renderFileReferencesToComposer(root: HTMLElement, value: string) {
   const document = root.ownerDocument
+  let offset = 0
   root.replaceChildren()
   for (const segment of splitMessageFileReferences(value)) {
     if (segment.kind === 'text') {
       root.appendChild(document.createTextNode(segment.text))
+      offset += segment.text.length
     } else {
+      // Formatting can put a closing Markdown delimiter directly after an atomic chip.
+      // Keep that delimiter in a text node so restored drafts retain the original file path.
+      const marker = segment.raw.startsWith('@"') ? '' : /(?:\*{1,3}|~~|\x60+)$/.exec(segment.raw)?.[0] ?? ''
+      const opener = marker ? value.lastIndexOf(marker, offset - 1) : -1
+      const wrapped = opener >= 0 && opener + marker.length <= offset
+        && !/\s/.test(value[opener + marker.length] ?? '') && !value.slice(opener, offset).includes('\n')
+      const reference = wrapped ? splitMessageFileReferences(segment.raw.slice(0, -marker.length))[0] : segment
+      if (reference?.kind !== 'reference') {
+        root.appendChild(document.createTextNode(segment.raw))
+        offset += segment.raw.length
+        continue
+      }
       const token = createComposerFileToken({
-        path: segment.path,
-        fullPath: segment.path,
-        name: segment.name,
+        path: reference.path,
+        fullPath: reference.path,
+        name: reference.name,
         isDirectory: false,
       }, document)
-      token.dataset.fileRefMention = segment.raw
+      token.dataset.fileRefMention = reference.raw
       root.appendChild(token)
+      if (wrapped) root.appendChild(document.createTextNode(marker))
+      offset += segment.raw.length
     }
   }
   if (!value || value.endsWith('\n')) root.appendChild(document.createElement('br'))

@@ -3,6 +3,7 @@ import { Transition, computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle } from 'lucide-vue-next'
 import ReplyToolSegment from '@/components/chat/ReplyToolSegment.vue'
+import HtmlRenderCard from '@/components/chat/HtmlRenderCard.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import PlanBlock from '@/components/chat/PlanBlock.vue'
 import TypingDots from '@/components/chat/TypingDots.vue'
@@ -18,6 +19,7 @@ import { embedAgentTeamsInTimeline } from '@/utils/agentTeam'
 import { shouldAutoExpandToolCall } from '@/utils/toolApprovalExpansion'
 import { useChatStore } from '@/stores/chat'
 import { useMarkdownCodeCopy } from '@/composables/chat/useMarkdownCodeCopy'
+import { collectHtmlRenders } from '@/utils/htmlRender'
 
 const props = defineProps<{
   item: MessageItem
@@ -43,7 +45,8 @@ const fullTimeline = computed(() => {
   }
   return embedAgentTeamsInTimeline(timeline, agentTeams.value)
 })
-const sections = computed(() => splitReplyActivity(fullTimeline.value))
+const htmlRenders = computed(() => collectHtmlRenders(replyBatch.value?.toolCalls ?? [], props.item.sessionId))
+const sections = computed(() => splitReplyActivity(fullTimeline.value, htmlRenders.value))
 const showCollapseBar = computed(() => sections.value.activity.some(row => row.kind === 'tools'
   || ['thinking', 'text', 'agent_team'].includes(row.entry.kind)))
 const expandedSegments = reactive(new Set<string>())
@@ -220,6 +223,12 @@ onUnmounted(() => {
               :tool-calls="replyBatch?.toolCalls ?? []"
               @approve="ctx.approveToolCall($event, true)"
               @reject="ctx.approveToolCall($event, false)"
+            />
+
+            <HtmlRenderCard
+              v-else-if="row.entry.kind === 'html_render'"
+              :session-id="item.sessionId"
+              :render="row.entry.render"
             />
 
             <ThinkingBlock

@@ -20,10 +20,12 @@ import MdiIcon from '@/components/ui/MdiIcon.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import AssistantMessageBody from '@/components/chat/AssistantMessageBody.vue'
 import FileReferenceText from '@/components/chat/FileReferenceText.vue'
+import UserMarkdown from '@/components/chat/UserMarkdown.vue'
 import MessageImagePreviews from '@/components/chat/MessageImagePreviews.vue'
 import { formatSize } from '@/utils/format'
 import { formatMessageTime } from '@/utils/messageTime'
 import { getUserMessageImages } from '@/utils/messageFileReferences'
+import { hasMarkdownSyntax } from '@/utils/composerMarkdown'
 import { useChatContext } from '@/composables/chat/useChatContext'
 import { useToast } from '@/composables/useToast'
 import { openImageLightbox } from '@/composables/useImageLightbox'
@@ -67,7 +69,8 @@ const canEdit = computed(() => ctx.canEditUserMessage(props.item))
 const openReferencedFile = computed(() =>
   typeof props.item.seq === 'number' && !ctx.isFailedUserMessage(props.item.id) ? ctx.openWorkspaceFile : undefined,
 )
-const userImages = computed(() => getUserMessageImages(props.item.content, props.item.sessionId))
+const userMarkdown = computed(() => props.item.role === 'user' && hasMarkdownSyntax(props.item.content))
+const userImages = computed(() => getUserMessageImages(props.item.content, props.item.sessionId, userMarkdown.value))
 const isCollapsible = computed(() =>
   props.item.role === 'user' && props.item.content !== ''
   && (measuredCollapsible.value ?? isLikelyLongUserMessage(props.item.content)),
@@ -252,7 +255,13 @@ function onEditMessage() {
                 :style="isCollapsed ? { maxHeight: `${USER_MESSAGE_COLLAPSED_MAX_HEIGHT_PX}px` } : undefined"
               >
                 <div ref="userMessageContentRef" class="user-message-content">
-                  <FileReferenceText :content="item.content" :open-file="openReferencedFile" />
+                  <UserMarkdown
+                    v-if="userMarkdown"
+                    :content="item.content"
+                    :session-id="item.sessionId"
+                    :open-file="openReferencedFile"
+                  />
+                  <FileReferenceText v-else :content="item.content" :open-file="openReferencedFile" />
                 </div>
               </div>
               <button
@@ -310,6 +319,10 @@ function onEditMessage() {
     color 0.25s cubic-bezier(0.22, 1, 0.36, 1),
     border-color 0.25s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.user-bubble :deep(.bubble-markdown) {
+  white-space: normal;
 }
 
 .user-message-body--collapsed {

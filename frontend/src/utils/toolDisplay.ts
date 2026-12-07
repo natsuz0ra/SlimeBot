@@ -560,6 +560,7 @@ export function buildToolCallSummary(toolCall: ToolCallSummaryInput): string {
   const toolName = toolCall.toolName.trim().toLowerCase()
   const command = toolCall.command.trim().toLowerCase()
   const params = toolCall.params || {}
+  if (toolName === 'html_render') return normalizedParam(params, 'title')
 
   if (isFileToolName(toolName)) {
     return fileToolSummaryFromParams(toolName, params)
@@ -633,6 +634,7 @@ export function buildToolCallSummary(toolCall: ToolCallSummaryInput): string {
 }
 
 export function filterToolParamsForDetail(toolCall: ToolCallSummaryInput): Record<string, unknown> {
+  if (toolCall.toolName === 'html_render') return {}
   const hidden = new Set(getToolSummaryParamKeys(toolCall))
   const result: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(toolCall.params || {})) {

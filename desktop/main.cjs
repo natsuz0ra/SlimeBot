@@ -323,6 +323,12 @@ function makeWindow(origin) {
     showWindow()
     window.webContents.send('desktop:close-requested')
   })
+  // Chat visuals are self-contained srcdoc frames. Keep their navigations off the network.
+  window.webContents.on('will-frame-navigate', (event) => {
+    if (!event.isMainFrame && event.url !== 'about:srcdoc' && event.url !== 'about:blank') {
+      event.preventDefault()
+    }
+  })
   window.webContents.on('will-navigate', (event, url) => {
     if (url.startsWith(`${rendererOrigin}/`)) return
     event.preventDefault()
@@ -620,6 +626,7 @@ function registerSecurity() {
   webSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const trusted = Boolean(
       window && !window.isDestroyed() && contents === window.webContents && rendererOrigin &&
+      details?.isMainFrame &&
       (details?.requestingUrl?.startsWith(`${rendererOrigin}/`) || contents.getURL().startsWith(`${rendererOrigin}/`)),
     )
     if (trusted && (permission === 'clipboard-sanitized-write' || permission === 'clipboard-write')) {
@@ -635,9 +642,17 @@ function registerSecurity() {
     }
     callback(false)
   })
+  const rendererSubframe = (details) => window && !window.isDestroyed() &&
+    details.webContentsId === window.webContents.id &&
+    (details.resourceType === 'subFrame' || details.initiatorOrigin === 'null' || details.frame?.parent)
+
+  webSession.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: /^(?:https?|wss?):/i.test(details.url) && Boolean(rendererSubframe(details)) })
+  })
   webSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const contents = window && !window.isDestroyed() ? window.webContents : undefined
     if (backendOrigin && backendToken && contents && details.webContentsId === contents.id &&
+      !rendererSubframe(details) &&
       ((rendererOrigin === backendOrigin && details.url.startsWith(`${backendOrigin}/`)) ||
        details.url.startsWith(`${rendererOrigin}/api/`) || details.url.startsWith(rendererOrigin.replace('http:', 'ws:') + '/ws/'))) {
       // The main process uses its own HTTP client for leases, bridge registration and shutdown.

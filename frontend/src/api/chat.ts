@@ -250,6 +250,8 @@ export interface SubagentThinkingItem {
 }
 
 export const sessionAPI = {
+  getHtmlRender: async (sessionId: string, renderId: string): Promise<string> =>
+    (await apiClient.get<string>(`/api/sessions/${encodeURIComponent(sessionId)}/html-renders/${encodeURIComponent(renderId)}`, { responseType: 'text' })).data,
   pin: async (id: string, pinned: boolean) => (await apiClient.patch<SessionItem>(`/api/sessions/${encodeURIComponent(id)}/pin`, { pinned })).data,
   get: async (id: string) => (await apiClient.get<SessionItem>(`/api/sessions/${id}`)).data,
   search: async (q: string, scope: ChatSearchScope, offset = 0, signal?: AbortSignal) =>

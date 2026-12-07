@@ -197,6 +197,8 @@ Quick index (feature -> first place to inspect):
 - Active-turn steering: `internal/services/chat/steering.go`, `internal/services/chat/agent.go`, `AGENT-FLOW.md`
 - Composer next-prompt suggestions: `internal/services/chat/prompt_suggestion.go`, `frontend/src/utils/promptSuggestion.ts`, `frontend/src/components/chat/ChatComposer.vue`
 - Desktop assistant reply grouping and todo progress: `frontend/src/utils/replyActivity.ts`, `frontend/src/components/chat/AssistantMessageBody.vue`, `frontend/src/components/chat/TodoPanel.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
+- Desktop inline HTML visuals and session artifacts: `internal/tools/html_render.go`, `internal/server/controller/html_renders.go`, `frontend/src/components/chat/HtmlRenderCard.vue`
+- Desktop Markdown composer editing and user message previews: `frontend/src/utils/composerMarkdown.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/chat/UserMarkdown.vue`
 - Desktop conversation history navigation: `frontend/src/components/chat/ChatHistoryNav.vue`, `frontend/src/composables/home/useHomeScroll.ts`
 - Conversation pinning and export: `internal/repositories/repo_sessions.go`, `internal/services/session/export.go`, `internal/server/controller/session_export.go`, `frontend/src/components/chat/SessionExportDialog.vue`
 - Desktop slash commands for workbench actions and enabled skills: `frontend/src/components/chat/SlashCommandMenu.vue`, `frontend/src/utils/slashCommands.ts`

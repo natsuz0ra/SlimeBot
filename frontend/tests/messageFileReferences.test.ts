@@ -51,11 +51,17 @@ test('message parser leaves email addresses, bare at signs and ordinary text unt
 test('sent user messages reuse the rich file-reference presentation without changing copy content', () => {
   const item = readFileSync(new URL('../src/components/chat/ChatMessageItem.vue', import.meta.url), 'utf8')
   const renderer = readFileSync(new URL('../src/components/chat/FileReferenceText.vue', import.meta.url), 'utf8')
-  assert.match(item, /<FileReferenceText :content="item\.content" :open-file="openReferencedFile" \/>/)
+  assert.match(item, /<FileReferenceText v-else :content="item\.content" :open-file="openReferencedFile" \/>/)
   assert.match(item, /copyTextToClipboard\(props\.item\.content\)/)
   assert.match(renderer, /message-file-token/)
   assert.match(renderer, /data-sb-tooltip/)
   assert.match(renderer, /mdiFileOutline/)
+})
+
+test('only Markdown prose file references produce image previews', () => {
+  const content = '**Chart** @charts/live.png' + '\n\n' + '\x60@charts/inline.png\x60'
+    + '\n\n\x60\x60\x60txt\n@charts/example.png\n\x60\x60\x60'
+  assert.deepEqual(getUserMessageImages(content, 'session', true).map(image => image.originalSrc), ['charts/live.png'])
 })
 
 test('sent and composer references open the same workspace file inspector', () => {

@@ -37,6 +37,7 @@ import (
 	teamsvc "slimebot/internal/services/team"
 	usagesvc "slimebot/internal/services/usage"
 	voicesvc "slimebot/internal/services/voice"
+	"slimebot/internal/tools"
 	"slimebot/internal/updater"
 	buildversion "slimebot/internal/version"
 )
@@ -63,6 +64,7 @@ type Core struct {
 	SkillRuntime     *skillsvc.SkillRuntimeService
 	SkillLearning    *skillsvc.LearningService
 	ChatUpload       *chatsvc.ChatUploadService
+	HTMLRenders      *tools.HTMLRenderStore
 	MCPManager       *mcp.Manager
 	PlanService      *plansvc.PlanService
 	UpdateService    *updater.Service
@@ -172,6 +174,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 	}
 	acpManager := acpclient.NewManager(repo)
 	computerService := computersvc.NewService()
+	htmlRenders := tools.NewHTMLRenderStore(filepath.Dir(cfg.DBPath))
 	chatService := chatsvc.NewChatServiceWithDeps(chatsvc.ChatServiceDeps{
 		Store:                repo,
 		SettingsStore:        repo,
@@ -188,6 +191,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		TeamService:          teamService,
 		PlanService:          planService,
 		FileCheckpoints:      workspace.NewCheckpoints(filepath.Join(filepath.Dir(cfg.DBPath), "file-checkpoints")),
+		HTMLRenders:          htmlRenders,
 		Uploads:              chatUpload,
 		AgentsInstructions:   agentsService,
 		ACPClient:            acpManager,
@@ -225,6 +229,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		SkillRuntime:     skillRuntime,
 		SkillLearning:    skillLearning,
 		ChatUpload:       chatUpload,
+		HTMLRenders:      htmlRenders,
 		MCPManager:       mcpManager,
 		PlanService:      planService,
 		UpdateService:    updateService,

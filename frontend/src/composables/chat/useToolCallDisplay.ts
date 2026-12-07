@@ -10,7 +10,7 @@ export function getToolCallIcon(toolName: string) {
   if (toolName === 'run_subagent') return mdiSourceBranch
   if (toolName === 'http_request' || toolName === 'web_search') return mdiWeb
   if (toolName === 'grep' || toolName === 'glob' || toolName === 'search_files') return mdiFileSearchOutline
-  if (toolName === 'web_extract') return mdiWebBox
+  if (toolName === 'web_extract' || toolName === 'html_render') return mdiWebBox
   if (toolName === 'skills') return mdiBookOpenOutline
   if (toolName === 'todo') return mdiFormatListChecks
   if (toolName === 'process') return mdiCogPlayOutline
@@ -26,6 +26,7 @@ export function getToolCallLabel(toolName: string, t: Translate) {
   if (toolName === 'exec') return t('toolExec')
   if (toolName === 'http_request') return t('toolHttpRequest')
   if (toolName === 'web_search') return t('toolWebSearch')
+  if (toolName === 'html_render') return t('toolHtmlRender')
   if (toolName === 'grep') return t('toolGrep')
   if (toolName === 'glob') return t('toolGlob')
   if (toolName === 'search_files') return t('toolSearchFiles')

@@ -127,6 +127,7 @@ type ChatServiceDeps struct {
 	TeamService          *teamsvc.Service
 	PlanService          *plansvc.PlanService
 	FileCheckpoints      *workspace.CheckpointManager
+	HTMLRenders          *tools.HTMLRenderStore
 	Uploads              *ChatUploadService
 	AgentsInstructions   agentsInstructionsReader
 	ACPClient            acpTurnClient
@@ -166,6 +167,7 @@ func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 	s.agent.SetSubagentHost(s)
 	s.agent.SetMemoryService(deps.Memory)
 	s.agent.computer = deps.Computer
+	s.agent.htmlRenders = deps.HTMLRenders
 	s.agent.SetScheduleService(deps.Schedule)
 	if deps.Usage != nil && deps.ProviderFactory != nil {
 		deps.ProviderFactory.SetRequestObserver(deps.Usage.ObserveRequest)

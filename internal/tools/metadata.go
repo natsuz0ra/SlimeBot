@@ -81,6 +81,13 @@ var metadataByTool = map[string]ToolMetadata{
 		Name:              "web_extract",
 		AllowedInPlanMode: true,
 	},
+	"html_render": {
+		Name:                 "html_render",
+		StableName:           true,
+		DefaultCommand:       "render",
+		AllowedInPlanMode:    true,
+		HistoricalStableName: true,
+	},
 	"file_read": {
 		Name:              "file_read",
 		AllowedInPlanMode: true,

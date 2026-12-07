@@ -12,6 +12,7 @@ test('dispatches the shared WebSocket golden fixtures', () => {
   const thinking: ThinkingEventData[] = []
   const done: ChatDoneData[] = []
   const diagnostics: ChatWSDiagnostic[] = []
+  const sync: unknown[] = []
   for (const [name, event] of Object.entries(wire)) {
     const result = dispatch(JSON.stringify(event), {
       onStart: () => {},
@@ -20,10 +21,14 @@ test('dispatches the shared WebSocket golden fixtures', () => {
       onThinkingDone: data => thinking.push(data),
       onDone: (_sid, _answer, meta) => { if (meta) done.push(meta) },
       onProtocolError: diagnostic => diagnostics.push(diagnostic),
+      onUserMessage: (data, sessionId) => sync.push({ type: 'user_message', sessionId, ...data }),
+      onSessionSync: (reason, sessionId) => sync.push({ type: 'session_sync', sessionId, reason }),
+      onPlanStatus: (planId, status, sessionId) => sync.push({ type: 'plan_status', sessionId, planId, status }),
     })
     assert.equal(result.ok, true, name)
   }
   assert.deepEqual(diagnostics, [])
+  assert.deepEqual(sync, [wire.user_message, wire.session_sync, wire.plan_status])
   assert.equal(thinking.length, 3)
   assert.equal(thinking[0]?.startedAt, wire.thinking_start.startedAt)
   assert.equal(thinking[1]?.content, wire.thinking_chunk.content)

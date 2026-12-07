@@ -40,7 +40,7 @@ func TestWSRejectsMessagePlatformEditsBeforeStartingTurn(t *testing.T) {
 			ok := controller.handleChatIncoming(t.Context(), func(payload any) bool {
 				events = append(events, payload)
 				return true
-			}, newApprovalBroker(), &activeChatCanceler{}, chatIncoming{
+			}, func(string) { t.Fatal("unexpected session watch") }, chatIncoming{
 				Type: "chat_edit", SessionID: sessionID, ModelID: "model", MessageID: "user-message", Content: "edited",
 			})
 			if !ok || len(events) != 1 {
@@ -71,13 +71,12 @@ func TestWSAdaptsChatAndEditToRecordedTurns(t *testing.T) {
 	}
 	service := chatsvc.NewChatService(repo, nil, llmsvc.NewFactory(wsTurnProvider{}), nil, nil)
 	controller := NewController(service, nil)
-	broker, active := newApprovalBroker(), &activeChatCanceler{}
 
 	run := func(incoming chatIncoming, wantEvents []string) (map[string]map[string]any, []domain.Message) {
 		t.Helper()
 		var order []string
 		events := make(map[string]map[string]any)
-		if !controller.handleChatIncoming(ctx, func(payload any) bool {
+		record := func(payload any) bool {
 			data, err := json.Marshal(payload)
 			if err != nil {
 				t.Fatal(err)
@@ -88,13 +87,23 @@ func TestWSAdaptsChatAndEditToRecordedTurns(t *testing.T) {
 			}
 			kind, _ := event["type"].(string)
 			switch kind {
-			case "session", "start", "message_edited", "done", "error":
+			case "session", "user_message", "start", "message_edited", "done", "error":
 				order = append(order, kind)
 				events[kind] = event
 			}
 			return true
-		}, broker, active, incoming) {
+		}
+		var stream <-chan any
+		var unsubscribe func()
+		watch := func(id string) {
+			stream, unsubscribe = service.SubscribeSessionEvents(id)
+		}
+		if !controller.handleChatIncoming(ctx, record, watch, incoming) {
 			t.Fatal("controller stopped")
+		}
+		unsubscribe()
+		for event := range stream {
+			record(event)
 		}
 		if !slices.Equal(order, wantEvents) {
 			t.Fatalf("events = %v, want %v (%+v)", order, wantEvents, events)
@@ -112,10 +121,14 @@ func TestWSAdaptsChatAndEditToRecordedTurns(t *testing.T) {
 
 	first, initial := run(chatIncoming{
 		Type: "chat", SessionID: session.ID, ModelID: model.ID, Content: "internal prompt", DisplayContent: "visible prompt",
-	}, []string{"session", "start", "done"})
+	}, []string{"session", "user_message", "start", "done"})
 	start, err := time.Parse(time.RFC3339Nano, first["start"]["startedAt"].(string))
 	if err != nil || !start.Equal(initial[0].CreatedAt) || initial[0].Content != "visible prompt" || initial[1].Content != "answer: internal prompt" {
 		t.Fatalf("initial turn = %+v, start=%v (%v)", initial, start, err)
+	}
+	user := first["user_message"]
+	if user["messageId"] != initial[0].ID || user["content"] != initial[0].Content || user["seq"] != float64(initial[0].Seq) {
+		t.Fatalf("user message event = %+v, history = %+v", user, initial[0])
 	}
 
 	edited, after := run(chatIncoming{

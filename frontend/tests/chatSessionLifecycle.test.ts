@@ -74,6 +74,79 @@ async function select(store: ReturnType<typeof useChatStore>, id: string) {
   return socket
 }
 
+test('session broadcasts reconcile local prompts, add remote prompts and reload after a remote rollback', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'historyNav', async () => [])
+  const socket = await select(store, 'a')
+  await store.sendMessage('same prompt', 'model')
+  const submissionId = socket.sent.at(-1)?.submissionId
+  assert.ok(submissionId)
+  const createdAt = '2026-04-29T01:02:03Z'
+  const local = { messageId: 'saved-local', submissionId, content: 'same prompt', seq: 1, createdAt }
+  socket.emit('user_message', 'a', local)
+  socket.emit('user_message', 'a', local)
+  socket.emit('user_message', 'a', {
+    messageId: 'saved-remote', content: 'same prompt', seq: 2, createdAt,
+    attachments: [{ id: 'image', name: 'image.png', ext: 'png', sizeBytes: 5, mimeType: 'image/png', iconType: 'image', contentHash: 'hash' }],
+  })
+  socket.emit('user_message', 'b', { ...local, messageId: 'other-session' })
+  assert.deepEqual(store.messages.map(item => item.id), ['saved-local', 'saved-remote'])
+  assert.equal(store.messages[0]?.createdAt, createdAt)
+  assert.equal(store.messages[1]?.attachments?.[0]?.previewUrl, '/api/sessions/a/attachments/image')
+  assert.ok(store.historyNavItems.some(item => item.id === 'saved-remote'))
+  socket.emit('start', 'a')
+  socket.emit('start', 'a')
+  assert.equal(store.replyBatches.length, 1)
+  socket.emit('tool_call_start', 'a', {
+    toolCallId: 'question', toolName: 'ask_questions', requiresApproval: true,
+    params: { questions: JSON.stringify([{ id: 'q', question: 'Continue?', options: ['yes'] }]) },
+  })
+  assert.equal(store.pendingQuestions?.toolCallId, 'question')
+  socket.emit('tool_call_result', 'a', { toolCallId: 'question', status: 'completed' })
+  assert.equal(store.pendingQuestions, null)
+  socket.emit('done', 'a', { answer: 'answer', planId: 'plan', planBody: '# Plan' })
+  assert.equal(store.pendingPlanConfirmation?.planId, 'plan')
+  socket.emit('plan_status', 'b', { planId: 'plan', status: 'approved' })
+  assert.equal(store.pendingPlanConfirmation?.planId, 'plan')
+  socket.emit('plan_status', 'a', { planId: 'plan', status: 'approved' })
+  assert.equal(store.pendingPlanConfirmation, null)
+
+  const kept = { id: 'saved-local', sessionId: 'a', role: 'user', content: 'same prompt', seq: 1, createdAt } as const
+  histories.set('a', { messages: [kept], toolCallsByAssistantMessageId: {}, hasMore: false })
+  socket.emit('session_sync', 'b', { reason: 'rollback' })
+  assert.equal(store.messages.length, 3)
+  socket.emit('session_sync', 'a', { reason: 'rollback' })
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.deepEqual(store.messages.map(item => item.id), ['saved-local'])
+  assert.equal(store.replyBatches.length, 0)
+})
+
+test('reconnecting replays an active foreground turn into its original assistant bubble', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  let retry: (() => void) | undefined
+  Object.assign(window, { setTimeout: (callback: () => void) => { retry = callback; return 1 } })
+  const original = await select(store, 'a')
+  const user = { messageId: 'user-live', content: 'Live prompt', seq: 1, createdAt: '2026-04-29T01:00:00Z' }
+  original.emit('user_message', 'a', user)
+  original.emit('start', 'a')
+  original.emit('chunk', 'a', { content: 'partial' })
+  const assistantId = store.messages.at(-1)?.id
+  original.close()
+
+  assert.ok(retry)
+  retry()
+  const reconnected = MockWebSocket.instances.at(-1)!
+  reconnected.open()
+  reconnected.emit('user_message', 'a', user)
+  reconnected.emit('start', 'a')
+  reconnected.emit('chunk', 'a', { content: 'partial and complete' })
+  assert.deepEqual(store.messages.map(item => item.id), ['user-live', assistantId])
+  assert.equal(store.messages.at(-1)?.content, 'partial and complete')
+  assert.equal(store.replyBatches.length, 1)
+})
+
 async function mountNetworkNotice(t: TestContext, store: ReturnType<typeof useChatStore>) {
   const { useHomeNetworkNotice } = await server.ssrLoadModule('/src/composables/home/useHomeNetworkNotice.ts') as typeof import('../src/composables/home/useHomeNetworkNotice')
   const { i18n } = await server.ssrLoadModule('/src/i18n.ts') as typeof import('../src/i18n')
@@ -587,6 +660,7 @@ test('background questions, approvals, todos and plans survive navigation', asyn
   assert.deepEqual(store.pendingApprovalToolCallIds, ['shell'])
   store.submitQuestionAnswers('question', 'yes')
   assert.equal(a.sent.at(-1)?.type, 'tool_approve')
+  assert.equal(a.sent.at(-1)?.sessionId, 'a')
   assert.equal(a.sent.at(-1)?.answers, 'yes')
   await store.selectSession('b')
   a.emit('done', 'a', { answer: 'plan', planId: 'plan-a', planBody: '# Plan A' })

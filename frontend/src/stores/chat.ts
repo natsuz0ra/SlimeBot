@@ -56,6 +56,13 @@ export const useChatStore = defineStore('chat', () => {
       onBackgroundIdle: (id) => {
         if (currentSessionId.value !== id) sessionRuntimes.get(id)?.closeSocket()
       },
+      onSessionSync: (id) => {
+        const runtime = sessionRuntimes.get(id)
+        if (!runtime) return
+        runtime.historyRollbackRevision.value++
+        historyReloads.add(id)
+        void reloadSessionHistory(id)
+      },
     })
   }
 
@@ -63,6 +70,7 @@ export const useChatStore = defineStore('chat', () => {
   const chatViewActive = ref(false)
   let socketEnabled = false
   const unreadSessionIds = ref(new Set<string>())
+  const historyReloads = new Set<string>()
   const sessionRuntimes = shallowReactive(new Map<string, ReturnType<typeof createSessionRuntime>>())
   const draftRuntime = shallowRef(createSessionRuntime())
   const activeRuntime = computed(() => {
@@ -95,10 +103,28 @@ export const useChatStore = defineStore('chat', () => {
   function completeSession(id: string) {
     if (isSessionVisible(id)) unreadSessionIds.value.delete(id)
     else unreadSessionIds.value.add(id)
-    void refreshHistoryNav(id)
+    if (historyReloads.has(id)) void reloadSessionHistory(id)
+    else void refreshHistoryNav(id)
     if (currentSessionId.value !== id && !sessionRuntimes.get(id)?.backgroundTaskCount.value) {
       sessionRuntimes.get(id)?.closeSocket()
     }
+  }
+
+  async function reloadSessionHistory(id: string) {
+    const runtime = sessionRuntimes.get(id)
+    if (!runtime || runtime.waiting.value || runtime.rollingBackMessage.value) return
+    const revision = ++runtime.historyRollbackRevision.value
+    const history = await sessionAPI.history(id, { limit: INITIAL_HISTORY_PAGE_SIZE }).catch(() => undefined)
+    if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision || runtime.waiting.value) return
+    historyReloads.delete(id)
+    if (!history) return
+    runtime.messages.value = materializeHistory(id, history.messages)
+    runtime.resetSessionRuntimeState()
+    runtime.resetHistoryState()
+    runtime.clearContextUsage()
+    runtime.hasMoreHistory.value = history.hasMore
+    runtime.rebuildReplyBatchesFromHistory(id, history)
+    void refreshHistoryNav(id)
   }
 
   async function refreshHistoryNav(id: string) {
@@ -147,6 +173,7 @@ export const useChatStore = defineStore('chat', () => {
       runtime.closeSocket()
       sessionRuntimes.delete(id)
       sessionMetadata.delete(id)
+      historyReloads.delete(id)
     }
   }
 
@@ -158,6 +185,7 @@ export const useChatStore = defineStore('chat', () => {
     runtime?.closeSocket()
     sessionRuntimes.delete(id)
     sessionMetadata.delete(id)
+    historyReloads.delete(id)
     unreadSessionIds.value.delete(id)
     sessions.value = sessions.value.filter(session => session.id !== id)
   }
@@ -448,15 +476,15 @@ export const useChatStore = defineStore('chat', () => {
     loadingNewerMessages.value = true
     try {
       const latest = messages.value[messages.value.length - 1]
-      if (!latest || typeof latest.seq !== 'number') return false
-      const history = await sessionAPI.history(sessionId, {
-        limit: 50,
-        after: latest.createdAt,
-        afterSeq: latest.seq,
-      })
+      if (latest && typeof latest.seq !== 'number') return false
+      if (!latest && !fromBackgroundSnapshot) return false
+      const history = await sessionAPI.history(sessionId, latest
+        ? { limit: 50, after: latest.createdAt, afterSeq: latest.seq }
+        : { limit: INITIAL_HISTORY_PAGE_SIZE })
       if (currentSessionId.value !== sessionId || generation !== historyGeneration || revision !== runtime.historyRollbackRevision.value) return false
-      if (fromBackgroundSnapshot && (activeRuntime.value.waiting.value || messages.value[messages.value.length - 1]?.id !== latest.id)) return false
-      hasNewerHistory.value = history.hasMore
+      if (fromBackgroundSnapshot && (activeRuntime.value.waiting.value || messages.value[messages.value.length - 1]?.id !== latest?.id)) return false
+      if (latest) hasNewerHistory.value = history.hasMore
+      else hasMoreHistory.value = history.hasMore
       appendUniqueMessages(materializeHistory(sessionId, history.messages))
       mergeReplyBatchesFromHistory(sessionId, history, 'append')
       void refreshHistoryNav(sessionId)
@@ -536,7 +564,8 @@ export const useChatStore = defineStore('chat', () => {
     try {
       const uploaded = files.length > 0 ? (await sessionAPI.uploadAttachments(sessionId, files)).items || [] : []
       const acpAgentId = acpAgentIdFromEngine(modelId)
-      const sent = runtime.ws.send(trimmed, sessionId, modelId, uploaded.map((item) => item.id), thinkingLevel, usePlanMode, subagentModelId, acpAgentId)
+      const submissionId = createClientId()
+      const sent = runtime.ws.send(trimmed, sessionId, modelId, uploaded.map((item) => item.id), thinkingLevel, usePlanMode, subagentModelId, acpAgentId, submissionId)
       if (!sent) {
         runtime.waiting.value = false
         runtime.connectionError.value = 'socket is not connected'
@@ -544,7 +573,7 @@ export const useChatStore = defineStore('chat', () => {
         return false
       }
       runtime.messages.value.push({
-        id: createClientId(), sessionId, role: 'user', content: trimmed,
+        id: submissionId, clientSubmissionId: submissionId, sessionId, role: 'user', content: trimmed,
         attachments: toMessageAttachments(uploaded, files), createdAt: new Date().toISOString(),
       })
       setSessionACPBinding(sessionId, acpAgentId)
@@ -618,7 +647,7 @@ export const useChatStore = defineStore('chat', () => {
   function approveToolCall(toolCallId: string, approved: boolean) {
     const batch = replyBatches.value.find((group) => group.toolCalls.some((tc) => tc.toolCallId === toolCallId))
     if (batch) markToolApprovalDecision(batch.toolCalls, toolCallId, approved)
-    activeRuntime.value.ws.sendToolApproval(toolCallId, approved)
+    activeRuntime.value.ws.sendToolApproval(toolCallId, approved, undefined, currentSessionId.value)
   }
 
   function approveAllPendingToolCalls() {
@@ -639,7 +668,7 @@ export const useChatStore = defineStore('chat', () => {
     if (item) {
       item.status = 'executing'
     }
-    activeRuntime.value.ws.sendToolApproval(toolCallId, true, answers)
+    activeRuntime.value.ws.sendToolApproval(toolCallId, true, answers, currentSessionId.value)
     pendingQuestions.value = null
   }
 
@@ -653,7 +682,7 @@ export const useChatStore = defineStore('chat', () => {
     const nullAnswers = JSON.stringify(
       questions.map((q) => ({ questionId: q.id, selectedOption: -2, customAnswer: '' })),
     )
-    activeRuntime.value.ws.sendToolApproval(toolCallId, true, nullAnswers)
+    activeRuntime.value.ws.sendToolApproval(toolCallId, true, nullAnswers, currentSessionId.value)
     pendingQuestions.value = null
   }
 
@@ -662,6 +691,7 @@ export const useChatStore = defineStore('chat', () => {
     for (const runtime of sessionRuntimes.values()) runtime.closeSocket()
     sessionRuntimes.clear()
     sessionMetadata.clear()
+    historyReloads.clear()
     draftRuntime.value.closeSocket()
     draftRuntime.value = createSessionRuntime()
     unreadSessionIds.value.clear()
@@ -679,13 +709,6 @@ export const useChatStore = defineStore('chat', () => {
     if (pendingPlanConfirmation.value.sessionId !== sessionId) return
     planMode.value = false
     const visibleContent = displayContent.trim() || (i18n.global.t('planExecuteUserMessage') as string)
-    messages.value.push({
-      id: createClientId(),
-      sessionId,
-      role: 'user',
-      content: visibleContent,
-      createdAt: new Date().toISOString(),
-    })
     if (activeRuntime.value.ws.sendPlanApprove(planId, sessionId, modelId, visibleContent)) {
       activeRuntime.value.clearPromptSuggestion()
       waiting.value = true

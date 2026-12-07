@@ -69,7 +69,7 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 		}
 		state.modelUser = historyToChatMessages([]domain.Message{*user}, nil)[0]
 		state.userContent = strings.TrimSpace(user.Content)
-		state.userCreatedAt = user.CreatedAt
+		state.userMessage = user
 	} else {
 		state.attachments, err = s.resolveTurnAttachments(req.SessionID, req.AttachmentIDs)
 		if err != nil {
@@ -89,11 +89,11 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 		if err != nil {
 			return err
 		}
-		// Retain the bytes under their content hash so history can show them again after the turn.
+		state.userMessage = user
+		// Retain the bytes under their content hash so history and live viewers can show previews.
 		if err := s.uploads.Commit(state.attachments); err != nil {
 			logging.Warn("attachment_retain_failed", "session", req.SessionID, "err", err)
 		}
-		state.userCreatedAt = req.ReceivedAt
 	}
 
 	// Context and enabled MCP configuration can be loaded independently.

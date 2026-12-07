@@ -17,15 +17,18 @@ type wsSessionEvent struct {
 type wsSession struct{ wsSessionEvent }
 type wsStopping struct{ wsSessionEvent }
 type wsPlanStart struct{ wsSessionEvent }
+type wsSessionSync = chatsvc.SessionSyncEvent
 
 type wsPong struct {
 	Type string `json:"type"`
 }
 
 type wsError struct {
-	Type      string  `json:"type"`
-	SessionID *string `json:"sessionId,omitempty"`
-	Error     string  `json:"error"`
+	Type            string  `json:"type"`
+	SessionID       *string `json:"sessionId,omitempty"`
+	Error           string  `json:"error"`
+	RequestRejected bool    `json:"requestRejected,omitempty"`
+	SubmissionID    string  `json:"submissionId,omitempty"`
 }
 
 type wsStart struct {
@@ -57,6 +60,16 @@ type wsMessageEdited struct {
 	MessageID string `json:"messageId"`
 	Content   string `json:"content"`
 	CreatedAt string `json:"createdAt"`
+}
+
+type wsUserMessage struct {
+	wsSessionEvent
+	MessageID    string                     `json:"messageId"`
+	SubmissionID string                     `json:"submissionId,omitempty"`
+	Content      string                     `json:"content"`
+	CreatedAt    string                     `json:"createdAt"`
+	Seq          int64                      `json:"seq"`
+	Attachments  []domain.MessageAttachment `json:"attachments,omitempty"`
 }
 
 type wsSessionTitle struct {
@@ -204,7 +217,7 @@ type wsPlanBody struct {
 }
 
 type wsPlanStatus struct {
-	Type   string `json:"type"`
+	wsSessionEvent
 	PlanID string `json:"planId"`
 	Status string `json:"status"`
 }
@@ -267,6 +280,14 @@ func buildChatStartPayload(sessionID, turnID string, startedAt time.Time) wsStar
 
 func buildMessageEditedPayload(sessionID, messageID, content string, createdAt time.Time) wsMessageEdited {
 	return wsMessageEdited{wsSessionEvent{"message_edited", sessionID}, messageID, content, createdAt.Format(time.RFC3339Nano)}
+}
+
+func buildUserMessagePayload(msg domain.Message, submissionID string) wsUserMessage {
+	return wsUserMessage{
+		wsSessionEvent: wsSessionEvent{"user_message", msg.SessionID},
+		MessageID:      msg.ID, SubmissionID: submissionID, Content: msg.Content,
+		CreatedAt: msg.CreatedAt.Format(time.RFC3339Nano), Seq: msg.Seq, Attachments: msg.Attachments,
+	}
 }
 
 func buildChatDonePayload(sessionID string, result *chatsvc.ChatStreamResult, receivedAt, sentAt time.Time) wsDone {

@@ -14,6 +14,7 @@ import type {
   ToolCallResultData,
   ToolCallReviewData,
   ToolCallStartData,
+  UserMessageData,
 } from '../../../shared/chat-protocol/dispatch.js'
 import { isOpenToolStatus, parseContentMarkers, stripContentMarkers } from '../../../shared/chat-protocol/timeline.js'
 import {
@@ -30,6 +31,7 @@ import {
   startSubagentThinking,
 } from '../utils/liveReplyTimeline'
 import { applyEditedUserMessage } from '../utils/messageEditing'
+import { withAttachmentPreviews } from '../utils/attachmentPreviews'
 import {
   buildInterleavedTimeline,
   type AssistantReplyBatch,
@@ -74,6 +76,7 @@ export type ChatRuntimeChunkEvent =
 export type ChatRuntimeEvent =
   | ChatRuntimeChunkEvent
   | { type: 'start'; sessionId: string; meta?: ChatStartData; reuseBatchId?: string }
+  | { type: 'user_message'; sessionId: string; data: UserMessageData }
   | { type: 'steering' | 'steering_applied'; sessionId: string; data: SteeringData }
   | { type: 'message_edited'; data: MessageEditedData }
   | { type: 'done'; sessionId: string; answer?: string; meta?: ChatDoneData }
@@ -90,6 +93,7 @@ export type ChatRuntimeEvent =
   | { type: 'thinking_start' | 'thinking_done'; data: ThinkingEventData }
   | { type: 'plan_start' }
   | { type: 'plan_body'; content: string }
+  | { type: 'plan_status'; sessionId: string; planId: string; status: string }
 
 export interface ChatRuntimeReducerDeps {
   createId: () => string
@@ -193,6 +197,7 @@ function lastReplyText(timeline: AssistantReplyTimelineItem[]) {
 }
 
 function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { type: 'start' }>, deps: ChatRuntimeReducerDeps): ChatRuntimeState {
+  if (event.meta?.turnId && state.activeTurnId === event.meta.turnId && state.currentBatchId) return state
   if (event.reuseBatchId) {
     const existing = state.replyBatches.find(batch => batch.id === event.reuseBatchId)
     const assistant = existing && state.messages.find(message => message.id === existing.assistantMessageId)
@@ -205,6 +210,9 @@ function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
       batch.timeline = []
       batch.toolCalls = []
       batch.teamRuns = []
+      batch.finishedAt = undefined
+      batch.durationMs = undefined
+      next.pendingQuestions = null
       clearAssistantError(next, nextAssistant.id)
       next.currentBatchId = batch.id
       next.activeTurnId = event.meta?.turnId || ''
@@ -241,6 +249,38 @@ function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
   next.waiting = true
   next.streamingStarted = false
   return next
+}
+
+function reduceUserMessage(state: ChatRuntimeState, { sessionId, data }: Extract<ChatRuntimeEvent, { type: 'user_message' }>): ChatRuntimeState {
+  const known = state.messages.find(message => message.id === data.messageId)
+  if (known) {
+    if (known.seq !== undefined && known.createdAt) return state
+    return {
+      ...state,
+      messages: state.messages.map(message => message === known
+        ? { ...message, seq: message.seq ?? data.seq, createdAt: message.createdAt || data.createdAt }
+        : message),
+    }
+  }
+
+  const latestUser = [...state.messages].reverse().find(message => message.role === 'user')
+  const pending = latestUser && latestUser.seq === undefined && !state.failedUserMessageIds.has(latestUser.id) ? latestUser : undefined
+  const optimistic = pending && (data.submissionId
+    ? pending.clientSubmissionId === data.submissionId
+    : !pending.clientSubmissionId && pending.content === data.content)
+    ? pending
+    : undefined
+  const attachments = data.attachments?.map(file => ({
+    ...file,
+    previewUrl: optimistic?.attachments?.find(local => file.id && local.id === file.id)?.previewUrl,
+  })) ?? optimistic?.attachments
+  const persisted = withAttachmentPreviews<MessageItem>(sessionId, [{
+    id: data.messageId, sessionId, role: 'user', content: data.content, seq: data.seq, createdAt: data.createdAt, attachments,
+  }])[0]!
+  const messages = state.messages.slice()
+  const index = pending ? messages.indexOf(pending) : messages.length
+  messages.splice(index, optimistic ? 1 : 0, persisted)
+  return { ...state, messages }
 }
 
 function reduceDone(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { type: 'done' }>, deps: ChatRuntimeReducerDeps): ChatRuntimeState {
@@ -359,7 +399,8 @@ function reduceToolStart(state: ChatRuntimeState, data: ToolCallStartData, deps:
 }
 
 function reduceToolResult(state: ChatRuntimeState, data: ToolCallResultData, deps: ChatRuntimeReducerDeps): ChatRuntimeState {
-  return withCurrentBatch(state, (next, batch) => {
+  if (state.pendingQuestions?.toolCallId === data.toolCallId) state = { ...state, pendingQuestions: null }
+  return withCurrentBatch(state, (_next, batch) => {
     const item = batch.toolCalls.find(tool => tool.toolCallId === data.toolCallId)
     if (item) {
       item.status = data.status
@@ -372,9 +413,6 @@ function reduceToolResult(state: ChatRuntimeState, data: ToolCallResultData, dep
       if (data.subagentRunId) item.subagentRunId = data.subagentRunId
       if (data.teamRunId) item.teamRunId = data.teamRunId
       if (data.memberRunId) item.memberRunId = data.memberRunId
-      if (item.toolName === 'ask_questions' && (item.status === 'error' || item.status === 'rejected')) {
-        next.pendingQuestions = null
-      }
     }
     if (!data.parentToolCallId) {
       batch.timeline.push({ id: deps.createId(), kind: 'tool_result', toolCallId: data.toolCallId })
@@ -454,6 +492,13 @@ export function reduceChatRuntimeEvent(
   switch (event.type) {
     case 'start':
       return reduceStart(state, event, deps)
+    case 'user_message':
+      return reduceUserMessage(state, event)
+    case 'plan_status':
+      return event.status !== 'pending' && state.pendingPlanConfirmation?.planId === event.planId &&
+        state.pendingPlanConfirmation.sessionId === event.sessionId
+        ? { ...state, pendingPlanConfirmation: null }
+        : state
     case 'chunk':
     case 'thinking_chunk':
     case 'subagent_chunk':

@@ -134,7 +134,8 @@ func (s *ChatService) publishContextMaintenance(sessionID string, usage ContextU
 	if factory == nil {
 		return
 	}
-	callbacks := factory(sessionID, func(event any) bool { return background.publish(sessionID, event) })
+	callbacks, release := factory(sessionID, func(event any) bool { return background.publish(sessionID, event) })
+	defer release()
 	if callbacks.OnContextUsage != nil {
 		_ = callbacks.OnContextUsage(usage)
 	}

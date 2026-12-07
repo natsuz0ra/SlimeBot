@@ -35,6 +35,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   onSessionsChanged: () => Promise<void>
   onBackgroundSnapshot: (id: string) => void
   onBackgroundIdle: (id: string) => void
+  onSessionSync: (id: string) => void
 }) {
   const currentSessionId = ref(sessionId)
   const focusedMessageId = ref('')
@@ -47,7 +48,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const backgroundTasks = ref<Record<string, BackgroundTaskData>>({})
   const backgroundTaskList = computed(() => Object.values(backgroundTasks.value))
   const backgroundTaskCount = computed(() => backgroundTaskList.value.length)
-  const backgroundTurnBatches = new Map<string, string>()
+  const turnBatches = new Map<string, string>()
   const activeTurnId = ref('')
   const waiting = ref(false)
   const streamingStarted = ref(false)
@@ -86,6 +87,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const pendingQuestions = ref<ChatRuntimeState['pendingQuestions']>(null)
 
   const ws = new ChatSocket()
+  let reconnecting = false
   let bufferedChunks: ChatRuntimeChunkEvent[] = []
   let bufferedChunkFrame: number | null = null
 
@@ -129,7 +131,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   function resetSessionRuntimeState() {
     flushBufferedChunks()
-    backgroundTurnBatches.clear()
+    turnBatches.clear()
     replyBatches.value = []
     currentBatchId.value = ''
     assistantErrorIds.value.clear()
@@ -172,7 +174,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       messages.value = keptMessages
       replyBatches.value = rolledBack?.replyBatches ?? replyBatches.value.filter((batch) => keptIds.has(batch.assistantMessageId))
       currentBatchId.value = ''
-      backgroundTurnBatches.clear()
+      turnBatches.clear()
       pendingEditMessageId.value = ''
       pendingPlanConfirmation.value = null
       pendingQuestions.value = null
@@ -467,10 +469,6 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     return true
   }
 
-  function clearActiveBackgroundTurn() {
-    backgroundTurnBatches.delete(activeTurnId.value)
-  }
-
   function connectSocket() {
     if (connectionRequested.value) return
     connectionRequested.value = true
@@ -478,15 +476,30 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       onSession: (id) => {
         if (!currentSessionId.value) currentSessionId.value = id
       },
+      onUserMessage: (data, sessionId) => {
+        if (sessionId !== currentSessionId.value) return
+        applyRuntimeEvent({ type: 'user_message', data, sessionId })
+        if (!historyNavItems.value.some(item => item.id === data.messageId)) {
+          const message = messages.value.find(item => item.id === data.messageId)
+          historyNavItems.value.push({
+            id: data.messageId, content: data.content, seq: data.seq, createdAt: data.createdAt, attachments: message?.attachments,
+          })
+        }
+      },
+      onSessionSync: (_reason, sessionId) => {
+        if (sessionId !== currentSessionId.value || rollingBackMessage.value) return
+        pendingPlanConfirmation.value = null
+        callbacks.onSessionSync(sessionId)
+      },
       onStart: (sessionId, meta) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
-        const knownBatchId = meta?.background && meta.turnId ? backgroundTurnBatches.get(meta.turnId) : undefined
+        const knownBatchId = meta?.turnId ? turnBatches.get(meta.turnId) : undefined
         const knownBatch = knownBatchId ? replyBatches.value.find(batch => batch.id === knownBatchId) : undefined
         const reuseBatchId = knownBatch && messages.value.some(message => message.id === knownBatch.assistantMessageId) ? knownBatchId : undefined
-        applyRuntimeEvent({ type: 'start', sessionId, meta, reuseBatchId })
+        if (!applyRuntimeEvent({ type: 'start', sessionId, meta, reuseBatchId })) return
         clearPromptSuggestion()
         if (!reuseBatchId) clearRuntimeTodos()
-        if (meta?.background && meta.turnId) backgroundTurnBatches.set(meta.turnId, currentBatchId.value)
+        if (meta?.turnId) turnBatches.set(meta.turnId, currentBatchId.value)
       },
       onBackgroundError: (error, sessionId) => {
         if (sessionId === currentSessionId.value) connectionError.value = error
@@ -508,7 +521,9 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
             .filter(task => !TERMINAL_BACKGROUND_STATUSES.has(task.status))
             .map(task => [task.taskId, task]),
         )
-        if (sessionId && !waiting.value) callbacks.onBackgroundSnapshot(sessionId)
+        if (sessionId && reconnecting) callbacks.onSessionSync(sessionId)
+        else if (sessionId && !waiting.value) callbacks.onBackgroundSnapshot(sessionId)
+        reconnecting = false
       },
       onBackgroundTask: (task, sessionId) => {
         if (sessionId !== currentSessionId.value) return
@@ -535,6 +550,13 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       onMessageEdited: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
         if (applyRuntimeEvent({ type: 'message_edited', data })) {
+          const navIndex = historyNavItems.value.findIndex(item => item.id === data.messageId)
+          const navItem = historyNavItems.value[navIndex]
+          if (navItem) {
+            historyNavItems.value = [...historyNavItems.value.slice(0, navIndex), {
+              ...navItem, content: data.content, createdAt: data.createdAt || navItem.createdAt,
+            }]
+          }
           clearContextUsage()
           clearRuntimeTodos()
           clearPromptSuggestion()
@@ -556,7 +578,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       onDone: async (sessionId, answer, meta) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
         clearContextCompactionStatus()
-        clearActiveBackgroundTurn()
+        turnBatches.delete(activeTurnId.value)
         applyRuntimeEvent({ type: 'done', sessionId, answer, meta })
         if (meta?.skillLearning) {
           const key = meta.skillLearning.status === 'completed' ? 'skillLearningCompleted' : 'skillLearningFailed'
@@ -567,10 +589,17 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         callbacks.onCompleted(sessionId)
         void callbacks.onSessionsChanged().catch(() => {})
       },
-      onError: (error, sessionId) => {
+      onError: (error, sessionId, rejection) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
+        if (rejection) {
+          if (rejection.submissionId) markFailedUserMessage(rejection.submissionId)
+          if (activeTurnId.value) {
+            connectionError.value = error
+            return
+          }
+        }
         clearContextCompactionStatus()
-        clearActiveBackgroundTurn()
+        turnBatches.delete(activeTurnId.value)
         applyRuntimeEvent({ type: 'error', sessionId, error })
         clearPromptSuggestion()
         connectionError.value = error
@@ -591,6 +620,10 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       onToolCallResult: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
         applyRuntimeEvent({ type: 'tool_call_result', data })
+      },
+      onPlanStatus: (planId, status, sessionId) => {
+        if (!sessionId || sessionId !== currentSessionId.value) return
+        applyRuntimeEvent({ type: 'plan_status', sessionId, planId, status })
       },
       onSubagentStart: (data, sessionId) => {
         if (!sessionId || sessionId !== currentSessionId.value) return
@@ -655,7 +688,6 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onSocketError: (error) => {
         if (!contextCompacting.value) clearContextCompactionStatus()
-        clearActiveBackgroundTurn()
         applyRuntimeEvent({ type: 'connection_closed', error })
         pendingEditMessageId.value = ''
         connectionError.value = error
@@ -664,7 +696,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       onClose: () => {
         if (!connectionRequested.value) return
         if (!contextCompacting.value) clearContextCompactionStatus()
-        clearActiveBackgroundTurn()
+        reconnecting = true
         applyRuntimeEvent({ type: 'connection_closed' })
         clearRuntimeTodos()
       },

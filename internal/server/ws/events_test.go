@@ -63,6 +63,11 @@ func TestChatWSEventsMatchGolden(t *testing.T) {
 	events["error"] = wsError{Type: "error", Error: "Invalid message format."}
 	events["error_with_empty_session"] = wsError{Type: "error", SessionID: new(""), Error: "sessionId is required"}
 	events["message_edited"] = buildMessageEditedPayload(sid, "message-1", "edited", started)
+	events["user_message"] = buildUserMessagePayload(domain.Message{
+		SessionID: sid, ID: "message-1", Content: "hello", CreatedAt: started, Seq: 1,
+		Attachments: []domain.MessageAttachment{{Name: "note.txt", Ext: "txt", SizeBytes: 5, MimeType: "text/plain", IconType: "text"}},
+	}, "submission-1")
+	events["session_sync"] = wsSessionSync{Type: "session_sync", SessionID: sid, Reason: "rollback"}
 	callbacks.OnTitleGenerated(sid, "Review")
 	capture("session_title", nil)
 	callbacks.OnPromptSuggestion(sid, "Commit these changes in logical batches")
@@ -121,7 +126,7 @@ func TestChatWSEventsMatchGolden(t *testing.T) {
 	capture("plan_start", callbacks.OnPlanStart())
 	capture("plan_chunk", callbacks.OnPlanChunk("# "))
 	capture("plan_body", callbacks.OnPlanBody("# Plan"))
-	events["plan_status"] = wsPlanStatus{Type: "plan_status", PlanID: "plan-1", Status: "approved"}
+	events["plan_status"] = wsPlanStatus{wsSessionEvent{"plan_status", sid}, "plan-1", "approved"}
 	capture("todo_update", callbacks.OnTodoUpdate(chatsvc.TodoUpdate{
 		Items: []chatsvc.TodoItem{{ID: "inspect", Content: "Inspect flow", Status: "in_progress"}}, Note: "working",
 	}))

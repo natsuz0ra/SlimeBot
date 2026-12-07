@@ -151,6 +151,11 @@ type HTTPController struct {
 
 	browserSessionDiscard func(string) error
 	forgetTurnLearning    func(string)
+	publishSessionSync    func(string, string)
+}
+
+func (h *HTTPController) SetSessionSyncPublisher(publish func(string, string)) {
+	h.publishSessionSync = publish
 }
 
 func (h *HTTPController) SetPlatformManager(manager *platforms.Manager) {

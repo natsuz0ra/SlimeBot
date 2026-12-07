@@ -748,9 +748,9 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     dispatch({ type: "TIMELINE_WINDOW_DELTA", delta: page });
   }, [loadOlderHistory]);
 
-  const resyncSessionHistory = useCallback((sessionId: string) => {
+  const resyncSessionHistory = useCallback((sessionId: string, afterReconnect = false) => {
     invalidateSessionRequests();
-    void syncSessionHistory(sessionId, true);
+    void syncSessionHistory(sessionId, afterReconnect);
   }, [invalidateSessionRequests, syncSessionHistory]);
 
   const openMessageEditMenu = useCallback(async () => {
@@ -1178,11 +1178,12 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     }
 
     invalidateSessionRequests();
-    dispatch({ type: "APPEND_ENTRY", entry: { kind: "user", content, createdAt: new Date().toISOString() } } as AppAction);
+    const submissionId = randomUUID();
+    dispatch({ type: "APPEND_ENTRY", entry: { kind: "user", content, createdAt: new Date().toISOString(), clientSubmissionId: submissionId } });
     dispatch({ type: "STREAM_START", prompt: content });
 
     const sendToSocket = (sid: string): boolean => {
-      return socketRef.current?.send(content, sid, state.modelId, state.thinkingLevel, state.planMode, state.subagentModelId) || false;
+      return socketRef.current?.send(content, sid, state.modelId, state.thinkingLevel, state.planMode, state.subagentModelId, submissionId) || false;
     };
 
     if (!sessionId) {
@@ -1410,6 +1411,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     refreshSessionName,
     invalidateSessionRequests,
     resyncSessionHistory,
+    messageEditPending,
     applyTerminalTitle,
     onBackgroundCountChange: setBackgroundTaskCount,
   });
@@ -1736,7 +1738,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
             const cancelAnswers = JSON.stringify(
               state.qaQuestions.map((q: { id: string }) => ({ questionId: q.id, selectedOption: -2, customAnswer: "" })),
             );
-            socketRef.current?.sendToolApproval(state.qaToolCallId, true, cancelAnswers);
+            socketRef.current?.sendToolApproval(state.qaToolCallId, true, cancelAnswers, state.sessionId);
             dispatch({ type: "CLEAR_QA" } as AppAction);
           }}
           columns={width}

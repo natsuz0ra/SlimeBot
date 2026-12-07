@@ -37,8 +37,10 @@ export type ChatEventHandlers = {
   onSessionTitle?: (title: string, sessionId?: string) => void
   onPromptSuggestion?: (suggestion: string, sessionId?: string) => void
   onDone?: (sessionId?: string, answer?: string, meta?: ChatDoneData) => void
-  onError?: (error: string, sessionId?: string) => void
+  onError?: (error: string, sessionId?: string, rejection?: { submissionId?: string }) => void
   onMessageEdited?: (data: MessageEditedData, sessionId?: string) => void
+  onUserMessage?: (data: UserMessageData, sessionId: string) => void
+  onSessionSync?: (reason: string, sessionId: string) => void
   onToolCallStart?: (data: ToolCallStartData, sessionId?: string) => void
   onToolCallReview?: (data: ToolCallReviewData, sessionId?: string) => void
   onToolApprovalRequired?: (data: ToolApprovalRequiredData, sessionId?: string) => void
@@ -58,11 +60,13 @@ export type ChatEventHandlers = {
   onTodoUpdate?: (data: TodoUpdateData, sessionId?: string) => void
   onContextUsage?: (data: ContextUsageData, sessionId?: string) => void
   onContextCompacted?: (data: ContextUsageData, sessionId?: string) => void
-  onPlanStatus?: (planId: string, status: string) => void
+  onPlanStatus?: (planId: string, status: string, sessionId?: string) => void
   onStopping?: (sessionId?: string) => void
   onProtocolError?: (diagnostic: ChatWSDiagnostic) => void
   acceptSession?: (sessionId: string) => boolean
 }
+
+export type UserMessageData = Omit<Extract<ChatWSEvent, { type: 'user_message' }>, 'type' | 'sessionId'>
 
 export interface MessageEditedData {
   messageId: string
@@ -364,6 +368,15 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
     case 'message_edited':
       handlers.onMessageEdited?.({ messageId: data.messageId, content: data.content, createdAt: data.createdAt }, sid)
       break
+    case 'user_message':
+      handlers.onUserMessage?.({
+        messageId: data.messageId, submissionId: data.submissionId, content: data.content,
+        createdAt: data.createdAt, seq: data.seq, attachments: data.attachments,
+      }, data.sessionId)
+      break
+    case 'session_sync':
+      handlers.onSessionSync?.(data.reason, data.sessionId)
+      break
     case 'done':
       handlers.onDone?.(sid, data.answer, {
         isInterrupted: data.isInterrupted, isStopPlaceholder: data.isStopPlaceholder,
@@ -372,7 +385,8 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
       })
       break
     case 'error':
-      handlers.onError?.(data.error || 'unknown error', sid)
+      if (data.requestRejected) handlers.onError?.(data.error || 'unknown error', sid, { submissionId: data.submissionId })
+      else handlers.onError?.(data.error || 'unknown error', sid)
       break
     case 'team_start':
       handlers.onTeamStart?.(normalizeTeamRun(data), sid)
@@ -440,7 +454,7 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
       handlers.onPlanBody?.(data.content, sid)
       break
     case 'plan_status':
-      handlers.onPlanStatus?.(data.planId, data.status)
+      handlers.onPlanStatus?.(data.planId, data.status, sid)
       break
     case 'context_usage': {
       const usage = normalizeContextUsage(data, sid)

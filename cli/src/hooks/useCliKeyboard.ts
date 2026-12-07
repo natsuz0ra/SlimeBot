@@ -299,7 +299,7 @@ export function useCliKeyboard({
 
     if (state.view === "approval") {
       const settleApproval = (toolCallId: string, approved: boolean) => {
-        socketRef.current?.sendToolApproval(toolCallId, approved);
+        socketRef.current?.sendToolApproval(toolCallId, approved, undefined, state.sessionId);
         dispatch({
           type: "UPSERT_TOOL_ENTRY",
           entry: {
@@ -342,7 +342,6 @@ export function useCliKeyboard({
       }
       if (key.return) {
         const displayContent = "Execute this plan";
-        dispatch({ type: "APPEND_ENTRY", entry: { kind: "user", content: displayContent } });
         socketRef.current?.sendPlanApprove(
           state.pendingPlanId, state.sessionId, state.modelId, displayContent,
         );
@@ -405,7 +404,7 @@ export function useCliKeyboard({
         if (key.return) {
           const action = getQuestionAnswerConfirmEnterAction(state);
           if (action === "submit") {
-            socketRef.current?.sendToolApproval(state.qaToolCallId, true, JSON.stringify(state.qaAnswers));
+            socketRef.current?.sendToolApproval(state.qaToolCallId, true, JSON.stringify(state.qaAnswers), state.sessionId);
             dispatch({ type: "CLEAR_QA" });
           } else if (action) {
             dispatch(action);
@@ -418,7 +417,7 @@ export function useCliKeyboard({
         }
       }
       if (key.escape) {
-        socketRef.current?.sendToolApproval(state.qaToolCallId, true, cancelAnswers(state));
+        socketRef.current?.sendToolApproval(state.qaToolCallId, true, cancelAnswers(state), state.sessionId);
         dispatch({ type: "CLEAR_QA" });
       }
       return;

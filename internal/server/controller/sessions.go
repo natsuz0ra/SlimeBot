@@ -282,6 +282,9 @@ func (h *HTTPController) RollbackSessionMessage(c WebContext) {
 		h.acpClient.ForgetSession(sessionID)
 	}
 	h.sweepSessionAttachments(c.Request().Context(), sessionID)
+	if h.publishSessionSync != nil {
+		h.publishSessionSync(sessionID, "rollback")
+	}
 	c.JSON(http.StatusOK, struct {
 		MessageID string `json:"messageId"`
 		Content   string `json:"content"`

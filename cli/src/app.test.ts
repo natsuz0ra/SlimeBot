@@ -721,6 +721,9 @@ test("Ink chat puts context at the bottom and removes conversation content from 
   t.mock.method(APIClient.prototype, "searchWorkspaceFiles", async () => ["layout-file.ts"]);
   t.mock.method(APIClient.prototype, "createSession", async () => session);
   t.mock.method(APIClient.prototype, "listSessions", async () => ({ sessions: [session], total: 1 }));
+  const reloadHistory = t.mock.method(APIClient.prototype, "getSessionMessages", async () => ({
+    messages: [{ id: "kept", sessionId: session.id, role: "user" as const, content: "Kept history", seq: 1, createdAt: session.updatedAt }],
+  }));
   let socketHandlers: WSHandlers | undefined;
   t.mock.method(CLISocket.prototype, "connect", (_url: string, _token: string, handlers: WSHandlers) => {
     socketHandlers = handlers;
@@ -829,7 +832,9 @@ test("Ink chat puts context at the bottom and removes conversation content from 
     socketHandlers?.onDone?.(session.id, undefined, { planId: "plan", planBody: "Test plan" });
     await delay(60);
     assertConversationDialog(/Plan Generated/);
-    await press("\x1b");
+    socketHandlers?.onPlanStatus?.("plan", "approved", session.id);
+    await delay(60);
+    assert.doesNotMatch(frame, /Plan Generated/);
     socketHandlers?.onToolCallStart?.({
       toolCallId: "question", toolName: "ask_questions", command: "", requiresApproval: true,
       params: { questions: JSON.stringify([{ id: "question", question: "Pick a format", options: ["Text"] }]) },
@@ -844,6 +849,11 @@ test("Ink chat puts context at the bottom and removes conversation content from 
     const narrowLines = frame.split("\n");
     assert.match(narrowLines.at(-2)!, /^CTX \[████░░░░\] 50%$/, frame);
     assert.match(narrowLines.at(-1)!, /^Tools\+ · Thinking$/, frame);
+    socketHandlers?.onSessionSync?.("rollback", session.id);
+    await delay(60);
+    assert.equal(reloadHistory.mock.callCount(), 1);
+    assert.match(frame, /Kept history/);
+    assert.doesNotMatch(frame, /Timeline marker|Session history refreshed/);
   } finally {
     if (originalColumns) Object.defineProperty(process.stdout, "columns", originalColumns);
     else Reflect.deleteProperty(process.stdout, "columns");

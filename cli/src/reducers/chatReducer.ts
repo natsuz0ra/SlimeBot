@@ -13,6 +13,8 @@ const SOCKET_INTERRUPTION = "WebSocket connection interrupted.";
 
 function clearTurnStats() {
   return {
+    turnId: undefined,
+    disconnectedTurn: undefined,
     turnStartedAt: undefined,
     turnWaitingPhraseIndex: undefined,
     turnTimelineStart: 0,
@@ -136,11 +138,20 @@ function finalizeOpenRuntimeEntries(entries: TimelineEntry[], error = "Execution
 export function chatReducer(state: AppState, action: AppAction): AppState | null {
   switch (action.type) {
     case "STREAM_START": {
-      // The server acknowledges a locally started turn with a second start event.
-      if (state.streaming) return state;
+      if (state.streaming) {
+        return action.turnId && !state.turnId
+          ? { ...state, turnId: action.turnId, turnStartedAt: action.startedAt ?? state.turnStartedAt }
+          : state;
+      }
+      const timeline = state.disconnectedTurn?.id === action.turnId && state.disconnectedTurn
+        ? state.timeline.slice(0, state.disconnectedTurn.timelineStart)
+        : state.timeline;
       const waitingPhraseIndex = pickWaitingPhraseIndex(state.lastWaitingPhraseIndex);
       return {
         ...state,
+        timeline,
+        turnId: action.turnId,
+        disconnectedTurn: undefined,
         streaming: true,
         assistantWaiting: true,
         liveAssistant: "",
@@ -148,7 +159,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         turnStartedAt: action.startedAt ?? Date.now(),
         turnWaitingPhraseIndex: waitingPhraseIndex,
         lastWaitingPhraseIndex: waitingPhraseIndex,
-        turnTimelineStart: state.timeline.length,
+        turnTimelineStart: timeline.length,
         turnTokenEstimate: estimateTokens(action.prompt ?? ""),
         turnThoughtDurationMs: undefined,
       };
@@ -202,6 +213,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         planReceived: false,
         ...clearTurnStats(),
         ...(disconnected ? {
+          disconnectedTurn: state.turnId ? { id: state.turnId, timelineStart: state.turnTimelineStart } : state.disconnectedTurn,
           ...clearPendingApprovals(),
           ...clearQuestionAnswer(),
           view: state.view === "approval" || state.view === "question-answer" ? "chat" : state.view,
@@ -312,6 +324,33 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         turnTokenEstimate: estimateTurnTokens(state, entry),
       };
     }
+    case "USER_MESSAGE": {
+      if (state.timeline.some(entry => entry.messageId === action.messageId)) return state;
+      const latestUser = [...state.timeline].reverse().find(entry => entry.kind === "user");
+      const pending = latestUser && !latestUser.messageId ? latestUser : undefined;
+      const matches = pending && (action.submissionId
+        ? pending.clientSubmissionId === action.submissionId
+        : !pending.clientSubmissionId && pending.content === action.content);
+      const entry = { kind: "user" as const, messageId: action.messageId, content: action.content, createdAt: action.createdAt };
+      const timeline = state.timeline.slice();
+      const index = pending ? timeline.indexOf(pending) : timeline.length;
+      timeline.splice(index, matches ? 1 : 0, entry);
+      return { ...state, timeline };
+    }
+    case "MESSAGE_EDITED": {
+      const index = state.timeline.findIndex(entry => entry.kind === "user" && entry.messageId === action.messageId);
+      const user = state.timeline[index];
+      if (!user) return state;
+      return {
+        ...state,
+        timeline: [...state.timeline.slice(0, index), { ...user, content: action.content, createdAt: action.createdAt ?? user.createdAt }],
+        contextUsage: null,
+        pendingPlanId: "",
+        pendingPlanContent: "",
+        view: state.view === "plan-confirm" ? "chat" : state.view,
+        ...clearRuntimeTodos(),
+      };
+    }
     case "RESET_SESSION":
       return {
         ...state,
@@ -387,6 +426,10 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
       };
     }
     case "REMOVE_PENDING_APPROVAL": {
+      if (state.qaToolCallId === action.toolCallId) {
+        return { ...state, ...clearQuestionAnswer(), view: state.view === "question-answer" ? "chat" : state.view };
+      }
+      if (!state.pendingApprovals.some(item => item.toolCallId === action.toolCallId)) return state;
       const pendingApprovals = state.pendingApprovals.filter(item => item.toolCallId !== action.toolCallId);
       const settledStatus = action.approved === undefined ? undefined : action.approved ? "approved" as const : "rejected" as const;
       const approvalReviewItems = settledStatus
@@ -533,7 +576,12 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
     case "SET_PLAN_MODIFY_INPUT":
       return { ...state, planModifyInput: action.value };
     case "CLEAR_PLAN_CONFIRMATION":
-      return { ...state, view: "chat", pendingPlanId: "", pendingPlanContent: "", planConfirmCursor: 0, planModifyInput: "" };
+      if (action.planId && state.pendingPlanId !== action.planId) return state;
+      return {
+        ...state,
+        view: state.view === "plan-confirm" ? "chat" : state.view,
+        pendingPlanId: "", pendingPlanContent: "", planConfirmCursor: 0, planModifyInput: "",
+      };
     case "PLAN_START": {
       const entries = [...state.timeline];
       if (state.liveAssistant.trim()) entries.push({ kind: "assistant", content: state.liveAssistant });

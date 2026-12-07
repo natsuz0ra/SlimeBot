@@ -32,6 +32,7 @@ export type ChatSearchScope = 'all' | 'titles' | 'messages'
 export interface ChatSearchResponse { hits: ChatSearchHit[]; hasMore: boolean }
 
 export interface MessageItem {
+  clientSubmissionId?: string
   id: string
   sessionId: string
   role: 'user' | 'assistant' | 'system'

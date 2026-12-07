@@ -412,6 +412,7 @@ func wireHTTPController(core *Core) *controller.HTTPController {
 		core.ChatUpload,
 	)
 	httpController.SetChatContextUsageService(core.ChatService)
+	httpController.SetSessionSyncPublisher(core.ChatService.PublishSessionSync)
 	httpController.SetFileCheckpointService(core.ChatService)
 	httpController.SetSessionWorkbenchService(core.SessionService)
 	httpController.SetACPServices(core.ACPConfigService, core.ACPClient, core.ChatService.ResetACPSession)

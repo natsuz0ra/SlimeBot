@@ -57,12 +57,12 @@ export class ChatSocket {
     this.openSocket()
   }
 
-  send(content: string, sessionId: string, modelId: string, attachmentIds?: string[], thinkingLevel?: string, planMode?: boolean, subagentModelId?: string, acpAgentId?: string) {
+  send(content: string, sessionId: string, modelId: string, attachmentIds?: string[], thinkingLevel?: string, planMode?: boolean, subagentModelId?: string, acpAgentId?: string, submissionId?: string) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       this.handlers?.onSocketError?.('socket is not connected')
       return false
     }
-    this.ws.send(JSON.stringify({ type: 'chat', content, sessionId, modelId, attachmentIds: attachmentIds || [], thinkingLevel: thinkingLevel || 'off', planMode: !!planMode, subagentModelId: subagentModelId || '', acpAgentId: acpAgentId || '' }))
+    this.ws.send(JSON.stringify({ type: 'chat', content, sessionId, modelId, attachmentIds: attachmentIds || [], thinkingLevel: thinkingLevel || 'off', planMode: !!planMode, subagentModelId: subagentModelId || '', acpAgentId: acpAgentId || '', submissionId }))
     return true
   }
 
@@ -102,12 +102,12 @@ export class ChatSocket {
     return true
   }
 
-  sendToolApproval(toolCallId: string, approved: boolean, answers?: string) {
+  sendToolApproval(toolCallId: string, approved: boolean, answers?: string, sessionId?: string) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       this.handlers?.onSocketError?.('socket is not connected')
       return false
     }
-    const payload: Record<string, unknown> = { type: 'tool_approve', toolCallId, approved }
+    const payload: Record<string, unknown> = { type: 'tool_approve', toolCallId, approved, sessionId }
     if (answers) payload.answers = answers
     this.ws.send(JSON.stringify(payload))
     return true

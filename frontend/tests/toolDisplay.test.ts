@@ -74,6 +74,15 @@ test('buildLightweightToolDisplay summarizes activity without output body', () =
   assert.equal(JSON.stringify(display).includes('do not show'), false)
 })
 
+test('session search groups as lightweight history activity', () => {
+  const item = tool({ toolName: 'session_search', command: 'search', params: { session_id: 'past-chat' } })
+
+  assert.equal(getToolCallLabel(item.toolName, key => key), 'toolSessionSearch')
+  assert.equal(buildLightweightToolDisplay(item)?.kind, 'search')
+  assert.equal(buildLightweightToolDisplay(item)?.target, 'past-chat')
+  assert.equal(buildLightweightToolDisplay({ ...item, params: { query: '工作区' } })?.target, '工作区')
+})
+
 test('buildLightweightToolDisplay hides web_extract failure body', () => {
   const display = buildLightweightToolDisplay(tool({
     toolName: 'web_extract',

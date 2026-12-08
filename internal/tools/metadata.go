@@ -77,6 +77,14 @@ var metadataByTool = map[string]ToolMetadata{
 		Name:              "web_search",
 		AllowedInPlanMode: true,
 	},
+	constants.SessionSearchTool: {
+		Name:                 constants.SessionSearchTool,
+		StableName:           true,
+		DefaultCommand:       "search",
+		AllowedInPlanMode:    true,
+		ApprovalSensitive:    false,
+		HistoricalStableName: true,
+	},
 	"web_extract": {
 		Name:              "web_extract",
 		AllowedInPlanMode: true,

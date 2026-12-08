@@ -30,6 +30,7 @@ type AgentService struct {
 	providerFactory         *llmsvc.Factory
 	mcp                     *mcp.Manager
 	memory                  *memorysvc.Service
+	sessionSearch           tools.SessionSearchStore
 	computer                tools.ComputerService
 	browser                 tools.BrowserService
 	htmlRenders             *tools.HTMLRenderStore
@@ -252,6 +253,9 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	}
 	if !memoryToolsEnabled {
 		defs = filterToolDefsByToolName(defs, constants.MemoryToolName)
+	}
+	if a.sessionSearch == nil {
+		defs = filterToolDefsByToolName(defs, constants.SessionSearchTool)
 	}
 	if !browserAvailable {
 		defs = filterToolDefsByToolName(defs, "browser")

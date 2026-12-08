@@ -185,6 +185,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		SkillRuntime:         skillRuntime,
 		SkillLearning:        skillLearning,
 		Memory:               memoryService,
+		SessionSearch:        repo,
 		Computer:             computerService,
 		Schedule:             scheduleService,
 		Usage:                usageService,

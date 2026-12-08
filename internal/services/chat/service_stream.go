@@ -95,7 +95,7 @@ func (s *ChatService) newChatTurn(req ChatTurnRequest, state *chatTurnState, cal
 	return &chatTurn{
 		request:  req,
 		state:    state,
-		recorder: &TurnRecorder{store: s.store, sessionID: req.SessionID, requestID: req.RequestID, thinkings: make(map[thinkingScope]string)},
+		recorder: &TurnRecorder{store: s.store, sessionID: req.SessionID, requestID: req.RequestID},
 		sink:     sink,
 		events:   sink.adapt(callbacks),
 	}
@@ -283,14 +283,60 @@ func (s *ChatService) executeChatTurn(ctx context.Context, turn *chatTurn) (*cha
 	var streamMu sync.Mutex
 	streamStart := time.Now()
 	var firstTokenAt time.Time
+	type streamPosition struct {
+		answer, narration, planBody int
+		firstTokenAt                time.Time
+	}
+	var attemptStart *streamPosition
+	markAttemptStart := func() {
+		if attemptStart == nil {
+			attemptStart = &streamPosition{
+				accumulator.answerBuilder.Len(), accumulator.narrationBuilder.Len(), accumulator.planBodyBuilder.Len(), firstTokenAt,
+			}
+		}
+	}
 
 	callbacks := events
 	callbacks.turnRecordingError = recorder.failure
+	callbacks.OnModelStepDone = func(meta AgentEventMeta) error {
+		if meta.ParentToolCallID == "" && meta.SubagentRunID == "" {
+			streamMu.Lock()
+			attemptStart = nil
+			streamMu.Unlock()
+		}
+		if events.OnModelStepDone != nil {
+			return events.OnModelStepDone(meta)
+		}
+		return nil
+	}
+	callbacks.OnModelRetry = func(event ModelRetryEvent) error {
+		if event.DiscardThinking {
+			if err := recorder.discardThinking(ctx, event.Meta); err != nil {
+				return err
+			}
+		}
+		if event.ResetStream && event.Meta.ParentToolCallID == "" && event.Meta.SubagentRunID == "" {
+			streamMu.Lock()
+			if attemptStart != nil {
+				accumulator.answerBuilder.Truncate(attemptStart.answer)
+				accumulator.narrationBuilder.Truncate(attemptStart.narration)
+				accumulator.planBodyBuilder.Truncate(attemptStart.planBody)
+				firstTokenAt = attemptStart.firstTokenAt
+				attemptStart = nil
+			}
+			streamMu.Unlock()
+		}
+		if events.OnModelRetry != nil {
+			return events.OnModelRetry(event)
+		}
+		return nil
+	}
 	callbacks.OnChunk = func(chunk string) error {
 		if chunk == "" {
 			return nil
 		}
 		streamMu.Lock()
+		markAttemptStart()
 		if firstTokenAt.IsZero() {
 			firstTokenAt = time.Now()
 		}
@@ -362,6 +408,7 @@ func (s *ChatService) executeChatTurn(ctx context.Context, turn *chatTurn) (*cha
 		}
 		if meta.ParentToolCallID == "" && meta.SubagentRunID == "" {
 			streamMu.Lock()
+			markAttemptStart()
 			accumulator.answerBuilder.WriteString(fmt.Sprintf(thinkingMarkerFmt, id))
 			streamMu.Unlock()
 		}

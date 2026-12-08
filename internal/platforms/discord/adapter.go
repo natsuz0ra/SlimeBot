@@ -285,12 +285,9 @@ func (a *adapter) interaction(raw []byte) {
 }
 
 func (a *adapter) send(ctx context.Context, chat, text string, _ map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := a.deliver(ctx, chat, chunk, nil); err != nil {
-			return err
-		}
-	}
-	return nil
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), text), func(chunk string) error {
+		return a.deliver(ctx, chat, chunk, nil)
+	})
 }
 
 func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject string, meta map[string]string) error {

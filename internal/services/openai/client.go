@@ -61,6 +61,9 @@ func (c *OpenAIClient) StreamChatWithTools(
 		option.WithHTTPClient(c.Client),
 		option.WithHeaderDel("Authorization"),
 	}
+	if callbacks.DisableSDKRetries {
+		opts = append(opts, option.WithMaxRetries(0))
+	}
 	for name, value := range target.Headers {
 		opts = append(opts, option.WithHeader(name, value))
 	}
@@ -111,6 +114,7 @@ func (c *OpenAIClient) StreamChatWithTools(
 			result.PromptCacheTTL = promptCache.TTL
 			return result, nil
 		}
+		err = llmsvc.WithRetryStatus(err, response)
 		if !sawStreamEvent && openCode && isOpenCodeBareBadRequest(response) {
 			if bareRetries == len(bareBackoff) {
 				return nil, fmt.Errorf("OpenCode returned HTTP 400 without error details: %w", err)
@@ -214,6 +218,9 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 			}
 
 			delta := choice.Delta
+			if len(delta.ToolCalls) > 0 && callbacks.OnToolCallDelta != nil {
+				callbacks.OnToolCallDelta()
+			}
 			if reasoning := extractReasoningContent(delta); reasoning != "" {
 				if err := emitThought(reasoning); err != nil {
 					return nil, true, err

@@ -170,12 +170,9 @@ func (a *adapter) inbound(e event) {
 }
 
 func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := a.deliver(ctx, chat, map[string]any{"type": "text", "text": chunk}, meta); err != nil {
-			return err
-		}
-	}
-	return nil
+	return platforms.SendTextChunks(platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, true)), func(chunk string) error {
+		return a.deliver(ctx, chat, map[string]any{"type": "text", "text": chunk}, meta)
+	})
 }
 
 func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject string, meta map[string]string) error {

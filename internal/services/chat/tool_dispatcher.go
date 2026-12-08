@@ -345,6 +345,7 @@ func (a *AgentService) newTurnToolRuntime(ctx context.Context, sessionID string,
 		TodoState:               a.getSessionTodoState(sessionID),
 		ProcessManager:          a.getSessionProcessManager(sessionID),
 		Computer:                a.computer,
+		SessionSearch:           a.sessionSearch,
 		HTMLRenders:             a.htmlRenders,
 		PlatformDeliveryTargets: a.platformDeliveryTargets,
 	}

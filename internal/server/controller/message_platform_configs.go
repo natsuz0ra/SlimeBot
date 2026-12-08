@@ -46,6 +46,25 @@ func (h *HTTPController) ListMessagePlatformConfigs(c WebContext) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *HTTPController) ListMessagePlatformRecentChats(c WebContext) {
+	ctx := c.Request().Context()
+	config, err := h.platforms.Get(ctx, c.Param("id"))
+	if err != nil {
+		writeMessagePlatformError(c, err)
+		return
+	}
+	if h.platformManager == nil {
+		c.JSON(http.StatusOK, []domain.DeliverablePlatformChat{})
+		return
+	}
+	chats, err := h.platformManager.ListRecentChatsForConfig(ctx, config.Platform, config.ID)
+	if err != nil {
+		jsonInternalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, chats)
+}
+
 func (h *HTTPController) CreateMessagePlatformConfig(c WebContext) {
 	var req messagePlatformConfigRequest
 	if !bindJSONOrBadRequest(c, &req, "Invalid request payload format.") {

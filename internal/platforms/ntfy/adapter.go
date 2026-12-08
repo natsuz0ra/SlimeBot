@@ -20,7 +20,10 @@ const originTag = "slimebot-origin"
 
 var topicName = regexp.MustCompile(`^[-_A-Za-z0-9]{1,64}$`)
 
-type config struct{ ServerURL, Topic, Token, Username, Password, ReplyTopic string }
+type config struct {
+	ServerURL, Topic, Token, Username, Password, ReplyTopic string
+	Markdown                                                bool
+}
 
 type adapter struct {
 	*platforms.AdapterRuntime
@@ -35,7 +38,7 @@ type event struct {
 }
 
 func NewRuntimeAdapter(raw string, deps platforms.AdapterDeps) (platforms.RuntimeAdapter, error) {
-	a := &adapter{cfg: config{ServerURL: "https://ntfy.sh"}, client: platforms.AdapterHTTPClient(15 * time.Second)}
+	a := &adapter{cfg: config{ServerURL: "https://ntfy.sh", Markdown: true}, client: platforms.AdapterHTTPClient(15 * time.Second)}
 	rt, err := platforms.NewAdapterRuntime("ntfy", raw, &a.cfg, deps)
 	if err != nil {
 		return nil, err
@@ -98,10 +101,15 @@ func (a *adapter) send(ctx context.Context, chat string, text string, meta map[s
 	h.Set("Content-Type", "text/plain; charset=utf-8")
 	h.Set("X-Tags", originTag)
 	h.Set("X-SlimeBot-Origin", "1")
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if _, _, err := platforms.PlatformRequest(ctx, a.client, http.MethodPost, a.endpoint(topic), h, strings.NewReader(chunk), platforms.MaxPlatformPayload); err != nil {
-			return err
-		}
+	var chunks []string
+	if a.cfg.Markdown {
+		h.Set("X-Markdown", "yes")
+		chunks = platforms.SplitMarkdownText(a.Platform(), text)
+	} else {
+		chunks = platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, true))
 	}
-	return nil
+	return platforms.SendTextChunks(chunks, func(chunk string) error {
+		_, _, err := platforms.PlatformRequest(ctx, a.client, http.MethodPost, a.endpoint(topic), h, strings.NewReader(chunk), platforms.MaxPlatformPayload)
+		return err
+	})
 }

@@ -26,6 +26,7 @@ export function getToolCallLabel(toolName: string, t: Translate) {
   if (toolName === 'exec') return t('toolExec')
   if (toolName === 'http_request') return t('toolHttpRequest')
   if (toolName === 'web_search') return t('toolWebSearch')
+  if (toolName === 'session_search') return t('toolSessionSearch')
   if (toolName === 'html_render') return t('toolHtmlRender')
   if (toolName === 'grep') return t('toolGrep')
   if (toolName === 'glob') return t('toolGlob')

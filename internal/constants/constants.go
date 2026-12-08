@@ -96,8 +96,9 @@ const (
 	PlanStatusApproved = "approved"
 	PlanStatusRejected = "rejected"
 
-	MemoryToolName   = "memory"
-	ScheduleToolName = "schedule"
+	MemoryToolName    = "memory"
+	ScheduleToolName  = "schedule"
+	SessionSearchTool = "session_search"
 
 	// WebSocket
 	WSChatTimeout     = 600 * time.Second

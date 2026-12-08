@@ -256,7 +256,7 @@ function onClose() {
             {{ t(`checkpoints.kind.${selected.kind}`) }}
             <time class="ml-1" :datetime="selected.createdAt">{{ displayDate(selected.createdAt) }}</time>
           </p>
-          <code class="checkpoint-path block" v-tooltip="workingDirectory">{{ workingDirectory }}</code>
+          <code class="checkpoint-path block" v-tooltip.truncate="workingDirectory">{{ workingDirectory }}</code>
           <p>{{ t('checkpoints.recoveryHint') }}</p>
           <p v-if="limitedConfirmation" class="checkpoint-warning">{{ t('checkpoints.limitedHint') }}</p>
         </div>
@@ -277,7 +277,7 @@ function onClose() {
 
     <section v-else class="checkpoint-browser">
       <div class="checkpoint-toolbar">
-        <code class="checkpoint-path" v-tooltip="workingDirectory">{{ workingDirectory }}</code>
+        <code class="checkpoint-path" v-tooltip.truncate="workingDirectory">{{ workingDirectory }}</code>
         <button
           ref="refreshButton"
           type="button"
@@ -348,7 +348,7 @@ function onClose() {
                     type="button"
                     class="file-button"
                     :aria-pressed="file.path === selectedPath"
-                    v-tooltip="file.path"
+                    v-tooltip.truncate="file.path"
                     @click="file.path !== selectedPath && loadDiff(file.path)"
                   >
                     <span class="file-change" :class="`file-change-${file.kind}`" aria-hidden="true">{{ fileMarks[file.kind] }}</span>
@@ -359,7 +359,7 @@ function onClose() {
               </ul>
               <div class="diff-header">
                 <h4 class="section-title">{{ t('checkpoints.diff') }}</h4>
-                <code v-if="selectedPath" class="checkpoint-path" v-tooltip="selectedPath">{{ selectedPath }}</code>
+                <code v-if="selectedPath" class="checkpoint-path" v-tooltip.truncate="selectedPath">{{ selectedPath }}</code>
               </div>
               <p v-if="diffLoading" class="files-state" role="status">{{ t('checkpoints.loadingDiff') }}</p>
               <div v-else-if="diffError" class="checkpoint-error status-message" role="alert">

@@ -179,7 +179,7 @@ func (a *adapter) send(ctx context.Context, chat, text string, _ map[string]stri
 	} else {
 		params["recipient"] = []string{chat}
 	}
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, true)), func(chunk string) error {
 		params["message"] = chunk
 		input := map[string]any{"jsonrpc": "2.0", "id": platforms.NewRequestID(), "method": "send", "params": params}
 		var response struct {
@@ -192,6 +192,6 @@ func (a *adapter) send(ctx context.Context, chat, text string, _ map[string]stri
 		if len(response.Error) != 0 && string(response.Error) != "null" || len(response.Result) == 0 {
 			return platforms.PublicConnectionError("Signal rejected the message.")
 		}
-	}
-	return nil
+		return nil
+	})
 }

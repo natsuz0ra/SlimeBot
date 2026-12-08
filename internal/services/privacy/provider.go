@@ -88,15 +88,14 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 	}
 	t.scanDuration = time.Since(t.record.Time)
 	t.scanComplete = true
+	wrapped := callbacks
+	wrapped.OnPrivacy = nil
 	switch llm.PrivacyScopeFromContext(ctx).Source {
 	case "memory", "skill_learning":
-		return p.next.StreamChatWithTools(ctx, cfg, messages, defs, llm.StreamCallbacks{
-			OnChunk: callbacks.OnChunk, OnThinkingChunk: callbacks.OnThinkingChunk,
-		})
+		return p.next.StreamChatWithTools(ctx, cfg, messages, defs, wrapped)
 	}
 	text := restoreStream{tx: t, emit: callbacks.OnChunk}
 	thinking := restoreStream{tx: t, emit: callbacks.OnThinkingChunk}
-	wrapped := llm.StreamCallbacks{}
 	if callbacks.OnChunk != nil {
 		wrapped.OnChunk = func(chunk string) error {
 			if chunk != "" {

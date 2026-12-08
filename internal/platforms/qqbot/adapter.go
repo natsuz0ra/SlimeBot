@@ -23,6 +23,7 @@ const intents = (1 << 25) | (1 << 30) | (1 << 12) | (1 << 26)
 type config struct {
 	AppID, ClientSecret string
 	Sandbox             bool
+	MarkdownSupport     bool
 }
 
 type adapter struct {
@@ -317,7 +318,35 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 		r = a.latest.Get(chat)
 	}
 	v2 := strings.HasPrefix(path, "/v2/")
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	nativeMarkdown := v2 && a.cfg.MarkdownSupport
+	tryMarkdown := nativeMarkdown
+	var chunks []string
+	if nativeMarkdown {
+		chunks = platforms.SplitMarkdownText(a.Platform(), text)
+	} else {
+		chunks = platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, false))
+	}
+	return platforms.SendTextChunks(chunks, func(chunk string) error {
+		if tryMarkdown {
+			payload := replyPayload(chunk, r, true)
+			delete(payload, "content")
+			payload["msg_type"] = 2
+			payload["markdown"] = map[string]string{"content": chunk}
+			err := a.deliver(ctx, path, payload)
+			var rejected *platforms.PlatformResponseError
+			if !errors.As(err, &rejected) || !canFallbackToText(rejected.Status) {
+				return err
+			}
+			// The provider explicitly rejected Markdown. Use text for the
+			// rest of this reply as well.
+			tryMarkdown = false
+		}
+		if nativeMarkdown {
+			chunk = platforms.StripMarkdown(chunk, false)
+			if chunk == "" {
+				return nil
+			}
+		}
 		err := a.deliver(ctx, path, replyPayload(chunk, r, v2))
 		var rejection *platforms.PlatformResponseError
 		if errors.As(err, &rejection) && isLinkRejection(rejection) {
@@ -328,11 +357,12 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 				err = a.deliver(ctx, path, replyPayload(defanged, r, v2))
 			}
 		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+		return err
+	})
+}
+
+func canFallbackToText(status platforms.PlatformHTTPError) bool {
+	return status == 0 || status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusUnprocessableEntity
 }
 
 func replyPayload(content string, r *reply, v2 bool) map[string]any {

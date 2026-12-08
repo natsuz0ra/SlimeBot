@@ -370,6 +370,9 @@ func TestServePromptStreamsUpdatesAndRequestsPermission(t *testing.T) {
 		if err := callbacks.OnChunk("hello "); err != nil {
 			return err
 		}
+		if err := callbacks.OnModelStepDone(chatsvc.AgentEventMeta{}); err != nil {
+			return err
+		}
 		request := chatsvc.ApprovalRequest{ToolCallID: "tool-1", ToolName: "exec", Command: "echo hi", RequiresApproval: true, Params: map[string]any{"command": "echo hi"}}
 		if callbacks.OnToolCallStart != nil {
 			if err := callbacks.OnToolCallStart(request); err != nil {
@@ -391,7 +394,21 @@ func TestServePromptStreamsUpdatesAndRequestsPermission(t *testing.T) {
 				return err
 			}
 		}
-		return callbacks.OnChunk("world")
+		if err := callbacks.OnThinkingChunk("discarded thought", chatsvc.ThinkingEventMeta{}); err != nil {
+			return err
+		}
+		if err := callbacks.OnChunk("discarded text"); err != nil {
+			return err
+		}
+		if err := callbacks.OnModelRetry(chatsvc.ModelRetryEvent{
+			ModelRetryRollback: chatsvc.ModelRetryRollback{ResetStream: true, DiscardTextUTF16: 14, DiscardThinking: true},
+		}); err != nil {
+			return err
+		}
+		if err := callbacks.OnChunk("world"); err != nil {
+			return err
+		}
+		return callbacks.OnModelStepDone(chatsvc.AgentEventMeta{})
 	}}
 	options := baseOptions(chat, &fakeSessions{})
 	h := newHarness(t, options)
@@ -425,6 +442,8 @@ func TestServePromptStreamsUpdatesAndRequestsPermission(t *testing.T) {
 		case update.AgentThoughtChunk != nil:
 			if update.AgentThoughtChunk.Content.Text != nil && update.AgentThoughtChunk.Content.Text.Text == "thinking" {
 				thought = true
+			} else {
+				t.Fatalf("unexpected thought update: %+v", update.AgentThoughtChunk)
 			}
 		case update.AgentMessageChunk != nil:
 			if update.AgentMessageChunk.Content.Text != nil {

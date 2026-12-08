@@ -33,5 +33,6 @@ type MessagePlatformConfigStore interface {
 	GetMessagePlatformConfigByID(ctx context.Context, id string) (*MessagePlatformConfig, error)
 	CreateMessagePlatformConfig(ctx context.Context, item MessagePlatformConfig) (*MessagePlatformConfig, error)
 	UpdateMessagePlatformConfig(ctx context.Context, id string, item MessagePlatformConfig) error
+	SetMessagePlatformHomeChannel(ctx context.Context, id, platform, chatID string) error
 	DeleteMessagePlatformConfig(ctx context.Context, id string) error
 }

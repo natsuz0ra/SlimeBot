@@ -5,8 +5,10 @@ import test from 'node:test'
 import { dispatchChatSocketMessage } from '../src/api/chatSocket'
 import {
   createEmptyChatRuntimeState,
+  reduceChatRuntimeChunks,
   reduceChatRuntimeEvent,
   type ChatRuntimeReducerDeps,
+  type ChatRuntimeEvent,
   type ChatRuntimeState,
 } from '../src/stores/chatSessionReducer'
 import { buildReplyBatchesFromHistory, type AssistantReplyBatch } from '../src/utils/replyBatchBuilder'
@@ -30,6 +32,118 @@ function startRuntime(state = createEmptyChatRuntimeState()): ChatRuntimeState {
     meta: { turnId: 'turn-1', startedAt: '2026-04-29T01:00:00Z' },
   }, testDeps())
 }
+
+const retryData = { attempt: 2, maxAttempts: 5, delayMs: 2000, reason: 'HTTP 429 Rate Limit' }
+
+test('model retry notices are scoped to the active turn and cleared when streaming resumes', () => {
+  const deps = testDeps()
+  const data = retryData
+  const retry = { type: 'model_retry', data } as const
+  const empty = createEmptyChatRuntimeState()
+  const active = reduceChatRuntimeEvent(startRuntime(), retry, deps)
+  assert.equal(reduceChatRuntimeEvent(empty, retry, deps), empty)
+  assert.deepEqual(active.modelRetries, [data])
+  assert.deepEqual(reduceChatRuntimeChunks(active, [{ type: 'chunk', chunk: 'result' }], deps).modelRetries, [])
+
+  const sessionId = 'session-consistency'
+  const clearEvents: ChatRuntimeEvent[] = [
+    { type: 'start', sessionId, meta: { turnId: 'turn-1' } },
+    { type: 'thinking_start', data: {} },
+    { type: 'thinking_chunk', data: { content: 'resumed' } },
+    { type: 'tool_call_start', data: { toolCallId: '1', toolName: 'read', command: '', params: {}, requiresApproval: false } },
+    { type: 'done', sessionId },
+    { type: 'error', sessionId, error: 'request failed' },
+    { type: 'stopping' },
+    { type: 'connection_closed' },
+  ]
+  for (const event of clearEvents) {
+    assert.deepEqual(reduceChatRuntimeEvent(active, event, deps).modelRetries, [], event.type)
+  }
+  const nestedRetry = reduceChatRuntimeEvent(active, { ...retry, data: { ...data, subagentRunId: 'a' } }, deps)
+  assert.deepEqual(reduceChatRuntimeEvent(nestedRetry, { type: 'thinking_start', data: { subagentRunId: 'b' } }, deps).modelRetries, nestedRetry.modelRetries)
+  assert.deepEqual(reduceChatRuntimeEvent(nestedRetry, { type: 'thinking_start', data: { subagentRunId: 'a' } }, deps).modelRetries, [data])
+})
+
+for (const priorRound of [false, true]) {
+  test(`rolls back main model thinking and text ${priorRound ? 'after a tool round' : 'in the first step'}`, () => {
+    const deps = testDeps()
+    let state = startRuntime()
+    const apply = (event: ChatRuntimeEvent) => { state = reduceChatRuntimeEvent(state, event, deps) }
+    if (priorRound) {
+      apply({ type: 'thinking_start', data: {} })
+      apply({ type: 'thinking_chunk', data: { content: 'first thought' } })
+      apply({ type: 'thinking_done', data: {} })
+      apply({ type: 'chunk', chunk: 'keep😀' })
+      apply({ type: 'tool_call_start', data: { toolCallId: 'tool', toolName: 'read', command: '', params: {}, requiresApproval: false } })
+      apply({ type: 'tool_call_result', data: { toolCallId: 'tool', status: 'completed', output: 'kept result' } })
+    }
+    const prior = state.replyBatches[0]!
+    apply({ type: 'thinking_start', data: {} })
+    apply({ type: 'thinking_chunk', data: { content: 'discarded thought' } })
+    apply({ type: 'thinking_done', data: {} })
+    apply({ type: 'chunk', chunk: '废' })
+    apply({ type: 'chunk', chunk: '😀' })
+    const beforeRetry = state
+    apply({ type: 'model_retry', data: { ...retryData, resetStream: true, discardTextUtf16: 3, discardThinking: true } })
+    assert.deepEqual(state.replyBatches[0]!.timeline, prior.timeline)
+    assert.deepEqual(state.replyBatches[0]!.toolCalls, prior.toolCalls)
+    assert.equal(state.messages.at(-1)?.content, priorRound ? 'keep😀' : '')
+    assert.ok(beforeRetry.messages.at(-1)?.content.endsWith('废😀'))
+    assert.equal(state.modelRetries[0]?.attempt, 2)
+    apply({ type: 'chunk', chunk: 'replacement' })
+    assert.equal(state.messages.at(-1)?.content, priorRound ? 'keep😀replacement' : 'replacement')
+    assert.deepEqual(state.modelRetries, [])
+  })
+}
+
+test('rolls back a generating plan and an open thought while retaining earlier narration', () => {
+  const deps = testDeps()
+  let state = startRuntime()
+  const apply = (event: ChatRuntimeEvent) => { state = reduceChatRuntimeEvent(state, event, deps) }
+  apply({ type: 'chunk', chunk: 'Narration' })
+  apply({ type: 'tool_call_start', data: { toolCallId: 'tool', toolName: 'plan_start', command: '', params: {}, requiresApproval: false } })
+  apply({ type: 'plan_start' })
+  const prior = state.replyBatches[0]!.timeline
+  apply({ type: 'plan_chunk', chunk: '废😀' })
+  apply({ type: 'thinking_start', data: {} })
+  apply({ type: 'thinking_chunk', data: { content: 'discarded thought' } })
+  apply({ type: 'model_retry', data: { ...retryData, resetStream: true, discardTextUtf16: 3, discardThinking: true } })
+  assert.deepEqual(state.replyBatches[0]!.timeline, prior)
+  assert.equal(state.messages.at(-1)?.content, 'Narration')
+  assert.equal(state.planGenerating, true)
+  apply({ type: 'plan_chunk', chunk: 'New plan' })
+  assert.deepEqual(state.modelRetries, [])
+})
+
+test('rolls back only the failed child step and preserves its earlier output', () => {
+  const deps = testDeps()
+  let state = startRuntime()
+  const apply = (event: ChatRuntimeEvent) => { state = reduceChatRuntimeEvent(state, event, deps) }
+  const child = { parentToolCallId: 'child', subagentRunId: 'run' }
+  apply({ type: 'chunk', chunk: 'Main output' })
+  apply({ type: 'tool_call_start', data: { toolCallId: 'child', toolName: 'run_subagent', command: '', params: {}, requiresApproval: false } })
+  apply({ type: 'subagent_start', data: { ...child, title: 'Child', task: 'Inspect' } })
+  apply({ type: 'thinking_start', data: child })
+  apply({ type: 'thinking_chunk', data: { ...child, content: 'first thought' } })
+  apply({ type: 'thinking_done', data: child })
+  apply({ type: 'subagent_chunk', data: { ...child, content: 'keep😀' } })
+  const prior = state.replyBatches[0]!.toolCalls[0]!
+  apply({ type: 'thinking_start', data: child })
+  apply({ type: 'thinking_chunk', data: { ...child, content: 'failed thought' } })
+  apply({ type: 'thinking_done', data: child })
+  apply({ type: 'subagent_chunk', data: { ...child, content: '废😀' } })
+  apply({ type: 'model_retry', data: { ...retryData, ...child, resetStream: true, discardTextUtf16: 3, discardThinking: true } })
+  assert.deepEqual(state.replyBatches[0]!.toolCalls[0], prior)
+  assert.equal(state.messages.at(-1)?.content, 'Main output')
+  const sibling = { parentToolCallId: 'other', subagentRunId: 'other' }
+  apply({ type: 'model_retry', data: { ...retryData, ...sibling } })
+  assert.deepEqual(state.modelRetries.map(retry => retry.subagentRunId), ['run', 'other'])
+  apply({ type: 'thinking_start', data: sibling })
+  assert.equal(state.modelRetries[0]?.subagentRunId, 'run')
+  apply({ type: 'subagent_chunk', data: { ...child, content: 'replacement' } })
+  assert.deepEqual(state.modelRetries, [])
+  assert.equal(state.replyBatches[0]!.toolCalls[0]!.subagentStream, 'keep😀replacement')
+})
 
 function reduceFixtureEvents(): ChatRuntimeState {
   let state = createEmptyChatRuntimeState()

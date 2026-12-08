@@ -3,10 +3,12 @@ package skill
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"slimebot/internal/domain"
+	"slimebot/internal/constants"
+	"slimebot/internal/sandbox"
 )
 
 func TestFileSystemSkillStore_ListSkillsReadsDirectory(t *testing.T) {
@@ -79,55 +81,80 @@ func TestSkillRuntimeService_BuildCatalogPromptUsesDirectoryStore(t *testing.T) 
 	}
 }
 
-func TestSkillRuntimeService_DiscoversExternalGlobalSkills(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
-	codexRoot := t.TempDir()
-	claudeRoot := t.TempDir()
-	hermesRoot := t.TempDir()
-	writeSkill(t, filepath.Join(codexRoot, "skills"), "shared", "Codex skill")
-	writeSkill(t, filepath.Join(claudeRoot, "skills"), "shared", "Claude skill")
-	writeSkill(t, filepath.Join(hermesRoot, "skills"), "planning", "Hermes skill")
+func TestDefaultGlobalSkillSources(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
+	want := []SkillSource{
+		{Provider: "agent", Label: "Agent Skills", Scope: "global", Root: filepath.Join(homeDir, ".agents", "skills"), ReadOnly: true},
+	}
+	if got := DefaultGlobalSkillSources(); !slices.Equal(got, want) {
+		t.Fatalf("DefaultGlobalSkillSources() = %#v, want %#v", got, want)
+	}
+}
 
-	store := NewFileSystemSkillStore(root)
-	svc := NewSkillRuntimeServiceWithOptions(store, root, SkillRuntimeOptions{
-		StateDir: stateDir,
-		Sources: []SkillSource{
-			{Provider: "codex", Label: "Codex", Scope: "global", Root: filepath.Join(codexRoot, "skills"), ReadOnly: true},
-			{Provider: "claude", Label: "Claude Code", Scope: "global", Root: filepath.Join(claudeRoot, "skills"), ReadOnly: true},
-			{Provider: "hermes", Label: "Hermes Agent", Scope: "global", Root: filepath.Join(hermesRoot, "skills"), ReadOnly: true},
-		},
+func TestProjectSkillSources(t *testing.T) {
+	project := t.TempDir()
+	want := []SkillSource{
+		{Provider: "agent", Label: "Agent Skills", Scope: "project", Root: filepath.Join(project, ".agents", "skills"), ReadOnly: true},
+	}
+	if got := ProjectSkillSources(project); !slices.Equal(got, want) {
+		t.Fatalf("ProjectSkillSources(%q) = %#v, want %#v", project, got, want)
+	}
+}
+
+func TestSkillRuntimeService_DiscoversLocalBuiltinAndStandardAgentSkills(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
+	project := t.TempDir()
+	root := filepath.Join(homeDir, ".slimebot", "skills")
+	writeSkill(t, root, "local", "Local skill")
+	writeSkill(t, filepath.Join(homeDir, ".agents", "skills"), "shared", "Global skill")
+	writeSkill(t, filepath.Join(project, ".agents", "skills"), "shared", "Project skill")
+	for _, dir := range []string{".codex", ".claude", ".hermes"} {
+		name := strings.TrimPrefix(dir, ".")
+		writeSkill(t, filepath.Join(homeDir, dir, "skills"), "global-"+name, "Vendor global skill")
+		writeSkill(t, filepath.Join(project, dir, "skills"), "project-"+name, "Vendor project skill")
+	}
+
+	svc := NewSkillRuntimeServiceWithOptions(NewFileSystemSkillStore(root), root, SkillRuntimeOptions{
+		Sources:        DefaultGlobalSkillSources(),
+		IncludeBuiltin: true,
 	})
+	assertCatalog := func(svc *SkillRuntimeService, wantIDs ...string) {
+		t.Helper()
+		_, skills, err := svc.BuildCatalogPrompt()
+		if err != nil {
+			t.Fatalf("BuildCatalogPrompt failed: %v", err)
+		}
+		gotIDs := make([]string, 0, len(skills))
+		for _, item := range skills {
+			gotIDs = append(gotIDs, item.ID)
+		}
+		if !slices.Equal(gotIDs, wantIDs) {
+			t.Fatalf("catalog skills = %v, want %v", gotIDs, wantIDs)
+		}
+	}
 
-	prompt, skills, err := svc.BuildCatalogPrompt()
-	if err != nil {
-		t.Fatalf("BuildCatalogPrompt failed: %v", err)
-	}
-	if len(skills) != 3 {
-		t.Fatalf("expected 3 skills, got %d: %#v", len(skills), skills)
-	}
-	assertSkillID(t, skills, "codex:global:shared")
-	assertSkillID(t, skills, "claude:global:shared")
-	assertSkillID(t, skills, "hermes:global:planning")
-	if !strings.Contains(prompt, "codex:global:shared") || !strings.Contains(prompt, "Claude skill") {
-		t.Fatalf("expected external skills in catalog, got: %s", prompt)
-	}
+	assertCatalog(svc, "local", "agent:global:shared", "slimebot:builtin:slimebot")
+	cliCtx := constants.WithClientSurface(t.Context(), constants.ClientSurfaceCLI)
+	cliCtx = sandbox.WithWorkingDirectory(cliCtx, project)
+	assertCatalog(svc.ForCLIWorkspace(cliCtx), "local", "agent:global:shared", "agent:project:shared", "slimebot:builtin:slimebot")
 }
 
 func TestSkillRuntimeService_DisabledExternalSkillIsHiddenAndCannotActivate(t *testing.T) {
 	root := t.TempDir()
 	stateDir := t.TempDir()
-	codexRoot := t.TempDir()
-	writeSkill(t, filepath.Join(codexRoot, "skills"), "alpha", "Codex alpha")
+	project := t.TempDir()
+	writeSkill(t, filepath.Join(project, ".agents", "skills"), "alpha", "Agent skill")
 
 	store := NewFileSystemSkillStore(root)
 	svc := NewSkillRuntimeServiceWithOptions(store, root, SkillRuntimeOptions{
 		StateDir: stateDir,
-		Sources: []SkillSource{
-			{Provider: "codex", Label: "Codex", Scope: "global", Root: filepath.Join(codexRoot, "skills"), ReadOnly: true},
-		},
+		Sources:  ProjectSkillSources(project),
 	})
-	if err := svc.SetSkillEnabled("codex:global:alpha", false); err != nil {
+	if err := svc.SetSkillEnabled("agent:project:alpha", false); err != nil {
 		t.Fatalf("SetSkillEnabled failed: %v", err)
 	}
 
@@ -138,65 +165,28 @@ func TestSkillRuntimeService_DisabledExternalSkillIsHiddenAndCannotActivate(t *t
 	if len(skills) != 0 || strings.Contains(prompt, "alpha") {
 		t.Fatalf("disabled skill should be hidden, skills=%#v prompt=%q", skills, prompt)
 	}
-	if _, _, err := svc.ActivateSkill("codex:global:alpha", map[string]struct{}{}); err == nil {
+	if _, _, err := svc.ActivateSkill("agent:project:alpha", map[string]struct{}{}); err == nil {
 		t.Fatal("expected disabled skill activation to fail")
-	}
-}
-
-func TestSkillRuntimeService_ProjectSourcesOnlyWhenConfigured(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
-	project := t.TempDir()
-	writeSkill(t, filepath.Join(project, ".codex", "skills"), "project-skill", "Project skill")
-
-	webSvc := NewSkillRuntimeServiceWithOptions(NewFileSystemSkillStore(root), root, SkillRuntimeOptions{
-		StateDir: stateDir,
-		Sources:  []SkillSource{},
-	})
-	if _, skills, err := webSvc.BuildCatalogPrompt(); err != nil || len(skills) != 0 {
-		t.Fatalf("web-style service should not discover project skills, skills=%#v err=%v", skills, err)
-	}
-
-	cliSvc := NewSkillRuntimeServiceWithOptions(NewFileSystemSkillStore(root), root, SkillRuntimeOptions{
-		StateDir: stateDir,
-		Sources: []SkillSource{
-			{Provider: "codex", Label: "Codex", Scope: "project", Root: filepath.Join(project, ".codex", "skills"), ReadOnly: true},
-		},
-	})
-	if _, skills, err := cliSvc.BuildCatalogPrompt(); err != nil || len(skills) != 1 || skills[0].ID != "codex:project:project-skill" {
-		t.Fatalf("cli-style service should discover project skill, skills=%#v err=%v", skills, err)
 	}
 }
 
 func TestSkillRuntimeService_ExternalSkillsAreReadOnly(t *testing.T) {
 	root := t.TempDir()
 	stateDir := t.TempDir()
-	codexRoot := t.TempDir()
-	writeSkill(t, filepath.Join(codexRoot, "skills"), "alpha", "Codex alpha")
+	project := t.TempDir()
+	writeSkill(t, filepath.Join(project, ".agents", "skills"), "alpha", "Agent skill")
 	writeSkill(t, root, "local", "Local skill")
 
 	svc := NewSkillRuntimeServiceWithOptions(NewFileSystemSkillStore(root), root, SkillRuntimeOptions{
 		StateDir: stateDir,
-		Sources: []SkillSource{
-			{Provider: "codex", Label: "Codex", Scope: "global", Root: filepath.Join(codexRoot, "skills"), ReadOnly: true},
-		},
+		Sources:  ProjectSkillSources(project),
 	})
-	if err := svc.DeleteSkillByID("codex:global:alpha"); err == nil {
+	if err := svc.DeleteSkillByID("agent:project:alpha"); err == nil {
 		t.Fatal("expected external skill delete to fail")
 	}
 	if err := svc.DeleteSkillByID("local"); err != nil {
 		t.Fatalf("expected local skill delete to succeed: %v", err)
 	}
-}
-
-func assertSkillID(t *testing.T, skills []domain.Skill, id string) {
-	t.Helper()
-	for _, item := range skills {
-		if item.ID == id {
-			return
-		}
-	}
-	t.Fatalf("expected skill id %s in %#v", id, skills)
 }
 
 func writeSkill(t *testing.T, root, name, desc string) {

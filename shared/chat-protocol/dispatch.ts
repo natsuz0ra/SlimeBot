@@ -34,6 +34,7 @@ export type ChatEventHandlers = {
   onSession?: (sessionId: string) => void
   onStart?: (sessionId?: string, meta?: ChatStartData) => void
   onChunk?: (chunk: string, sessionId?: string) => void
+  onModelRetry?: (data: ModelRetryData, sessionId: string) => void
   onSessionTitle?: (title: string, sessionId?: string) => void
   onPromptSuggestion?: (suggestion: string, sessionId?: string) => void
   onDone?: (sessionId?: string, answer?: string, meta?: ChatDoneData) => void
@@ -67,6 +68,26 @@ export type ChatEventHandlers = {
 }
 
 export type UserMessageData = Omit<Extract<ChatWSEvent, { type: 'user_message' }>, 'type' | 'sessionId'>
+export type ModelRetryData = Omit<Extract<ChatWSEvent, { type: 'model_retry' }>, 'type' | 'sessionId'>
+
+export function isModelRetryScope(
+  retry: ModelRetryData,
+  event: Pick<ModelRetryData, 'parentToolCallId' | 'subagentRunId'>,
+): boolean {
+  if (!retry.parentToolCallId && !retry.subagentRunId) return !event.parentToolCallId && !event.subagentRunId
+  return Boolean(
+    (!retry.parentToolCallId || retry.parentToolCallId === event.parentToolCallId) &&
+    (!retry.subagentRunId || retry.subagentRunId === event.subagentRunId),
+  )
+}
+
+export function clearModelRetryScope(
+  retries: ModelRetryData[],
+  event: Pick<ModelRetryData, 'parentToolCallId' | 'subagentRunId'>,
+): ModelRetryData[] {
+  if (!retries.some(retry => isModelRetryScope(retry, event))) return retries
+  return retries.filter(retry => !isModelRetryScope(retry, event))
+}
 
 export interface MessageEditedData {
   messageId: string
@@ -359,6 +380,11 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
     case 'chunk':
       handlers.onChunk?.(data.content, sid)
       break
+    case 'model_retry': {
+      const { type, sessionId, ...retry } = data
+      handlers.onModelRetry?.(retry, sessionId)
+      break
+    }
     case 'session_title':
       handlers.onSessionTitle?.(data.title, sid)
       break

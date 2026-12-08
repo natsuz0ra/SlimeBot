@@ -113,7 +113,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       @click="openDetails"
     >
       <MdiIcon :path="mdiAccountGroupOutline" :size="13" class="agent-team-icon" />
-      <span class="agent-team-title" v-tooltip="displayTitle">{{ displayTitle }}</span>
+      <span class="agent-team-title" v-tooltip.truncate="displayTitle">{{ displayTitle }}</span>
       <span class="agent-team-metrics">
         <template v-for="(seg, idx) in summarySegments" :key="seg.key">
           <span v-if="idx > 0" class="agent-team-sep" aria-hidden="true">·</span>

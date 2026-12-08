@@ -324,7 +324,7 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
         <p class="schedule-task-prompt">{{ task.prompt }}</p>
         <div class="schedule-rule">
           <Clock :size="14" :stroke-width="1.75" aria-hidden="true" /><span>{{ scheduleLabel(task) }}</span>
-          <span class="schedule-badge schedule-destination" v-tooltip="deliveryLabel(task.deliveryTarget)">{{ deliveryLabel(task.deliveryTarget) }}</span>
+          <span class="schedule-badge schedule-destination" v-tooltip.truncate="deliveryLabel(task.deliveryTarget)">{{ deliveryLabel(task.deliveryTarget) }}</span>
         </div>
         <dl class="schedule-task-timing"><div><dt>{{ t('scheduleNextRun') }}</dt><dd>{{ date(task.nextRunAt) }}</dd></div><div><dt>{{ t('scheduleCompletedRuns') }}</dt><dd>{{ task.completedRuns }}</dd></div></dl>
         <div class="schedule-task-actions">

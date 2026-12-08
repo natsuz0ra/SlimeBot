@@ -278,7 +278,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                 <button
                   type="button"
                   class="menu-option model-option"
-                  v-tooltip="option.label"
+                  v-tooltip.truncate="option.label"
                   :aria-pressed="option.value === selectedModelId"
                   :aria-keyshortcuts="index < 9 ? `${isMac ? 'Meta' : 'Control'}+${index + 1}` : undefined"
                   @click="selectModel(option.value)"
@@ -311,7 +311,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
               </button>
               <div class="turn-options-list sb-scrollbar" role="group" :aria-label="t('subagentModelLabel')">
                 <template v-for="(option, index) in subagentModelSelectOptions" :key="option.value">
-                  <div v-if="option.group && subagentModelSelectOptions[index - 1]?.group !== option.group" class="subagent-group" v-tooltip="option.group">
+                  <div v-if="option.group && subagentModelSelectOptions[index - 1]?.group !== option.group" class="subagent-group" v-tooltip.truncate="option.group">
                     <ProviderIcon :icon="option.groupIcon" :protocol="option.providerProtocol" :size="14" />
                     <span class="truncate">{{ option.group }}</span>
                   </div>
@@ -319,7 +319,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                     type="button"
                     class="menu-option"
                     :aria-pressed="option.value === selectedSubagentModelId"
-                    v-tooltip="option.label"
+                    v-tooltip.truncate="option.label"
                     @click="selectSubagent(option.value)"
                   >
                     <span class="min-w-0 flex-1 truncate">{{ option.label }}</span>
@@ -331,7 +331,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
             <template v-else>
               <header class="turn-header">
                 <span>{{ t('thinkingStrength') }}</span>
-                <span class="turn-model-label truncate" v-tooltip="currentModelLabel">{{ currentModelLabel }}</span>
+                <span class="turn-model-label truncate" v-tooltip.truncate="currentModelLabel">{{ currentModelLabel }}</span>
               </header>
               <div class="turn-options-list sb-scrollbar">
                 <template v-if="!externalEngine && thinkingSelectOptions.length">
@@ -352,7 +352,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                   <button ref="subagentTrigger" type="button" class="menu-option subagent-trigger" @click="openSubagent">
                     <span class="min-w-0 flex flex-1 flex-col">
                       <span class="truncate">{{ t('subagentModelLabel') }}</span>
-                      <span class="subagent-label truncate" v-tooltip="currentSubagentLabel">{{ currentSubagentLabel }}</span>
+                      <span class="subagent-label truncate" v-tooltip.truncate="currentSubagentLabel">{{ currentSubagentLabel }}</span>
                     </span>
                     <ChevronRight :size="14" aria-hidden="true" />
                   </button>

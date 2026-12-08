@@ -294,6 +294,7 @@ export function isLightweightToolName(toolName?: string) {
   return name === 'http_request' ||
     name === 'web_extract' ||
     name === 'web_search' ||
+    name === 'session_search' ||
     name === 'file_read' ||
     name === 'grep' ||
     name === 'glob' ||
@@ -352,6 +353,9 @@ export function buildLightweightToolDisplay(item: Pick<ToolCallItem, 'toolCallId
   if (toolName === 'web_search') {
     label = 'Search'
     target = normalizedParam(params, 'query') || 'web'
+  } else if (toolName === 'session_search') {
+    label = 'Search history'
+    target = buildToolCallSummary(item) || 'recent chats'
   } else if (toolName === 'grep') {
     label = 'Grep'
     target = normalizedParam(params, 'pattern') || 'content'
@@ -572,6 +576,9 @@ export function buildToolCallSummary(toolCall: ToolCallSummaryInput): string {
   if (toolName === 'web_search') {
     const query = normalizedParam(params, 'query')
     return query
+  }
+  if (toolName === 'session_search') {
+    return normalizedParam(params, 'query') || normalizedParam(params, 'session_id')
   }
   if (toolName === 'grep') {
     const pattern = normalizedParam(params, 'pattern')

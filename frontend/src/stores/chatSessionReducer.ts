@@ -3,6 +3,7 @@ import type {
   ChatDoneData,
   ChatStartData,
   MessageEditedData,
+  ModelRetryData,
   SteeringData,
   SubagentChunkData,
   SubagentDoneData,
@@ -16,6 +17,7 @@ import type {
   ToolCallStartData,
   UserMessageData,
 } from '../../../shared/chat-protocol/dispatch.js'
+import { clearModelRetryScope } from '../../../shared/chat-protocol/dispatch.js'
 import { isOpenToolStatus, parseContentMarkers, stripContentMarkers } from '../../../shared/chat-protocol/timeline.js'
 import {
   appendPlanBodyToBatch,
@@ -59,6 +61,7 @@ export interface ChatRuntimeState {
   activeTurnId: string
   waiting: boolean
   streamingStarted: boolean
+  modelRetries: ModelRetryData[]
   planGenerating: boolean
   assistantErrorIds: Set<string>
   failedUserMessageIds: Set<string>
@@ -82,6 +85,8 @@ export type ChatRuntimeEvent =
   | { type: 'done'; sessionId: string; answer?: string; meta?: ChatDoneData }
   | { type: 'error'; sessionId: string; error: string }
   | { type: 'connection_closed'; error?: string }
+  | { type: 'model_retry'; data: ModelRetryData }
+  | { type: 'stopping' }
   | { type: 'tool_call_start'; data: ToolCallStartData }
   | { type: 'tool_call_review'; data: ToolCallReviewData }
   | { type: 'tool_approval_required'; data: ToolApprovalRequiredData }
@@ -110,6 +115,7 @@ export function createEmptyChatRuntimeState(): ChatRuntimeState {
     activeTurnId: '',
     waiting: false,
     streamingStarted: false,
+    modelRetries: [],
     planGenerating: false,
     assistantErrorIds: new Set(),
     failedUserMessageIds: new Set(),
@@ -449,6 +455,7 @@ export function reduceChatRuntimeChunks(
   return withCurrentBatch(state, (next, batch) => {
     let assistant: MessageItem | undefined
     for (const event of chunks) {
+      next.modelRetries = clearModelRetryScope(next.modelRetries, 'data' in event ? event.data : {})
       switch (event.type) {
         case 'chunk':
           assistant ??= cloneMessage(next, batch.assistantMessageId)
@@ -484,12 +491,84 @@ export function reduceChatRuntimeChunks(
   })
 }
 
+function reduceModelRetry(state: ChatRuntimeState, data: ModelRetryData): ChatRuntimeState {
+  if (!state.waiting || !state.currentBatchId) return state
+  const modelRetries = [...clearModelRetryScope(state.modelRetries, data), data]
+  if (!data.resetStream) return { ...state, modelRetries }
+  return withCurrentBatch(state, (next, batch) => {
+    next.modelRetries = modelRetries
+    let remaining = data.discardTextUtf16 ?? 0
+    if (data.parentToolCallId || data.subagentRunId) {
+      const parent = batch.toolCalls.find(tool => data.parentToolCallId
+        ? tool.toolCallId === data.parentToolCallId && (!data.subagentRunId || !tool.subagentRunId || tool.subagentRunId === data.subagentRunId)
+        : tool.subagentRunId === data.subagentRunId && !tool.parentToolCallId)
+      if (!parent) return
+      if (remaining && parent.subagentStream) {
+        parent.subagentStream = parent.subagentStream.slice(0, Math.max(0, parent.subagentStream.length - remaining))
+      }
+      if (data.discardThinking) {
+        parent.subagentThinkings = parent.subagentThinkings?.slice(0, -1) ?? []
+        parent.subagentThinking = parent.subagentThinkings[parent.subagentThinkings.length - 1]
+      }
+      return
+    }
+
+    let discardThinking = data.discardThinking
+    let discardedAssistantText = 0
+    for (let i = batch.timeline.length - 1; i >= 0 && (remaining || discardThinking); i--) {
+      const entry = batch.timeline[i]!
+      if (entry.kind === 'thinking') {
+        if (!discardThinking) break
+        batch.timeline.splice(i, 1)
+        discardThinking = false
+      } else if (entry.kind === 'text' || (entry.kind === 'plan' && entry.generating)) {
+        const discarded = Math.min(remaining, entry.content.length)
+        if (entry.kind === 'text') discardedAssistantText += discarded
+        remaining -= discarded
+        entry.content = entry.content.slice(0, entry.content.length - discarded)
+        if (!entry.content) batch.timeline.splice(i, 1)
+      } else {
+        break
+      }
+    }
+    if (discardedAssistantText) {
+      const assistant = cloneMessage(next, batch.assistantMessageId)
+      if (assistant) {
+        assistant.content = assistant.content.slice(0, Math.max(0, assistant.content.length - discardedAssistantText))
+        next.streamingStarted = assistant.content.length > 0
+      }
+    }
+  })
+}
+
 export function reduceChatRuntimeEvent(
   state: ChatRuntimeState,
   event: ChatRuntimeEvent,
   deps: ChatRuntimeReducerDeps,
 ): ChatRuntimeState {
+  if (state.modelRetries.length) {
+    switch (event.type) {
+      case 'start':
+      case 'done':
+      case 'error':
+      case 'stopping':
+      case 'connection_closed':
+        state = { ...state, modelRetries: [] }
+        break
+      case 'thinking_start':
+      case 'tool_call_start':
+      case 'subagent_done': {
+        const modelRetries = clearModelRetryScope(state.modelRetries, event.data)
+        if (modelRetries !== state.modelRetries) state = { ...state, modelRetries }
+        break
+      }
+    }
+  }
   switch (event.type) {
+    case 'model_retry':
+      return reduceModelRetry(state, event.data)
+    case 'stopping':
+      return state
     case 'start':
       return reduceStart(state, event, deps)
     case 'user_message':

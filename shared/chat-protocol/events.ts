@@ -11,6 +11,7 @@ type ShapeValue<S extends Shape> = {
 const string: Validator<string> = (value): value is string => typeof value === 'string'
 const id: Validator<string> = (value): value is string => string(value) && value.trim() !== ''
 const number: Validator<number> = (value): value is number => typeof value === 'number' && Number.isFinite(value)
+const positiveInteger: Validator<number> = (value): value is number => number(value) && Number.isSafeInteger(value) && value > 0
 const boolean: Validator<boolean> = (value): value is boolean => typeof value === 'boolean'
 const metadata: Validator<unknown> = (_value): _value is unknown => true
 
@@ -88,6 +89,11 @@ const eventShapes = {
   start: { turnId: optional(id), startedAt: optional(string), background: optional(boolean) },
   stopping: {},
   chunk: { content: string },
+  model_retry: {
+    ...agent, sessionId: id, attempt: positiveInteger, maxAttempts: positiveInteger, delayMs: positiveInteger,
+    reason: id, statusCode: optional(positiveInteger), nextRetryAt: optional(string),
+    resetStream: optional(boolean), discardTextUtf16: optional(positiveInteger), discardThinking: optional(boolean),
+  },
   done: {
     answer: optional(string), isInterrupted: optional(boolean), isStopPlaceholder: optional(boolean),
     planId: optional(string), planBody: optional(string), narration: optional(string),
@@ -177,6 +183,7 @@ export function decodeChatWSEvent(raw: unknown): ChatWSDecodeResult {
     return { ok: false, diagnostic: { code: 'unknown_type', eventType } }
   }
   const field = invalidField(value, session) ?? invalidField(value, eventShapes[eventType])
+    ?? (eventType === 'model_retry' && number(value.attempt) && number(value.maxAttempts) && value.attempt > value.maxAttempts ? 'attempt' : undefined)
     ?? ((eventType === 'team_start' || eventType === 'team_done') && !value.teamRunId && !value.id ? 'teamRunId' : undefined)
     ?? (eventType === 'start' && !value.turnId && !value.startedAt ? 'turnId' : undefined)
   if (field) {

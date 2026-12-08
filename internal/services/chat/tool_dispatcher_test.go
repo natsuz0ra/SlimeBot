@@ -51,6 +51,58 @@ func TestToolDispatcherRejectsUnknownCommandAndAdmitsAllowedAlias(t *testing.T) 
 	}
 }
 
+func TestSessionSearchRuntimeWiringInPlanMode(t *testing.T) {
+	ctx := t.Context()
+	repo := newTestRepo(t)
+	if _, err := repo.CreateSessionWithID(ctx, "past", "previous work"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CreateSessionWithID(ctx, "current", "current work"); err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{false, true} {
+		deps := ChatServiceDeps{Store: repo}
+		if enabled {
+			deps.SessionSearch = repo
+		}
+		agent := NewChatServiceWithDeps(deps).agent
+		definitions, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exposed := slices.ContainsFunc(definitions, func(def llmsvc.ToolDef) bool { return def.Name == constants.SessionSearchTool })
+		if exposed != enabled {
+			t.Fatalf("session_search exposed=%v, store enabled=%v", exposed, enabled)
+		}
+		if !enabled {
+			continue
+		}
+
+		run := contextsvc.Ephemeral(nil, nil)
+		defer run.Close()
+		dispatcher := ToolDispatcher{
+			agent: agent, contextRun: run,
+			runtime: agent.newTurnToolRuntime(ctx, "current", nil, nil),
+			callbacks: AgentCallbacks{OnToolCallStart: func(req ApprovalRequest) error {
+				if req.RequiresApproval || req.Command != "search" {
+					t.Errorf("unexpected invocation: %+v", req)
+				}
+				return nil
+			}},
+		}
+		batch := toolCallBatch{ToolDispatcher: &dispatcher, opts: AgentLoopOptions{PlanMode: true}}
+		calls := []llmsvc.ToolCallInfo{{ID: "history", Name: constants.SessionSearchTool, Arguments: "{}"}}
+		if err := batch.dispatch(ctx, calls); err != nil {
+			t.Fatal(err)
+		}
+		if len(batch.messages) != 1 || !strings.Contains(batch.messages[0].Content, `"session_id":"past"`) ||
+			!strings.Contains(batch.messages[0].Content, `"current_session_excluded":true`) ||
+			strings.Contains(batch.messages[0].Content, `"session_id":"current"`) {
+			t.Fatalf("unexpected session search result: %+v", batch.messages)
+		}
+	}
+}
+
 func TestToolDispatcherReplaysResultsInCallOrderAndDefersImages(t *testing.T) {
 	ctx := context.Background()
 	model := llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}

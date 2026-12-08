@@ -28,8 +28,10 @@ const todoUpdateFuncName = tools.TodoUpdateFunctionName
 // AgentService runs the LLM loop with tools, approvals, and MCP/skill loading.
 type AgentService struct {
 	providerFactory         *llmsvc.Factory
+	modelRetryWait          func(context.Context, time.Duration) error
 	mcp                     *mcp.Manager
 	memory                  *memorysvc.Service
+	sessionSearch           tools.SessionSearchStore
 	computer                tools.ComputerService
 	browser                 tools.BrowserService
 	htmlRenders             *tools.HTMLRenderStore
@@ -252,6 +254,9 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	}
 	if !memoryToolsEnabled {
 		defs = filterToolDefsByToolName(defs, constants.MemoryToolName)
+	}
+	if a.sessionSearch == nil {
+		defs = filterToolDefsByToolName(defs, constants.SessionSearchTool)
 	}
 	if !browserAvailable {
 		defs = filterToolDefsByToolName(defs, "browser")
@@ -582,6 +587,8 @@ func (a *AgentService) RunAgentLoop(
 		logging.Info("agent_iteration", "iteration", i+1, "messages", len(messages), "agent_depth", opts.Depth)
 
 		var chunkBuf strings.Builder
+		var emittedAnyOutput bool
+		var streamCallbackErr error
 		var thinkingStarted bool
 		var thinkingDone bool
 		thinkingMeta := ThinkingEventMeta{}
@@ -597,10 +604,16 @@ func (a *AgentService) RunAgentLoop(
 			return nil
 		}
 		streamCallbacks := llmsvc.StreamCallbacks{
-			OnPrivacy: callbacks.OnPrivacy,
+			OnPrivacy:         callbacks.OnPrivacy,
+			DisableSDKRetries: true,
+			OnToolCallDelta: func() {
+				emittedAnyOutput = true
+			},
 			OnChunk: func(chunk string) error {
 				if chunk != "" {
+					emittedAnyOutput = true
 					if err := finishThinking(); err != nil {
+						streamCallbackErr = err
 						return err
 					}
 				}
@@ -608,13 +621,19 @@ func (a *AgentService) RunAgentLoop(
 				if callbacks.OnChunk == nil {
 					return nil
 				}
-				return callbacks.OnChunk(chunk)
+				streamCallbackErr = callbacks.OnChunk(chunk)
+				return streamCallbackErr
 			},
 			OnThinkingChunk: func(thinkingChunk string) error {
+				emittedAnyOutput = true
+				if thinkingDone {
+					return nil
+				}
 				if !thinkingStarted {
 					thinkingStarted = true
 					if callbacks.OnThinkingStart != nil {
 						if err := callbacks.OnThinkingStart(thinkingMeta); err != nil {
+							streamCallbackErr = err
 							return err
 						}
 					}
@@ -622,12 +641,14 @@ func (a *AgentService) RunAgentLoop(
 				if callbacks.OnThinkingChunk == nil {
 					return nil
 				}
-				return callbacks.OnThinkingChunk(thinkingChunk, thinkingMeta)
+				streamCallbackErr = callbacks.OnThinkingChunk(thinkingChunk, thinkingMeta)
+				return streamCallbackErr
 			},
 		}
 		// imageDegrade counts how far inline images were degraded after a provider rejected them:
 		// 0 sends them as prepared, 1..len(imageShrinkLevels) send smaller copies, the last level sends text only.
 		imageDegrade := 0
+		modelRetries := 0
 		requestModel := func() (*llmsvc.StreamResult, error) {
 			requestCtx := llmsvc.WithPromptCacheScope(ctx, contextRun.PromptCacheScope(modelConfig, cacheScope))
 			wire := messages
@@ -639,11 +660,47 @@ func (a *AgentService) RunAgentLoop(
 					wire = degraded
 				}
 			}
-			return provider.StreamChatWithTools(requestCtx, modelConfig, wire, toolDefs, streamCallbacks)
+			for {
+				if err := requestCtx.Err(); err != nil {
+					return nil, err
+				}
+				emittedAnyOutput = false
+				result, err := provider.StreamChatWithTools(requestCtx, modelConfig, wire, toolDefs, streamCallbacks)
+				if streamCallbackErr != nil {
+					return nil, streamCallbackErr
+				}
+				if err == nil || modelRetries >= llmsvc.DefaultMaxModelRetries {
+					return result, err
+				}
+				retryable, reason, statusCode, retryAfter := llmsvc.ClassifyRetryError(requestCtx, err)
+				if !retryable {
+					return result, err
+				}
+				modelRetries++
+				delay := llmsvc.ModelRetryDelay(modelRetries, retryAfter)
+				rollback := ModelRetryRollback{
+					ResetStream: emittedAnyOutput, DiscardThinking: thinkingStarted,
+				}
+				for _, r := range chunkBuf.String() {
+					rollback.DiscardTextUTF16++
+					if r > '\uFFFF' {
+						rollback.DiscardTextUTF16++
+					}
+				}
+				chunkBuf.Reset()
+				thinkingStarted, thinkingDone = false, false
+				if err := a.waitForModelRetry(requestCtx, callbacks.OnModelRetry, ModelRetryEvent{
+					Attempt: modelRetries, MaxAttempts: llmsvc.DefaultMaxModelRetries, DelayMs: delay.Milliseconds(),
+					Reason: reason, StatusCode: statusCode, NextRetryAt: time.Now().Add(delay).UTC().Format(time.RFC3339Nano),
+					ModelRetryRollback: rollback,
+				}, delay); err != nil {
+					return nil, err
+				}
+			}
 		}
 		result, err := requestModel()
 		// A provider that refuses image content gets smaller copies first and text only as the last resort.
-		for err != nil && llmsvc.IsImagePayloadRejected(err) && ctx.Err() == nil && chunkBuf.Len() == 0 && !thinkingStarted && imageDegrade < len(imageShrinkLevels)+1 {
+		for err != nil && llmsvc.IsImagePayloadRejected(err) && ctx.Err() == nil && !emittedAnyOutput && imageDegrade < len(imageShrinkLevels)+1 {
 			imageDegrade++
 			probe := messages
 			if opts.PrepareWireMessages != nil {
@@ -656,7 +713,7 @@ func (a *AgentService) RunAgentLoop(
 			logging.Info("agent_image_degraded", "iteration", i+1, "agent_depth", opts.Depth, "level", imageDegrade)
 			result, err = requestModel()
 		}
-		if err != nil && llmsvc.IsContextWindowExceeded(err) && ctx.Err() == nil && chunkBuf.Len() == 0 && !thinkingStarted && overflowRecoveries < 2 {
+		if err != nil && llmsvc.IsContextWindowExceeded(err) && ctx.Err() == nil && !emittedAnyOutput && overflowRecoveries < 2 {
 			recovered, recoverErr := contextRun.Prepare(ctx, modelConfig, toolDefs, true)
 			if recoverErr != nil {
 				return "", recoverErr
@@ -715,6 +772,11 @@ func (a *AgentService) RunAgentLoop(
 		}
 		if err := ctx.Err(); err != nil {
 			return "", err
+		}
+		if callbacks.OnModelStepDone != nil {
+			if err := callbacks.OnModelStepDone(AgentEventMeta{}); err != nil {
+				return "", fmt.Errorf("OnModelStepDone callback failed: %w", err)
+			}
 		}
 		if result.Type == llmsvc.StreamResultText {
 			finalAnswer.WriteString(chunkBuf.String())

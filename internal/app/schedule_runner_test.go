@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +43,127 @@ func (p *scheduledRunnerProvider) StreamChatWithTools(
 		}
 	}
 	return &llmsvc.StreamResult{Type: llmsvc.StreamResultText}, nil
+}
+
+func TestScheduledDeliveryMirrorsIntoPlatformContext(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer, status string
+		withCheckpoint       bool
+		unmatched            bool
+		writeFails           bool
+		sendError            error
+	}{
+		{name: "history only", answer: "Report", status: domain.ScheduledTaskDeliveryDelivered},
+		{name: "with checkpoint", answer: "Report", status: domain.ScheduledTaskDeliveryDelivered, withCheckpoint: true},
+		{name: "no matching thread", answer: "Report", status: domain.ScheduledTaskDeliveryDelivered, unmatched: true},
+		{name: "history write failed", answer: "Report", status: domain.ScheduledTaskDeliveryDelivered, writeFails: true},
+		{name: "failed send", answer: "Report", status: domain.ScheduledTaskDeliveryFailed, sendError: errors.New("unreachable")},
+		{name: "silent", answer: "[SILENT]", status: domain.ScheduledTaskDeliverySkippedSilent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := repositories.NewSQLiteDBTest(t, "scheduled_delivery_context")
+			repo := repositories.New(db)
+			t.Cleanup(func() { _ = repo.Close() })
+			entry, err := repo.CreatePlatformSession(ctx, "conversation", "teams", "Target")
+			if err != nil {
+				t.Fatal(err)
+			}
+			const chatID, threadID = "19:room@thread.tacv2", "topic"
+			if err := repo.UpdatePlatformSessionRoute(ctx, entry.SessionID, domain.ScheduledTaskDeliveryOrigin{Platform: "teams", ConfigID: "bot", ChatID: chatID, ThreadID: threadID}); err != nil {
+				t.Fatal(err)
+			}
+			prior, err := repo.AddMessageWithInput(ctx, domain.AddMessageInput{SessionID: entry.SessionID, Role: "assistant", Content: "Earlier answer"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.withCheckpoint {
+				entries, revision, err := repo.AppendContextEntries(ctx, entry.SessionID, "previous-turn", "", prior.Seq, 1, []domain.ChatMessage{{
+					Role: prior.Role, Content: prior.Content, SourceMessageID: prior.ID,
+				}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkpoint := &domain.ContextCheckpoint{ID: "checkpoint", ScopeID: entry.SessionID, Status: "pending", HistoryRevision: revision,
+					SourceIDs: fmt.Sprintf("[%d]", entries[0].ID), Summary: "Summary of earlier answer"}
+				if err := repo.CreateContextAttempt(ctx, checkpoint); err != nil {
+					t.Fatal(err)
+				}
+				if err := repo.CommitContextCheckpoint(ctx, checkpoint, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := time.Unix(1, 0)
+			if err := db.Model(&domain.Session{}).Where("id = ?", entry.SessionID).UpdateColumn("updated_at", before).Error; err != nil {
+				t.Fatal(err)
+			}
+			head, err := repo.GetContextHead(ctx, entry.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.writeFails {
+				if err := db.Exec(`CREATE TRIGGER reject_delivery BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'history write failed'); END`).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			var deliveredText string
+			deliveryThreadID := threadID
+			if tc.unmatched {
+				deliveryThreadID = "unknown-thread"
+			}
+			calls := 0
+			runner := scheduleChatRunner{core: &Core{Repo: repo}, deliverer: scheduledDeliverFunc(func(_ context.Context, req platforms.ProactiveSendRequest) (string, error) {
+				calls++
+				if req.Platform != "teams" || req.ChatID != "" || req.ThreadID != deliveryThreadID {
+					t.Fatalf("request = %+v", req)
+				}
+				deliveredText = req.Text
+				return "teams:" + chatID, tc.sendError
+			})}
+			result := schedulesvc.RunResult{Success: true, Answer: tc.answer}
+			runner.deliverResult(ctx, domain.ScheduledTask{Name: "Reminder", DeliveryTarget: "teams", DeliveryThreadID: deliveryThreadID}, &result)
+			if result.DeliveryStatus != tc.status || (calls == 0) != (tc.status == domain.ScheduledTaskDeliverySkippedSilent) {
+				t.Fatalf("result = %+v, sends = %d", result, calls)
+			}
+			history, err := repo.ListAllSessionMessages(ctx, entry.SessionID, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.status != domain.ScheduledTaskDeliveryDelivered || tc.unmatched || tc.writeFails {
+				if len(history) != 1 {
+					t.Fatalf("unexpected history: %+v", history)
+				}
+				return
+			}
+			if deliveredText != "**Reminder**\n\nReport" || len(history) != 2 || history[1].Role != "assistant" || history[1].Content != deliveredText || history[1].Seq != prior.Seq+1 || history[1].CreatedAt.IsZero() {
+				t.Fatalf("delivery %q, history = %+v", deliveredText, history)
+			}
+			after, err := repo.GetSessionByID(ctx, entry.SessionID)
+			if err != nil || !after.UpdatedAt.After(before) {
+				t.Fatalf("session was not updated: %+v, %v", after, err)
+			}
+			updatedHead, err := repo.GetContextHead(ctx, entry.SessionID)
+			if err != nil || updatedHead.HistoryRevision != head.HistoryRevision {
+				t.Fatalf("delivery invalidated the active context revision: %+v, %v", updatedHead, err)
+			}
+			const followup = "Tell me more about that report."
+			if _, err := repo.AddMessageWithInput(ctx, domain.AddMessageInput{SessionID: entry.SessionID, Role: "user", Content: followup}); err != nil {
+				t.Fatal(err)
+			}
+			chat := chatsvc.NewChatService(repo, repo, nil, nil, nil)
+			messages, err := chat.BuildContextMessages(ctx, entry.SessionID, llmsvc.ModelRuntimeConfig{})
+			if err != nil || len(messages) < 3 {
+				t.Fatalf("context = %+v, %v", messages, err)
+			}
+			previous, latest := messages[len(messages)-2], messages[len(messages)-1]
+			if previous.Role != "assistant" || previous.Content != deliveredText || latest.Role != "user" || latest.Content != followup {
+				t.Fatalf("expected delivery before follow-up, got %+v, %+v", previous, latest)
+			}
+			if tc.withCheckpoint && !strings.Contains(messages[len(messages)-3].Content, "Summary of earlier answer") {
+				t.Fatal("expected checkpoint to appear with the mirrored delivery")
+			}
+		})
+	}
 }
 
 type scheduledDeliverFunc func(context.Context, platforms.ProactiveSendRequest) (string, error)

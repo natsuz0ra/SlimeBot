@@ -159,11 +159,11 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 		return platforms.PublicConnectionError("No valid Microsoft Teams reply route is available.")
 	}
 	endpoint := strings.TrimRight(r.service, "/") + "/v3/conversations/" + url.PathEscape(chat) + "/activities"
-	payload := map[string]any{"type": "message", "conversation": map[string]string{"id": chat}}
+	payload := map[string]any{"type": "message", "textFormat": "markdown", "conversation": map[string]string{"id": chat}}
 	if r.messageID != "" {
 		payload["replyToId"] = r.messageID
 	}
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), text), func(chunk string) error {
 		payload["text"] = chunk
 		err := a.token.RetryWithFreshToken(ctx, a.access, func(access string, retrying bool) (bool, error) {
 			err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, endpoint, platforms.Bearer(access), payload, nil)
@@ -173,6 +173,6 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 		if err != nil {
 			return err
 		}
-	}
-	return nil
+		return nil
+	})
 }

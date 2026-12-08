@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Box, Text } from "ink";
 import { splitMessageFileReferences } from "../../../shared/chat-protocol/messageFileReferences.js";
+import type { ModelRetryData } from "../../../shared/chat-protocol/dispatch.js";
 import { DOT, trimLeadingBlankLines } from "../utils/terminal.js";
 import { CLI_STATUS_COLORS, CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
 import { fitTerminalLine, stringWidth } from "../utils/stringWidth.js";
@@ -58,6 +59,7 @@ interface TimelineProps {
   entries: TimelineEntry[];
   blinkOn?: boolean;
   streaming: boolean;
+  modelRetry?: ModelRetryData | null;
   liveAssistant: string;
   maxWidth: number;
   compact: boolean;
@@ -82,6 +84,7 @@ interface TimelineProps {
 
 interface StreamingStatusProps {
   label: string;
+  modelRetry?: ModelRetryData | null;
   variant: SpinnerVariant;
   maxWidth: number;
   startedAt?: number;
@@ -89,7 +92,7 @@ interface StreamingStatusProps {
   thoughtDurationMs?: number;
 }
 
-function StreamingStatus({ label, variant, maxWidth, startedAt, tokenEstimate, thoughtDurationMs }: StreamingStatusProps): React.ReactElement {
+function StreamingStatus({ label, modelRetry, variant, maxWidth, startedAt, tokenEstimate, thoughtDurationMs }: StreamingStatusProps): React.ReactElement {
   const [phase, setPhase] = useState(0);
   const interval = variant === "approval" ? (startedAt === undefined ? 0 : 1000) : SPINNER_FRAME_INTERVAL;
   useEffect(() => {
@@ -100,7 +103,16 @@ function StreamingStatus({ label, variant, maxWidth, startedAt, tokenEstimate, t
 
   const colorLevel = getStatusColorLevel();
   const colors = CLI_STATUS_COLORS[variant];
-  const elapsedMs = startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt);
+  const now = Date.now();
+  const elapsedMs = startedAt === undefined ? 0 : Math.max(0, now - startedAt);
+  if (modelRetry) {
+    const deadline = modelRetry.nextRetryAt ? Date.parse(modelRetry.nextRetryAt) : 0;
+    const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+    const attempt = `${modelRetry.attempt}/${modelRetry.maxAttempts}`;
+    label = seconds > 0
+      ? `Retrying model (${attempt}) in ${seconds}s… ${modelRetry.reason}`
+      : `Retrying model (${attempt})…`;
+  }
   const suffix = formatWaitingStatsSuffix({ elapsedMs, tokenEstimate, thoughtDurationMs });
   const labelWidth = maxWidth - stringWidth(getSpinnerFrame(variant, phase)) - 1;
   const statsWidth = labelWidth - stringWidth(label) - 1;
@@ -383,6 +395,7 @@ export const Timeline = React.memo(function Timeline({
   entries,
   blinkOn = true,
   streaming,
+  modelRetry,
   liveAssistant,
   maxWidth,
   compact,
@@ -411,6 +424,7 @@ export const Timeline = React.memo(function Timeline({
     return -1;
   }, [displayRows]);
   const status = !streaming ? undefined :
+    modelRetry ? "waiting" :
     planGenerating && !planReceived ? "planning" :
     liveAssistant.trim() ? undefined :
     activeWork ?? (shouldShowWaitingPrompt(planGenerating, planReceived) ? "waiting" : undefined);
@@ -490,6 +504,7 @@ export const Timeline = React.memo(function Timeline({
           {status && (
             <StreamingStatus
               label={status === "waiting" ? getWaitingPhrase(turnWaitingPhraseIndex) : STATUS_LABELS[status]}
+              modelRetry={modelRetry}
               variant={status === "review" ? "tool" : status}
               maxWidth={maxWidth}
               startedAt={turnStartedAt}

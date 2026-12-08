@@ -6,10 +6,115 @@ import { chatReducer } from "./chatReducer.js";
 import { consoleReducer } from "./consoleReducer.js";
 import { navigationReducer } from "./navigationReducer.js";
 import { settingsReducer } from "./settingsReducer.js";
+import type { AppAction } from "../types.js";
 
 function initialState() {
   return createInitialState("http://localhost", "token", "C:/repo", "1.37.0");
 }
+
+test("model retries show only during an active turn and clear on resumed output or stop", () => {
+  const retry = { attempt: 2, maxAttempts: 5, delayMs: 2000, reason: "HTTP 429 Rate Limit" };
+  const event = { type: "MODEL_RETRY", retry } as const;
+  const idle = initialState();
+  const streaming = reducer(idle, { type: "STREAM_START", turnId: "turn-1" });
+  const waiting = reducer(streaming, event);
+  assert.equal(reducer(idle, event), idle);
+  assert.deepEqual(waiting.modelRetries, [retry]);
+
+  const clearActions: AppAction[] = [
+    { type: "STREAM_START", turnId: "turn-1" },
+    { type: "STREAM_CHUNK", chunk: "resumed" },
+    { type: "THINKING_START" },
+    { type: "THINKING_CHUNK", chunk: "resumed" },
+    { type: "FLUSH_AND_WAIT" },
+    { type: "STREAM_STOPPING" },
+    { type: "STREAM_DONE", error: null },
+    { type: "SOCKET_DISCONNECTED" },
+  ];
+  for (const action of clearActions) {
+    assert.deepEqual(reducer(waiting, action).modelRetries, [], action.type);
+  }
+});
+
+const rollback = {
+  attempt: 1, maxAttempts: 5, delayMs: 1000, reason: "Connection closed early",
+  resetStream: true, discardTextUtf16: 3, discardThinking: true,
+};
+
+for (const priorRound of [false, true]) {
+  test(`rolls back main text and thinking ${priorRound ? "after a completed tool" : "in the first step"}`, () => {
+    let state = reducer(initialState(), { type: "APPEND_ENTRY", entry: { kind: "thinking", content: "prior turn", thinkingDone: true } });
+    const apply = (action: AppAction) => { state = reducer(state, action); };
+    apply({ type: "STREAM_START" });
+    if (priorRound) {
+      apply({ type: "THINKING_START" });
+      apply({ type: "THINKING_CHUNK", chunk: "keep thought" });
+      apply({ type: "THINKING_DONE" });
+      apply({ type: "STREAM_CHUNK", chunk: "keep😀" });
+      apply({ type: "FLUSH_AND_WAIT" });
+      apply({ type: "UPSERT_TOOL_ENTRY", entry: { kind: "tool", toolCallId: "tool", status: "completed", content: "keep result" } });
+    }
+    const prior = state;
+    apply({ type: "THINKING_START" });
+    apply({ type: "THINKING_CHUNK", chunk: "failed thought" });
+    apply({ type: "THINKING_DONE" });
+    apply({ type: "STREAM_CHUNK", chunk: "废😀" });
+    const failed = state;
+    apply({ type: "MODEL_RETRY", retry: rollback });
+    assert.equal(state.liveAssistant, "");
+    assert.equal(failed.liveAssistant, "废😀");
+    assert.deepEqual(state.timeline, prior.timeline);
+    assert.equal(state.turnThoughtDurationMs, prior.turnThoughtDurationMs);
+    assert.equal(state.assistantWaiting, true);
+    assert.deepEqual(state.modelRetries, [rollback]);
+    apply({ type: "STREAM_CHUNK", chunk: "replacement" });
+    assert.equal(state.liveAssistant, "replacement");
+    assert.deepEqual(state.modelRetries, []);
+    apply({ type: "FLUSH_AND_WAIT", preamble: "replacement" });
+    apply({ type: "FLUSH_AND_WAIT", preamble: "replacement" });
+    assert.equal(state.timeline.filter(entry => entry.kind === "assistant" && entry.content === "replacement").length, 1);
+  });
+}
+
+test("rolls back text before an open thinking block within the same step", () => {
+  let state = reducer(initialState(), { type: "STREAM_START" });
+  state = reducer(state, { type: "STREAM_CHUNK", chunk: "废😀" });
+  state = reducer(state, { type: "THINKING_START" });
+  state = reducer(state, { type: "THINKING_CHUNK", chunk: "failed thought" });
+  assert.deepEqual(state.timeline.map(entry => entry.kind), ["assistant", "thinking"]);
+  state = reducer(state, { type: "MODEL_RETRY", retry: rollback });
+  assert.deepEqual(state.timeline, []);
+  assert.equal(state.liveAssistant, "");
+});
+
+test("rolls back only the child attempt that is being retried", () => {
+  let state = reducer(initialState(), { type: "STREAM_START" });
+  const apply = (action: AppAction) => { state = reducer(state, action); };
+  const child = { parentToolCallId: "child", subagentRunId: "run" };
+  const sibling = { parentToolCallId: "sibling", subagentRunId: "other" };
+  for (const scope of [child, sibling]) {
+    apply({ type: "UPSERT_TOOL_ENTRY", entry: { kind: "tool", content: "", toolCallId: scope.parentToolCallId, subagentRunId: scope.subagentRunId } });
+    apply({ type: "THINKING_START", ...scope });
+    apply({ type: "THINKING_CHUNK", ...scope, chunk: "earlier thought" });
+    apply({ type: "THINKING_DONE", ...scope });
+    apply({ type: "APPEND_SUBAGENT_STREAM", ...scope, content: "keep😀" });
+  }
+  const prior = state.timeline;
+  apply({ type: "THINKING_START", ...child });
+  apply({ type: "THINKING_CHUNK", ...child, chunk: "failed thought" });
+  apply({ type: "THINKING_DONE", ...child });
+  apply({ type: "APPEND_SUBAGENT_STREAM", ...child, content: "废😀" });
+  apply({ type: "MODEL_RETRY", retry: { ...rollback, ...child } });
+  assert.deepEqual(state.timeline, prior);
+  apply({ type: "MODEL_RETRY", retry: { attempt: 1, maxAttempts: 5, delayMs: 1000, reason: "Rate limit", ...sibling } });
+  assert.deepEqual(state.modelRetries.map(retry => retry.subagentRunId), ["run", "other"]);
+  apply({ type: "APPEND_SUBAGENT_STREAM", ...sibling, content: "parallel" });
+  assert.deepEqual(state.modelRetries.map(retry => retry.subagentRunId), ["run"]);
+  apply({ type: "APPEND_SUBAGENT_STREAM", ...child, content: "replacement" });
+  assert.deepEqual(state.modelRetries, []);
+  assert.equal(state.timeline[0]?.subagentStream, "keep😀replacement");
+  assert.equal(state.timeline[1]?.subagentStream, "keep😀parallel");
+});
 
 test("feature slices decline actions owned by another domain", () => {
   const state = initialState();

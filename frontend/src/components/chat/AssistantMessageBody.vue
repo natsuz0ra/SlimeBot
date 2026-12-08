@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Transition, computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertCircle } from 'lucide-vue-next'
+import { AlertCircle, Loader2 } from 'lucide-vue-next'
 import ReplyToolSegment from '@/components/chat/ReplyToolSegment.vue'
 import HtmlRenderCard from '@/components/chat/HtmlRenderCard.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
@@ -33,6 +33,18 @@ const elapsedTick = ref(0)
 let elapsedTimer: ReturnType<typeof setInterval> | undefined
 
 const isStreaming = computed(() => ctx.isStreamingMessage(props.item.id))
+const modelRetry = computed(() => isStreaming.value ? store.modelRetry : null)
+const modelRetryLabel = computed(() => {
+  const retry = modelRetry.value
+  if (!retry) return ''
+  elapsedTick.value
+  const { attempt, maxAttempts, reason, nextRetryAt } = retry
+  const deadline = nextRetryAt ? Date.parse(nextRetryAt) : 0
+  const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+  return seconds > 0
+    ? t('modelRetryWaiting', { attempt, maxAttempts, reason, seconds })
+    : t('modelRetryRunning', { attempt, maxAttempts })
+})
 const isExpanded = computed(() => isStreaming.value || !ctx.isReplyToolCollapsed(props.item.id))
 const replyBatch = computed(() => store.replyBatches.find((batch) => batch.assistantMessageId === props.item.id))
 const agentTeams = computed(() => replyBatch.value?.teamRuns ?? [])
@@ -281,7 +293,11 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <div v-if="isTypingPlaceholder" class="assistant-typing-placeholder">
+    <div v-if="modelRetry" class="assistant-model-retry" role="status">
+      <Loader2 :size="14" class="animate-spin-icon" aria-hidden="true" />
+      <span>{{ modelRetryLabel }}</span>
+    </div>
+    <div v-else-if="isTypingPlaceholder" class="assistant-typing-placeholder">
       <TypingDots />
     </div>
 
@@ -299,9 +315,20 @@ onUnmounted(() => {
   max-width: 100%;
 }
 
-.assistant-reply-body > :is(.reply-approval-actions, .assistant-typing-placeholder):not(:first-child) {
+.assistant-reply-body > :is(.reply-approval-actions, .assistant-typing-placeholder, .assistant-model-retry):not(:first-child) {
   margin-top: 6px;
 }
+
+.assistant-model-retry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.assistant-model-retry svg { flex-shrink: 0; }
 
 .assistant-reply-timeline {
   display: flex;

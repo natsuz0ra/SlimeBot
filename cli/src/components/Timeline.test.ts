@@ -693,6 +693,21 @@ test("waiting phase is limited to receiving no text or active work", async () =>
   assert.match(approval.lines.at(-1)!, /^▲ Tool approval required/);
 });
 
+test("model retry status shows the attempt and countdown within the live turn", async () => {
+  const retry = { attempt: 2, maxAttempts: 5, delayMs: 4000, reason: "HTTP 503 Service Unavailable" };
+  const waiting = await paintTimeline([], 80, {
+    streaming: true,
+    liveAssistant: "earlier output",
+    modelRetry: { ...retry, nextRetryAt: new Date(Date.now() + 4000).toISOString() },
+  });
+  assert.match(waiting.lines.at(-1)!, /Retrying model \(2\/5\) in [1-4]s… HTTP 503/);
+  const running = await paintTimeline([tool({ toolName: "run_subagent", status: "executing" })], 80, {
+    streaming: true,
+    modelRetry: { ...retry, parentToolCallId: "parent", subagentRunId: "run", resetStream: true, discardThinking: true },
+  });
+  assert.match(running.lines.at(-1)!, /Retrying model \(2\/5\)…/);
+});
+
 test("streaming spinner cycles through the phase-specific frames", () => {
   const frames: Record<SpinnerVariant, string[]> = {
     waiting: ["·", "✧", "✦", "✶", "✷", "✸", "✷", "✶", "✦", "✧"],

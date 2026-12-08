@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 	"sync"
@@ -835,7 +836,13 @@ func TestRunAgentLoop_CancelledSubagentEmitsDoneAndParentToolError(t *testing.T)
 	}
 }
 
-func TestHandleChatStream_ParallelSubagentThinkingRecordsKeepSeparateScopes(t *testing.T) {
+func TestHandleChatStream_ParallelSubagentThinkingRollbackKeepsSeparateScopes(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { testParallelSubagentThinkingRollback(t, false) })
+	t.Run("cooperative", func(t *testing.T) { testParallelSubagentThinkingRollback(t, true) })
+}
+
+func testParallelSubagentThinkingRollback(t *testing.T, cooperative bool) {
+	t.Helper()
 	repo := newTestRepo(t)
 	ctx := context.Background()
 	session, err := repo.CreateSession(ctx, "s")
@@ -854,12 +861,40 @@ func TestHandleChatStream_ParallelSubagentThinkingRecordsKeepSeparateScopes(t *t
 	}
 
 	provider := newParallelSubagentProvider(true)
-	svc := NewChatService(repo, nil, llmsvc.NewFactory(provider), nil, nil)
+	var firstAttempt sync.Once
+	withRetry := modelRetryProvider(func(messages []llmsvc.ChatMessage, cb llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error) {
+		task, _ := parallelSubagentTask(messages)
+		if task == "task-a" {
+			failedAttempt := false
+			firstAttempt.Do(func() { failedAttempt = true })
+			if failedAttempt {
+				if err := cb.OnThinkingChunk("discarded child thought"); err != nil {
+					return nil, err
+				}
+				if err := cb.OnChunk("😀"); err != nil {
+					return nil, err
+				}
+				return nil, io.ErrUnexpectedEOF
+			}
+		}
+		return provider.StreamChatWithTools(ctx, llmsvc.ModelRuntimeConfig{}, messages, nil, cb)
+	})
+	deps := ChatServiceDeps{Store: repo, ContextStore: repo, ProviderFactory: llmsvc.NewFactory(withRetry)}
+	if cooperative {
+		deps.AgentStore = repo
+	}
+	svc := NewChatServiceWithDeps(deps)
+	svc.agent.modelRetryWait = func(context.Context, time.Duration) error { return nil }
 
 	done := make(chan error, 1)
+	retries := make(chan ModelRetryEvent, 1)
 	go func() {
 		_, err := svc.HandleChatStream(ctx, session.ID, "request-1", "delegate parallel subagents", "", model.ID, nil, "high", false, "", "", AgentCallbacks{
 			OnChunk: func(string) error { return nil },
+			OnModelRetry: func(event ModelRetryEvent) error {
+				retries <- event
+				return nil
+			},
 		})
 		done <- err
 	}()
@@ -874,6 +909,18 @@ func TestHandleChatStream_ParallelSubagentThinkingRecordsKeepSeparateScopes(t *t
 		case <-time.After(500 * time.Millisecond):
 			t.Fatalf("expected both subagents to start, saw %v", seen)
 		}
+	}
+	select {
+	case retry := <-retries:
+		want := ModelRetryRollback{ResetStream: true, DiscardTextUTF16: 2, DiscardThinking: true}
+		if cooperative {
+			want = ModelRetryRollback{}
+		}
+		if retry.Meta.ParentToolCallID != "call-a" || retry.Meta.SubagentRunID == "" || retry.ModelRetryRollback != want {
+			t.Fatalf("unexpected child retry: %+v", retry)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing child retry")
 	}
 	close(provider.release)
 

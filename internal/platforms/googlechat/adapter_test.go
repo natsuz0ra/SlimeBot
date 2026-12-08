@@ -99,10 +99,10 @@ func TestServiceAccountJWTAndSpaceReply(t *testing.T) {
 		t.Fatalf("space reply: %+v", got)
 	}
 	meta := map[string]string{"thread": "spaces/room/threads/t", platforms.ProactiveMetadataKey: "true"}
-	if err := a.SendTextWithContext(t.Context(), "spaces/room", "report", meta); err != nil {
+	if err := a.SendTextWithContext(t.Context(), "spaces/room", "**report** [docs](https://example.com)", meta); err != nil {
 		t.Fatal(err)
 	}
-	if got := platformtest.Await(t, replies); got.Text != "report" || got.Thread.Name != meta["thread"] || got.Option != "REPLY_MESSAGE_OR_FAIL" {
+	if got := platformtest.Await(t, replies); got.Text != "*report* <https://example.com|docs>" || got.Thread.Name != meta["thread"] || got.Option != "REPLY_MESSAGE_OR_FAIL" {
 		t.Fatalf("proactive thread reply: %+v", got)
 	}
 	platformtest.Stop(t, a)

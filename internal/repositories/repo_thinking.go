@@ -105,6 +105,12 @@ func (r *Repository) FinishOpenThinkingForRequest(ctx context.Context, sessionID
 	})
 }
 
+func (r *Repository) DeleteUnboundThinking(ctx context.Context, sessionID, requestID, thinkingID string) error {
+	return r.dbWithContext(ctx).
+		Where("session_id = ? AND request_id = ? AND thinking_id = ? AND assistant_message_id IS NULL", sessionID, requestID, thinkingID).
+		Delete(&domain.ThinkingRecord{}).Error
+}
+
 func finishOpenThinking(tx *gorm.DB, sessionID, requestID string) error {
 	finishedAt := time.Now()
 	var records []domain.ThinkingRecord

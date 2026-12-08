@@ -6,7 +6,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref_name }}
@@ -16,8 +16,8 @@ env:
   RELEASE_VERSION: ${{ github.ref_name }}
 
 jobs:
-  release:
-    name: Build CLI / ACP and publish Release
+  validate:
+    name: Validate release tag
     runs-on: ubuntu-latest
 
     steps:
@@ -29,11 +29,16 @@ jobs:
             exit 1
           fi
 
+  build-cli-acp:
+    name: Build CLI / ACP
+    needs: validate
+    runs-on: ubuntu-latest
+
+    steps:
       - name: Checkout release tag
         uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_VERSION }}
-          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -61,27 +66,43 @@ jobs:
           export COMMIT BUILD_DATE
           scripts/package-release.sh
 
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify CLI and ACP assets
+        shell: bash
         run: |
-          assets=(dist/install.sh dist/install.ps1 dist/uninstall.sh dist/uninstall.ps1 dist/*.tar.gz dist/*.zip)
-          if gh release view "${RELEASE_VERSION}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_VERSION}" "${assets[@]}" --clobber
-          else
-            notes_flag=--generate-notes
-            if [[ "$(git cat-file -t "refs/tags/${RELEASE_VERSION}")" == tag ]]; then
-              notes_flag=--notes-from-tag
+          assets=(
+            dist/install.sh
+            dist/install.ps1
+            dist/uninstall.sh
+            dist/uninstall.ps1
+            "dist/slimebot-${RELEASE_VERSION}-darwin-amd64.tar.gz"
+            "dist/slimebot-${RELEASE_VERSION}-darwin-arm64.tar.gz"
+            "dist/slimebot-${RELEASE_VERSION}-linux-amd64.tar.gz"
+            "dist/slimebot-${RELEASE_VERSION}-linux-arm64.tar.gz"
+            "dist/slimebot-${RELEASE_VERSION}-windows-amd64.zip"
+          )
+          for asset in "${assets[@]}"; do
+            if [[ ! -f "${asset}" || ! -s "${asset}" ]]; then
+              echo "Missing or empty CLI / ACP release asset: ${asset}" >&2
+              exit 1
             fi
-            gh release create "${RELEASE_VERSION}" "${assets[@]}" \
-              --verify-tag \
-              --title "${RELEASE_VERSION}" \
-              "${notes_flag}"
-          fi
+          done
+      - name: Upload CLI and ACP artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-acp
+          if-no-files-found: error
+          overwrite: true
+          path: |
+            dist/install.sh
+            dist/install.ps1
+            dist/uninstall.sh
+            dist/uninstall.ps1
+            dist/*.tar.gz
+            dist/*.zip
 
   desktop-mac:
     name: Build macOS Desktop
-    needs: release
+    needs: validate
     runs-on: macos-15
     env:
       CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -113,9 +134,7 @@ jobs:
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
           fi
           npm --prefix desktop run package:mac
-      - name: Upload Desktop assets
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify macOS Desktop assets
         shell: bash
         run: |
           version="${RELEASE_VERSION#v}"
@@ -126,16 +145,26 @@ jobs:
             "desktop/dist/latest-mac.yml"
           )
           for asset in "${assets[@]}"; do
-            if [[ ! -s "${asset}" ]]; then
-              echo "Missing macOS release asset: ${asset}" >&2
+            if [[ ! -f "${asset}" || ! -s "${asset}" ]]; then
+              echo "Missing or empty macOS release asset: ${asset}" >&2
               exit 1
             fi
           done
-          gh release upload "${RELEASE_VERSION}" "${assets[@]}" --clobber
+      - name: Upload macOS Desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-mac
+          if-no-files-found: error
+          overwrite: true
+          path: |
+            desktop/dist/SlimeBot-*-macos-universal.dmg
+            desktop/dist/SlimeBot-*-macos-universal.zip
+            desktop/dist/SlimeBot-*-macos-universal.zip.blockmap
+            desktop/dist/latest-mac.yml
 
   desktop-windows:
     name: Build Windows Desktop
-    needs: release
+    needs: validate
     runs-on: windows-2022
     env:
       CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -159,15 +188,87 @@ jobs:
       - run: npm ci --prefix frontend && npm ci --prefix desktop && npm ci --prefix cli
         shell: pwsh
       - run: npm --prefix desktop run package:win
-      - name: Upload Desktop assets
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify Windows Desktop assets
         shell: pwsh
         run: |
           $version = $env:RELEASE_VERSION.Substring(1)
           $installer = "desktop/dist/SlimeBot-${version}-windows-x64.exe"
           $files = @($installer, "$installer.blockmap", 'desktop/dist/latest.yml')
           foreach ($file in $files) {
-            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing Desktop asset: $file" }
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {
+              throw "Missing or empty Windows release asset: $file"
+            }
           }
-          gh release upload $env:RELEASE_VERSION @files --clobber
+      - name: Upload Windows Desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          if-no-files-found: error
+          overwrite: true
+          path: |
+            desktop/dist/SlimeBot-*-windows-x64.exe
+            desktop/dist/SlimeBot-*-windows-x64.exe.blockmap
+            desktop/dist/latest.yml
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-cli-acp, desktop-mac, desktop-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_VERSION }}
+          fetch-depth: 0
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Verify assets and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version="${RELEASE_VERSION#v}"
+          cli=release-assets/cli-acp
+          mac=release-assets/desktop-mac
+          windows=release-assets/desktop-windows
+          assets=(
+            "${cli}/install.sh"
+            "${cli}/install.ps1"
+            "${cli}/uninstall.sh"
+            "${cli}/uninstall.ps1"
+            "${cli}/slimebot-${RELEASE_VERSION}-darwin-amd64.tar.gz"
+            "${cli}/slimebot-${RELEASE_VERSION}-darwin-arm64.tar.gz"
+            "${cli}/slimebot-${RELEASE_VERSION}-linux-amd64.tar.gz"
+            "${cli}/slimebot-${RELEASE_VERSION}-linux-arm64.tar.gz"
+            "${cli}/slimebot-${RELEASE_VERSION}-windows-amd64.zip"
+            "${mac}/SlimeBot-${version}-macos-universal.dmg"
+            "${mac}/SlimeBot-${version}-macos-universal.zip"
+            "${mac}/SlimeBot-${version}-macos-universal.zip.blockmap"
+            "${mac}/latest-mac.yml"
+            "${windows}/SlimeBot-${version}-windows-x64.exe"
+            "${windows}/SlimeBot-${version}-windows-x64.exe.blockmap"
+            "${windows}/latest.yml"
+          )
+          for asset in "${assets[@]}"; do
+            if [[ ! -f "${asset}" || ! -s "${asset}" ]]; then
+              echo "Missing or empty release asset: ${asset}" >&2
+              exit 1
+            fi
+          done
+
+          if ! gh release view "${RELEASE_VERSION}" >/dev/null 2>&1; then
+            notes_flag=--generate-notes
+            if [[ "$(git cat-file -t "refs/tags/${RELEASE_VERSION}")" == tag ]]; then
+              notes_flag=--notes-from-tag
+            fi
+            gh release create "${RELEASE_VERSION}" --draft --verify-tag --title "${RELEASE_VERSION}" "${notes_flag}"
+          fi
+          gh release upload "${RELEASE_VERSION}" "${assets[@]}" --clobber
+          gh release edit "${RELEASE_VERSION}" --draft=false

@@ -17,6 +17,7 @@ const BUILTIN_TOOL_NAMES = new Set([
   "grep",
   "search_file",
   "search_files",
+  "session_search",
   "skills",
   "todo",
   "web_extract",
@@ -133,6 +134,9 @@ export function formatToolCallSummary(
   if (tool === "web_search") {
     const query = normalizedParam(params, "query");
     return query ? `query: ${query}` : "";
+  }
+  if (tool === "session_search") {
+    return normalizedParam(params, "query") || normalizedParam(params, "session_id");
   }
   if (tool === "grep") {
     const pattern = normalizedParam(params, "pattern");
@@ -279,6 +283,7 @@ export function isLightweightToolName(toolName?: string): boolean {
   return name === "exec" || name === "terminal" || name === "http_request" ||
     name === "web_extract" ||
     name === "web_search" ||
+    name === "session_search" ||
     name === "file_read" || name === "read" || name === "search" || name === "fetch" ||
     name === "grep" ||
     name === "glob" ||
@@ -332,6 +337,8 @@ export function buildLightweightToolDisplay(entry: TimelineEntry): LightweightTo
     target = getToolCommandParam(outer) || normalizedParam(params, "description") || title;
   } else if (toolName === "web_search" || toolName === "search") {
     target = normalizedParam(params, "query") || normalizedParam(params, "pattern") || title || "web";
+  } else if (toolName === "session_search") {
+    target = formatToolCallSummary(toolName, "search", params) || "recent chats";
   } else if (toolName === "grep") {
     target = normalizedParam(params, "pattern") || "content";
     const path = normalizedParam(params, "path");

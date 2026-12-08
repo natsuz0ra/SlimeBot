@@ -1,4 +1,4 @@
-import type { RuntimeTodoItem, ContextUsageData as ContextUsage } from "../../shared/chat-protocol/dispatch.js";
+import type { RuntimeTodoItem, ContextUsageData as ContextUsage, ModelRetryData } from "../../shared/chat-protocol/dispatch.js";
 import type { ToolCallStatus } from "../../shared/chat-protocol/events.js";
 
 import type { ApprovalMode, QAAnswer, QAQuestion, ThinkingCapability, ThinkingLevel } from "./types/uiTypes.js";
@@ -602,6 +602,7 @@ export interface AppState {
   /** Cursor of the oldest loaded message, used to fetch the previous page. */
   historyCursor?: { createdAt: string; seq: number };
   streaming: boolean;
+  modelRetries: ModelRetryData[];
   assistantWaiting: boolean;
   liveAssistant: string;
   compact: boolean;
@@ -731,6 +732,8 @@ export type AppAction =
   | { type: "SET_MODEL"; modelId: string; modelName: string; thinking?: ThinkingCapability }
   | { type: "STREAM_START"; startedAt?: number; prompt?: string; turnId?: string }
   | { type: "STREAM_CHUNK"; chunk: string }
+  | { type: "STREAM_STOPPING" }
+  | { type: "MODEL_RETRY"; retry: ModelRetryData }
   | { type: "STREAM_DONE"; error: string | null; finishedAt?: number; durationMs?: number; isInterrupted?: boolean }
   | { type: "SOCKET_DISCONNECTED" }
   | { type: "CONTEXT_USAGE"; usage: ContextUsage }
@@ -744,8 +747,8 @@ export type AppAction =
   | { type: "OPEN_TEAM_DETAIL" }
   | { type: "TEAM_DETAIL_NAV_TEAM"; delta: number }
   | { type: "TEAM_DETAIL_NAV_MEMBER"; delta: number }
-  | { type: "APPEND_SUBAGENT_STREAM"; parentToolCallId: string; content: string }
-  | { type: "SUBAGENT_DONE"; parentToolCallId: string; error?: string; finishedAt?: number }
+  | { type: "APPEND_SUBAGENT_STREAM"; parentToolCallId: string; subagentRunId?: string; content: string }
+  | { type: "SUBAGENT_DONE"; parentToolCallId: string; subagentRunId?: string; error?: string; finishedAt?: number }
   | { type: "APPEND_ENTRY"; entry: TimelineEntry }
   | { type: "USER_MESSAGE"; messageId: string; submissionId?: string; content: string; createdAt: string }
   | { type: "MESSAGE_EDITED"; messageId: string; content: string; createdAt?: string }
@@ -825,4 +828,4 @@ export type AppAction =
   | { type: "QA_STEP_BACK" }
   | { type: "QA_CONFIRM_NAV"; delta: number }
   | { type: "CLEAR_QA" }
-  | { type: "FLUSH_AND_WAIT" };
+  | { type: "FLUSH_AND_WAIT"; subagentRunId?: string; parentToolCallId?: string; preamble?: string };

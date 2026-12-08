@@ -57,13 +57,19 @@ export interface CreateScheduledTaskInput {
   deliveryThreadId?: string
   schedule: { kind: 'once' | 'interval' | 'cron'; runAt?: string; intervalMinutes?: number; cronExpr?: string; timezone?: string }
 }
+export interface DeliverablePlatformChat {
+  chatId: string
+  threadId?: string
+  name: string
+  lastActiveAt: string
+}
 export interface DeliverablePlatformTarget {
   platform: string
   name: string
   status: { state: 'disabled' | 'stopped' | 'connecting' | 'connected' | 'error' }
   proactivePushMode: ProactivePushMode
   hasHomeChannel: boolean
-  recentChats: Array<{ chatId: string; threadId?: string; name: string; lastActiveAt: string }>
+  recentChats: DeliverablePlatformChat[]
 }
 export const scheduleAPI = {
   create: async (input: CreateScheduledTaskInput): Promise<ScheduledTask> => (await apiClient.post('/api/scheduled-tasks', input)).data,

@@ -87,7 +87,7 @@ function backToProviders() {
           <span class="settings-icon-tile size-[38px]"><ProviderIcon :icon="provider.icon" :protocol="provider.protocol" :size="20" /></span>
           <span class="flex-1 min-w-0 text-left">
             <span class="flex flex-wrap items-center gap-2"><span class="settings-item-name llm-provider-name">{{ provider.name }}</span><span class="llm-protocol-badge">{{ protocolLabel(provider.protocol) }}</span></span>
-            <span class="settings-item-sub llm-provider-url truncate block mt-1" v-tooltip="provider.baseUrl">{{ provider.baseUrl }}</span>
+            <span class="settings-item-sub llm-provider-url truncate block mt-1" v-tooltip.truncate="provider.baseUrl">{{ provider.baseUrl }}</span>
           </span>
           <span class="llm-provider-count">{{ t('providerModelCount', { count: modelsFor(provider.id).length }) }}</span>
           <ChevronRight :size="17" :stroke-width="1.75" class="llm-entry-chevron flex-shrink-0" aria-hidden="true" />
@@ -105,7 +105,7 @@ function backToProviders() {
               <h3 class="settings-item-name llm-provider-name">{{ selectedProvider.name }}</h3>
               <span class="llm-protocol-badge">{{ protocolLabel(selectedProvider.protocol) }}</span>
             </div>
-            <p class="settings-item-sub llm-provider-url truncate mt-1" v-tooltip="selectedProvider.baseUrl">{{ selectedProvider.baseUrl }}</p>
+            <p class="settings-item-sub llm-provider-url truncate mt-1" v-tooltip.truncate="selectedProvider.baseUrl">{{ selectedProvider.baseUrl }}</p>
           </div>
           <div class="flex items-center gap-1 flex-shrink-0">
             <button type="button" class="llm-icon-button" v-tooltip="t('editProvider')" :aria-label="t('editProvider')" @click="emit('editProvider', selectedProvider)"><Pencil :size="16" :stroke-width="1.75" aria-hidden="true" /></button>

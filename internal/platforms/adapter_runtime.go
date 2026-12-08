@@ -233,6 +233,9 @@ type AdapterSender struct {
 	SendButtons func(context.Context, string, string, string, string, map[string]string) error
 }
 
+// ChunksOutboundText marks runtime adapters that format and split outgoing text.
+func (a *AdapterRuntime) ChunksOutboundText() {}
+
 func (s AdapterSender) SendText(chat, text string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

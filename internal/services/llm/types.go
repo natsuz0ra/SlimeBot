@@ -29,9 +29,11 @@ const (
 
 // StreamCallbacks groups streaming output callbacks for Provider implementations.
 type StreamCallbacks struct {
-	OnPrivacy       func(PrivacySummary) error
-	OnChunk         func(string) error // text content chunks
-	OnThinkingChunk func(string) error // thinking content chunks (nil = skip)
+	OnPrivacy         func(PrivacySummary) error
+	OnChunk           func(string) error // text content chunks
+	OnThinkingChunk   func(string) error // thinking content chunks (nil = skip)
+	OnToolCallDelta   func()             // signals a streamed tool call before the final result
+	DisableSDKRetries bool               // the caller handles transient failures and reports each retry
 }
 
 type ToolDef = domain.ToolDef

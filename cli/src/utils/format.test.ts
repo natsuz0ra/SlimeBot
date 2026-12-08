@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { resolve } from "node:path";
 import {
+  buildLightweightToolDisplay,
   wrapText,
   formatCollapsedLines,
   formatToolTextValue,
@@ -27,6 +28,15 @@ import {
   formatFileReadSummary,
   parseFileReadOutput,
 } from "./fileToolDisplay";
+
+test("session search groups as lightweight history activity", () => {
+  const entry = { kind: "tool" as const, content: "", toolName: "session_search", command: "search", params: { query: "工作区" } };
+  assert.equal(formatToolInvocation(entry.toolName, entry.command), "session_search.search()");
+  assert.equal(buildLightweightToolDisplay(entry)?.kind, "search");
+  assert.equal(buildLightweightToolDisplay(entry)?.target, "工作区");
+  assert.equal(buildLightweightToolDisplay({ ...entry, params: { session_id: "past-chat" } })?.target, "past-chat");
+  assert.equal(buildLightweightToolDisplay({ ...entry, params: {} })?.target, "recent chats");
+});
 
 test("wrapText wraps plain text with target width", () => {
   const wrapped = wrapText("1234567890", 4);

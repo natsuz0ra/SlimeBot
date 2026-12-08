@@ -120,6 +120,23 @@ type AgentEventMeta struct {
 	MemberRunID      string `json:"memberRunId,omitempty"`
 }
 
+type ModelRetryEvent struct {
+	Attempt     int
+	MaxAttempts int
+	DelayMs     int64
+	Reason      string
+	StatusCode  int
+	NextRetryAt string
+	Meta        AgentEventMeta
+	ModelRetryRollback
+}
+
+type ModelRetryRollback struct {
+	ResetStream      bool `json:"resetStream,omitempty"`
+	DiscardTextUTF16 int  `json:"discardTextUtf16,omitempty"`
+	DiscardThinking  bool `json:"discardThinking,omitempty"`
+}
+
 type ContextLayerUsage struct {
 	Layer  string `json:"layer"`
 	Tokens int    `json:"tokens"`
@@ -148,11 +165,14 @@ type ContextUsage struct {
 
 // AgentCallbacks wires the agent loop to the outside world (streaming, approval, results).
 type AgentCallbacks struct {
-	OnTurnStarted          func(turnID string) error
-	OnUserMessage          func(domain.Message) error
-	OnPrivacy              func(llmsvc.PrivacySummary) error
-	TitlePrefix            string
-	OnChunk                func(chunk string) error
+	OnTurnStarted func(turnID string) error
+	OnUserMessage func(domain.Message) error
+	OnPrivacy     func(llmsvc.PrivacySummary) error
+	TitlePrefix   string
+	OnChunk       func(chunk string) error
+	OnModelRetry  func(ModelRetryEvent) error
+	// OnModelStepDone runs after a successful model step, before tool execution.
+	OnModelStepDone        func(AgentEventMeta) error
 	OnSteeringApplied      func(change SteeringMessage) error
 	OnContextUsage         func(usage ContextUsage) error
 	OnContextCompacted     func(usage ContextUsage) error

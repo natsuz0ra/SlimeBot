@@ -49,7 +49,7 @@ async function download() {
     </div>
     <label class="export-option"><input v-model="includeTools" type="checkbox" /> {{ t('sessionExportTools') }}</label>
     <label class="export-option"><input v-model="includeThinking" type="checkbox" /> {{ t('sessionExportThinking') }}</label>
-    <code class="export-name" v-tooltip="filename">{{ filename }}</code>
+    <code class="export-name" v-tooltip.truncate="filename">{{ filename }}</code>
     <p v-if="failed" class="export-error" role="alert">{{ t('sessionExportFailed') }}</p>
   </AppDialog>
 </template>

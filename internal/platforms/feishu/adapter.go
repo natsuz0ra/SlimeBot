@@ -252,13 +252,33 @@ func (a *adapter) isSelf(id identity) bool {
 }
 
 func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := a.deliver(ctx, chat, "text", map[string]string{"text": chunk}, meta); err != nil {
-			return err
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), text), func(chunk string) error {
+		plain := platforms.StripMarkdown(chunk, true)
+		if plain != chunk {
+			card := map[string]any{
+				"schema": "2.0",
+				"body": map[string]any{"elements": []map[string]string{
+					{"tag": "markdown", "content": chunk},
+				}},
+			}
+			err := a.deliver(ctx, chat, "interactive", card, meta)
+			var status platforms.PlatformHTTPError
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, errMessageRejected) && (!errors.As(err, &status) ||
+				(status != http.StatusBadRequest && status != http.StatusForbidden && status != http.StatusUnprocessableEntity)) {
+				return err
+			}
 		}
-	}
-	return nil
+		if plain == "" {
+			return nil
+		}
+		return a.deliver(ctx, chat, "text", map[string]string{"text": plain}, meta)
+	})
 }
+
+const errMessageRejected = platforms.PublicConnectionError("Feishu rejected the message.")
 
 func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject string, meta map[string]string) error {
 	button := func(label, style, data string) any {
@@ -305,7 +325,7 @@ func (a *adapter) deliver(ctx context.Context, chat, kind string, content any, m
 			return false, err
 		}
 		if response.Code != 0 {
-			return false, platforms.PublicConnectionError("Feishu rejected the message.")
+			return false, errMessageRejected
 		}
 		return false, nil
 	})

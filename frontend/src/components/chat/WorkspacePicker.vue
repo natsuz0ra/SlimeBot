@@ -119,7 +119,7 @@ async function openPicker() {
     <button
       type="button"
       class="workspace-project flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 cursor-pointer"
-      v-tooltip="path || t('workspaceChoose')"
+      v-tooltip="{ text: path || t('workspaceChoose'), truncate: !path || path === name }"
       :aria-label="t('workspaceChoose')"
       @click="openPicker"
     >
@@ -129,7 +129,7 @@ async function openPicker() {
     <span class="workspace-detail flex flex-shrink-0 items-center gap-1 px-1.5">
       <MdiIcon :path="mdiMonitor" :size="13" />{{ t('workspaceLocal') }}
     </span>
-    <span v-if="branch" class="workspace-detail flex min-w-0 items-center gap-1 px-1.5" v-tooltip="branch">
+    <span v-if="branch" class="workspace-detail flex min-w-0 items-center gap-1 px-1.5" v-tooltip.truncate="branch">
       <MdiIcon :path="mdiSourceBranch" :size="13" class="flex-shrink-0" />
       <span class="truncate">{{ branch }}</span>
     </span>
@@ -168,14 +168,14 @@ async function openPicker() {
       <div class="workspace-list min-h-40 max-h-64 flex-1 overflow-y-auto rounded-xl p-1">
         <div v-if="browsing" class="workspace-hint px-3 py-5 text-center text-sm">{{ t('loading') }}</div>
         <div v-else-if="!directories.length" class="workspace-hint px-3 py-5 text-center text-sm">{{ t('workspaceNoFolders') }}</div>
-        <button v-for="item in browsing ? [] : directories" :key="item.path" type="button" class="workspace-row flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm cursor-pointer" v-tooltip="item.path" @click="browseDirectory(item.path)">
+        <button v-for="item in browsing ? [] : directories" :key="item.path" type="button" class="workspace-row flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm cursor-pointer" v-tooltip="{ text: item.path, truncate: item.path === item.name }" @click="browseDirectory(item.path)">
           <MdiIcon :path="mdiFolderOutline" :size="17" class="flex-shrink-0" />
           <span class="truncate">{{ item.name }}</span>
         </button>
       </div>
     </div>
     <p v-if="error" class="mt-2 text-xs text-red-500" role="alert">{{ error }}</p>
-    <p v-else class="workspace-hint mt-2 truncate text-xs" v-tooltip="browserPath">{{ browserPath }}</p>
+    <p v-else class="workspace-hint mt-2 truncate text-xs" v-tooltip.truncate="browserPath">{{ browserPath }}</p>
   </AppDialog>
 </template>
 

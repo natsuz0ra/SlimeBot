@@ -106,11 +106,11 @@ func (e event) message() (platforms.InboundMessage, bool) {
 }
 
 func (a *adapter) send(ctx context.Context, chatID, text string, _ map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, true)), func(chunk string) error {
 		input := map[string]string{"chatGuid": chatID, "tempGuid": platforms.NewRequestID(), "message": chunk}
 		if err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.endpoint("message/text"), nil, input, nil); err != nil {
 			return err
 		}
-	}
-	return nil
+		return nil
+	})
 }

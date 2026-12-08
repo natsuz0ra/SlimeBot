@@ -44,10 +44,10 @@ const summary = computed(() => {
     <button type="button" class="reply-tool-segment-summary" :id="`${id}-label`" :aria-controls="expanded ? id : undefined"
       :aria-expanded="expanded" :aria-disabled="needsApproval || undefined" @click="!needsApproval && emit('toggle')">
       <component :is="counts.commands ? Terminal : Wrench" :size="13" aria-hidden="true" />
-      <span class="reply-tool-segment-title" v-tooltip="summary">{{ summary }}</span>
+      <span class="reply-tool-segment-title" v-tooltip.truncate="summary">{{ summary }}</span>
       <span v-if="needsApproval" class="reply-tool-state reply-tool-state--approval">{{ t('toolWaitingApproval') }}</span>
       <span v-else-if="activeHint" class="reply-tool-activity">
-        <span v-if="!expanded" class="reply-tool-state" v-tooltip="activeHint">{{ activeHint }}</span>
+        <span v-if="!expanded" class="reply-tool-state" v-tooltip.truncate="activeHint">{{ activeHint }}</span>
         <LoaderCircle class="reply-tool-running" :size="13" :aria-hidden="!expanded" :aria-label="expanded ? activeHint : undefined" />
       </span>
       <TriangleAlert v-else-if="hasFailure" class="reply-tool-failed" :size="13" :aria-label="t('replyToolIssues')" />

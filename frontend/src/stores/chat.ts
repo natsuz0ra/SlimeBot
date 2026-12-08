@@ -257,6 +257,7 @@ export const useChatStore = defineStore('chat', () => {
   const historyNavItems = bindRuntimeRef((runtime) => runtime.historyNavItems)
   const waiting = bindRuntimeRef((runtime) => runtime.waiting)
   const streamingStarted = bindRuntimeRef((runtime) => runtime.streamingStarted)
+  const modelRetry = computed(() => activeRuntime.value.modelRetry.value)
   const hasMoreHistory = bindRuntimeRef((runtime) => runtime.hasMoreHistory)
   const loadingOlderHistory = bindRuntimeRef((runtime) => runtime.loadingOlderHistory)
   const loadingNewerMessages = bindRuntimeRef((runtime) => runtime.loadingNewerMessages)
@@ -812,6 +813,7 @@ export const useChatStore = defineStore('chat', () => {
     historyNavItems,
     waiting,
     streamingStarted,
+    modelRetry,
     hasMoreHistory,
     loadingOlderHistory,
     connectionStatus,

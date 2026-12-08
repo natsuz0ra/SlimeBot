@@ -23,10 +23,35 @@ func (b *bridge) send(ctx context.Context, id sdk.SessionId, update sdk.SessionU
 	return conn.SessionUpdate(ctx, sdk.SessionNotification{SessionId: id, Update: update})
 }
 
-func (b *bridge) callbacks(ctx context.Context, id sdk.SessionId) chatsvc.AgentCallbacks {
+func (b *bridge) callbacks(ctx context.Context, id sdk.SessionId) (chatsvc.AgentCallbacks, func() error) {
 	var mu sync.Mutex
 	tools := make(map[string]chatsvc.ApprovalRequest)
 	send := func(update sdk.SessionUpdate) error { return b.send(ctx, id, update) }
+	// ACP text and thought updates are append-only. Publish a local model step
+	// once it succeeds so a failed attempt can be discarded before publication.
+	type scope struct{ parent, run string }
+	pending := make(map[scope][]sdk.SessionUpdate)
+	buffer := func(key scope, update sdk.SessionUpdate) error {
+		mu.Lock()
+		defer mu.Unlock()
+		pending[key] = append(pending[key], update)
+		return nil
+	}
+	take := func(key scope) []sdk.SessionUpdate {
+		mu.Lock()
+		defer mu.Unlock()
+		updates := pending[key]
+		delete(pending, key)
+		return updates
+	}
+	flush := func(key scope) error {
+		for _, update := range take(key) {
+			if err := send(update); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	storeTool := func(req chatsvc.ApprovalRequest) bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -35,9 +60,31 @@ func (b *bridge) callbacks(ctx context.Context, id sdk.SessionId) chatsvc.AgentC
 		return existed
 	}
 	return chatsvc.AgentCallbacks{
-		OnChunk:         func(chunk string) error { return send(sdk.UpdateAgentMessageText(chunk)) },
-		OnThinkingChunk: func(chunk string, _ chatsvc.ThinkingEventMeta) error { return send(sdk.UpdateAgentThoughtText(chunk)) },
+		OnChunk: func(chunk string) error { return buffer(scope{}, sdk.UpdateAgentMessageText(chunk)) },
+		OnThinkingChunk: func(chunk string, meta chatsvc.ThinkingEventMeta) error {
+			return buffer(scope{meta.ParentToolCallID, meta.SubagentRunID}, sdk.UpdateAgentThoughtText(chunk))
+		},
+		OnModelStepDone: func(meta chatsvc.AgentEventMeta) error {
+			return flush(scope{meta.ParentToolCallID, meta.SubagentRunID})
+		},
+		OnModelRetry: func(event chatsvc.ModelRetryEvent) error {
+			if event.ResetStream {
+				take(scope{event.Meta.ParentToolCallID, event.Meta.SubagentRunID})
+			}
+			return nil
+		},
+		OnSubagentDone: func(meta chatsvc.AgentEventMeta, runErr error) error {
+			key := scope{meta.ParentToolCallID, meta.SubagentRunID}
+			if runErr == nil {
+				return flush(key)
+			}
+			take(key)
+			return nil
+		},
 		OnToolCallStart: func(req chatsvc.ApprovalRequest) error {
+			if err := flush(scope{req.ParentToolCallID, req.SubagentRunID}); err != nil {
+				return err
+			}
 			if storeTool(req) {
 				return nil
 			}
@@ -48,6 +95,9 @@ func (b *bridge) callbacks(ctx context.Context, id sdk.SessionId) chatsvc.AgentC
 			return send(toolStarted(req.ToolCallID, req.ToolName, req.Command, req.Params, status))
 		},
 		OnToolApprovalRequired: func(req chatsvc.ApprovalRequest) error {
+			if err := flush(scope{req.ParentToolCallID, req.SubagentRunID}); err != nil {
+				return err
+			}
 			if storeTool(req) {
 				return send(sdk.UpdateToolCall(sdk.ToolCallId(req.ToolCallID), sdk.WithUpdateStatus(sdk.ToolCallStatusPending)))
 			}
@@ -88,11 +138,11 @@ func (b *bridge) callbacks(ctx context.Context, id sdk.SessionId) chatsvc.AgentC
 			}
 			return send(sdk.UpdatePlan(items...))
 		},
-		OnPlanChunk: func(chunk string) error { return send(sdk.UpdateAgentMessageText(chunk)) },
+		OnPlanChunk: func(chunk string) error { return buffer(scope{}, sdk.UpdateAgentMessageText(chunk)) },
 		OnPlanBody: func(body string) error {
 			return send(sdk.UpdatePlan(sdk.PlanEntry{Content: body, Priority: sdk.PlanEntryPriorityHigh, Status: sdk.PlanEntryStatusCompleted}))
 		},
-	}
+	}, func() error { return flush(scope{}) }
 }
 
 func toolTitle(name, command string) string {

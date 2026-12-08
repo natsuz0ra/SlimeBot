@@ -151,7 +151,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 	skillPackage := skillsvc.NewSkillPackageService(skillStore, cfg.SkillsRoot)
 	skillRuntime := skillsvc.NewSkillRuntimeServiceWithOptions(skillStore, cfg.SkillsRoot, skillsvc.SkillRuntimeOptions{
 		StateDir:       cfg.SkillsRoot,
-		Sources:        skillsvc.DefaultGlobalSkillSources(cfg.HermesSkillsRoots),
+		Sources:        skillsvc.DefaultGlobalSkillSources(),
 		IncludeBuiltin: true,
 	})
 
@@ -185,6 +185,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		SkillRuntime:         skillRuntime,
 		SkillLearning:        skillLearning,
 		Memory:               memoryService,
+		SessionSearch:        repo,
 		Computer:             computerService,
 		Schedule:             scheduleService,
 		Usage:                usageService,
@@ -312,7 +313,7 @@ func configureSkillSources(core *Core, isCLI bool, workingDir string) {
 	if core == nil || core.SkillRuntime == nil {
 		return
 	}
-	sources := skillsvc.DefaultGlobalSkillSources(core.Config.HermesSkillsRoots)
+	sources := skillsvc.DefaultGlobalSkillSources()
 	if isCLI {
 		sources = append(sources, skillsvc.ProjectSkillSources(workingDir)...)
 	}

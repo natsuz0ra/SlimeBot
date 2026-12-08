@@ -223,7 +223,7 @@ function togglePlatformSessions(platform: string) {
           <button
             type="button"
             class="workspace-group flex h-9 flex-1 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-semibold cursor-pointer"
-            v-tooltip="group.path || t('workspaceUnclassified')"
+            v-tooltip="{ text: group.path || group.name, truncate: !group.path }"
             :aria-expanded="isGroupExpanded(group.path)"
             @click="toggleGroup(group.path)"
           >
@@ -297,7 +297,7 @@ function togglePlatformSessions(platform: string) {
               <button
                 type="button"
                 class="workspace-group flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-normal cursor-pointer"
-                v-tooltip="group.label"
+                v-tooltip.truncate="group.label"
                 :aria-expanded="isPlatformExpanded(group.platform)"
                 @click="togglePlatformGroup(group.platform)"
               >
@@ -460,8 +460,6 @@ function togglePlatformSessions(platform: string) {
 .workspace-session-row { color: var(--text-secondary); border: 1px solid transparent; transition: background 150ms ease, color 150ms ease, border-color 150ms ease; }
 .workspace-session-row:hover, .workspace-session-row:focus-within { color: var(--text-primary); background: var(--bg-hover); }
 .workspace-session-row-active { color: var(--sb-brand); background: var(--primary-alpha-08); border-color: var(--primary-alpha-18); }
-.workspace-session-row--draft { background: var(--draft-alpha-16); }
-.workspace-session-row--draft:hover, .workspace-session-row--draft:focus-within { background: var(--draft-alpha-24); }
 .workspace-session-row--draft::before { content: ''; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; transform: translateY(-50%); border-radius: 0 999px 999px 0; background: var(--draft-highlight); pointer-events: none; }
 .workspace-session-row--draft .session-active-indicator { background: var(--draft-highlight); }
 .workspace-session-row-active:hover, .workspace-session-row-active:focus-within { color: var(--sb-brand); background: var(--primary-alpha-10); }

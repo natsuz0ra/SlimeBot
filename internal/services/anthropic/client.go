@@ -47,6 +47,9 @@ func (c *AnthropicClient) StreamChatWithTools(
 		option.WithHeaderDel("X-Api-Key"),
 		option.WithHeaderDel("Authorization"),
 	}
+	if callbacks.DisableSDKRetries {
+		opts = append(opts, option.WithMaxRetries(0))
+	}
 	for name, value := range target.Headers {
 		opts = append(opts, option.WithHeader(name, value))
 	}
@@ -72,11 +75,13 @@ func (c *AnthropicClient) StreamChatWithTools(
 		}
 		applyThinkingPlan(&params, plan)
 		sawStreamEvent := false
-		result, err := streamMessages(ctx, client, params, callbacks, &sawStreamEvent)
+		var response *http.Response
+		result, err := streamMessages(ctx, client, params, callbacks, &sawStreamEvent, option.WithResponseInto(&response))
 		if err == nil {
 			result.PromptCacheTTL = promptCache.TTL
 			return result, nil
 		}
+		err = llmsvc.WithRetryStatus(err, response)
 		var upstream *anthropic.Error
 		if sawStreamEvent || !errors.As(err, &upstream) {
 			return nil, target.ClassifyError(err)
@@ -112,8 +117,8 @@ func applyThinkingPlan(params *anthropic.MessageNewParams, plan llmsvc.ThinkingP
 	}
 }
 
-func streamMessages(ctx context.Context, client anthropic.Client, params anthropic.MessageNewParams, callbacks llmsvc.StreamCallbacks, sawStreamEvent *bool) (*llmsvc.StreamResult, error) {
-	stream := client.Messages.NewStreaming(ctx, params)
+func streamMessages(ctx context.Context, client anthropic.Client, params anthropic.MessageNewParams, callbacks llmsvc.StreamCallbacks, sawStreamEvent *bool, opts ...option.RequestOption) (*llmsvc.StreamResult, error) {
+	stream := client.Messages.NewStreaming(ctx, params, opts...)
 	defer stream.Close()
 
 	// Streaming accumulation state
@@ -177,6 +182,9 @@ func streamMessages(ctx context.Context, client anthropic.Client, params anthrop
 					redactedThinking = event.ContentBlock.Data
 				}
 			} else if event.ContentBlock.Type == "tool_use" {
+				if callbacks.OnToolCallDelta != nil {
+					callbacks.OnToolCallDelta()
+				}
 				toolUseBlocks = append(toolUseBlocks, pendingToolUse{
 					ID:          event.ContentBlock.ID,
 					Name:        event.ContentBlock.Name,

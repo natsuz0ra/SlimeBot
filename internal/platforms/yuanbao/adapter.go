@@ -267,12 +267,9 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 	if (isGroup && group == "") || peer == "" {
 		return platforms.PublicConnectionError("Invalid Yuanbao chat ID.")
 	}
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := a.sendChunk(ctx, peer, group, chunk, meta); err != nil {
-			return err
-		}
-	}
-	return nil
+	return platforms.SendTextChunks(platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, true)), func(chunk string) error {
+		return a.sendChunk(ctx, peer, group, chunk, meta)
+	})
 }
 
 func (a *adapter) sendChunk(ctx context.Context, peer, group, chunk string, meta map[string]string) error {

@@ -253,7 +253,7 @@ function drag(event: PointerEvent) {
         <button type="button" class="terminal-icon" :disabled="!store.enabled || store.busy" v-tooltip="t('terminalNew')" :aria-label="t('terminalNew')" @click="newTab()"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
       </div>
       <div class="terminal-tools">
-        <button type="button" class="terminal-icon terminal-send" :class="{ selected: selection }" :disabled="!(selection || selectedOutput) || !canSendOutput" v-tooltip="t(selection ? 'terminalSendSelection' : 'terminalSendOutput')" @click="sendOutput"><MessageSquarePlus :size="15" :stroke-width="1.75" aria-hidden="true" /><span>{{ t(selection ? 'terminalSendSelection' : 'terminalSendOutput') }}</span></button>
+        <button type="button" class="terminal-icon terminal-send" :class="{ selected: selection }" :disabled="!(selection || selectedOutput) || !canSendOutput" v-tooltip.truncate="t(selection ? 'terminalSendSelection' : 'terminalSendOutput')" @click="sendOutput"><MessageSquarePlus :size="15" :stroke-width="1.75" aria-hidden="true" /><span>{{ t(selection ? 'terminalSendSelection' : 'terminalSendOutput') }}</span></button>
         <details v-if="store.activeTab" class="terminal-extra">
           <summary class="terminal-icon" :aria-label="t('terminalActions')">…</summary>
           <div class="terminal-extra-menu">
@@ -320,7 +320,8 @@ function drag(event: PointerEvent) {
 .terminal-status { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 10px; background: var(--bg-subtle); border-top: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 12px; }
 @media (max-width: 767px) {
   .terminal-drawer { flex-basis: 45dvh; }
-  .terminal-handle, .terminal-send span { display: none; }
+  .terminal-handle { display: none; }
+  .terminal-send span { position: absolute; width: 0; overflow: hidden; white-space: nowrap; }
   .terminal-extra summary { display: inline-flex; }
   .terminal-extra:not([open]) .terminal-extra-menu { display: none; }
   .terminal-extra-menu { position: absolute; z-index: 4; right: 0; top: 30px; padding: 4px; border: 1px solid var(--menu-border); border-radius: 8px; background: var(--menu-bg); }

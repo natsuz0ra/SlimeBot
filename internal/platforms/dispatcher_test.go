@@ -139,8 +139,9 @@ func (m *mockPlatformChatService) RunTurn(_ context.Context, _ chatsvc.ChatTurnR
 }
 
 type captureAttachmentChatService struct {
-	lastPlatform string
-	lastRequest  chatsvc.ChatTurnRequest
+	lastPlatform  string
+	lastContextID string
+	lastRequest   chatsvc.ChatTurnRequest
 }
 
 func (m *captureAttachmentChatService) EnsureMessagePlatformSession(_ context.Context, platform string) (*domain.Session, error) {
@@ -156,7 +157,8 @@ func (m *captureAttachmentChatService) ResolvePlatformRuntimeSettings(_ context.
 	return "high", constants.ApprovalModeAutoReview, nil
 }
 
-func (m *captureAttachmentChatService) RunTurn(_ context.Context, req chatsvc.ChatTurnRequest, _ chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+func (m *captureAttachmentChatService) RunTurn(ctx context.Context, req chatsvc.ChatTurnRequest, _ chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+	m.lastContextID = constants.MessagingPlatformFromContext(ctx)
 	m.lastRequest = req
 	return &chatsvc.ChatStreamResult{Answer: "ok"}, nil
 }
@@ -570,6 +572,9 @@ func TestDispatcherHandleInbound_UsesPlatformSession(t *testing.T) {
 	}
 	if chatSvc.lastPlatform != "discord" || chatSvc.lastRequest.SessionID != constants.MessagePlatformSessionIDFor("discord") {
 		t.Fatalf("platform=%q session=%q", chatSvc.lastPlatform, chatSvc.lastRequest.SessionID)
+	}
+	if chatSvc.lastContextID != "discord" || chatSvc.lastRequest.PlatformOrigin == nil || chatSvc.lastRequest.PlatformOrigin.Platform != "discord" {
+		t.Fatalf("missing Discord turn context: %q, %+v", chatSvc.lastContextID, chatSvc.lastRequest.PlatformOrigin)
 	}
 }
 

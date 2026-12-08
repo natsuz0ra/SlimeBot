@@ -17,7 +17,7 @@ SlimeBot 可导出会话（`GET /api/sessions/{id}/export`）。跨产品历史�
 | `messages.session_id`、`role`、`content`、`timestamp`、`id` | 按 `timestamp, id` 排序，生成独立的消息 ID 和从 1 开始的 `seq`。导入已确认的用户和助手正文，转换 Unix 秒为 SQLite 日期文本。 |
 | 工具调用、推理、模型配置、附件、平台会话和任务 | 分别审查后映射。普通文本导入省略这些字段。平台路由由目标端收到的入站消息建立，定时任务按当前环境重新创建。 |
 | `~/.hermes/memories/MEMORY.md`、`USER.md` | 按条目合并到 `memory` 和 `user`。优先调用 `memory__add`，保留条目上限和内容检查。 |
-| `~/.hermes/skills` | 全局发现包含该目录。其他 Hermes 技能目录可通过 `HERMES_SKILLS_ROOTS` 配置，多个目录用操作系统路径列表分隔符。要独立管理，可将每个带 `SKILL.md` 的技能打包成 ZIP 从桌面上传。 |
+| `~/.hermes/skills` | 将技能目录复制到 `~/.agents/skills`，SlimeBot 会以只读方式发现这些技能。也可以将每个带 `SKILL.md` 的技能目录打包成 ZIP，从 SlimeBot 桌面端上传。 |
 
 Hermes 的不同版本可能含已归档的上下文行。存在 `messages.active` 时，核对当前视图并按需将示例过滤改为 `m.active = 1`。先预览内容类型，复杂的消息部件、附件和工具轨迹应单独转换。Hermes 参考 [会话存储文档](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/developer-guide/session-storage.md)。
 

@@ -609,6 +609,14 @@ func (w *Controller) buildCallbacks(
 			}
 			return emit(&wsOutChunk{wsSessionEvent{"chunk", sessionID}, chunk})
 		},
+		OnModelRetry: func(event chatsvc.ModelRetryEvent) error {
+			return emit(wsModelRetry{
+				wsSessionEvent: wsSessionEvent{"model_retry", sessionID}, AgentEventMeta: event.Meta,
+				Attempt: event.Attempt, MaxAttempts: event.MaxAttempts, DelayMs: event.DelayMs,
+				Reason: event.Reason, StatusCode: event.StatusCode, NextRetryAt: event.NextRetryAt,
+				ModelRetryRollback: event.ModelRetryRollback,
+			})
+		},
 		OnSteeringApplied: func(change chatsvc.SteeringMessage) error {
 			return emit(wsSteerAccepted{wsSessionEvent{"steer_applied", sessionID}, change})
 		},

@@ -28,8 +28,8 @@ func TestBotFrameworkActivityAndReply(t *testing.T) {
 	b64 := base64.RawURLEncoding
 	const service = "https://smba.trafficmanager.net/amer/"
 	type outbound struct {
-		Type, Text, ReplyToID string
-		Conversation          struct{ ID string }
+		Type, Text, TextFormat, ReplyToID string
+		Conversation                      struct{ ID string }
 	}
 	replies := make(chan outbound, 8)
 	var exchanges, keyRequests atomic.Int32
@@ -109,7 +109,7 @@ func TestBotFrameworkActivityAndReply(t *testing.T) {
 			t.Errorf("%s returned %d, want %d", tc.name, got.Code, tc.status)
 		}
 	}
-	if got := platformtest.Await(t, replies); got.Type != "message" || got.Text != "reply: hello" ||
+	if got := platformtest.Await(t, replies); got.Type != "message" || got.TextFormat != "markdown" || got.Text != "reply: hello" ||
 		got.ReplyToID != "incoming" || got.Conversation.ID != "19:room@thread.tacv2" {
 		t.Fatalf("Teams reply: %+v", got)
 	}

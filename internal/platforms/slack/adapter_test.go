@@ -20,6 +20,7 @@ func TestSocketModeEnvelopeAndBlockKitApproval(t *testing.T) {
 	}
 	type outbound struct {
 		Channel, Text string
+		Mrkdwn        bool
 		Thread        string `json:"thread_ts"`
 		Blocks        []struct {
 			Type     string
@@ -115,6 +116,12 @@ func TestSocketModeEnvelopeAndBlockKitApproval(t *testing.T) {
 		}
 	}
 	platformtest.WaitApproval(t, broker, "slack", "tool", false)
+	if err := a.SendTextWithContext(t.Context(), "channel", "**bold** [docs](https://example.com) & <raw>", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, sends); !got.Mrkdwn || got.Text != "*bold* <https://example.com|docs> &amp; &lt;raw&gt;" {
+		t.Fatalf("Slack mrkdwn payload: %+v", got)
+	}
 	if err := a.SendApprovalWithContext(t.Context(), "channel", "approval", approve, reject, map[string]string{"thread": "123.02"}); err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -239,13 +240,30 @@ func collectMediaCandidates(msg *message) []mediaCandidate {
 	return items
 }
 
-// SendText sends a plain text message.
+// SendText delivers Markdown using Telegram's HTML formatting.
 func (a *Adapter) SendText(chatID string, text string) error {
 	return a.SendTextWithContext(context.Background(), chatID, text, nil)
 }
 
 func (a *Adapter) SendTextWithContext(ctx context.Context, chatID, text string, meta map[string]string) error {
-	return a.postJSON(ctx, "sendMessage", telegramMessagePayload(chatID, text, meta))
+	return platforms.SendTextChunks(platforms.SplitMarkdownText("telegram", text), func(chunk string) error {
+		formatted := platforms.MarkdownToTelegramHTML(chunk)
+		if formatted == "" {
+			return nil
+		}
+		payload := telegramMessagePayload(chatID, formatted, meta)
+		payload["parse_mode"] = "HTML"
+		err := a.postJSON(ctx, "sendMessage", payload)
+		var status platforms.PlatformHTTPError
+		if !errors.As(err, &status) || status != http.StatusBadRequest {
+			return err
+		}
+		plain := platforms.StripMarkdown(chunk, true)
+		if plain == "" {
+			return err
+		}
+		return a.postJSON(ctx, "sendMessage", telegramMessagePayload(chatID, plain, meta))
+	})
 }
 
 // SendApprovalKeyboard sends an approval prompt with an inline keyboard.

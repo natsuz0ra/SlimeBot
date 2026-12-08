@@ -151,7 +151,7 @@ func (a *adapter) message(e event) (platforms.InboundMessage, bool) {
 }
 
 func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), text), func(chunk string) error {
 		input := map[string]string{"channel_id": chat, "message": chunk}
 		if root := meta["root_id"]; root != "" && (a.cfg.ReplyMode == "thread" || meta[platforms.ProactiveMetadataKey] == "true") {
 			input["root_id"] = root
@@ -159,6 +159,6 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 		if err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.cfg.ServerURL+"/api/v4/posts", platforms.Bearer(a.cfg.Token), input, nil); err != nil {
 			return err
 		}
-	}
-	return nil
+		return nil
+	})
 }

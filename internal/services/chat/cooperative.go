@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -464,30 +465,34 @@ func (s *ChatService) runCooperativeTurn(ctx context.Context, d domain.AgentDesc
 	}
 	result := agentruntime.Result{}
 	loop := &cooperativeLoop{service: s.cooperative, caller: subagent.Caller{AgentID: d.SessionID, RootID: d.RootID, RequestID: input.RequestID, Depth: d.Depth, MaxDepth: d.MaxDepth, Profile: d.Profile, ThinkingLevel: d.ThinkingLevel, ApprovalMode: d.ApprovalMode, PlanMode: d.PlanMode}, model: model, workspace: workspace, plan: d.PlanMode}
-	var thinking strings.Builder
-	activeThinkingID := ""
-	finishActiveThinking := func(endCtx context.Context) {
-		if activeThinkingID == "" {
-			return
-		}
-		_ = s.store.FinishThinking(endCtx, domain.ThinkingFinishRecordInput{SessionID: d.SessionID, RequestID: t.ID, ThinkingID: activeThinkingID, FinishedAt: time.Now()})
-		activeThinkingID = ""
-	}
+	var thinking bytes.Buffer
+	thinkingStart := 0
+	recorder := &TurnRecorder{store: s.store, sessionID: d.SessionID, requestID: t.ID}
 	cb := AgentCallbacks{
-		OnThinkingStart: func(_ ThinkingEventMeta) error {
-			finishActiveThinking(ctx)
-			activeThinkingID = uuid.NewString()
-			return s.store.UpsertThinkingStart(ctx, domain.ThinkingStartRecordInput{SessionID: d.SessionID, RequestID: t.ID, ThinkingID: activeThinkingID, StartedAt: time.Now()})
+		OnThinkingStart: func(meta ThinkingEventMeta) error {
+			thinkingStart = thinking.Len()
+			_, err := recorder.startThinking(ctx, meta)
+			return err
 		},
-		OnThinkingChunk: func(chunk string, _ ThinkingEventMeta) error {
+		OnThinkingChunk: func(chunk string, meta ThinkingEventMeta) error {
 			thinking.WriteString(chunk)
-			if activeThinkingID != "" {
-				_ = s.store.AppendThinkingChunk(ctx, domain.ThinkingChunkRecordInput{SessionID: d.SessionID, RequestID: t.ID, ThinkingID: activeThinkingID, Chunk: chunk})
-			}
-			return nil
+			return recorder.appendThinking(ctx, meta, chunk)
 		},
-		OnThinkingDone: func(_ ThinkingEventMeta) error {
-			finishActiveThinking(ctx)
+		OnThinkingDone: func(meta ThinkingEventMeta) error {
+			return recorder.finishThinking(ctx, meta)
+		},
+		OnModelRetry: func(event ModelRetryEvent) error {
+			if event.DiscardThinking {
+				thinking.Truncate(thinkingStart)
+				if err := recorder.discardThinking(ctx, event.Meta); err != nil {
+					return err
+				}
+			}
+			if d.Mode == "one-shot" {
+				// The parent receives the child report after completion.
+				event.ModelRetryRollback = ModelRetryRollback{}
+				s.cooperative.Runtime.Emit(ctx, d.RootID, d.SessionID, t.ID, cooperativeModelRetryEvent, event)
+			}
 			return nil
 		},
 		OnToolCallStart: func(req ApprovalRequest) error {
@@ -563,7 +568,7 @@ func (s *ChatService) runCooperativeTurn(ctx context.Context, d domain.AgentDesc
 			}
 		}
 	}
-	finishActiveThinking(finishCtx)
+	_ = recorder.finishThinkings(finishCtx)
 	m, saveErr := s.store.AddMessageWithInput(finishCtx, domain.AddMessageInput{SessionID: d.SessionID, Role: "assistant", Content: result.Answer, IsInterrupted: runErr != nil})
 	if saveErr == nil {
 		if cs, ok := s.store.(contextsvc.Store); ok {

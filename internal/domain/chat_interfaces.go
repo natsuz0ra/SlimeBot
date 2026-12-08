@@ -61,4 +61,5 @@ type ChatStore interface {
 	UpsertThinkingStart(ctx context.Context, input ThinkingStartRecordInput) error
 	AppendThinkingChunk(ctx context.Context, input ThinkingChunkRecordInput) error
 	FinishThinking(ctx context.Context, input ThinkingFinishRecordInput) error
+	DeleteUnboundThinking(ctx context.Context, sessionID, requestID, thinkingID string) error
 }

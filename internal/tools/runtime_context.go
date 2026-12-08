@@ -15,6 +15,14 @@ type MemoryStore interface {
 	Snapshot(context.Context) (domain.MemorySnapshot, error)
 }
 
+type SessionSearchStore interface {
+	ListSearchableSessions(context.Context, domain.SessionSearchFilters) (domain.SessionSearchPage[domain.SessionSearchSession], error)
+	SearchSessions(context.Context, string, domain.SessionSearchFilters) (domain.SessionSearchPage[domain.SessionSearchSession], error)
+	SearchSessionMessages(context.Context, string, string, int) (domain.SessionSearchPage[domain.SessionSearchMessage], error)
+	ReadSessionMessages(context.Context, string, int, int, bool) (domain.SessionSearchPage[domain.SessionSearchMessage], error)
+	ScrollSessionMessages(context.Context, string, string, int64, int) (domain.SessionSearchPage[domain.SessionSearchMessage], error)
+}
+
 type ScheduleService interface {
 	Create(context.Context, domain.ScheduledTaskCreateInput) (*domain.ScheduledTask, error)
 	List(context.Context, bool) ([]domain.ScheduledTask, error)
@@ -56,6 +64,7 @@ type TurnToolRuntime struct {
 	SkillRuntime            SkillRuntime
 	ActivatedSkills         map[string]struct{}
 	Memory                  MemoryStore
+	SessionSearch           SessionSearchStore
 	Schedule                ScheduleService
 	Computer                ComputerService
 	Browser                 BrowserService

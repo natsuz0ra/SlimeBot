@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"sync"
@@ -87,10 +88,10 @@ func (s *ChatService) withSessionCLIWorkspace(ctx context.Context, session *doma
 
 // chatStreamAccumulator collects the answer and its plan sections.
 type chatStreamAccumulator struct {
-	answerBuilder    strings.Builder
-	narrationBuilder strings.Builder // plan mode: text before plan_start
-	planBodyBuilder  strings.Builder // plan mode: text after plan_start
-	planStarted      bool            // plan mode: set true when plan_start tool called
+	answerBuilder    bytes.Buffer
+	narrationBuilder bytes.Buffer // plan mode: text before plan_start
+	planBodyBuilder  bytes.Buffer // plan mode: text after plan_start
+	planStarted      bool         // plan mode: set true when plan_start tool called
 }
 
 // ChatStreamResult is the outcome of one chat stream after persistence.
@@ -121,6 +122,7 @@ type ChatServiceDeps struct {
 	SkillRuntime         *skillsvc.SkillRuntimeService
 	SkillLearning        *skillsvc.LearningService
 	Memory               *memorysvc.Service
+	SessionSearch        tools.SessionSearchStore
 	Computer             tools.ComputerService
 	Schedule             *schedulesvc.Service
 	Usage                *usagesvc.Service
@@ -166,6 +168,7 @@ func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 	s.agent = NewAgentService(deps.ProviderFactory, deps.MCPManager, deps.SkillRuntime)
 	s.agent.SetSubagentHost(s)
 	s.agent.SetMemoryService(deps.Memory)
+	s.agent.sessionSearch = deps.SessionSearch
 	s.agent.computer = deps.Computer
 	s.agent.htmlRenders = deps.HTMLRenders
 	s.agent.SetScheduleService(deps.Schedule)

@@ -12,7 +12,8 @@ import (
 )
 
 func TestNDJSONAuthenticationOriginTagAndReplyTopic(t *testing.T) {
-	sends := make(chan string, 4)
+	type publish struct{ path, body, markdown string }
+	sends := make(chan publish, 4)
 	stopped := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer mock-token" {
@@ -44,7 +45,7 @@ func TestNDJSONAuthenticationOriginTagAndReplyTopic(t *testing.T) {
 				t.Error("missing origin markers")
 			}
 			data, _ := io.ReadAll(r.Body)
-			sends <- r.URL.Path + ": " + string(data)
+			sends <- publish{r.URL.Path, string(data), r.Header.Get("X-Markdown")}
 		default:
 			t.Errorf("unexpected ntfy request: %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
@@ -59,8 +60,8 @@ func TestNDJSONAuthenticationOriginTagAndReplyTopic(t *testing.T) {
 	a := rt.(*adapter)
 	platformtest.Probe(t, a)
 	platformtest.Start(t, a)
-	if got := platformtest.Await(t, sends); got != "/outgoing: reply: hello" {
-		t.Fatalf("unexpected ntfy publish: %q", got)
+	if got := platformtest.Await(t, sends); got != (publish{"/outgoing", "reply: hello", "yes"}) {
+		t.Fatalf("unexpected ntfy publish: %+v", got)
 	}
 	platformtest.Stop(t, a)
 	platformtest.Await(t, stopped)
@@ -68,11 +69,21 @@ func TestNDJSONAuthenticationOriginTagAndReplyTopic(t *testing.T) {
 		t.Fatal("duplicate or own ntfy message dispatched")
 	}
 	meta := map[string]string{platforms.ProactiveMetadataKey: "true"}
-	if err := a.SendTextWithContext(t.Context(), "scheduled-topic", "report", meta); err != nil {
+	if err := a.SendTextWithContext(t.Context(), "scheduled-topic", "**report**", meta); err != nil {
 		t.Fatal(err)
 	}
-	if got := platformtest.Await(t, sends); got != "/scheduled-topic: report" {
-		t.Fatalf("unexpected proactive notification: %q", got)
+	if got := platformtest.Await(t, sends); got != (publish{"/scheduled-topic", "**report**", "yes"}) {
+		t.Fatalf("unexpected proactive notification: %+v", got)
+	}
+	plain, err := NewRuntimeAdapter(fmt.Sprintf(`{"serverUrl":%q,"topic":"outgoing","token":"mock-token","markdown":false}`, server.URL), platforms.AdapterDeps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := plain.(*adapter).SendTextWithContext(t.Context(), "scheduled-topic", "**report**", meta); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, sends); got != (publish{"/scheduled-topic", "report", ""}) {
+		t.Fatalf("unexpected plain text notification: %+v", got)
 	}
 	if err := a.SendTextWithContext(t.Context(), "../wrong", "report", meta); err == nil {
 		t.Fatal("accepted an invalid proactive topic")

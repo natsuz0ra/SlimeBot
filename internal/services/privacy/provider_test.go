@@ -65,7 +65,12 @@ func TestProviderMasksWholeRequestAndRestoresJSON(t *testing.T) {
 	}}}
 	originalDefs, _ := json.Marshal(defs)
 	var displayed strings.Builder
+	var sawToolDelta bool
 	next := fakeProvider{run: func(_ context.Context, cfg llm.ModelRuntimeConfig, sent []llm.ChatMessage, tools []llm.ToolDef, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+		if !cb.DisableSDKRetries || cb.OnToolCallDelta == nil {
+			t.Fatal("the privacy wrapper dropped the model retry settings")
+		}
+		cb.OnToolCallDelta()
 		b, _ := json.Marshal(sent)
 		if strings.Contains(string(b), secret) {
 			t.Fatalf("secret sent: %s", b)
@@ -91,9 +96,15 @@ func TestProviderMasksWholeRequestAndRestoresJSON(t *testing.T) {
 		call := llm.ToolCallInfo{ID: "call_13800138000", Name: "file_write", Arguments: string(args)}
 		return &llm.StreamResult{Type: llm.StreamResultToolCalls, ToolCalls: []llm.ToolCallInfo{call}, AssistantMessage: llm.ChatMessage{Role: "assistant", Content: output, ToolCalls: []llm.ToolCallInfo{call}, ThinkingBlocks: []llm.ThinkingBlockInfo{{Thinking: p, Signature: "signed-wire-bytes"}}}}, nil
 	}}
-	result, err := s.Wrap(next).StreamChatWithTools(ctx, llm.ModelRuntimeConfig{APIKey: "authentication-is-intact"}, messages, defs, llm.StreamCallbacks{OnChunk: func(v string) error { displayed.WriteString(v); return nil }})
+	result, err := s.Wrap(next).StreamChatWithTools(ctx, llm.ModelRuntimeConfig{APIKey: "authentication-is-intact"}, messages, defs, llm.StreamCallbacks{
+		OnChunk:         func(v string) error { displayed.WriteString(v); return nil },
+		OnToolCallDelta: func() { sawToolDelta = true }, DisableSDKRetries: true,
+	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !sawToolDelta {
+		t.Fatal("the tool delta callback did not reach the caller")
 	}
 	if displayed.String() != "命令："+secret+"。" || result.AssistantMessage.Content != displayed.String() {
 		t.Fatalf("stream/result mismatch: %q", displayed.String())
@@ -375,7 +386,7 @@ func TestLearningScopesDoNotRestoreStreamOrResult(t *testing.T) {
 			var text, reasoning strings.Builder
 			result, err := s.Wrap(next).StreamChatWithTools(ctx, llm.ModelRuntimeConfig{},
 				[]llm.ChatMessage{{Role: "user", Content: "password: " + secret}}, nil, llm.StreamCallbacks{
-					OnChunk: func(value string) error { text.WriteString(value); return nil },
+					OnChunk:         func(value string) error { text.WriteString(value); return nil },
 					OnThinkingChunk: func(value string) error { reasoning.WriteString(value); return nil },
 				})
 			if err != nil || text.String() != placeholder || reasoning.String() != placeholder ||

@@ -173,7 +173,7 @@ onUnmounted(() => {
           />
         </div>
         <div class="image-lightbox-toolbar" @click.stop>
-          <span v-if="imageLightboxState.alt" class="image-lightbox-caption" v-tooltip="imageLightboxState.alt">
+          <span v-if="imageLightboxState.alt" class="image-lightbox-caption" v-tooltip.truncate="imageLightboxState.alt">
             {{ imageLightboxState.alt }}
           </span>
           <div class="image-lightbox-controls">

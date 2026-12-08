@@ -25,16 +25,17 @@ var finalMarkerRegex = regexp.MustCompile(`(?s)\n?<!-- (?:TOOL_CALL:.+?|THINKING
 
 // Dispatcher resolves the session and model for inbound platform turns.
 type Dispatcher struct {
-	chat      platformChatService
-	approvals legacyApprovalBroker
-	sessions  domain.PlatformSessionStore
-	models    platformModelCatalog
-	skills    platformSkillCatalog
-	usage     platformUsageReader
-	stopWork  func(string)
-	mu        sync.Mutex
-	running   map[string]context.CancelFunc
-	choices   map[string]commandChoice
+	chat        platformChatService
+	approvals   legacyApprovalBroker
+	sessions    domain.PlatformSessionStore
+	models      platformModelCatalog
+	skills      platformSkillCatalog
+	usage       platformUsageReader
+	homeChannel func(ctx context.Context, platform, configID string, update *string) (string, error)
+	stopWork    func(string)
+	mu          sync.Mutex
+	running     map[string]context.CancelFunc
+	choices     map[string]commandChoice
 }
 
 type platformChatService interface {
@@ -76,6 +77,11 @@ func (d *Dispatcher) SetUsageReader(usage platformUsageReader) {
 	d.usage = usage
 }
 
+// SetHomeChannelHandler installs a config read (nil update) or write callback.
+func (d *Dispatcher) SetHomeChannelHandler(handler func(ctx context.Context, platform, configID string, update *string) (string, error)) {
+	d.homeChannel = handler
+}
+
 // HandleInbound is the main platform entry:
 // 1) validate inbound payload and resolve chat/session/model;
 // 2) wire AgentCallbacks for tool start, approval wait, and tool results;
@@ -99,7 +105,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	}
 	contextual, _ := sender.(ContextualSender)
 	sendText := func(text string) error {
-		for _, chunk := range splitTextForSend(text, spec.MaxMessageLen, spec.MaxMessageUnit) {
+		for _, chunk := range outboundTextChunks(sender, spec, text) {
 			var err error
 			if contextual != nil {
 				err = contextual.SendTextWithContext(ctx, chatID, chunk, message.Metadata)
@@ -324,6 +330,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	}
 
 	origin := message.deliveryOrigin()
+	turnCtx = constants.WithMessagingPlatform(turnCtx, origin.Platform)
 	streamResult, err := d.chat.RunTurn(turnCtx, chatsvc.ChatTurnRequest{
 		SessionID: current.SessionID, RequestID: uuid.NewString(), Content: content, ModelID: modelID,
 		Surface: constants.ClientSurfaceMessaging, AttachmentIDs: attachmentIDs, ThinkingLevel: thinkingLevel, ApprovalModeOverride: approvalMode,

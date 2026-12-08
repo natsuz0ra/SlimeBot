@@ -40,6 +40,8 @@ func (s *EventSink) adapt(cb AgentCallbacks) AgentCallbacks {
 	cb.OnUserMessage = notifyEvent(s, cb.OnUserMessage)
 	cb.OnPrivacy = notifyEvent(s, cb.OnPrivacy)
 	cb.OnChunk = notifyEvent(s, cb.OnChunk)
+	cb.OnModelRetry = notifyEvent(s, cb.OnModelRetry)
+	cb.OnModelStepDone = notifyEvent(s, cb.OnModelStepDone)
 	cb.OnSteeringApplied = notifyEvent(s, cb.OnSteeringApplied)
 	cb.OnContextUsage = notifyEvent(s, cb.OnContextUsage)
 	cb.OnContextCompacted = notifyEvent(s, cb.OnContextCompacted)

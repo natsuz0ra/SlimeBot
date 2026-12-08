@@ -16,6 +16,7 @@ test('dispatches the shared WebSocket golden fixtures', () => {
   for (const [name, event] of Object.entries(wire)) {
     const result = dispatch(JSON.stringify(event), {
       onStart: () => {},
+      onModelRetry: (data, sessionId) => sync.push({ type: 'model_retry', sessionId, ...data }),
       onThinkingStart: data => thinking.push(data),
       onThinkingChunk: data => thinking.push(data),
       onThinkingDone: data => thinking.push(data),
@@ -28,7 +29,7 @@ test('dispatches the shared WebSocket golden fixtures', () => {
     assert.equal(result, true, name)
   }
   assert.deepEqual(diagnostics, [])
-  assert.deepEqual(sync, [wire.user_message, wire.session_sync, wire.plan_status])
+  assert.deepEqual(sync, [wire.user_message, wire.session_sync, wire.model_retry, wire.model_retry_rollback, wire.plan_status])
   assert.equal(thinking.length, 3)
   assert.equal(thinking[0]?.startedAt, wire.thinking_start.startedAt)
   assert.equal(thinking[1]?.content, wire.thinking_chunk.content)
@@ -60,6 +61,15 @@ test('reports explicit diagnostics for unknown and malformed WebSocket frames', 
     { code: 'invalid_field', eventType: 'chunk', field: 'content' },
     { code: 'invalid_field', eventType: 'done', field: 'skillLearning' },
   ])
+})
+
+test('rejects invalid model retry fields', () => {
+  const handlers = { onModelRetry: () => assert.fail('invalid retry was dispatched') }
+  assert.equal(dispatch(JSON.stringify({ ...wire.model_retry, attempt: 6 }), handlers), false)
+  assert.equal(dispatch(JSON.stringify({ ...wire.model_retry, delayMs: -1 }), handlers), false)
+  for (const fields of [{ resetStream: 1 }, { discardThinking: 'true' }, { discardTextUtf16: -1 }, { discardTextUtf16: 1.5 }, { discardTextUtf16: 2 ** 53 }]) {
+    assert.equal(dispatch(JSON.stringify({ ...wire.model_retry_rollback, ...fields }), handlers), false)
+  }
 })
 
 test('routes an automatic skill notice separately from turn completion', () => {

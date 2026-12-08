@@ -43,7 +43,9 @@ type thinkingConfig struct {
 }
 
 type upstreamError struct {
+	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Status  string `json:"status"`
 }
 
 type response struct {
@@ -123,10 +125,11 @@ func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRun
 		payload, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
 		if err != nil {
-			return nil, err
+			return nil, llm.WithRetryStatus(err, resp)
 		}
 		if retries >= llm.MaxThinkingRetries || !cache.Learn(cfg, plan, resp.StatusCode, string(payload)) {
-			return nil, target.ClassifyError(fmt.Errorf("Gemini HTTP %d: %s", resp.StatusCode, payload))
+			err := fmt.Errorf("Gemini HTTP %d: %s", resp.StatusCode, payload)
+			return nil, target.ClassifyError(llm.WithRetryStatus(err, resp))
 		}
 	}
 }
@@ -211,7 +214,16 @@ func readStream(r io.Reader, lastCallNumber int, callbacks llm.StreamCallbacks) 
 
 func (s *streamState) apply(frame response, callbacks llm.StreamCallbacks) error {
 	if frame.Error != nil {
-		return llm.ClassifyContextError(fmt.Errorf("Gemini stream error: %s", frame.Error.Message))
+		providerError := frame.Error
+		message := providerError.Message
+		if providerError.Status != "" && providerError.Code < 400 {
+			message += " (" + providerError.Status + ")"
+		}
+		err := fmt.Errorf("Gemini stream error: %s", message)
+		if providerError.Code >= 400 {
+			return llm.ClassifyContextError(&llm.RetryableStatusError{StatusCode: providerError.Code, Err: err})
+		}
+		return llm.ClassifyContextError(err)
 	}
 	if frame.PromptFeedback.BlockReason != "" {
 		return fmt.Errorf("Gemini blocked the prompt: %s", frame.PromptFeedback.BlockReason)
@@ -233,6 +245,9 @@ func (s *streamState) apply(frame response, callbacks llm.StreamCallbacks) error
 	s.sawCandidate = s.sawCandidate || len(candidate.Content.Parts) > 0 || s.finish != ""
 	for _, p := range candidate.Content.Parts {
 		if call := p.FunctionCall; call != nil {
+			if callbacks.OnToolCallDelta != nil {
+				callbacks.OnToolCallDelta()
+			}
 			if strings.TrimSpace(call.Name) == "" {
 				return fmt.Errorf("Gemini stream returned a function call without a name")
 			}

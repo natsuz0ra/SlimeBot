@@ -342,15 +342,20 @@ func (b *bridge) Prompt(ctx context.Context, req sdk.PromptRequest) (sdk.PromptR
 	}()
 	ctx = constants.WithClientSurface(ctx, constants.ClientSurfaceCLI)
 	ctx = sandboxpolicy.WithWorkingDirectory(ctx, state.cwd)
+	callbacks, flush := b.callbacks(ctx, req.SessionId)
 	result, err := b.Chat.RunTurn(ctx, chatsvc.ChatTurnRequest{
 		SessionID: id, RequestID: uuid.NewString(), Content: text, ModelID: state.model, AttachmentIDs: attachmentIDs,
 		ThinkingLevel: state.thinking, PlanMode: state.mode == "plan", ApprovalModeOverride: state.approval,
-	}, b.callbacks(ctx, req.SessionId))
+	}, callbacks)
 	if ctx.Err() != nil || (result != nil && result.IsInterrupted) {
 		return sdk.PromptResponse{StopReason: sdk.StopReasonCancelled}, nil
 	}
+	flushErr := flush()
 	if err != nil {
 		return sdk.PromptResponse{}, err
+	}
+	if flushErr != nil {
+		return sdk.PromptResponse{}, flushErr
 	}
 	return sdk.PromptResponse{StopReason: sdk.StopReasonEndTurn}, nil
 }

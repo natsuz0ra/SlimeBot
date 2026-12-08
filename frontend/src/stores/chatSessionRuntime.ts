@@ -7,6 +7,7 @@ import type { HistoryNavItem, MessageItem, SessionHistoryPayload } from '@/api/c
 import { i18n } from '@/i18n'
 import { buildReplyBatchesFromHistory, type AssistantReplyBatch } from '@/utils/replyBatchBuilder'
 import { describeChatWSDiagnostic, type SkillLearningActivity } from '../../../shared/chat-protocol/events.js'
+import { isModelRetryScope } from '../../../shared/chat-protocol/dispatch.js'
 import { getBatchApprovalToolCallIds } from '@/utils/toolApprovals'
 import { materializeStoppedMessages } from '@/utils/chatMessages'
 import { withAttachmentPreviews } from '@/utils/attachmentPreviews'
@@ -53,6 +54,8 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const activeTurnId = ref('')
   const waiting = ref(false)
   const streamingStarted = ref(false)
+  const modelRetries = ref<ChatRuntimeState['modelRetries']>([])
+  const modelRetry = computed(() => modelRetries.value[modelRetries.value.length - 1] ?? null)
   const hasMoreHistory = ref(false)
   const loadingOlderHistory = ref(false)
   const loadingNewerMessages = ref(false)
@@ -105,7 +108,8 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   function queueChunk(event: ChatRuntimeChunkEvent) {
     if (event.type === 'chunk' && !event.chunk) return
-    if (typeof requestAnimationFrame !== 'function') {
+    const resumesRetry = modelRetries.value.some(retry => isModelRetryScope(retry, 'data' in event ? event.data : {}))
+    if (resumesRetry || typeof requestAnimationFrame !== 'function') {
       applyRuntimeEvent(event)
       return
     }
@@ -135,6 +139,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     turnBatches.clear()
     replyBatches.value = []
     currentBatchId.value = ''
+    modelRetries.value = []
     assistantErrorIds.value.clear()
     failedUserMessageIds.value.clear()
     pendingQuestions.value = null
@@ -437,6 +442,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       activeTurnId: activeTurnId.value,
       waiting: waiting.value,
       streamingStarted: streamingStarted.value,
+      modelRetries: modelRetries.value,
       planGenerating: planGenerating.value,
       assistantErrorIds: assistantErrorIds.value,
       failedUserMessageIds: failedUserMessageIds.value,
@@ -453,6 +459,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     if (activeTurnId.value !== next.activeTurnId) activeTurnId.value = next.activeTurnId
     if (waiting.value !== next.waiting) waiting.value = next.waiting
     if (streamingStarted.value !== next.streamingStarted) streamingStarted.value = next.streamingStarted
+    if (modelRetries.value !== next.modelRetries) modelRetries.value = next.modelRetries
     if (planGenerating.value !== next.planGenerating) planGenerating.value = next.planGenerating
     if (assistantErrorIds.value !== next.assistantErrorIds) assistantErrorIds.value = next.assistantErrorIds
     if (failedUserMessageIds.value !== next.failedUserMessageIds) failedUserMessageIds.value = next.failedUserMessageIds
@@ -501,6 +508,12 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         clearPromptSuggestion()
         if (!reuseBatchId) clearRuntimeTodos()
         if (meta?.turnId) turnBatches.set(meta.turnId, currentBatchId.value)
+      },
+      onModelRetry: (data, sessionId) => {
+        if (sessionId === currentSessionId.value) applyRuntimeEvent({ type: 'model_retry', data })
+      },
+      onStopping: (sessionId) => {
+        if (sessionId === currentSessionId.value) applyRuntimeEvent({ type: 'stopping' })
       },
       onBackgroundError: (error, sessionId) => {
         if (sessionId === currentSessionId.value) connectionError.value = error
@@ -727,7 +740,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   return {
-    sessionId: currentSessionId, ws, connectSocket, closeSocket, connectionRequested,
+    sessionId: currentSessionId, ws, connectSocket, closeSocket, connectionRequested, modelRetry,
     messages, learnedSkills, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, contextCompactionActivities, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
     resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,

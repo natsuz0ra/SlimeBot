@@ -3,7 +3,10 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +60,113 @@ func turnTestRequest(t *testing.T, repo *repositories.Repository) ChatTurnReques
 	return ChatTurnRequest{
 		SessionID: session.ID, RequestID: "recorded-turn", Content: "inspect todos", ModelID: model.ID,
 		ThinkingLevel: "high", ApprovalModeOverride: constants.ApprovalModeAuto,
+	}
+}
+
+func TestRunTurnPersistsOnlySuccessfulModelAttempts(t *testing.T) {
+	ctx := context.Background()
+	repo := newTestRepo(t)
+	req := turnTestRequest(t, repo)
+	var calls, toolResults int
+	var postToolMessages []llmsvc.ChatMessage
+	provider := modelRetryProvider(func(messages []llmsvc.ChatMessage, cb llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error) {
+		calls++
+		switch calls {
+		case 1:
+			if err := cb.OnThinkingChunk("first thought"); err != nil {
+				return nil, err
+			}
+			if err := cb.OnChunk("First step."); err != nil {
+				return nil, err
+			}
+			return &llmsvc.StreamResult{Type: llmsvc.StreamResultToolCalls, ToolCalls: []llmsvc.ToolCallInfo{{
+				ID: "list-todos", Name: "todo__list", Arguments: "{}",
+			}}}, nil
+		case 2:
+			postToolMessages = messages
+			if err := cb.OnThinkingChunk("discarded thought"); err != nil {
+				return nil, err
+			}
+			if err := cb.OnChunk("废😀"); err != nil {
+				return nil, err
+			}
+			return nil, io.ErrUnexpectedEOF
+		case 3:
+			if !reflect.DeepEqual(messages, postToolMessages) {
+				t.Fatal("the failed model step entered the retry context")
+			}
+			if err := cb.OnThinkingChunk("replacement thought"); err != nil {
+				return nil, err
+			}
+			return &llmsvc.StreamResult{Type: llmsvc.StreamResultText}, cb.OnChunk("Final answer.")
+		default:
+			return nil, errors.New("unexpected model request")
+		}
+	})
+	service := NewChatService(repo, nil, llmsvc.NewFactory(provider), nil, nil)
+	service.agent.modelRetryWait = func(context.Context, time.Duration) error { return nil }
+	var retries []ModelRetryEvent
+	result, err := service.RunTurn(ctx, req, AgentCallbacks{
+		OnToolCallResult: func(ToolCallResult) error { toolResults++; return nil },
+		OnModelRetry: func(event ModelRetryEvent) error {
+			retries = append(retries, event)
+			return nil
+		},
+	})
+	if err != nil || result == nil || calls != 3 || toolResults != 1 || len(retries) != 1 {
+		t.Fatalf("result=%+v err=%v calls=%d tool results=%d retries=%+v", result, err, calls, toolResults, retries)
+	}
+	if retries[0].ModelRetryRollback != (ModelRetryRollback{ResetStream: true, DiscardTextUTF16: 3, DiscardThinking: true}) {
+		t.Fatalf("unexpected rollback: %+v", retries[0])
+	}
+	assistant := recordedAssistant(t, repo, req)
+	thoughts, err := repo.ListSessionThinkingRecordsByAssistantMessageIDs(ctx, req.SessionID, []string{assistant.ID})
+	if err != nil || len(thoughts) != 2 || thoughts[0].Content != "first thought" || thoughts[1].Content != "replacement thought" {
+		t.Fatalf("thinking history = %+v, %v", thoughts, err)
+	}
+	for _, thought := range thoughts {
+		if thought.Status != "completed" {
+			t.Fatalf("unfinished thinking: %+v", thought)
+		}
+	}
+	want := strings.TrimSpace(fmt.Sprintf(thinkingMarkerFmt, thoughts[0].ThinkingID) + "First step." +
+		fmt.Sprintf(toolCallMarkerFmt, "list-todos") + fmt.Sprintf(thinkingMarkerFmt, thoughts[1].ThinkingID) + "Final answer.")
+	if assistant.Content != want || result.Answer != want {
+		t.Fatalf("assistant = %q, result = %q, want %q", assistant.Content, result.Answer, want)
+	}
+	records, err := repo.ListSessionToolCallRecordsByAssistantMessageIDs(ctx, req.SessionID, []string{assistant.ID})
+	if err != nil || len(records) != 1 || records[0].ToolCallID != "list-todos" || records[0].Status != "completed" || records[0].Output == "" {
+		t.Fatalf("tool history = %+v, %v", records, err)
+	}
+}
+
+func TestRunTurnRollsBackPlanNarrationAndBody(t *testing.T) {
+	repo := newTestRepo(t)
+	req := turnTestRequest(t, repo)
+	req.PlanMode = true
+	retried := make(map[int]bool)
+	plan := &fakePlanModeProvider{}
+	provider := modelRetryProvider(func(_ []llmsvc.ChatMessage, cb llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error) {
+		if !retried[plan.call] {
+			retried[plan.call] = true
+			if err := cb.OnThinkingChunk("discarded thought"); err != nil {
+				return nil, err
+			}
+			if err := cb.OnChunk("discarded plan text"); err != nil {
+				return nil, err
+			}
+			return nil, io.ErrUnexpectedEOF
+		}
+		return plan.StreamChatWithTools(context.Background(), llmsvc.ModelRuntimeConfig{}, nil, nil, cb)
+	})
+	service := NewChatService(repo, nil, llmsvc.NewFactory(provider), nil, nil)
+	service.agent.modelRetryWait = func(context.Context, time.Duration) error { return nil }
+	result, err := service.RunTurn(context.Background(), req, AgentCallbacks{})
+	if err != nil || result == nil {
+		t.Fatalf("plan = %+v, %v", result, err)
+	}
+	if strings.Contains(result.Answer, "discarded") || result.Narration != "Narration before plan." || result.PlanBody != "# Plan\n\nDo it." {
+		t.Fatalf("unexpected plan result: %+v", result)
 	}
 }
 

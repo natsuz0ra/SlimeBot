@@ -1,4 +1,5 @@
 import type { AppAction, AppState, SubagentThinking, TimelineEntry } from "../types.js";
+import { clearModelRetryScope, type ModelRetryData } from "../../../shared/chat-protocol/dispatch.js";
 import { estimateTokens } from "../utils/format.js";
 import {
   clampAgentTeamCursor,
@@ -13,6 +14,7 @@ const SOCKET_INTERRUPTION = "WebSocket connection interrupted.";
 
 function clearTurnStats() {
   return {
+    modelRetries: [],
     turnId: undefined,
     disconnectedTurn: undefined,
     turnStartedAt: undefined,
@@ -134,9 +136,97 @@ function finalizeOpenRuntimeEntries(entries: TimelineEntry[], error = "Execution
   });
 }
 
+function rollbackModelStream(state: AppState, retry: ModelRetryData): AppState {
+  let remaining = retry.discardTextUtf16 ?? 0;
+  const timeline = [...state.timeline];
+  let discardedTokens = 0;
+  function trim(text: string): string {
+    const end = Math.max(0, text.length - remaining);
+    remaining -= text.length - end;
+    discardedTokens += estimateTokens(text.slice(end));
+    return text.slice(0, end);
+  }
+
+  if (retry.parentToolCallId || retry.subagentRunId) {
+    const index = timeline.findIndex((entry, index) => index >= state.turnTimelineStart && entry.kind === "tool" &&
+      (retry.parentToolCallId
+        ? entry.toolCallId === retry.parentToolCallId && (!retry.subagentRunId || !entry.subagentRunId || entry.subagentRunId === retry.subagentRunId)
+        : entry.subagentRunId === retry.subagentRunId && !entry.parentToolCallId));
+    if (index === -1) return state;
+    let entry = timeline[index]!;
+    if (remaining && entry.subagentStream) entry = { ...entry, subagentStream: trim(entry.subagentStream) };
+    if (retry.discardThinking) {
+      const segments = getSubagentThinkings(entry);
+      discardedTokens += estimateTokens(segments.at(-1)?.content ?? "");
+      entry = withSubagentThinkings(entry, segments.slice(0, -1));
+    }
+    timeline[index] = entry;
+    return { ...state, timeline, turnTokenEstimate: Math.max(0, state.turnTokenEstimate - discardedTokens) };
+  }
+
+  const liveAssistant = remaining ? trim(state.liveAssistant) : state.liveAssistant;
+  let turnThoughtDurationMs = state.turnThoughtDurationMs;
+  if (retry.discardThinking) {
+    for (let index = timeline.length - 1; index >= state.turnTimelineStart; index--) {
+      const entry = timeline[index]!;
+      if (entry.kind === "thinking") {
+        discardedTokens += estimateTokens(entry.content);
+        timeline.splice(index, 1);
+        // THINKING_START flushes any text that preceded thinking in the same step.
+        const preamble = timeline[index - 1];
+        if (remaining && index > state.turnTimelineStart && preamble?.kind === "assistant") {
+          const content = trim(preamble.content);
+          if (content) timeline[index - 1] = { ...preamble, content };
+          else timeline.splice(index - 1, 1);
+        }
+        turnThoughtDurationMs = timeline.slice(state.turnTimelineStart).reverse()
+          .find(item => item.kind === "thinking" && item.thinkingDone)?.thinkingDurationMs;
+        break;
+      }
+      if (entry.kind === "tool" || entry.kind === "assistant" || entry.kind === "steering") break;
+    }
+  }
+  return {
+    ...state, liveAssistant, timeline, turnThoughtDurationMs,
+    assistantWaiting: !liveAssistant,
+    turnTokenEstimate: Math.max(0, state.turnTokenEstimate - discardedTokens),
+  };
+}
+
 /** Streaming chat, tools, subagents, approvals, Q&A, plans, and Team state. */
 export function chatReducer(state: AppState, action: AppAction): AppState | null {
+  if (state.modelRetries.length) {
+    switch (action.type) {
+      case "STREAM_START":
+      case "STREAM_STOPPING":
+        state = { ...state, modelRetries: [] };
+        break;
+      case "STREAM_CHUNK":
+      case "PLAN_CHUNK": {
+        const modelRetries = clearModelRetryScope(state.modelRetries, {});
+        if (modelRetries !== state.modelRetries) state = { ...state, modelRetries };
+        break;
+      }
+      case "FLUSH_AND_WAIT":
+      case "THINKING_START":
+      case "THINKING_CHUNK":
+      case "APPEND_SUBAGENT_STREAM":
+      case "SUBAGENT_DONE": {
+        const modelRetries = clearModelRetryScope(state.modelRetries, action);
+        if (modelRetries !== state.modelRetries) state = { ...state, modelRetries };
+        break;
+      }
+    }
+  }
   switch (action.type) {
+    case "MODEL_RETRY":
+      if (!state.streaming) return state;
+      return {
+        ...(action.retry.resetStream ? rollbackModelStream(state, action.retry) : state),
+        modelRetries: [...clearModelRetryScope(state.modelRetries, action.retry), action.retry],
+      };
+    case "STREAM_STOPPING":
+      return state;
     case "STREAM_START": {
       if (state.streaming) {
         return action.turnId && !state.turnId
@@ -725,7 +815,13 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
       return { ...state, view: "chat", ...clearQuestionAnswer() };
     case "FLUSH_AND_WAIT": {
       const entries = [...state.timeline];
-      if (state.liveAssistant.trim()) entries.push({ kind: "assistant", content: state.liveAssistant });
+      const preamble = action.preamble?.trim();
+      if (state.liveAssistant.trim()) {
+        entries.push({ kind: "assistant", content: state.liveAssistant });
+      } else if (preamble) {
+        const lastAssistant = entries.slice(state.turnTimelineStart).reverse().find(entry => entry.kind === "assistant");
+        if (lastAssistant?.content.trim() !== preamble) entries.push({ kind: "assistant", content: preamble });
+      }
       return {
         ...state,
         assistantWaiting: true,

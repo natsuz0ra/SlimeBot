@@ -14,7 +14,6 @@ interface UseCliSocketProps {
   liveAssistantRef: React.MutableRefObject<string>;
   completedTurnCount: React.MutableRefObject<number>;
   planStartedRef: React.MutableRefObject<boolean>;
-  preambleShownRef: React.MutableRefObject<string>;
   dispatch: React.Dispatch<AppAction>;
   refreshSessionName: (sessionId: string) => Promise<void>;
   invalidateSessionRequests: () => void;
@@ -32,7 +31,6 @@ export function useCliSocket({
   liveAssistantRef,
   completedTurnCount,
   planStartedRef,
-  preambleShownRef,
   dispatch,
   refreshSessionName,
   invalidateSessionRequests,
@@ -55,7 +53,6 @@ export function useCliSocket({
         invalidateSessionRequests();
         liveAssistantRef.current = "";
         planStartedRef.current = false;
-        preambleShownRef.current = "";
         onBackgroundCountChange?.(0);
         dispatch({ type: "SOCKET_DISCONNECTED" });
       },
@@ -99,7 +96,6 @@ export function useCliSocket({
         invalidateSessionRequests();
         socket.activeTurnId = meta?.turnId || "";
         planStartedRef.current = false;
-        preambleShownRef.current = "";
         dispatch({ type: "STREAM_START", turnId: meta?.turnId, startedAt: parseChatTimestamp(meta?.startedAt) });
       },
       onSteering: (data, sid) => {
@@ -118,6 +114,12 @@ export function useCliSocket({
       },
       onChunk: (chunk) => {
         dispatch({ type: "STREAM_CHUNK", chunk });
+      },
+      onModelRetry: (retry) => {
+        dispatch({ type: "MODEL_RETRY", retry });
+      },
+      onStopping: () => {
+        dispatch({ type: "STREAM_STOPPING" });
       },
       onSessionTitle: (title, sessionId) => {
         const trimmed = title.trim();
@@ -169,17 +171,12 @@ export function useCliSocket({
         dispatch({ type: "STREAM_DONE", error });
       },
       onToolCallStart: (data: ToolCallStartData) => {
-        const hadLiveText = !!liveAssistantRef.current.trim();
-        const preamble = data.preamble?.trim() || "";
-        const preambleAlreadyShown = preamble && preamble === preambleShownRef.current;
-        dispatch({ type: "FLUSH_AND_WAIT" });
-        if (!hadLiveText && preamble && !preambleAlreadyShown) {
-          dispatch({
-            type: "APPEND_ENTRY",
-            entry: { kind: "assistant", content: preamble },
-          });
-          preambleShownRef.current = preamble;
-        }
+        dispatch({
+          type: "FLUSH_AND_WAIT",
+          subagentRunId: data.subagentRunId,
+          parentToolCallId: data.parentToolCallId,
+          preamble: data.preamble,
+        });
         dispatch({
           type: "UPSERT_TOOL_ENTRY",
           entry: {
@@ -320,6 +317,7 @@ export function useCliSocket({
         dispatch({
           type: "APPEND_SUBAGENT_STREAM",
           parentToolCallId: data.parentToolCallId,
+          subagentRunId: data.subagentRunId,
           content: data.content,
         });
       },
@@ -328,6 +326,7 @@ export function useCliSocket({
         dispatch({
           type: "SUBAGENT_DONE",
           parentToolCallId: data.parentToolCallId,
+          subagentRunId: data.subagentRunId,
           error: data.error,
           finishedAt: Date.now(),
         });
@@ -422,7 +421,6 @@ export function useCliSocket({
     liveAssistantRef,
     completedTurnCount,
     planStartedRef,
-    preambleShownRef,
     dispatch,
     refreshSessionName,
     invalidateSessionRequests,

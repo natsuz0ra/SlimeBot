@@ -143,7 +143,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const liveAssistantRef = useRef("");
   const planModeRef = useRef(false);
   const planStartedRef = useRef(false);
-  const preambleShownRef = useRef("");
   const commandHints = React.useMemo(() => matchCommandHints(state.inputValue), [state.inputValue]);
   const teamRuns = React.useMemo(() => getAgentTeamRuns(state.timeline), [state.timeline]);
   const hasCommandHints = state.view === "chat" && !state.streaming && commandHints.length > 0;
@@ -1427,7 +1426,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     liveAssistantRef,
     completedTurnCount,
     planStartedRef,
-    preambleShownRef,
     dispatch,
     refreshSessionName,
     invalidateSessionRequests,
@@ -1532,6 +1530,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           <Timeline
             entries={state.timeline}
             streaming={state.streaming}
+            modelRetry={state.modelRetries.at(-1)}
             liveAssistant={state.liveAssistant}
             maxWidth={width}
             compact={state.compact}

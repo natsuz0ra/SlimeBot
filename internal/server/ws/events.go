@@ -42,6 +42,18 @@ type wsOutChunk struct {
 	Content string `json:"content"`
 }
 
+type wsModelRetry struct {
+	wsSessionEvent
+	chatsvc.AgentEventMeta
+	chatsvc.ModelRetryRollback
+	Attempt     int    `json:"attempt"`
+	MaxAttempts int    `json:"maxAttempts"`
+	DelayMs     int64  `json:"delayMs"`
+	Reason      string `json:"reason"`
+	StatusCode  int    `json:"statusCode,omitempty"`
+	NextRetryAt string `json:"nextRetryAt"`
+}
+
 type wsDone struct {
 	wsSessionEvent
 	FinishedAt        string                       `json:"finishedAt"`

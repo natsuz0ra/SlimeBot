@@ -10,6 +10,19 @@ func wrapSubagentCallbacks(base AgentCallbacks, meta AgentEventMeta) AgentCallba
 	}
 	return AgentCallbacks{
 		OnPrivacy: base.OnPrivacy,
+		OnModelStepDone: func(_ AgentEventMeta) error {
+			if base.OnModelStepDone == nil {
+				return nil
+			}
+			return base.OnModelStepDone(meta)
+		},
+		OnModelRetry: func(event ModelRetryEvent) error {
+			if base.OnModelRetry == nil {
+				return nil
+			}
+			event.Meta = meta
+			return base.OnModelRetry(event)
+		},
 		OnChunk: func(chunk string) error {
 			if chunk == "" {
 				return nil

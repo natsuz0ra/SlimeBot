@@ -16,6 +16,7 @@ test('dispatches the shared WebSocket golden fixtures', () => {
   for (const [name, event] of Object.entries(wire)) {
     const result = dispatch(JSON.stringify(event), {
       onStart: () => {},
+      onModelRetry: (data, sessionId) => sync.push({ type: 'model_retry', sessionId, ...data }),
       onThinkingStart: data => thinking.push(data),
       onThinkingChunk: data => thinking.push(data),
       onThinkingDone: data => thinking.push(data),
@@ -28,7 +29,7 @@ test('dispatches the shared WebSocket golden fixtures', () => {
     assert.equal(result.ok, true, name)
   }
   assert.deepEqual(diagnostics, [])
-  assert.deepEqual(sync, [wire.user_message, wire.session_sync, wire.plan_status])
+  assert.deepEqual(sync, [wire.user_message, wire.session_sync, wire.model_retry, wire.model_retry_rollback, wire.plan_status])
   assert.equal(thinking.length, 3)
   assert.equal(thinking[0]?.startedAt, wire.thinking_start.startedAt)
   assert.equal(thinking[1]?.content, wire.thinking_chunk.content)
@@ -40,6 +41,12 @@ test('dispatches the shared WebSocket golden fixtures', () => {
   assert.equal(done[0]?.planId, wire.done.planId)
   assert.equal(done[1]?.isInterrupted, true)
   assert.equal(done[2]?.planId, '')
+})
+
+test('rejects invalid rollback counts before dispatching a retry', () => {
+  const handlers = { onModelRetry: () => assert.fail('invalid retry was dispatched') }
+  const result = dispatch(JSON.stringify({ ...wire.model_retry_rollback, discardTextUtf16: '3' }), handlers)
+  assert.equal(result.ok, false)
 })
 
 test('reports explicit diagnostics for unknown and malformed WebSocket frames', () => {

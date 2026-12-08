@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,7 +18,10 @@ import (
 	"github.com/google/uuid"
 )
 
-const maxSubagentTitleRunes = 80
+const (
+	maxSubagentTitleRunes      = 80
+	cooperativeModelRetryEvent = "model_retry"
+)
 
 // SubagentExecutor runs one run_subagent call using the selected execution engine.
 type SubagentExecutor interface {
@@ -309,22 +313,37 @@ func (e cooperativeSubagentExecutor) ExecuteSubagent(ctx context.Context, r suba
 	}
 	execution := subagentExecution{id: d.SessionID, title: d.Title, task: d.Task, modelID: c.model.ConfigID, member: member}
 	return r.runWithLifecycle(ctx, execution, func(ctx context.Context, meta AgentEventMeta) subagentOutcome {
-		return e.waitForResult(ctx, d.SessionID, wrapSubagentCallbacks(r.callbacks, meta))
+		return e.waitForResult(ctx, d, wrapSubagentCallbacks(r.callbacks, meta))
 	})
 }
 
-func (e cooperativeSubagentExecutor) waitForResult(ctx context.Context, id string, callbacks AgentCallbacks) subagentOutcome {
+func (e cooperativeSubagentExecutor) waitForResult(ctx context.Context, agent *domain.AgentDescriptor, callbacks AgentCallbacks) subagentOutcome {
 	runtime := e.loop.service.Runtime
+	var lastEventID int64
 	for {
 		changed := runtime.Changes()
-		if !runtime.IsLive(id) {
+		if !runtime.IsLive(agent.SessionID) {
 			break
+		}
+		events, _ := e.loop.service.Store.ListAgentEvents(ctx, agent.RootID, lastEventID)
+		for _, event := range events {
+			lastEventID = event.ID
+			if event.AgentID != agent.SessionID || event.Kind != cooperativeModelRetryEvent {
+				continue
+			}
+			var retry ModelRetryEvent
+			if err := json.Unmarshal([]byte(event.Payload), &retry); err == nil {
+				_ = callbacks.OnModelRetry(retry)
+			}
+		}
+		if len(events) > 0 {
+			continue
 		}
 		if err := runtime.WaitSignal(ctx, changed, time.Second); err != nil {
 			return subagentOutcome{err: err}
 		}
 	}
-	turns, err := e.loop.service.Store.ListAgentTurns(context.WithoutCancel(ctx), id)
+	turns, err := e.loop.service.Store.ListAgentTurns(context.WithoutCancel(ctx), agent.SessionID)
 	if err != nil {
 		return subagentOutcome{err: err}
 	}

@@ -76,6 +76,15 @@ func TestChatWSEventsMatchGolden(t *testing.T) {
 	meta := chatsvc.AgentEventMeta{
 		ParentToolCallID: "parent-1", SubagentRunID: "run-1", TeamRunID: "team-1", MemberRunID: "member-1",
 	}
+	capture("model_retry", callbacks.OnModelRetry(chatsvc.ModelRetryEvent{
+		Attempt: 2, MaxAttempts: 5, DelayMs: 2750, Reason: "HTTP 429 Rate Limit", StatusCode: 429,
+		NextRetryAt: finished.Format(time.RFC3339Nano), Meta: meta,
+	}))
+	capture("model_retry_rollback", callbacks.OnModelRetry(chatsvc.ModelRetryEvent{
+		Attempt: 1, MaxAttempts: 5, DelayMs: 1000, Reason: "Connection closed early",
+		NextRetryAt: finished.Format(time.RFC3339Nano), Meta: meta,
+		ModelRetryRollback: chatsvc.ModelRetryRollback{ResetStream: true, DiscardTextUTF16: 3, DiscardThinking: true},
+	}))
 	capture("thinking_start", callbacks.OnThinkingStart(chatsvc.ThinkingEventMeta{}))
 	capture("thinking_chunk", callbacks.OnThinkingChunk("reasoning", chatsvc.ThinkingEventMeta(meta)))
 	now = finished

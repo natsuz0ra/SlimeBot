@@ -74,6 +74,61 @@ async function select(store: ReturnType<typeof useChatStore>, id: string) {
   return socket
 }
 
+test('model retry events affect only their own active session', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const socket = await select(store, 'a')
+  const retry = { attempt: 1, maxAttempts: 5, delayMs: 2000, reason: 'HTTP 429 Rate Limit' }
+  socket.emit('start', 'a')
+  socket.emit('model_retry', 'b', retry)
+  assert.equal(store.modelRetry, null)
+  socket.emit('model_retry', 'a', retry)
+  assert.deepEqual(store.modelRetry, retry)
+  socket.emit('chunk', 'a', { content: 'resumed' })
+  assert.equal(store.modelRetry, null)
+  socket.emit('model_retry', 'a', { ...retry, attempt: 2 })
+  assert.equal(store.modelRetry?.attempt, 2)
+  socket.emit('stopping', 'a')
+  assert.equal(store.modelRetry, null)
+})
+
+test('model retry flushes queued animation frame chunks before rolling them back', async t => {
+  const frames = new Map<number, FrameRequestCallback>()
+  const { requestAnimationFrame, cancelAnimationFrame } = globalThis
+  Object.assign(globalThis, {
+    requestAnimationFrame: (callback: FrameRequestCallback) => {
+      frames.set(1, callback)
+      return 1
+    },
+    cancelAnimationFrame: (id: number) => frames.delete(id),
+  })
+  t.after(() => Object.assign(globalThis, { requestAnimationFrame, cancelAnimationFrame }))
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const socket = await select(store, 'a')
+  socket.emit('start', 'a')
+  socket.emit('chunk', 'a', { content: 'keep😀' })
+  socket.emit('tool_call_start', 'a', { toolCallId: 'tool', toolName: 'read', requiresApproval: false })
+  socket.emit('tool_call_result', 'a', { toolCallId: 'tool', status: 'completed', output: 'result' })
+  socket.emit('thinking_start', 'a')
+  socket.emit('thinking_chunk', 'a', { content: 'failed thought' })
+  socket.emit('chunk', 'a', { content: '废' })
+  socket.emit('chunk', 'a', { content: '😀' })
+  assert.equal(frames.size, 1)
+  assert.equal(store.messages.at(-1)?.content, 'keep😀')
+  socket.emit('model_retry', 'a', {
+    attempt: 1, maxAttempts: 5, delayMs: 1000, reason: 'Connection closed early',
+    resetStream: true, discardTextUtf16: 3, discardThinking: true,
+  })
+  assert.equal(frames.size, 0)
+  assert.equal(store.messages.at(-1)?.content, 'keep😀')
+  assert.deepEqual(store.replyBatches[0]?.timeline.map(entry => entry.kind), ['text', 'tool_start', 'tool_result'])
+  assert.equal(store.modelRetry?.attempt, 1)
+  socket.emit('chunk', 'a', { content: 'replacement' })
+  assert.equal(store.messages.at(-1)?.content, 'keep😀replacement')
+  assert.equal(store.modelRetry, null)
+})
+
 test('session broadcasts reconcile local prompts, add remote prompts and reload after a remote rollback', async t => {
   const store = useChatStore()
   t.after(() => store.disconnectSocket())

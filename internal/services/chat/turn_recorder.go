@@ -37,7 +37,12 @@ type TurnRecorder struct {
 	firstErr error
 
 	thinkingMu sync.Mutex
-	thinkings  map[thinkingScope]string
+	thinkings  map[thinkingScope]recordedThinking
+}
+
+type recordedThinking struct {
+	id       string
+	finished bool
 }
 
 type thinkingScope struct {
@@ -120,20 +125,23 @@ func (r *TurnRecorder) startThinking(ctx context.Context, meta ThinkingEventMeta
 	}); err != nil {
 		return "", err
 	}
-	r.thinkings[scope] = id
+	if r.thinkings == nil {
+		r.thinkings = make(map[thinkingScope]recordedThinking)
+	}
+	r.thinkings[scope] = recordedThinking{id: id}
 	return id, nil
 }
 
 func (r *TurnRecorder) appendThinking(ctx context.Context, meta ThinkingEventMeta, chunk string) error {
 	r.thinkingMu.Lock()
 	defer r.thinkingMu.Unlock()
-	id := r.thinkings[thinkingScope{meta.ParentToolCallID, meta.SubagentRunID}]
-	if id == "" {
+	thinking := r.thinkings[thinkingScope{meta.ParentToolCallID, meta.SubagentRunID}]
+	if thinking.id == "" || thinking.finished {
 		return nil
 	}
 	return r.write(ctx, "thinking chunk", func() error {
 		return r.store.AppendThinkingChunk(ctx, domain.ThinkingChunkRecordInput{
-			SessionID: r.sessionID, RequestID: r.requestID, ThinkingID: id, Chunk: chunk,
+			SessionID: r.sessionID, RequestID: r.requestID, ThinkingID: thinking.id, Chunk: chunk,
 		})
 	})
 }
@@ -157,15 +165,34 @@ func (r *TurnRecorder) finishThinkings(ctx context.Context) error {
 }
 
 func (r *TurnRecorder) finishThinkingLocked(ctx context.Context, scope thinkingScope, at time.Time) error {
-	id := r.thinkings[scope]
-	if id == "" {
+	thinking := r.thinkings[scope]
+	if thinking.id == "" || thinking.finished {
 		return nil
 	}
 	if err := r.write(ctx, "thinking finish", func() error {
 		return r.store.FinishThinking(ctx, domain.ThinkingFinishRecordInput{
-			SessionID: r.sessionID, RequestID: r.requestID, ThinkingID: id, FinishedAt: at,
+			SessionID: r.sessionID, RequestID: r.requestID, ThinkingID: thinking.id, FinishedAt: at,
 		})
 	}); err != nil {
+		return err
+	}
+	thinking.finished = true
+	r.thinkings[scope] = thinking
+	return nil
+}
+
+func (r *TurnRecorder) discardThinking(ctx context.Context, meta AgentEventMeta) error {
+	r.thinkingMu.Lock()
+	defer r.thinkingMu.Unlock()
+	scope := thinkingScope{meta.ParentToolCallID, meta.SubagentRunID}
+	thinking := r.thinkings[scope]
+	if thinking.id == "" {
+		return nil
+	}
+	// Complete the rollback even if the user stops as the retry begins.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnFinalizeTimeout)
+	defer cancel()
+	if err := r.track("thinking rollback", r.store.DeleteUnboundThinking(ctx, r.sessionID, r.requestID, thinking.id)); err != nil {
 		return err
 	}
 	delete(r.thinkings, scope)

@@ -27,6 +27,7 @@ export function createInitialState(
     historyHasMore: false,
     historyCursor: undefined,
     streaming: false,
+    modelRetries: [],
     assistantWaiting: false,
     liveAssistant: "",
     compact: true,

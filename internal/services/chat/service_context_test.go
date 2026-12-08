@@ -16,6 +16,7 @@ import (
 	llmsvc "slimebot/internal/services/llm"
 	memorysvc "slimebot/internal/services/memory"
 	skillsvc "slimebot/internal/services/skill"
+	"slimebot/prompts"
 )
 
 type stubAgentsInstructions struct {
@@ -148,6 +149,9 @@ func TestBuildContextMessages_IncludesConfigDirInCLI(t *testing.T) {
 			if !strings.Contains(m.Content, "Current working directory: /home/user/project") {
 				t.Fatal("expected working dir in CLI mode runtime prompt")
 			}
+			if strings.Contains(m.Content, "Default temp directory") {
+				t.Fatal("runtime prompt should omit the default temp directory when the CLI working directory is set")
+			}
 		}
 	}
 	if !found {
@@ -158,10 +162,8 @@ func TestBuildContextMessages_IncludesConfigDirInCLI(t *testing.T) {
 func TestBuildContextMessages_ServerMode_NoWorkingDir(t *testing.T) {
 	repo := newTestRepo(t)
 	svc := NewChatService(repo, nil, nil, nil, nil)
-	svc.SetRunContext(RunContext{
-		ConfigHomeDir: "/home/user/.slimebot",
-		IsCLI:         false,
-	})
+	configHome := filepath.Join(t.TempDir(), ".slimebot")
+	svc.SetRunContext(RunContext{ConfigHomeDir: configHome})
 	ctx := context.Background()
 
 	msgs, err := svc.BuildContextMessages(ctx, "session-srv", llmsvc.ModelRuntimeConfig{})
@@ -174,6 +176,38 @@ func TestBuildContextMessages_ServerMode_NoWorkingDir(t *testing.T) {
 			if strings.Contains(m.Content, "Current working directory") {
 				t.Fatal("server mode should not include working directory")
 			}
+			want := "- Default temp directory (no working directory set): " + filepath.Join(configHome, "temp") + "\n"
+			if !strings.Contains(m.Content, want) {
+				t.Fatalf("expected runtime prompt to contain %q, got %q", want, m.Content)
+			}
+			return
+		}
+	}
+	t.Fatal("expected runtime environment message with config directory")
+}
+
+func TestBuildRuntimeEnvironmentPrompt_UsesSessionWorkingDir(t *testing.T) {
+	svc := NewChatService(nil, nil, nil, nil, nil)
+	svc.SetRunContext(RunContext{ConfigHomeDir: t.TempDir()})
+	workingDir := t.TempDir()
+	prompt := svc.buildRuntimeEnvironmentPrompt(workingDir)
+	if !strings.Contains(prompt, "- Current working directory: "+workingDir+"\n") {
+		t.Fatalf("expected session working directory in runtime prompt, got %q", prompt)
+	}
+	if strings.Contains(prompt, "Default temp directory") {
+		t.Fatal("runtime prompt should omit the default temp directory when the session working directory is set")
+	}
+}
+
+func TestSystemPrompt_DefaultTempDirectoryGuidance(t *testing.T) {
+	prompt := prompts.SystemPrompt()
+	for _, phrase := range []string{
+		"no working directory and the user has not specified a target path",
+		"`temp` subdirectory of SlimeBot's data directory",
+		"`Default temp directory` path shown in Runtime Environment and create the directory if needed",
+	} {
+		if !strings.Contains(prompt, phrase) {
+			t.Errorf("embedded system prompt is missing temp directory guidance %q", phrase)
 		}
 	}
 }
@@ -224,6 +258,9 @@ func TestBuildContextMessages_NoRunContext_OmitsConfigDir(t *testing.T) {
 			}
 			if strings.Contains(m.Content, "Current working directory") {
 				t.Fatal("expected no working directory when RunContext is zero-valued")
+			}
+			if strings.Contains(m.Content, "Default temp directory") {
+				t.Fatal("expected no default temp directory when RunContext is zero-valued")
 			}
 		}
 	}

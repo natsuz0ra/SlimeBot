@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -780,13 +781,19 @@ func (s *ChatService) buildRuntimeEnvironmentPrompt(workingDirectory ...string) 
 		}
 	}
 
+	var effectiveWorkingDir string
 	if rc.IsCLI && rc.WorkingDir != "" {
+		effectiveWorkingDir = rc.WorkingDir
+	} else if len(workingDirectory) > 0 {
+		effectiveWorkingDir = workingDirectory[0]
+	}
+	if effectiveWorkingDir != "" {
 		b.WriteString("- Current working directory: ")
-		b.WriteString(rc.WorkingDir)
+		b.WriteString(effectiveWorkingDir)
 		b.WriteString("\n")
-	} else if len(workingDirectory) > 0 && workingDirectory[0] != "" {
-		b.WriteString("- Current working directory: ")
-		b.WriteString(workingDirectory[0])
+	} else if rc.ConfigHomeDir != "" {
+		b.WriteString("- Default temp directory (no working directory set): ")
+		b.WriteString(filepath.Join(rc.ConfigHomeDir, "temp"))
 		b.WriteString("\n")
 	}
 

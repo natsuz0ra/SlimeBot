@@ -554,6 +554,10 @@ const messages = {
       copied: "已复制",
       copyFailed: "复制失败，可手动选中地址复制。",
       access: "访问控制",
+      recentChats: "最近会话",
+      help: {
+        homeChannel: "填写机器人主动发送消息的默认会话 ID，也可在要绑定的会话中发送 /home set。"
+      },
       keepSecret: "已配置，留空保持不变",
       clearSecret: "清除",
       undoClear: "撤销清除",
@@ -1641,6 +1645,7 @@ const messages = {
       copied: "Copied",
       copyFailed: "Could not copy the URL. You can still select and copy it manually.",
       access: "Access control",
+      recentChats: "Recent chats",
       keepSecret: "Configured. Leave blank to keep it.",
       clearSecret: "Clear",
       undoClear: "Undo clear",
@@ -1809,7 +1814,7 @@ const messages = {
         appToken: "Configure /slimebot under Slash Commands in your Slack app. Use /slimebot help to list commands.",
         allowAllUsers: "Applies when the user allowlist is empty.",
         freeResponseChats: "Separate group chat IDs with commas or new lines.",
-        homeChannel: "Conversation ID used for outbound messages initiated by the bot.",
+        homeChannel: "Conversation ID for messages initiated by the bot. Send /home set in a chat to make it the default.",
         botToken: "Get this token from BotFather.",
         serviceAccountJson: "Paste the Google Cloud service account JSON key.",
         accessToken: "You can also sign in with a user ID and password.",

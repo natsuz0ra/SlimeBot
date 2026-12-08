@@ -105,6 +105,7 @@ const options = computed(() => props.field.options?.map(option => {
       :inputmode="field.type === 'number' ? 'numeric' : undefined"
       @update:model-value="value = $event"
     />
+    <slot name="after-input" />
     <p v-if="help || clearing" :id="helpId" class="settings-item-sub">
       {{ clearing ? t('platformGateway.pendingClear') : help }}
     </p>

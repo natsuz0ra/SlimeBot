@@ -32,6 +32,7 @@ var platformCommands = []PlatformCommand{
 	{Name: "stop", Description: "Stop work in the current session", Chinese: "停止当前会话的任务", Control: true},
 	{Name: "model", Arguments: "[model or reset]", Description: "Show or change the session model", Chinese: "查看或切换会话模型", Control: true},
 	{Name: "reasoning", Arguments: "[level]", Description: "Show or change the thinking level", Chinese: "查看或修改思考等级", Aliases: []string{"think"}, Control: true},
+	{Name: "home", Arguments: "[set|clear]", Description: "Show or set this chat as the platform's default push channel", Chinese: "查看或将当前会话设为默认推送会话", Aliases: []string{"sethome"}, Control: true},
 	{Name: "title", Arguments: "[new title]", Description: "Show or rename the current session", Chinese: "查看或修改当前会话标题", Control: true},
 	{Name: "usage", Description: "Show token usage for the current session", Chinese: "查看当前会话的 Token 用量", Control: true},
 	{Name: "compact", Description: "Compact the current conversation context", Chinese: "压缩当前会话的上下文", Aliases: []string{"compress"}},
@@ -164,6 +165,11 @@ func (d *Dispatcher) handleCommand(ctx context.Context, message InboundMessage, 
 		return commandReply(commandHelp(arg)), nil
 	case "start":
 		return commandReply(commandWelcome), nil
+	case "home":
+		if name == "sethome" && q.arg == "" {
+			q.arg = "set"
+		}
+		return d.homeCommand(ctx, q)
 	case "whoami":
 		access := "chat member"
 		if message.commandAdmin || !message.IsGroup {
@@ -186,6 +192,49 @@ func (d *Dispatcher) handleCommand(ctx context.Context, message InboundMessage, 
 		return commandReply(""), menuSender.SendCommandMenu(ctx, message.ChatID, result.text, menu, message.Metadata)
 	}
 	return result, err
+}
+
+func (d *Dispatcher) homeCommand(ctx context.Context, q commandRequest) (commandResult, error) {
+	const hint = "Use /home set here to bind this chat, or /home clear to remove the default."
+	chatID := strings.TrimSpace(q.message.ChatID)
+	var update *string
+	switch strings.ToLower(q.arg) {
+	case "":
+	case "set":
+		update = &chatID
+	case "clear", "reset", "off":
+		empty := ""
+		update = &empty
+	default:
+		return commandReply(hint), nil
+	}
+	if update != nil && !q.allowed() {
+		return commandReply("You do not have permission to use /home in this chat."), nil
+	}
+	if d.homeChannel == nil {
+		return commandReply("The default push channel is unavailable."), nil
+	}
+	current, err := d.homeChannel(ctx, q.message.Platform, q.message.ConfigID, update)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return commandReply("The platform configuration is unavailable."), nil
+	}
+	if err != nil {
+		return commandResult{}, err
+	}
+	if update != nil {
+		if *update == "" {
+			return commandReply("Cleared the default push channel."), nil
+		}
+		return commandReply("Default push channel set to " + chatID + "."), nil
+	}
+	switch current {
+	case "":
+		return commandReply("No default push channel is configured.\n" + hint), nil
+	case chatID:
+		return commandReply("This chat is the default push channel: " + current + "\n" + hint), nil
+	default:
+		return commandReply("Default push channel: " + current + "\nThis chat is not the default.\n" + hint), nil
+	}
 }
 
 func (d *Dispatcher) runSessionCommand(ctx context.Context, q commandRequest) (commandResult, error) {

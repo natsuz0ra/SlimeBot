@@ -125,6 +125,8 @@ func (m *Manager) reconcile(ctx context.Context) error {
 
 func configFingerprint(platform, raw string) [sha256.Size]byte {
 	if values, err := decodeAuthConfig(platform, raw); err == nil {
+		// Proactive delivery reads this setting from storage for each send.
+		delete(values, "homeChannel")
 		// JSON object order and whitespace do not change the adapter configuration.
 		normalized, _ := json.Marshal(values)
 		return sha256.Sum256(normalized)

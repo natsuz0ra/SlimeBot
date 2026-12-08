@@ -9,6 +9,7 @@ import (
 
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	"slimebot/internal/logging"
 	"slimebot/internal/platforms"
 	chatsvc "slimebot/internal/services/chat"
 	schedulesvc "slimebot/internal/services/schedule"
@@ -143,6 +144,7 @@ func (r scheduleChatRunner) deliverResult(ctx context.Context, task domain.Sched
 	switch {
 	case err == nil:
 		result.DeliveryStatus = domain.ScheduledTaskDeliveryDelivered
+		r.mirrorDelivery(ctx, resolved, req)
 	case errors.As(err, &failure):
 		result.DeliveryError = failure.Message
 	case errors.Is(err, context.DeadlineExceeded):
@@ -151,6 +153,20 @@ func (r scheduleChatRunner) deliverResult(ctx context.Context, task domain.Sched
 		result.DeliveryError = "Message platform delivery was canceled."
 	default:
 		result.DeliveryError = "Message platform delivery failed."
+	}
+}
+
+func (r scheduleChatRunner) mirrorDelivery(ctx context.Context, resolved string, req platforms.ProactiveSendRequest) {
+	platform, chatID, ok := strings.Cut(resolved, ":")
+	if !ok || platform == "" || chatID == "" {
+		logging.Warn("scheduled_delivery_history_invalid_route", "platform", req.Platform)
+		return
+	}
+	err := r.core.Repo.AddMessageToActivePlatformSession(ctx, platform, strings.TrimSpace(req.ConfigID), chatID, strings.TrimSpace(req.ThreadID), domain.AddMessageInput{
+		Role: "assistant", Content: req.Text,
+	})
+	if err != nil {
+		logging.Warn("scheduled_delivery_history_failed", "platform", platform, "err", err)
 	}
 }
 

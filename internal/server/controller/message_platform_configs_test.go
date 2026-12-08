@@ -55,6 +55,7 @@ func TestMessagePlatformConfigAPI(t *testing.T) {
 	r.Get("/configs", route(h.ListMessagePlatformConfigs))
 	r.Post("/configs", route(h.CreateMessagePlatformConfig))
 	r.Post("/test", route(h.TestMessagePlatformConnection))
+	r.Get("/configs/{id}/recent-chats", route(h.ListMessagePlatformRecentChats))
 	r.Put("/configs/{id}", route(h.UpdateMessagePlatformConfig))
 	r.Delete("/configs/{id}", route(h.DeleteMessagePlatformConfig))
 
@@ -97,6 +98,18 @@ func TestMessagePlatformConfigAPI(t *testing.T) {
 	stored, err := repo.GetMessagePlatformConfigByID(ctx, telegram.ID)
 	if err != nil || stored.IsEnabled || platforms.ParseTelegramBotToken(stored.AuthConfigJSON) != "server-secret" {
 		t.Fatalf("create did not persist disabled config or original secret: %+v, %v", stored, err)
+	}
+	entry, err := repo.CreatePlatformSession(ctx, "telegram-conversation", "telegram", "Recent room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdatePlatformSessionRoute(ctx, entry.SessionID, domain.ScheduledTaskDeliveryOrigin{Platform: "telegram", ConfigID: telegram.ID, ChatID: "-123"}); err != nil {
+		t.Fatal(err)
+	}
+	var chats []domain.DeliverablePlatformChat
+	decode(request("GET", "/configs/"+telegram.ID+"/recent-chats", nil, 200), &chats)
+	if len(chats) != 1 || chats[0].ChatID != "-123" || chats[0].Name != "Recent room" {
+		t.Fatalf("recent chats for disabled config = %+v", chats)
 	}
 	telegramRequest.IsEnabled = true
 	telegramRequest.AuthConfigJSON = telegram.AuthConfigJSON

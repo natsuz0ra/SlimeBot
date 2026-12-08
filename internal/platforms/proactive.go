@@ -164,6 +164,28 @@ type recentPlatformChatSource interface {
 	ListRecentPlatformChats(context.Context, int) ([]domain.PlatformSessionEntry, error)
 }
 
+func (m *Manager) ListRecentChatsForConfig(ctx context.Context, platform, configID string) ([]domain.DeliverablePlatformChat, error) {
+	result := []domain.DeliverablePlatformChat{}
+	source, ok := m.source.(interface {
+		ListRecentPlatformChatsForConfig(context.Context, string, string, int) ([]domain.PlatformSessionEntry, error)
+	})
+	if !ok {
+		return result, nil
+	}
+	chats, err := source.ListRecentPlatformChatsForConfig(ctx, platform, configID, 10)
+	if err != nil {
+		return nil, errors.New("Could not load recent message platform chats.")
+	}
+	for _, chat := range chats {
+		result = append(result, deliverablePlatformChat(chat))
+	}
+	return result, nil
+}
+
+func deliverablePlatformChat(chat domain.PlatformSessionEntry) domain.DeliverablePlatformChat {
+	return domain.DeliverablePlatformChat{ChatID: chat.ChatID, ThreadID: chat.ThreadID, Name: chat.Name, LastActiveAt: chat.LastActiveAt}
+}
+
 func (m *Manager) ListDeliverableTargets(ctx context.Context) ([]domain.DeliverablePlatformTarget, error) {
 	configs, err := m.source.ListMessagePlatformConfigs(ctx)
 	if err != nil {
@@ -194,9 +216,7 @@ func (m *Manager) ListDeliverableTargets(ctx context.Context) ([]domain.Delivera
 		}
 		for _, chat := range chats {
 			if chat.Platform == spec.ID && chat.ConfigID == cfg.ID {
-				target.RecentChats = append(target.RecentChats, domain.DeliverablePlatformChat{
-					ChatID: chat.ChatID, ThreadID: chat.ThreadID, Name: chat.Name, LastActiveAt: chat.LastActiveAt,
-				})
+				target.RecentChats = append(target.RecentChats, deliverablePlatformChat(chat))
 				if len(target.RecentChats) == 10 {
 					break
 				}

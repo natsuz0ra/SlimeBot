@@ -105,6 +105,51 @@ func TestPlatformSkillCommandsHideBuiltin(t *testing.T) {
 	}
 }
 
+func TestHomeCommand(t *testing.T) {
+	d, chat, _ := testCommandDispatcher(t)
+	current := ""
+	writes := 0
+	d.SetHomeChannelHandler(func(_ context.Context, platform, configID string, update *string) (string, error) {
+		if platform != "telegram" || configID != "bot" {
+			t.Fatalf("unexpected config: %q / %q", platform, configID)
+		}
+		if update != nil {
+			current = *update
+			writes++
+		}
+		return current, nil
+	})
+	for _, tc := range []struct {
+		text, sender, chatID, permissions string
+		group                             bool
+		wantReply, wantChannel            string
+		wantWrites                        int
+	}{
+		{"/home", "member", "room", "", true, "No default push channel", "", 0},
+		{"/home set", "member", "room", "", true, "do not have permission", "", 0},
+		{"/sethome", "member", "room", "", true, "do not have permission", "", 0},
+		{"/home set", "member", "dm", "", false, "set to dm", "dm", 1},
+		{"/home", "member", "room", "", true, "Default push channel: dm\nThis chat is not the default", "dm", 1},
+		{"/sethome", "owner", "room", "", true, "set to room", "room", 2},
+		{"/home", "member", "room", "", true, "This chat is the default push channel: room", "room", 2},
+		{"/home clear", "member", "room", "", true, "do not have permission", "room", 2},
+		{"/home clear", "member", "room", `/home`, true, "Cleared the default push channel", "", 3},
+		{"/home set", "owner", "another room", "", true, "set to another room", "another room", 4},
+		{"/home reset", "owner", "room", "", true, "Cleared the default push channel", "", 5},
+		{"/home set", "owner", "room", "", true, "set to room", "room", 6},
+		{"/home off", "owner", "room", "", true, "Cleared the default push channel", "", 7},
+		{"/home unknown", "member", "room", "", true, "Use /home set", "", 7},
+	} {
+		policy := AccessPolicy{CommandAdmins: parseAccessIDs("owner"), AllowedCommands: parseAccessIDs(tc.permissions)}
+		message := InboundMessage{Platform: "telegram", ConfigID: "bot", ChatID: tc.chatID, SenderID: tc.sender, IsGroup: tc.group}
+		policy.SetCommandAccess(&message)
+		reply := dispatchCommand(t, d, message, tc.text)
+		if !IsControlCommand(tc.text) || !strings.Contains(reply, tc.wantReply) || current != tc.wantChannel || writes != tc.wantWrites || len(chat.started) != 0 {
+			t.Fatalf("%s by %s in %s: reply %q, homeChannel %q, writes %d", tc.text, tc.sender, tc.chatID, reply, current, writes)
+		}
+	}
+}
+
 func TestInboundPlatformRouteBackfillsAndTracksRecentChat(t *testing.T) {
 	d, chat, repo := testCommandDispatcher(t)
 	ctx := t.Context()

@@ -108,6 +108,19 @@ func (s *Store) UpdateMessagePlatformConfig(ctx context.Context, id string, item
 	})
 }
 
+func (s *Store) SetMessagePlatformHomeChannel(ctx context.Context, id, platform, chatID string) error {
+	return s.write(ctx, func(d *document) error {
+		entry, ok := d.MessagePlatforms[id]
+		if !ok || id != platform || !enabled(entry.Enabled) {
+			return apperrors.ErrNotFound
+		}
+		initMap(&entry.Auth)
+		entry.Auth["homeChannel"] = jsonValue(chatID)
+		d.MessagePlatforms[id] = entry
+		return nil
+	})
+}
+
 func (s *Store) DeleteMessagePlatformConfig(ctx context.Context, id string) error {
 	return s.write(ctx, func(d *document) error {
 		delete(d.MessagePlatforms, id)

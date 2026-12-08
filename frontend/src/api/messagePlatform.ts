@@ -1,4 +1,5 @@
 import { apiClient } from './client'
+import type { DeliverablePlatformChat } from './schedule'
 import type {
   MessagePlatformConfig, MessagePlatformSpec, MessagePlatformTestResult, WeixinQRPollResult, WeixinQRStartResult,
 } from '@/types/settings'
@@ -10,6 +11,8 @@ const path = '/api/message-platform-configs'
 export const messagePlatformAPI = {
   catalog: async () => (await apiClient.get<MessagePlatformSpec[]>(`${path}/catalog`)).data,
   list: async (signal?: AbortSignal) => (await apiClient.get<MessagePlatformConfig[]>(path, { signal })).data,
+  recentChats: async (id: string, signal?: AbortSignal) =>
+    (await apiClient.get<DeliverablePlatformChat[]>(`${path}/${encodeURIComponent(id)}/recent-chats`, { signal })).data,
   create: async (payload: MessagePlatformConfigInput) =>
     (await apiClient.post<MessagePlatformConfig>(path, payload)).data,
   update: async (id: string, payload: MessagePlatformConfigInput & { clearSecrets?: string[] }) =>

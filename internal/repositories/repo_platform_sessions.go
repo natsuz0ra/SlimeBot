@@ -24,6 +24,42 @@ func (r *Repository) ActivePlatformSession(ctx context.Context, conversation str
 	return entry, err
 }
 
+func (r *Repository) FindActivePlatformSessionByRoute(ctx context.Context, platform, configID, chatID, threadID string) (domain.PlatformSession, error) {
+	return findActivePlatformSessionByRoute(r.dbWithContext(ctx), platform, configID, chatID, threadID)
+}
+
+func findActivePlatformSessionByRoute(db *gorm.DB, platform, configID, chatID, threadID string) (domain.PlatformSession, error) {
+	query := db.Model(&domain.PlatformSession{}).Select("platform_sessions.*").
+		Joins("JOIN sessions ON sessions.id = platform_sessions.session_id").
+		Where("platform = ? AND chat_id = ? AND active = 1 AND sessions.deleted_at IS NULL", platform, chatID)
+	// A different bot or topic does not share this delivery's history.
+	if configID != "" {
+		query = query.Where("config_id = ?", configID)
+	}
+	if threadID != "" {
+		query = query.Where("thread_id = ?", threadID)
+	}
+	var entry domain.PlatformSession
+	err := query.Order("last_active_at DESC, session_id").Take(&entry).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = apperrors.ErrNotFound
+	}
+	return entry, err
+}
+
+func (r *Repository) AddMessageToActivePlatformSession(ctx context.Context, platform, configID, chatID, threadID string, input domain.AddMessageInput) error {
+	return r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		entry, err := findActivePlatformSessionByRoute(tx, platform, configID, chatID, threadID)
+		if err != nil {
+			return err
+		}
+		input.SessionID = entry.SessionID
+		// Import the scheduled message on the next turn without invalidating an active context run.
+		_, err = addMessage(tx, input, true)
+		return err
+	})
+}
+
 func (r *Repository) CreatePlatformSession(ctx context.Context, conversation, platform, name string) (domain.PlatformSession, error) {
 	name = strings.TrimSpace(name)
 	locked := name != ""
@@ -66,14 +102,27 @@ func (r *Repository) GetPlatformSessionBySessionID(ctx context.Context, sessionI
 }
 
 func (r *Repository) ListRecentPlatformChats(ctx context.Context, limit int) ([]domain.PlatformSessionEntry, error) {
+	return r.listRecentPlatformChats(ctx, "", "", limit)
+}
+
+func (r *Repository) ListRecentPlatformChatsForConfig(ctx context.Context, platform, configID string, limit int) ([]domain.PlatformSessionEntry, error) {
+	return r.listRecentPlatformChats(ctx, platform, configID, limit)
+}
+
+func (r *Repository) listRecentPlatformChats(ctx context.Context, platform, configID string, limit int) ([]domain.PlatformSessionEntry, error) {
 	var entries []domain.PlatformSessionEntry
 	if limit <= 0 {
 		return entries, nil
 	}
+	partition := "conversation"
 	recent := r.dbWithContext(ctx).Model(&domain.PlatformSession{}).
-		Select("platform_sessions.*, sessions.name, ROW_NUMBER() OVER (PARTITION BY conversation ORDER BY last_active_at DESC, active DESC, session_id) AS route_rank").
 		Joins("JOIN sessions ON sessions.id = platform_sessions.session_id").
 		Where("platform <> '' AND chat_id <> '' AND last_active_at IS NOT NULL AND sessions.deleted_at IS NULL")
+	if configID != "" {
+		partition = "chat_id"
+		recent = recent.Where("platform = ? AND config_id = ?", platform, configID)
+	}
+	recent = recent.Select("platform_sessions.*, sessions.name, ROW_NUMBER() OVER (PARTITION BY " + partition + " ORDER BY last_active_at DESC, active DESC, session_id) AS route_rank")
 	err := r.dbWithContext(ctx).Table("(?) AS recent", recent).Where("route_rank = 1").
 		Order("last_active_at DESC, session_id").Limit(limit).Scan(&entries).Error
 	return entries, err

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, ChevronLeft, Clipboard, ExternalLink, Search } from 'lucide-vue-next'
+import { Check, ChevronDown, ChevronLeft, Clipboard, ExternalLink, Search } from 'lucide-vue-next'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
@@ -10,6 +10,7 @@ import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import PlatformConfigField from '@/components/settings/PlatformConfigField.vue'
 import WeixinQRBinding from '@/components/settings/WeixinQRBinding.vue'
 import { messagePlatformAPI, type MessagePlatformConfigInput } from '@/api/messagePlatform'
+import type { DeliverablePlatformChat } from '@/api/schedule'
 import type { MessagePlatformCategory, MessagePlatformConfig, MessagePlatformSpec, MessagePlatformTestResult } from '@/types/settings'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import {
@@ -40,6 +41,7 @@ const selectedConfig = ref<MessagePlatformConfig>()
 const spec = computed(() => props.catalog.find(item => item.id === selectedId.value))
 const form = ref<MessagePlatformForm>()
 const configuredSecrets = computed(() => selectedConfig.value?.configuredSecrets || [])
+const recentChats = ref<DeliverablePlatformChat[]>([])
 const credentialFields = computed(() => spec.value?.fields.filter(field => field.section !== 'access') || [])
 const accessFields = computed(() => spec.value?.fields.filter(field => field.section === 'access') || [])
 const configured = computed(() => new Map(props.configs.map(item => [item.platform, item])))
@@ -94,6 +96,19 @@ watch(spec, (item) => {
 })
 
 watch(webhookUrl, () => { clipboardStatus.value = undefined })
+
+watch(() => visible.value && selectedConfig.value?.id, async (configId, _, onCleanup) => {
+  recentChats.value = []
+  if (!configId) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const chats = await messagePlatformAPI.recentChats(configId, controller.signal)
+    if (!controller.signal.aborted) recentChats.value = chats
+  } catch {
+    // The text input remains available when recent chats cannot be loaded.
+  }
+})
 
 function choosePlatform(item: MessagePlatformSpec) {
   selectedConfig.value = configured.value.get(item.id)
@@ -318,7 +333,26 @@ async function testConnection() {
             :clearing="form.clearSecrets.includes(field.key)"
             @update:model-value="updateField(field.key, $event)"
             @toggle-clear="toggleClear(field.key)"
-          />
+          >
+            <template v-if="field.key === 'homeChannel' && recentChats.length" #after-input>
+              <div class="recent-chats" role="group" :aria-label="t('platformGateway.recentChats')">
+                <button
+                  v-for="chat in recentChats"
+                  :key="chat.chatId"
+                  type="button"
+                  class="recent-chat"
+                  :aria-pressed="form.values.homeChannel === chat.chatId"
+                  @click="updateField('homeChannel', chat.chatId)"
+                >
+                  <span class="recent-chat-label">
+                    <span>{{ chat.name }}</span>
+                    <code>{{ chat.chatId }}</code>
+                  </span>
+                  <Check v-if="form.values.homeChannel === chat.chatId" :size="14" aria-hidden="true" />
+                </button>
+              </div>
+            </template>
+          </PlatformConfigField>
         </div>
       </details>
     </form>
@@ -427,6 +461,28 @@ async function testConnection() {
 .access-panel summary::-webkit-details-marker { display: none; }
 .access-panel:not([open]) summary svg { transform: rotate(-90deg); }
 .access-fields { padding: 0 12px 12px; }
+.recent-chats { display: grid; gap: 4px; max-height: 154px; overflow: auto; padding: 2px; }
+.recent-chat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.recent-chat:hover { background: var(--primary-alpha-05); }
+.recent-chat[aria-pressed="true"] { border-color: var(--sb-brand); background: var(--primary-alpha-10); }
+.recent-chat:focus-visible { outline: 2px solid var(--sb-brand); }
+.recent-chat-label { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
+.recent-chat code { color: var(--text-secondary); }
+.recent-chat svg { flex: none; }
 .config-footer { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .footer-actions, .save-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .config-button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 8px; cursor: pointer; }

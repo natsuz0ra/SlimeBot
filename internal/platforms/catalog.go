@@ -49,7 +49,7 @@ var accessFields = []PlatformField{
 	{Key: "allowAllUsers", Label: "允许所有用户", Type: "boolean", Default: true, Help: "白名单为空时生效。", Section: "access"},
 	{Key: "requireMention", Label: "群聊要求提及机器人", Type: "boolean", Default: true, Section: "access"},
 	{Key: "freeResponseChats", Label: "无需提及的群聊", Type: "textarea", Help: "使用逗号或换行分隔群聊 ID。", Section: "access"},
-	{Key: "homeChannel", Label: "默认会话", Type: "text", Help: "填写机器人主动发送消息的默认会话 ID。", Section: "access"},
+	{Key: "homeChannel", Label: "默认会话", Type: "text", Help: "填写机器人主动发送消息的默认会话 ID，也可在要绑定的会话中发送 /home set。", Section: "access"},
 }
 
 var platformCatalog = []PlatformSpec{

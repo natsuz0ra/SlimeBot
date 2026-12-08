@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"slimebot/internal/apperrors"
 	"slimebot/internal/auth"
 	"slimebot/internal/config"
 	"slimebot/internal/constants"
@@ -361,6 +362,22 @@ func wirePlatformManager(core *Core) (*platforms.Manager, error) {
 	dispatcher := platforms.NewSessionDispatcher(core.ChatService, platforms.NewApprovalBroker(), core.Repo, core.LLMConfigService, core.SkillRuntime)
 	if core.UsageService != nil {
 		dispatcher.SetUsageReader(core.UsageService)
+	}
+	if core.PlatformService != nil {
+		dispatcher.SetHomeChannelHandler(func(ctx context.Context, platform, configID string, update *string) (string, error) {
+			if update != nil {
+				return *update, core.PlatformService.SetHomeChannel(ctx, configID, platform, *update)
+			}
+			config, err := core.PlatformService.Get(ctx, configID)
+			if err != nil {
+				return "", err
+			}
+			if config.Platform != platform || !config.IsEnabled {
+				return "", apperrors.ErrNotFound
+			}
+			policy, err := platforms.ParseAccessPolicy(config.AuthConfigJSON)
+			return policy.HomeChannel, err
+		})
 	}
 	manager := platforms.NewManager(core.Repo, platforms.AdapterDeps{Dispatcher: dispatcher, Uploads: core.ChatUpload})
 	factories := map[string]platforms.AdapterFactory{

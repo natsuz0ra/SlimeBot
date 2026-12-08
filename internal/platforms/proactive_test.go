@@ -117,10 +117,18 @@ func TestManagerSendProactive(t *testing.T) {
 			t.Fatalf("failure = %q, %+v", target, err)
 		}
 	}
+	messages, failure, failOn = nil, nil, 0
+	source.configs[0].AuthConfigJSON = `{"botToken":"private","homeChannel":"-200"}`
+	if err := manager.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := manager.SendProactive(ctx, req); err != nil || target != "telegram:-200" || len(messages) != 3 || messages[0].chat != "-200" {
+		t.Fatalf("updated home send = %q, %v, %d chunks", target, err, len(messages))
+	}
 	if err := manager.StopAll(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if target, err := manager.SendProactive(ctx, req); target != "telegram:-100" || err == nil || !strings.Contains(err.Error(), "disconnected") {
+	if target, err := manager.SendProactive(ctx, req); target != "telegram:-200" || err == nil || !strings.Contains(err.Error(), "disconnected") {
 		t.Fatalf("stopped platform = %q, %v", target, err)
 	}
 }

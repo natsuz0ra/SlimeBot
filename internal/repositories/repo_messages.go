@@ -192,13 +192,13 @@ func (r *Repository) AddMessageWithInput(ctx context.Context, input domain.AddMe
 	var message *domain.Message
 	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		message, err = addMessage(tx, input)
+		message, err = addMessage(tx, input, false)
 		return err
 	})
 	return message, err
 }
 
-func addMessage(tx *gorm.DB, input domain.AddMessageInput) (*domain.Message, error) {
+func addMessage(tx *gorm.DB, input domain.AddMessageInput, deferContextImport bool) (*domain.Message, error) {
 	message := &domain.Message{
 		ID:                uuid.NewString(),
 		SessionID:         input.SessionID,
@@ -228,9 +228,9 @@ func addMessage(tx *gorm.DB, input domain.AddMessageInput) (*domain.Message, err
 	if err := tx.Create(message).Error; err != nil {
 		return message, err
 	}
-	// Acknowledged steering is UI history until the active run appends it to
-	// the model context. An interrupted run imports any remaining input later.
-	if !input.IsSteering {
+	// Steering and scheduled deliveries can arrive during an active context run.
+	// Leave its revision intact until these messages are imported into context.
+	if !input.IsSteering && !deferContextImport {
 		if err := bumpContextHistory(tx, input.SessionID); err != nil {
 			return message, err
 		}

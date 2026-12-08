@@ -46,7 +46,7 @@ func (r *Repository) CompleteChatTurn(ctx context.Context, input domain.Complete
 			IsInterrupted:     input.Interrupted,
 			IsStopPlaceholder: input.Interrupted && strings.TrimSpace(input.Content) == "",
 			TokenUsage:        input.TokenUsage,
-		})
+		}, false)
 		if err != nil {
 			return err
 		}

@@ -86,6 +86,19 @@ func (r *Repository) UpdateMessagePlatformConfig(ctx context.Context, id string,
 	return result.Error
 }
 
+func (r *Repository) SetMessagePlatformHomeChannel(ctx context.Context, id, platform, chatID string) error {
+	if r.configStore != nil {
+		return r.configStore.SetMessagePlatformHomeChannel(ctx, id, platform, chatID)
+	}
+	result := r.dbWithContext(ctx).Model(&domain.MessagePlatformConfig{}).
+		Where("id = ? AND platform = ? AND is_enabled = ?", id, platform, true).
+		Update("auth_config_json", gorm.Expr("json_set(auth_config_json, '$.homeChannel', ?)", chatID))
+	if result.Error == nil && result.RowsAffected == 0 {
+		return apperrors.ErrNotFound
+	}
+	return result.Error
+}
+
 func (r *Repository) DeleteMessagePlatformConfig(ctx context.Context, id string) error {
 	if r.configStore != nil {
 		return r.configStore.DeleteMessagePlatformConfig(ctx, id)

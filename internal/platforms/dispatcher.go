@@ -25,16 +25,17 @@ var finalMarkerRegex = regexp.MustCompile(`(?s)\n?<!-- (?:TOOL_CALL:.+?|THINKING
 
 // Dispatcher resolves the session and model for inbound platform turns.
 type Dispatcher struct {
-	chat      platformChatService
-	approvals legacyApprovalBroker
-	sessions  domain.PlatformSessionStore
-	models    platformModelCatalog
-	skills    platformSkillCatalog
-	usage     platformUsageReader
-	stopWork  func(string)
-	mu        sync.Mutex
-	running   map[string]context.CancelFunc
-	choices   map[string]commandChoice
+	chat        platformChatService
+	approvals   legacyApprovalBroker
+	sessions    domain.PlatformSessionStore
+	models      platformModelCatalog
+	skills      platformSkillCatalog
+	usage       platformUsageReader
+	homeChannel func(ctx context.Context, platform, configID string, update *string) (string, error)
+	stopWork    func(string)
+	mu          sync.Mutex
+	running     map[string]context.CancelFunc
+	choices     map[string]commandChoice
 }
 
 type platformChatService interface {
@@ -74,6 +75,11 @@ func NewSessionDispatcher(chat platformSessionChat, approvals ApprovalBroker, se
 
 func (d *Dispatcher) SetUsageReader(usage platformUsageReader) {
 	d.usage = usage
+}
+
+// SetHomeChannelHandler installs a config read (nil update) or write callback.
+func (d *Dispatcher) SetHomeChannelHandler(handler func(ctx context.Context, platform, configID string, update *string) (string, error)) {
+	d.homeChannel = handler
 }
 
 // HandleInbound is the main platform entry:

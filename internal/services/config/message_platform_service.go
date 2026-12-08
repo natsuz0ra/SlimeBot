@@ -39,6 +39,10 @@ func (s *MessagePlatformConfigService) Update(ctx context.Context, id string, in
 	return s.store.UpdateMessagePlatformConfig(ctx, id, normalizeMessagePlatformConfig(input))
 }
 
+func (s *MessagePlatformConfigService) SetHomeChannel(ctx context.Context, id, platform, chatID string) error {
+	return s.store.SetMessagePlatformHomeChannel(ctx, id, platform, strings.TrimSpace(chatID))
+}
+
 func normalizeMessagePlatformConfig(input MessagePlatformConfigInput) domain.MessagePlatformConfig {
 	return domain.MessagePlatformConfig{
 		Platform:       strings.ToLower(strings.TrimSpace(input.Platform)),

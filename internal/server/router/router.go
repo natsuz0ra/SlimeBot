@@ -208,6 +208,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Post("/message-platform-configs/test", adapt(httpController.TestMessagePlatformConnection))
 			api.Post("/message-platform-configs/weixin/qr-start", adapt(httpController.StartWeixinQR))
 			api.Get("/message-platform-configs/weixin/qr-poll", adapt(httpController.PollWeixinQR))
+			api.Get("/message-platform-configs/{id}/recent-chats", adapt(httpController.ListMessagePlatformRecentChats))
 			api.Put("/message-platform-configs/{id}", adapt(httpController.UpdateMessagePlatformConfig))
 			api.Delete("/message-platform-configs/{id}", adapt(httpController.DeleteMessagePlatformConfig))
 

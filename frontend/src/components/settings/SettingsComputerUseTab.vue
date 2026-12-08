@@ -238,7 +238,7 @@ onUnmounted(() => {
       </dl>
       <div v-if="status?.executable || status?.update?.releaseURL" class="computer-path">
         <template v-if="status?.executable">
-          <code v-tooltip="status.executable" :aria-label="t('computerUse.executable')">{{ status.executable }}</code>
+          <code v-tooltip.truncate="status.executable" :aria-label="t('computerUse.executable')">{{ status.executable }}</code>
           <button type="button" class="computer-icon-button" v-tooltip="t('computerUse.copyPath')" :aria-label="t('computerUse.copyPath')" @click="copyExecutable">
             <Copy :size="15" aria-hidden="true" />
           </button>

@@ -51,7 +51,7 @@ watch(() => props.historicalAgents.length, count => {
     />
     <section class="utility-card glass-card motion-cascade">
       <div class="utility-dir">
-        <button type="button" class="utility-row min-w-0" v-tooltip="directory || t('desktopChooseDirectory')"
+        <button type="button" class="utility-row min-w-0" v-tooltip="{ text: directory || t('desktopChooseDirectory'), truncate: !directory || directory === name }"
           @click="directory ? emit('folder') : emit('changeDirectory')">
           <span class="utility-row-icon" aria-hidden="true"><FolderOpen :size="15" /></span>
           <span class="utility-row-label truncate">{{ name || t('desktopChooseDirectory') }}</span>
@@ -97,7 +97,7 @@ watch(() => props.historicalAgents.length, count => {
             <span class="utility-agent-dot" :data-status="agent.status" aria-hidden="true" />
             <span class="truncate">{{ agent.title }}</span>
           </span>
-          <small class="truncate" v-tooltip="agent.activity">{{ cooperativeStatus(agent.status, english) }}<template v-if="agent.activity"> · {{ agent.activity }}</template></small>
+          <small class="truncate" v-tooltip.truncate="agent.activity">{{ cooperativeStatus(agent.status, english) }}<template v-if="agent.activity"> · {{ agent.activity }}</template></small>
         </button>
       </div>
       <template v-if="historicalAgents.length">
@@ -115,7 +115,7 @@ watch(() => props.historicalAgents.length, count => {
               <span class="utility-agent-dot" :data-status="agent.status" aria-hidden="true" />
               <span class="truncate">{{ agent.title }}</span>
             </span>
-            <small class="truncate" v-tooltip="agent.activity">{{ cooperativeStatus(agent.status, english) }}<template v-if="agent.activity"> · {{ agent.activity }}</template></small>
+            <small class="truncate" v-tooltip.truncate="agent.activity">{{ cooperativeStatus(agent.status, english) }}<template v-if="agent.activity"> · {{ agent.activity }}</template></small>
           </button>
         </div>
       </template>

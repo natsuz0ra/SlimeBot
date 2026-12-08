@@ -129,7 +129,7 @@ onUnmounted(() => {
             <span class="bg-tasks-status shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium">
               {{ statusLabel(task.status) }}
             </span>
-            <span class="bg-tasks-cmd min-w-0 flex-1 truncate font-mono text-xs" v-tooltip="taskTitle(task)">
+            <span class="bg-tasks-cmd min-w-0 flex-1 truncate font-mono text-xs" v-tooltip.truncate="taskTitle(task)">
               {{ taskTitle(task) }}
             </span>
             <button

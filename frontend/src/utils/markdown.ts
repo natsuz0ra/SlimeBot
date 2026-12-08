@@ -230,7 +230,8 @@ md.renderer.rules.message_file_reference = (tokens, index, _options, env: Markdo
   const clickable = env.fileReferences === 'clickable'
   const tag = clickable ? 'button' : 'span'
   const action = clickable ? ' type="button" data-message-file-path="' + escapeHtml(path) + '"' : ''
-  return '<' + tag + action + ' class="message-file-token" data-sb-tooltip="' + escapeHtml(tooltip) + '">'
+  const truncate = path === name ? ' data-sb-tooltip-truncate=""' : ''
+  return '<' + tag + action + ' class="message-file-token" data-sb-tooltip="' + escapeHtml(tooltip) + '"' + truncate + '>'
     + '<span class="message-file-token-icon message-file-token-icon--markdown" aria-hidden="true"></span>'
     + '<span class="message-file-token-link">' + escapeHtml(name) + '</span></' + tag + '>'
 }
@@ -471,6 +472,7 @@ function sanitizeHtml(raw: string): string {
       'data-line-start',
       'data-line-end',
       'data-sb-tooltip',
+      'data-sb-tooltip-truncate',
     ],
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|\/api\/sessions\/|data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
   })

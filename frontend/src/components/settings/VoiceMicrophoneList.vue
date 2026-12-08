@@ -63,7 +63,7 @@ function forget(id: string) {
       <li v-for="(entry, index) in entries" :key="entry.id" :class="{ dragging: dragging === entry.id, disconnected: !entry.connected }"
         :draggable="!disabled" @dragstart="dragging = entry.id" @dragend="dragging = ''"
         @dragover.prevent @drop.prevent="reorder(dragging, entry.id); dragging = ''">
-        <span class="microphone-name" v-tooltip="entry.label">{{ entry.label }}</span>
+        <span class="microphone-name" v-tooltip.truncate="entry.label">{{ entry.label }}</span>
         <span class="settings-item-sub">{{ t(entry.connected ? 'voiceMicrophoneConnected' : 'voiceMicrophoneDisconnectedState') }}</span>
         <button type="button" class="microphone-action" :disabled="disabled || index === 0"
           :aria-label="t('voiceMicrophoneMoveUp', { name: entry.label })" @click="move(entry.id, -1)"><ArrowUp :size="14" /></button>

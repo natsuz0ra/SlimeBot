@@ -80,7 +80,7 @@ function toggleExpanded() {
               </span>
               <span class="light-tool-item-label">{{ toolLabel(item.toolName) }}</span>
               <span class="light-tool-item-main">
-                <span class="light-tool-item-target" v-tooltip="item.target">{{ item.target }}</span>
+                <span class="light-tool-item-target" v-tooltip.truncate="item.target">{{ item.target }}</span>
                 <span v-if="item.error" class="light-tool-error">{{ item.error }}</span>
               </span>
             </div>

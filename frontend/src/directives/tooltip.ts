@@ -1,6 +1,7 @@
 import type { DirectiveBinding, ObjectDirective } from 'vue'
 import {
   computeTooltipPosition,
+  isTooltipTargetTruncated,
   normalizeTooltipBinding,
   TOOLTIP_HOVER_DELAY_MS,
   type TooltipBinding,
@@ -10,14 +11,15 @@ import {
 interface TooltipTarget {
   anchor: Element
   config: TooltipConfig | null
-  cleanup: () => void
 }
 
 const tooltipId = 'sb-tooltip'
-const targets = new WeakMap<Element, TooltipTarget>()
+const targets = new WeakMap<Element, TooltipTarget & { cleanup: () => void }>()
+const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'])
 let tooltip: HTMLDivElement | undefined
 let active: TooltipTarget | undefined
 let timer: number | undefined
+let keyboardNavigating = false
 
 function getTooltip() {
   if (!tooltip) {
@@ -39,16 +41,22 @@ function updateDescription(anchor: Element, visible: boolean) {
 
 function show() {
   timer = undefined
-  if (!active?.config || !active.anchor.isConnected) {
+  if (!active?.config || !active.anchor.isConnected || active.anchor.closest('[inert]')) {
     hide()
     return
   }
 
   const { anchor, config } = active
+  const rect = anchor.getBoundingClientRect()
+  if ((rect.width === 0 && rect.height === 0) || (config.truncate && !isTooltipTargetTruncated(anchor))) {
+    hide()
+    return
+  }
+
   const element = getTooltip()
   element.textContent = config.text
   const { left, top } = computeTooltipPosition(
-    anchor.getBoundingClientRect(),
+    rect,
     element.getBoundingClientRect(),
     { width: window.innerWidth, height: window.innerHeight },
     config.placement,
@@ -60,34 +68,60 @@ function show() {
 }
 
 function onKeyDown(event: KeyboardEvent) {
+  keyboardNavigating = navigationKeys.has(event.key)
+    && !event.altKey && !event.ctrlKey && !event.metaKey
+    && (!event.shiftKey || event.key === 'Tab')
   if (event.key === 'Escape') hide()
 }
 
+function onKeyUp(event: KeyboardEvent) {
+  // Focus restored after the navigation key is released may come from a dialog.
+  if (navigationKeys.has(event.key)) keyboardNavigating = false
+}
+
+function dismissAndResetNavigation() {
+  keyboardNavigating = false
+  hide()
+}
+
+function onVisibilityChange() {
+  if (document.hidden) dismissAndResetNavigation()
+}
+
+function isKeyboardFocus(anchor: Element): boolean {
+  if (!keyboardNavigating) return false
+  try {
+    return anchor.matches(':focus-visible')
+  } catch {
+    return true
+  }
+}
+
 function hide() {
-  if (!active) return
-  window.clearTimeout(timer)
+  if (timer !== undefined) window.clearTimeout(timer)
   timer = undefined
+  if (!active) return
   tooltip?.classList.remove('is-visible')
   updateDescription(active.anchor, false)
   active = undefined
-  window.removeEventListener('pointerdown', hide, true)
   window.removeEventListener('click', hide, true)
   window.removeEventListener('scroll', hide, true)
   window.removeEventListener('resize', hide)
-  window.removeEventListener('keydown', onKeyDown, true)
 }
 
 function activate(target: TooltipTarget, immediate: boolean) {
-  if (!target.config) return
-  if (target === active && timer === undefined) return
+  const { anchor, config } = target
+  if (!config || (config.truncate && !isTooltipTargetTruncated(anchor))) {
+    if (active === target) hide()
+    return
+  }
+  if (target === active && (timer === undefined || !immediate)) return
   hide()
   active = target
-  window.addEventListener('pointerdown', hide, true)
   window.addEventListener('click', hide, true)
   window.addEventListener('scroll', hide, true)
   window.addEventListener('resize', hide)
-  window.addEventListener('keydown', onKeyDown, true)
-  if (immediate || target.config.instant) show()
+  if (immediate || config.instant) show()
   else timer = window.setTimeout(show, TOOLTIP_HOVER_DELAY_MS)
 }
 
@@ -95,7 +129,11 @@ function syncTarget(element: Element, binding: DirectiveBinding<TooltipBinding>)
   element.removeAttribute('title')
   const anchor = binding.arg === 'parent' ? element.parentElement ?? element : element
   const options = normalizeTooltipBinding(binding.value)
-  const config = options && { ...options, instant: options.instant || Boolean(binding.modifiers.instant) }
+  const config = options && {
+    ...options,
+    instant: options.instant || Boolean(binding.modifiers.instant),
+    truncate: options.truncate || Boolean(binding.modifiers.truncate),
+  }
   let target = targets.get(element)
   if (target && target.anchor !== anchor) {
     target.cleanup()
@@ -106,14 +144,14 @@ function syncTarget(element: Element, binding: DirectiveBinding<TooltipBinding>)
     target.config = config
     if (active !== target) return
     if (!config) hide()
-    else if (timer === undefined && (config.text !== previous?.text || config.placement !== previous.placement)) show()
+    else if (timer === undefined && (config.truncate || config.text !== previous?.text || config.placement !== previous.placement)) show()
     return
   }
 
   const onHover = () => activate(entry, false)
-  const onFocus = () => activate(entry, true)
+  const onFocus = () => { if (isKeyboardFocus(anchor)) activate(entry, true) }
   const onLeave = () => { if (active === entry) hide() }
-  const entry: TooltipTarget = {
+  const entry = {
     anchor,
     config,
     cleanup() {
@@ -143,10 +181,13 @@ function remainsInside(anchor: HTMLElement, related: EventTarget | null) {
 
 function showDelegatedTooltip(event: MouseEvent | FocusEvent, immediate: boolean) {
   const anchor = delegatedAnchor(event)
-  if (!anchor || anchor === active?.anchor || remainsInside(anchor, event.relatedTarget)) return
-  const config = normalizeTooltipBinding(anchor.dataset.sbTooltip)
-  if (!config) return
-  activate({ anchor, config, cleanup() {} }, immediate)
+  if (!anchor || remainsInside(anchor, event.relatedTarget) || (immediate && !isKeyboardFocus(anchor))) return
+  if (anchor === active?.anchor && (!immediate || timer === undefined)) return
+  const config = normalizeTooltipBinding({
+    text: anchor.dataset.sbTooltip,
+    truncate: anchor.hasAttribute('data-sb-tooltip-truncate'),
+  })
+  if (config) activate({ anchor, config }, immediate)
 }
 
 function hideDelegatedTooltip(event: MouseEvent | FocusEvent) {
@@ -155,15 +196,35 @@ function hideDelegatedTooltip(event: MouseEvent | FocusEvent) {
   hide()
 }
 
-let delegatedInitialized = false
+let cleanupDelegatedTooltips: (() => void) | undefined
 
 export function initializeDelegatedTooltips() {
-  if (delegatedInitialized) return
-  delegatedInitialized = true
-  document.addEventListener('pointerover', event => showDelegatedTooltip(event, false))
-  document.addEventListener('pointerout', hideDelegatedTooltip)
-  document.addEventListener('focusin', event => showDelegatedTooltip(event, true))
-  document.addEventListener('focusout', hideDelegatedTooltip)
+  if (cleanupDelegatedTooltips) return cleanupDelegatedTooltips
+
+  const controller = new AbortController()
+  const options = { signal: controller.signal }
+  const captureOptions = { ...options, capture: true }
+  window.addEventListener('keydown', onKeyDown, captureOptions)
+  window.addEventListener('keyup', onKeyUp, captureOptions)
+  window.addEventListener('pointerdown', dismissAndResetNavigation, captureOptions)
+  window.addEventListener('mousedown', dismissAndResetNavigation, captureOptions)
+  window.addEventListener('touchstart', dismissAndResetNavigation, { ...captureOptions, passive: true })
+  window.addEventListener('blur', dismissAndResetNavigation, options)
+  document.addEventListener('visibilitychange', onVisibilityChange, options)
+  document.addEventListener('pointerover', event => showDelegatedTooltip(event, false), options)
+  document.addEventListener('pointerout', hideDelegatedTooltip, options)
+  document.addEventListener('focusin', event => showDelegatedTooltip(event, true), options)
+  document.addEventListener('focusout', hideDelegatedTooltip, options)
+
+  cleanupDelegatedTooltips = () => {
+    if (controller.signal.aborted) return
+    controller.abort()
+    dismissAndResetNavigation()
+    tooltip?.remove()
+    tooltip = undefined
+    cleanupDelegatedTooltips = undefined
+  }
+  return cleanupDelegatedTooltips
 }
 
 export const tooltipDirective: ObjectDirective<Element, TooltipBinding> = {

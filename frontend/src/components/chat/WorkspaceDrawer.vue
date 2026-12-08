@@ -378,7 +378,7 @@ function isHighlightedLine(line: number) {
 <template>
   <section class="workspace-drawer" :aria-label="t('workspaceDrawer')">
     <header v-if="tab === 'git' || !activePath" class="workspace-header workspace-subbar">
-      <code class="workspace-path" v-tooltip="directory">{{ directoryName }}</code>
+      <code class="workspace-path" v-tooltip="{ text: directory, truncate: directory === directoryName }">{{ directoryName }}</code>
       <div class="workspace-subbar-actions">
         <button v-if="tab === 'files'" type="button" class="workspace-icon" v-tooltip="t('workspaceHidden')" :aria-label="t('workspaceHidden')" :aria-pressed="hidden" @click="hidden = !hidden"><component :is="hidden ? Eye : EyeOff" :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
         <button v-if="tab === 'files'" type="button" class="workspace-icon" v-tooltip="t('workspaceCollapse')" :aria-label="t('workspaceCollapse')" @click="expanded.clear()"><ChevronsDownUp :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
@@ -401,7 +401,7 @@ function isHighlightedLine(line: number) {
         <div v-else class="workspace-list sb-scrollbar">
           <div v-for="group in gitGroups" :key="group.key">
             <div class="workspace-group-title">{{ t(`workspaceGitGroup.${group.key}`) }} ({{ group.items.length }})</div>
-            <button v-for="change in group.items" :key="change.path" type="button" class="workspace-row" :aria-pressed="activeChange === `${change.staged}:${change.path}`" v-tooltip="change.oldPath ? `${change.oldPath} → ${change.path}` : change.path" @click="selectChange(change.path, change.staged)">
+            <button v-for="change in group.items" :key="change.path" type="button" class="workspace-row" :aria-pressed="activeChange === `${change.staged}:${change.path}`" v-tooltip="{ text: change.oldPath ? `${change.oldPath} → ${change.path}` : change.path, truncate: !change.oldPath }" @click="selectChange(change.path, change.staged)">
               <span class="workspace-change" :data-code="change.code">{{ change.code }}</span>
               <span class="truncate grow">{{ change.path }}</span>
               <span v-if="change.stats && !change.stats.binary" class="workspace-line-stats">
@@ -430,7 +430,7 @@ function isHighlightedLine(line: number) {
           <p v-else-if="!visibleEntries.length" class="workspace-state">{{ t('workspaceEmptyDirectory') }}</p>
           <template v-for="{ entry, depth } in visibleEntries" :key="entry.path">
             <button
-              type="button" class="workspace-row" :style="{ paddingLeft: `${8 + depth * 14}px` }" v-tooltip="entry.path"
+              type="button" class="workspace-row" :style="{ paddingLeft: `${8 + depth * 14}px` }" v-tooltip="{ text: entry.path, truncate: entry.path === entry.name }"
               :aria-expanded="entry.isDirectory ? expanded.has(entry.path) : undefined" :aria-pressed="entry.isDirectory ? undefined : samePath(activePath, entry.path)"
               @click="entry.isDirectory ? toggleFolder(entry.path) : selectFile(entry.path)"
             >
@@ -451,8 +451,8 @@ function isHighlightedLine(line: number) {
             </button>
             <template v-for="segment in fileBreadcrumbs.segments" :key="segment.folderPath ?? `file:${fileBreadcrumbs.fullPath}`">
               <ChevronRight :size="12" :stroke-width="1.75" class="workspace-breadcrumb-separator" aria-hidden="true" />
-              <code v-if="segment.isCurrent" class="workspace-breadcrumb-current" v-tooltip="fileBreadcrumbs.fullPath">{{ segment.label }}</code>
-              <button v-else type="button" class="workspace-breadcrumb-folder" v-tooltip="segment.folderPath" @click="revealFolder(segment.folderPath!)">{{ segment.label }}</button>
+              <code v-if="segment.isCurrent" class="workspace-breadcrumb-current" v-tooltip="{ text: fileBreadcrumbs.fullPath, truncate: fileBreadcrumbs.fullPath === segment.label }">{{ segment.label }}</code>
+              <button v-else type="button" class="workspace-breadcrumb-folder" v-tooltip="{ text: segment.folderPath, truncate: segment.folderPath === segment.label }" @click="revealFolder(segment.folderPath!)">{{ segment.label }}</button>
             </template>
           </nav>
           <div class="workspace-file-actions workspace-subbar-actions">
@@ -464,8 +464,8 @@ function isHighlightedLine(line: number) {
                 <ChevronDown :size="12" :stroke-width="1.75" aria-hidden="true" />
               </button>
               <div v-if="editorMenuOpen" class="workspace-editor-menu" role="menu" @click.stop>
-                <button type="button" role="menuitem" :disabled="!canOpenEditor" v-tooltip="editorTooltip" @click="openViewedFileInEditor">{{ t('workspaceOpenInVSCode') }}</button>
-                <button type="button" role="menuitem" :disabled="!canRevealFile" v-tooltip="canRevealFile ? revealLabel : t('desktopRequiresApp')" @click="revealViewedFile">{{ revealLabel }}</button>
+                <button type="button" role="menuitem" :disabled="!canOpenEditor" v-tooltip="canOpenEditor ? undefined : editorTooltip" @click="openViewedFileInEditor">{{ t('workspaceOpenInVSCode') }}</button>
+                <button type="button" role="menuitem" :disabled="!canRevealFile" v-tooltip="canRevealFile ? undefined : t('desktopRequiresApp')" @click="revealViewedFile">{{ revealLabel }}</button>
               </div>
             </div>
             <button v-if="markdownFile" type="button" class="workspace-icon" :aria-pressed="markdownPreview" v-tooltip="t(markdownPreview ? 'workspaceViewSource' : 'workspacePreviewMarkdown')" :aria-label="t(markdownPreview ? 'workspaceViewSource' : 'workspacePreviewMarkdown')" @click="markdownPreview = !markdownPreview">

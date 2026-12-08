@@ -178,8 +178,8 @@ function capabilities(result?: ACPConnectionTest) {
             </span>
             <ToggleSwitch :model-value="item.isEnabled" :disabled="changing.has(item.id) || testing.has(item.id)" role="switch" :aria-checked="item.isEnabled" :aria-label="t('acpToggle', { name: item.name })" class="ml-auto" @update:model-value="toggle(item, $event)" />
           </div>
-          <div class="acp-command mt-2 truncate" v-tooltip="[item.command, ...item.args].join(' ')">{{ [item.command, ...item.args].join(' ') }}</div>
-          <p v-if="item.defaultCwd" class="settings-item-sub truncate" v-tooltip="item.defaultCwd">{{ item.defaultCwd }}</p>
+          <div class="acp-command mt-2 truncate" v-tooltip.truncate="[item.command, ...item.args].join(' ')">{{ [item.command, ...item.args].join(' ') }}</div>
+          <p v-if="item.defaultCwd" class="settings-item-sub truncate" v-tooltip.truncate="item.defaultCwd">{{ item.defaultCwd }}</p>
           <p v-if="results.get(item.id)?.ok" class="settings-item-sub mt-1" role="status">
             {{ [results.get(item.id)?.agentInfo?.title || results.get(item.id)?.agentInfo?.name, capabilities(results.get(item.id))].filter(Boolean).join(' · ') }}
           </p>

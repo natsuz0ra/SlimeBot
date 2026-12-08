@@ -161,8 +161,8 @@ function toggleSubagentTimeline() {
         <MdiIcon :path="toolIcon" :size="13" class="inline-tool-icon" />
 
         <span class="inline-tool-name">{{ toolLabel }}</span>
-        <span v-if="toolCommandLabel" class="inline-tool-command-name" v-tooltip="toolCommandLabel">{{ toolCommandLabel }}</span>
-        <span v-if="toolSummary && !isAskQuestions" class="inline-tool-summary" v-tooltip="toolSummary">{{ toolSummary }}</span>
+        <span v-if="toolCommandLabel" class="inline-tool-command-name" v-tooltip.truncate="toolCommandLabel">{{ toolCommandLabel }}</span>
+        <span v-if="toolSummary && !isAskQuestions" class="inline-tool-summary" v-tooltip.truncate="toolSummary">{{ toolSummary }}</span>
 
         <span v-if="showPendingLabel" class="inline-tool-pending-label">
           {{ t('toolWaitingApproval') }}

@@ -215,7 +215,7 @@ function save() {
               <span class="settings-icon-tile preset-logo"><ProviderIcon :icon="item.icon" :size="20" /></span>
               <span class="preset-card-text">
                 <strong>{{ item.name }}</strong>
-                <span v-if="item.note" v-tooltip="item.note">{{ item.note }}</span>
+                <span v-if="item.note" v-tooltip.truncate="item.note">{{ item.note }}</span>
               </span>
             </button>
           </div>

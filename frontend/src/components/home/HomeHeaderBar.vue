@@ -78,7 +78,7 @@ function onClearPrivacyClick() {
 
     <div class="min-w-0 flex flex-1 items-center gap-1.5">
       <template v-if="projectName">
-        <span class="header-project-crumb" v-tooltip="effectiveWorkingDirectory">
+        <span class="header-project-crumb" v-tooltip="{ text: effectiveWorkingDirectory, truncate: effectiveWorkingDirectory === projectName }">
           <Folder :size="14" :stroke-width="1.75" class="header-project-icon" aria-hidden="true" />
           <span class="truncate">{{ projectName }}</span>
         </span>

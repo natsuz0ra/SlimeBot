@@ -937,7 +937,7 @@ onUnmounted(() => {
           :aria-expanded="menuOpen"
           :aria-controls="menuOpen ? modelMenuId : undefined"
           aria-haspopup="dialog"
-          v-tooltip="modelTriggerTitle"
+          v-tooltip.truncate="modelTriggerTitle"
           @click="menuOpen = !menuOpen"
         >
           <ProviderIcon v-if="currentModel?.icon || currentModel?.providerProtocol" :icon="currentModel.icon" :protocol="currentModel.providerProtocol" :size="15" />

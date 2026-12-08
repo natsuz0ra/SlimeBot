@@ -223,7 +223,7 @@ function togglePlatformSessions(platform: string) {
           <button
             type="button"
             class="workspace-group flex h-9 flex-1 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-semibold cursor-pointer"
-            v-tooltip="group.path || t('workspaceUnclassified')"
+            v-tooltip="{ text: group.path || group.name, truncate: !group.path }"
             :aria-expanded="isGroupExpanded(group.path)"
             @click="toggleGroup(group.path)"
           >
@@ -297,7 +297,7 @@ function togglePlatformSessions(platform: string) {
               <button
                 type="button"
                 class="workspace-group flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-normal cursor-pointer"
-                v-tooltip="group.label"
+                v-tooltip.truncate="group.label"
                 :aria-expanded="isPlatformExpanded(group.platform)"
                 @click="togglePlatformGroup(group.platform)"
               >

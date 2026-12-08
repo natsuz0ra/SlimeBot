@@ -20,6 +20,7 @@ function tooltip(path: string, name: string): string {
       :type="openFile ? 'button' : undefined"
       class="message-file-token"
       :data-sb-tooltip="tooltip(segment.path, segment.name)"
+      :data-sb-tooltip-truncate="segment.path === segment.name ? '' : undefined"
       @click="openFile?.(segment.path)"
     >
       <MdiIcon class="message-file-token-icon" :path="mdiFileOutline" :size="13" aria-hidden="true" />

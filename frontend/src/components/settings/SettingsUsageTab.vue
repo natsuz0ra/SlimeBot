@@ -48,7 +48,7 @@ function label(row: UsageSummary) {
   })
 }
 
-function rowTitle(row: UsageSummary) {
+function rowTooltip(row: UsageSummary) {
   const base = label(row)
   if (group.value === 'session' && row.rootSessionId && base !== row.rootSessionId) {
     return `${base} (${row.rootSessionId})`
@@ -56,7 +56,7 @@ function rowTitle(row: UsageSummary) {
   if (group.value === 'model' && row.modelConfigId) {
     return `${base} (${row.modelConfigId})`
   }
-  return base
+  return { text: base, truncate: true }
 }
 
 function isPlatformRow(row: UsageSummary) {
@@ -175,12 +175,12 @@ onUnmounted(() => {
             v-if="group === 'session' && canJumpToUsageSession(row)"
             type="button"
             class="usage-session-link"
-            v-tooltip="rowTitle(row)"
+            v-tooltip="rowTooltip(row)"
             @click="emit('openSession', row.rootSessionId!)"
           >
             {{ label(row) }}
           </button>
-          <strong v-else v-tooltip="rowTitle(row)">{{ label(row) }}</strong>
+          <strong v-else v-tooltip="rowTooltip(row)">{{ label(row) }}</strong>
           <span v-if="group === 'session' && row.sessionKind === 'task_run'" class="usage-badge usage-badge--accent">
             {{ t('usageSessionTaskRun') }}
           </span>

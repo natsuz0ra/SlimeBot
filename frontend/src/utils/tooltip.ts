@@ -5,12 +5,14 @@ export type TooltipPlacement = 'top' | 'bottom' | 'left' | 'right'
 export type TooltipBinding = string | null | undefined | {
   text?: string
   instant?: boolean
+  truncate?: boolean
   placement?: TooltipPlacement
 }
 
 export interface TooltipConfig {
   text: string
   instant: boolean
+  truncate: boolean
   placement: TooltipPlacement
 }
 
@@ -19,7 +21,22 @@ export function normalizeTooltipBinding(value: TooltipBinding): TooltipConfig | 
   if (!text) return null
 
   const options = typeof value === 'object' ? value : null
-  return { text, instant: options?.instant ?? false, placement: options?.placement ?? 'top' }
+  return {
+    text,
+    instant: options?.instant ?? false,
+    truncate: options?.truncate ?? false,
+    placement: options?.placement ?? 'top',
+  }
+}
+
+function overflows(element: Element): boolean {
+  return element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1
+}
+
+export function isTooltipTargetTruncated(anchor: Element): boolean {
+  return overflows(anchor)
+    || Array.from(anchor.querySelectorAll('.truncate, [data-tooltip-truncate]')).some(overflows)
+    || Array.from(anchor.children).some(child => !!child.textContent?.trim() && overflows(child))
 }
 
 type AnchorRect = Pick<DOMRectReadOnly, 'left' | 'right' | 'top' | 'bottom'>

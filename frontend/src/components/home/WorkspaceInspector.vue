@@ -109,7 +109,7 @@ function onKey(event: KeyboardEvent) {
     <header v-if="tab" class="inspector-header">
       <nav class="inspector-tabs" :aria-label="t('desktopOpenPanel')">
         <button v-for="item in tabs" :key="item.id" type="button" class="inspector-tab"
-          :aria-pressed="tab === item.id" :aria-label="item.text" v-tooltip="item.text" @click="emit('select', item.id)">
+          :aria-pressed="tab === item.id" :aria-label="item.text" v-tooltip="item.id === 'launcher' ? item.text : undefined" @click="emit('select', item.id)">
           <Plus v-if="item.id === 'launcher'" :size="15" />
           <template v-else>{{ item.text }}</template>
           <code v-if="item.id === 'diff' && changes">{{ changes }}{{ truncated ? '+' : '' }}</code>

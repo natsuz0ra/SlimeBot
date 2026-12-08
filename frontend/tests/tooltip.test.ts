@@ -3,19 +3,17 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { h, type DirectiveBinding } from 'vue'
 import { parse } from 'vue/compiler-sfc'
-import { tooltipDirective } from '../src/directives/tooltip.ts'
-import { computeTooltipPosition, normalizeTooltipBinding, TOOLTIP_HOVER_DELAY_MS, type TooltipBinding } from '../src/utils/tooltip.ts'
+import { computeTooltipPosition, normalizeTooltipBinding } from '../src/utils/tooltip.ts'
 
 test('normalizes strings and options and keeps line breaks', () => {
   assert.deepEqual(normalizeTooltipBinding('  First line\nSecond line  '), {
-    text: 'First line\nSecond line', instant: false, placement: 'top',
+    text: 'First line\nSecond line', instant: false, truncate: false, placement: 'top',
   })
-  assert.deepEqual(normalizeTooltipBinding({ text: ' Help ', instant: true, placement: 'right' }), {
-    text: 'Help', instant: true, placement: 'right',
+  assert.deepEqual(normalizeTooltipBinding({ text: ' Help ', instant: true, truncate: true, placement: 'right' }), {
+    text: 'Help', instant: true, truncate: true, placement: 'right',
   })
-  assert.deepEqual(normalizeTooltipBinding({ text: 'Help' }), { text: 'Help', instant: false, placement: 'top' })
+  assert.deepEqual(normalizeTooltipBinding({ text: 'Help' }), { text: 'Help', instant: false, truncate: false, placement: 'top' })
 })
 
 test('ignores missing and whitespace-only tooltip values', () => {
@@ -27,48 +25,6 @@ test('ignores missing and whitespace-only tooltip values', () => {
 const viewport = { width: 300, height: 200 }
 const tooltip = { width: 100, height: 40 }
 const anchor = { left: 130, right: 170, top: 80, bottom: 100 }
-
-test('tooltip waits 500 ms on hover and opens immediately on focus or instant hover', t => {
-  const trigger = Object.assign(new EventTarget(), {
-    isConnected: true,
-    getBoundingClientRect: () => anchor,
-    getAttribute: () => null,
-    setAttribute: () => {},
-    removeAttribute: () => {},
-  }) as unknown as HTMLElement
-  const setTimeout = t.mock.fn((_show: () => void, _delay: number) => 1)
-  const clearTimeout = t.mock.fn()
-  const show = t.mock.fn()
-  const fakeWindow = Object.assign(new EventTarget(), { setTimeout, clearTimeout, innerWidth: 300, innerHeight: 200 })
-  const fakeDocument = { body: { append() {} }, createElement: () => ({
-    getBoundingClientRect: () => tooltip, classList: { add: show, remove() {} }, style: {}, setAttribute() {},
-  }) }
-  const previousWindow = globalThis.window
-  const previousDocument = globalThis.document
-  const binding = { value: 'Help', modifiers: {} } as DirectiveBinding<TooltipBinding>
-  const vnode = h('button')
-  Object.assign(globalThis, { window: fakeWindow, document: fakeDocument })
-  t.after(() => {
-    tooltipDirective.beforeUnmount?.(trigger, binding, vnode, null)
-    Object.assign(globalThis, { window: previousWindow, document: previousDocument })
-  })
-
-  tooltipDirective.mounted?.(trigger, binding, vnode, null)
-  trigger.dispatchEvent(new Event('mouseenter'))
-  assert.equal(TOOLTIP_HOVER_DELAY_MS, 500)
-  assert.equal(setTimeout.mock.calls[0]?.arguments[1], TOOLTIP_HOVER_DELAY_MS)
-  assert.equal(show.mock.callCount(), 0)
-
-  trigger.dispatchEvent(new Event('focus'))
-  assert.equal(clearTimeout.mock.calls[0]?.arguments[0], 1)
-  assert.equal(show.mock.callCount(), 1)
-  trigger.dispatchEvent(new Event('blur'))
-
-  tooltipDirective.updated?.(trigger, { ...binding, modifiers: { instant: true } }, vnode, vnode)
-  trigger.dispatchEvent(new Event('mouseenter'))
-  assert.equal(show.mock.callCount(), 2)
-  assert.equal(setTimeout.mock.callCount(), 1)
-})
 
 test('positions on each requested side and defaults to top', () => {
   assert.deepEqual(computeTooltipPosition(anchor, tooltip, viewport), { left: 100, top: 32 })

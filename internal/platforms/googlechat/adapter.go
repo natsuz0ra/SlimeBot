@@ -193,7 +193,7 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 		}
 		endpoint += "?messageReplyOption=" + replyOption
 	}
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), platforms.MarkdownToGoogleChat(text)), func(chunk string) error {
 		token, err := a.access(ctx)
 		if err != nil {
 			return err
@@ -203,6 +203,6 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 		if err != nil {
 			return err
 		}
-	}
-	return nil
+		return nil
+	})
 }

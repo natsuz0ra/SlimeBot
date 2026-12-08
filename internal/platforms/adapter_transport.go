@@ -542,7 +542,34 @@ func RunSocketHeartbeat(ctx context.Context, socket *Socket, interval time.Durat
 	}
 }
 
-// SplitPlatformText uses the same catalog limits for direct sends and dispatcher replies.
+type partialTextDelivery struct{ error }
+
+func (e partialTextDelivery) Unwrap() error { return e.error }
+
+// SendTextChunks records a partial delivery so proactive sends can avoid
+// retrying messages whose first chunks have already arrived.
+func SendTextChunks(chunks []string, send func(string) error) error {
+	for i, chunk := range chunks {
+		if err := send(chunk); err != nil {
+			if i != 0 {
+				return partialTextDelivery{err}
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// outboundTextChunks leaves formatting and chunking to the platform adapter
+// when supported. Generic senders still receive messages within catalog limits.
+func outboundTextChunks(sender any, spec PlatformSpec, text string) []string {
+	if _, ok := sender.(interface{ ChunksOutboundText() }); ok {
+		return []string{text}
+	}
+	return splitTextForSend(text, spec.MaxMessageLen, spec.MaxMessageUnit)
+}
+
+// SplitPlatformText uses the catalog's limits for direct and dispatcher sends.
 func SplitPlatformText(platform, text string) []string {
 	spec, _ := findPlatformSpec(platform)
 	return splitTextForSend(text, spec.MaxMessageLen, spec.MaxMessageUnit)

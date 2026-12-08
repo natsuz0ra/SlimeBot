@@ -111,11 +111,11 @@ func (a *adapter) send(ctx context.Context, chat, text string, _ map[string]stri
 	h := a.headers()
 	h.Set("Content-Type", "application/x-www-form-urlencoded")
 	endpoint := accountAPI + url.PathEscape(a.cfg.AccountSID) + "/Messages.json"
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, false)), func(chunk string) error {
 		body := url.Values{"From": {a.cfg.FromNumber}, "To": {chat}, "Body": {chunk}}
 		if _, _, err := platforms.PlatformRequest(ctx, a.client, http.MethodPost, endpoint, h, strings.NewReader(body.Encode()), platforms.MaxPlatformPayload); err != nil {
 			return err
 		}
-	}
-	return nil
+		return nil
+	})
 }

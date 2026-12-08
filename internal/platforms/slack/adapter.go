@@ -261,12 +261,9 @@ func (a *adapter) deliver(ctx context.Context, payload map[string]any, meta map[
 }
 
 func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := a.deliver(ctx, map[string]any{"channel": chat, "text": chunk, "unfurl_links": false, "unfurl_media": false}, meta); err != nil {
-			return err
-		}
-	}
-	return nil
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), platforms.MarkdownToSlackMrkdwn(text)), func(chunk string) error {
+		return a.deliver(ctx, map[string]any{"channel": chat, "text": chunk, "mrkdwn": true, "unfurl_links": false, "unfurl_media": false}, meta)
+	})
 }
 
 func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject string, meta map[string]string) error {

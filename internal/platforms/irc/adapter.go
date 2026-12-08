@@ -387,7 +387,8 @@ func (a *adapter) send(ctx context.Context, target, text string, _ map[string]st
 	}
 	prefix := "PRIVMSG " + target + " :"
 	limit := min(400, 510-len(prefix))
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	text = platforms.StripMarkdown(text, false)
+	var chunks []string
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.ReplaceAll(line, "\x00", "")
 		for _, chunk := range platforms.SplitPlatformText(a.Platform(), line) {
@@ -396,17 +397,15 @@ func (a *adapter) send(ctx context.Context, target, text string, _ map[string]st
 				for !utf8.RuneStart(chunk[cut]) {
 					cut--
 				}
-				if err := c.write(ctx, prefix+chunk[:cut]); err != nil {
-					return err
-				}
+				chunks = append(chunks, chunk[:cut])
 				chunk = chunk[cut:]
 			}
 			if chunk != "" {
-				if err := c.write(ctx, prefix+chunk); err != nil {
-					return err
-				}
+				chunks = append(chunks, chunk)
 			}
 		}
 	}
-	return nil
+	return platforms.SendTextChunks(chunks, func(chunk string) error {
+		return c.write(ctx, prefix+chunk)
+	})
 }

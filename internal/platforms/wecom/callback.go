@@ -111,13 +111,13 @@ func (a *callbackAdapter) TestConnection(ctx context.Context) error {
 }
 
 func (a *callbackAdapter) send(ctx context.Context, chat, text string, _ map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, true)), func(chunk string) error {
 		payload := map[string]any{"touser": chat, "msgtype": "text", "agentid": a.agentID, "text": map[string]string{"content": chunk}, "safe": 0}
 		if err := a.deliver(ctx, payload); err != nil {
 			return err
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func (a *callbackAdapter) deliver(ctx context.Context, payload any) error {

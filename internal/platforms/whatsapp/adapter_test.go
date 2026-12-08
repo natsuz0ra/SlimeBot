@@ -91,6 +91,12 @@ func TestCloudWebhookAndGraphReplies(t *testing.T) {
 	if got := platformtest.Await(t, sends); got.Type != "text" || got.To != "555" || got.Text.Body != "reply: hello" || got.Product != "whatsapp" {
 		t.Fatalf("text reply: %+v", got)
 	}
+	if err := a.SendTextWithContext(t.Context(), "555", "**bold** [docs](https://example.com)", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, sends); got.Type != "text" || got.Text.Body != "*bold* docs (https://example.com)" {
+		t.Fatalf("wrong Cloud API formatting: %+v", got)
+	}
 	approve, reject, err := broker.RegisterForPlatform("whatsapp_cloud", "tool", "555", time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +179,12 @@ func TestBridgePollAndSend(t *testing.T) {
 	}
 	if got := platformtest.Await(t, sends); got != (outbound{"peer", "reply: push"}) {
 		t.Fatalf("webhook reply: %+v", got)
+	}
+	if err := a.SendTextWithContext(t.Context(), "peer", "**bold** ~~old~~", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, sends); got != (outbound{"peer", "*bold* ~old~"}) {
+		t.Fatalf("wrong bridge formatting: %+v", got)
 	}
 	platformtest.Stop(t, a)
 	if len(sends) != 0 {

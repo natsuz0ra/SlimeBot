@@ -223,11 +223,14 @@ func (a *adapter) send(ctx context.Context, room, text string, _ map[string]stri
 	if token == "" {
 		return platforms.PublicConnectionError("Matrix is not connected.")
 	}
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), text), func(chunk string) error {
 		endpoint := a.api + "/rooms/" + url.PathEscape(room) + "/send/m.room.message/" + platforms.NewRequestID()
-		if err := platforms.PlatformJSON(ctx, a.client, http.MethodPut, endpoint, platforms.Bearer(token), map[string]string{"msgtype": "m.text", "body": chunk}, nil); err != nil {
-			return err
+		payload := map[string]string{
+			"msgtype":        "m.text",
+			"body":           platforms.StripMarkdown(chunk, true),
+			"format":         "org.matrix.custom.html",
+			"formatted_body": platforms.MarkdownToMatrixHTML(chunk),
 		}
-	}
-	return nil
+		return platforms.PlatformJSON(ctx, a.client, http.MethodPut, endpoint, platforms.Bearer(token), payload, nil)
+	})
 }

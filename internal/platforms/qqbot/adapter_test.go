@@ -162,6 +162,83 @@ func TestGatewayDispatchAndRESTTokenRefresh(t *testing.T) {
 	}
 }
 
+func TestSendMarkdownPolicy(t *testing.T) {
+	type outbound struct {
+		Content  string
+		Markdown map[string]string
+		MsgType  int    `json:"msg_type"`
+		MsgID    string `json:"msg_id"`
+		MsgSeq   uint32 `json:"msg_seq"`
+	}
+	const text = "**bold** [hidden](https://docs.example.com) https://example.org"
+	for _, tc := range []struct {
+		name, config string
+		reject       bool
+		want         []int
+	}{
+		{"plain by default", "", false, []int{0}},
+		{"native markdown", `,"markdownSupport":true`, false, []int{2}},
+		{"markdown rejection plus URL rejection", `,"markdownSupport":true`, true, []int{2, 0, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := make(chan outbound, len(tc.want)+1)
+			var sequence atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/token" {
+					fmt.Fprint(w, `{"access_token":"test-token","expires_in":3600}`)
+					return
+				}
+				var body outbound
+				if platformtest.JSON(t, r, &body) {
+					calls <- body
+				}
+				switch attempt := sequence.Add(1); {
+				case tc.reject && attempt == 1:
+					w.WriteHeader(http.StatusForbidden)
+					fmt.Fprint(w, `{"code":1234,"message":"Markdown permission required"}`)
+				case tc.reject && attempt == 2:
+					fmt.Fprint(w, `{"code":40054005,"message":"Link restricted"}`)
+				default:
+					fmt.Fprint(w, `{"id":"sent"}`)
+				}
+			}))
+			defer server.Close()
+			rt, err := NewRuntimeAdapter(`{"appId":"app","clientSecret":"mock-secret"`+tc.config+"}", platforms.AdapterDeps{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := rt.(*adapter)
+			a.api, a.oauth, a.client = server.URL, server.URL+"/token", platformtest.Client(t, server)
+			a.replies.Put("group:room\x00inbound", &reply{id: "inbound"})
+			if err := a.SendTextWithContext(t.Context(), "group:room", text, map[string]string{"messageID": "inbound"}); err != nil {
+				t.Fatal(err)
+			}
+			for i, kind := range tc.want {
+				got := platformtest.Await(t, calls)
+				if got.MsgID != "inbound" || got.MsgSeq != uint32(i+1) || got.MsgType != kind {
+					t.Fatalf("attempt %d = %+v", i+1, got)
+				}
+				if kind == 2 {
+					if got.Content != "" || got.Markdown["content"] != text {
+						t.Errorf("wrong Markdown payload: %+v", got)
+					}
+					continue
+				}
+				plain := "bold hidden https://example.org"
+				if i == 2 {
+					plain = "bold hidden example[.]org"
+				}
+				if got.Content != plain || got.Markdown != nil {
+					t.Errorf("wrong text payload: %+v", got)
+				}
+			}
+			if len(calls) != 0 {
+				t.Fatal("unexpected additional send")
+			}
+		})
+	}
+}
+
 func TestSendRetriesLinkRejectionOnceWithDefangedURL(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string

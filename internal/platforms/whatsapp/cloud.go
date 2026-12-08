@@ -194,12 +194,9 @@ func (a *cloud) deliver(ctx context.Context, to, kind string, payload any) error
 }
 
 func (a *cloud) send(ctx context.Context, chat, text string, _ map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := a.deliver(ctx, chat, "text", map[string]string{"body": chunk}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), platforms.MarkdownToWhatsApp(text)), func(chunk string) error {
+		return a.deliver(ctx, chat, "text", map[string]string{"body": chunk})
+	})
 }
 
 func (a *cloud) buttons(ctx context.Context, chat, text, approve, reject string, meta map[string]string) error {

@@ -88,13 +88,21 @@ func TestPasswordLoginSyncCursorAndSend(t *testing.T) {
 	replies := map[string]string{}
 	for range 2 {
 		got := platformtest.Await(t, sends)
-		if got["msgtype"] != "m.text" {
+		if got["msgtype"] != "m.text" || got["format"] != "org.matrix.custom.html" || got["formatted_body"] != got["body"] {
 			t.Fatalf("wrong Matrix message: %v", got)
 		}
 		replies[got["room"]] = got["body"]
 	}
 	if replies["!direct:example.test"] != "reply: hi" || replies["!group:example.test"] != "reply: group hi" {
 		t.Fatalf("wrong Matrix replies: %v", replies)
+	}
+	if err := a.SendTextWithContext(t.Context(), "!direct:example.test", "**bold** [docs](https://example.com)", nil); err != nil {
+		t.Fatal(err)
+	}
+	payload := platformtest.Await(t, sends)
+	if payload["body"] != "bold docs (https://example.com)" ||
+		payload["formatted_body"] != `<strong>bold</strong> <a href="https://example.com">docs</a>` {
+		t.Fatalf("wrong rich Matrix message: %v", payload)
 	}
 	platformtest.Stop(t, a)
 	platformtest.Await(t, stopped)

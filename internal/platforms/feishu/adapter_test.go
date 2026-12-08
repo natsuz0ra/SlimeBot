@@ -54,6 +54,68 @@ func TestProactiveFeishuThreadResolvesReplyMessage(t *testing.T) {
 	}
 }
 
+func TestMarkdownCardAndTextFallback(t *testing.T) {
+	for _, reject := range []bool{false, true} {
+		name := "card success"
+		if reject {
+			name = "card rejection"
+		}
+		t.Run(name, func(t *testing.T) {
+			calls := make(chan outboundCall, 3)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/tenant_access_token/internal") {
+					fmt.Fprint(w, `{"code":0,"tenant_access_token":"test-token","expire":3600}`)
+					return
+				}
+				var call outboundCall
+				if platformtest.JSON(t, r, &call) {
+					call.path = r.URL.Path
+					calls <- call
+				}
+				if reject && call.MsgType == "interactive" {
+					fmt.Fprint(w, `{"code":230099}`)
+					return
+				}
+				fmt.Fprint(w, `{"code":0}`)
+			}))
+			t.Cleanup(server.Close)
+			rt, err := NewRuntimeAdapter(`{"appId":"app","appSecret":"mock-secret"}`, platforms.AdapterDeps{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := rt.(*adapter)
+			a.api, a.client = server.URL, platformtest.Client(t, server)
+			const input = "**bold** [docs](https://example.com)"
+			meta := map[string]string{"threadID": "om_parent"}
+			if err := a.SendTextWithContext(t.Context(), "room", input, meta); err != nil {
+				t.Fatal(err)
+			}
+			first := platformtest.Await(t, calls)
+			var card struct {
+				Schema string
+				Body   struct{ Elements []map[string]string }
+			}
+			if err := json.Unmarshal([]byte(first.Content), &card); err != nil {
+				t.Fatal(err)
+			}
+			if first.MsgType != "interactive" || !first.ReplyInThread || card.Schema != "2.0" || len(card.Body.Elements) != 1 ||
+				card.Body.Elements[0]["tag"] != "markdown" || card.Body.Elements[0]["content"] != input {
+				t.Fatalf("wrong card payload: %+v", first)
+			}
+			if reject {
+				fallback := platformtest.Await(t, calls)
+				if fallback.MsgType != "text" || !fallback.ReplyInThread || fallback.path != first.path ||
+					fallback.Content != `{"text":"bold docs (https://example.com)"}` {
+					t.Fatalf("wrong fallback: %+v", fallback)
+				}
+			}
+			if len(calls) != 0 {
+				t.Fatal("unexpected extra send")
+			}
+		})
+	}
+}
+
 func TestPBBP2EventsAndCardCallbacks(t *testing.T) {
 	broker := platforms.NewApprovalBroker()
 	approve, reject, err := broker.RegisterForPlatform("feishu", "tool", "room", time.Minute)

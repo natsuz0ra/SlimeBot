@@ -116,10 +116,7 @@ func (a *adapter) send(ctx context.Context, chat, text string, _ map[string]stri
 	if a.cfg.CallbackAuthHeader != "" {
 		h.Set("Authorization", a.cfg.CallbackAuthHeader)
 	}
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.cfg.CallbackURL, h, map[string]string{"chatId": chat, "text": chunk}, nil); err != nil {
-			return err
-		}
-	}
-	return nil
+	return platforms.SendTextChunks(platforms.SplitPlatformText(a.Platform(), text), func(chunk string) error {
+		return platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.cfg.CallbackURL, h, map[string]string{"chatId": chat, "text": chunk}, nil)
+	})
 }

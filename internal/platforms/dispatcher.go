@@ -99,7 +99,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	}
 	contextual, _ := sender.(ContextualSender)
 	sendText := func(text string) error {
-		for _, chunk := range splitTextForSend(text, spec.MaxMessageLen, spec.MaxMessageUnit) {
+		for _, chunk := range outboundTextChunks(sender, spec, text) {
 			var err error
 			if contextual != nil {
 				err = contextual.SendTextWithContext(ctx, chatID, chunk, message.Metadata)
@@ -324,6 +324,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	}
 
 	origin := message.deliveryOrigin()
+	turnCtx = constants.WithMessagingPlatform(turnCtx, origin.Platform)
 	streamResult, err := d.chat.RunTurn(turnCtx, chatsvc.ChatTurnRequest{
 		SessionID: current.SessionID, RequestID: uuid.NewString(), Content: content, ModelID: modelID,
 		Surface: constants.ClientSurfaceMessaging, AttachmentIDs: attachmentIDs, ThinkingLevel: thinkingLevel, ApprovalModeOverride: approvalMode,

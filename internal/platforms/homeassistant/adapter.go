@@ -205,7 +205,7 @@ func (a *adapter) send(ctx context.Context, chat string, text string, meta map[s
 		}
 		endpoint = a.cfg.URL + "/api/services/notify/" + url.PathEscape(service)
 	}
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, false)), func(chunk string) error {
 		input := map[string]string{"title": "SlimeBot", "message": chunk}
 		if service == "" {
 			input["notification_id"] = notificationPrefix + platforms.NewRequestID()
@@ -213,8 +213,8 @@ func (a *adapter) send(ctx context.Context, chat string, text string, meta map[s
 		if err := a.notify(ctx, endpoint, input); err != nil {
 			return err
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func (a *adapter) notify(ctx context.Context, endpoint string, input map[string]string) error {

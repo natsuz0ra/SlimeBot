@@ -124,10 +124,11 @@ func (m *Manager) SendProactive(ctx context.Context, req ProactiveSendRequest) (
 	}
 	sent := 0
 	for _, block := range splitFinalAnswerBlocks(req.Text) {
-		for _, chunk := range splitTextForSend(block, spec.MaxMessageLen, spec.MaxMessageUnit) {
+		for _, chunk := range outboundTextChunks(sender, spec, block) {
 			if err := sender.SendTextWithContext(ctx, chatID, chunk, meta); err != nil {
 				failure := proactiveSendFailure(err, ctx.Err())
-				if sent > 0 {
+				var partial partialTextDelivery
+				if sent > 0 || errors.As(err, &partial) {
 					failure.Message = "Only part of the message was delivered. " + failure.Message
 					failure.Transient = false
 				}

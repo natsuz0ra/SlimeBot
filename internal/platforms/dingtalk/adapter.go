@@ -162,7 +162,7 @@ func (a *adapter) inbound(id string, m callback) {
 }
 
 func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), text), func(chunk string) error {
 		route := a.replies.Get(chat)
 		expires, _ := time.Parse(time.RFC3339Nano, meta["expires"])
 		if validWebhook(meta["webhook"]) && time.Now().Before(expires) {
@@ -185,8 +185,8 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 				return err
 			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func (a *adapter) postMessage(ctx context.Context, endpoint string, payload any) error {

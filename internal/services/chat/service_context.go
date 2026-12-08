@@ -253,6 +253,7 @@ func (s *ChatService) sessionContextPrefix(ctx context.Context, sessionID string
 		return nil, contextsvc.PrefixOptions{}, err
 	}
 	surface := constants.ClientSurfaceFromContext(ctx)
+	platform := constants.MessagingPlatformFromContext(ctx)
 	build := func(ctx context.Context, catalog, memory string) ([]llmsvc.ChatMessage, error) {
 		prefix, err := s.buildStableContextPrefix(ctx)
 		if err != nil {
@@ -268,6 +269,7 @@ func (s *ChatService) sessionContextPrefix(ctx context.Context, sessionID string
 		WorkingDirectory: directory, Surface: surface, Style: responseStyleHint(ctx), Memory: memory, Skills: catalog,
 		Rebuild: func(rebuildCtx context.Context) ([]llmsvc.ChatMessage, error) {
 			rebuildCtx = constants.WithClientSurface(rebuildCtx, surface)
+			rebuildCtx = constants.WithMessagingPlatform(rebuildCtx, platform)
 			rebuildCtx, _, err := s.contextWorkspace(rebuildCtx, sessionID)
 			if err != nil {
 				return nil, err
@@ -329,7 +331,23 @@ func (s *ChatService) liveContextCatalogAndMemory(ctx context.Context) (catalog,
 func responseStyleHint(ctx context.Context) string {
 	switch constants.ClientSurfaceFromContext(ctx) {
 	case constants.ClientSurfaceMessaging:
-		return "You are replying on a messaging platform. Keep paragraphs short and easy to scan on a phone.\nUse tight bullet points in place of wide Markdown tables or deeply nested headings. Omit filler."
+		hint := "You are replying on a messaging platform. Keep paragraphs short and easy to scan on a phone.\nUse tight bullet points in place of wide Markdown tables or deeply nested headings. Omit filler."
+		switch constants.MessagingPlatformFromContext(ctx) {
+		case "qqbot":
+			return hint + "\nQQ Bot usually delivers plain text. Use simple lists and write any essential URLs explicitly."
+		case "weixin", "wecom_callback", "bluebubbles", "line", "signal", "email", "yuanbao", "sms", "irc", "homeassistant":
+			return hint + "\nThis destination displays plain text. Use line breaks and simple lists, and write any essential URLs explicitly."
+		case "slack":
+			return hint + "\nUse standard Markdown for emphasis, code and links. SlimeBot converts it to Slack mrkdwn."
+		case "whatsapp", "whatsapp_cloud":
+			return hint + "\nUse standard Markdown for short inline emphasis and code. SlimeBot converts it for WhatsApp. Keep links simple."
+		case "google_chat":
+			return hint + "\nUse standard Markdown for emphasis, code and links. SlimeBot converts it for Google Chat."
+		case "telegram", "matrix", "feishu", "discord", "mattermost", "dingtalk", "wecom", "teams", "ntfy", "simplex":
+			return hint + "\nUse standard Markdown for emphasis, short code blocks and links."
+		default:
+			return hint
+		}
 	case constants.ClientSurfaceScheduled:
 		return "You are running a scheduled task. Write concise, push-ready output without a conversational preamble.\nFollow any explicit instruction to suppress delivery."
 	default:

@@ -761,19 +761,23 @@ func TestResponseStyleUsesOnlyRuntimeLayer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ surface, hint string }{
-		{constants.ClientSurfaceWeb, "Use concise Markdown"},
-		{constants.ClientSurfaceCLI, "Use concise Markdown"},
-		{constants.ClientSurfaceMessaging, "short and easy to scan on a phone"},
-		{constants.ClientSurfaceScheduled, "push-ready output"},
+	for _, tc := range []struct{ surface, platform, hint string }{
+		{constants.ClientSurfaceWeb, "", "Use concise Markdown"},
+		{constants.ClientSurfaceCLI, "", "Use concise Markdown"},
+		{constants.ClientSurfaceMessaging, "", "short and easy to scan on a phone"},
+		{constants.ClientSurfaceMessaging, "qqbot", "QQ Bot usually delivers plain text"},
+		{constants.ClientSurfaceMessaging, "slack", "Slack mrkdwn"},
+		{constants.ClientSurfaceMessaging, "matrix", "Use standard Markdown for emphasis"},
+		{constants.ClientSurfaceScheduled, "", "push-ready output"},
 	} {
 		ctx := constants.WithClientSurface(t.Context(), tc.surface)
+		ctx = constants.WithMessagingPlatform(ctx, tc.platform)
 		msgs, err := svc.BuildContextMessages(ctx, "style-test", llmsvc.ModelRuntimeConfig{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(msgs) != 2 || msgs[0].Content != base[0].Content || msgs[1].ContextLayer != "runtime" || !strings.Contains(msgs[1].Content, tc.hint) {
-			t.Errorf("surface %q did not preserve the stable prefix and add its runtime hint", tc.surface)
+			t.Errorf("surface %q platform %q did not preserve the stable prefix and add its runtime hint", tc.surface, tc.platform)
 		}
 	}
 }
@@ -782,7 +786,7 @@ func TestAttachedCLISkillsAndSandboxUseSessionWorkspace(t *testing.T) {
 	ctx := constants.WithClientSurface(t.Context(), constants.ClientSurfaceCLI)
 	terminalDir, projectDir := t.TempDir(), t.TempDir()
 	for name, root := range map[string]string{"terminal-only": terminalDir, "session-only": projectDir} {
-		dir := filepath.Join(root, ".codex", "skills", name)
+		dir := filepath.Join(root, ".agents", "skills", name)
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -821,7 +825,7 @@ func TestAttachedCLISkillsAndSandboxUseSessionWorkspace(t *testing.T) {
 		t.Fatalf("sandbox policy = %v, err = %v", policy, err)
 	}
 	toolRuntime := svc.agent.newTurnToolRuntime(turnCtx, session.ID, policy, map[string]struct{}{})
-	content, _, err := toolRuntime.SkillRuntime.ActivateSkill("codex:project:session-only", toolRuntime.ActivatedSkills)
+	content, _, err := toolRuntime.SkillRuntime.ActivateSkill("agent:project:session-only", toolRuntime.ActivatedSkills)
 	if err != nil || !strings.Contains(content, "Steps for session-only.") {
 		t.Fatalf("session skill activation = %q, err = %v", content, err)
 	}

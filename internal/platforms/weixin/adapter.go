@@ -162,7 +162,7 @@ func (a *adapter) inbound(m update) {
 }
 
 func (a *adapter) send(ctx context.Context, chat, text string, _ map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
+	return platforms.SendTextChunks(platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, true)), func(chunk string) error {
 		token := a.tokens.Get(chat)
 		message := map[string]any{"from_user_id": "", "to_user_id": chat, "client_id": "slimebot-" + platforms.NewRequestID(), "message_type": 2, "message_state": 2,
 			"item_list": []any{map[string]any{"type": 1, "text_item": map[string]string{"text": chunk}}}}
@@ -192,6 +192,6 @@ func (a *adapter) send(ctx context.Context, chat, text string, _ map[string]stri
 		if !response.ok() {
 			return platforms.PublicConnectionError("WeChat iLink rejected the message.")
 		}
-	}
-	return nil
+		return nil
+	})
 }

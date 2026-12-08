@@ -250,10 +250,7 @@ func (a *adapter) send(ctx context.Context, chat, text string, _ map[string]stri
 		return platforms.PublicConnectionError("SimpleX is not connected.")
 	}
 	target += strconv.FormatInt(id, 10)
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := writeCommand(ctx, socket, "/_send "+target+" text "+chunk); err != nil {
-			return err
-		}
-	}
-	return nil
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), text), func(chunk string) error {
+		return writeCommand(ctx, socket, "/_send "+target+" text "+chunk)
+	})
 }

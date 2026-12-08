@@ -145,10 +145,7 @@ func (a *bridge) handle(body []byte) error {
 }
 
 func (a *bridge) send(ctx context.Context, chat, text string, _ map[string]string) error {
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := a.request(ctx, http.MethodPost, "/send", map[string]string{"chatId": chat, "message": chunk}, nil); err != nil {
-			return err
-		}
-	}
-	return nil
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), platforms.MarkdownToWhatsApp(text)), func(chunk string) error {
+		return a.request(ctx, http.MethodPost, "/send", map[string]string{"chatId": chat, "message": chunk}, nil)
+	})
 }

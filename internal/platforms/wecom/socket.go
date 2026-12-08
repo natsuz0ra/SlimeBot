@@ -178,12 +178,9 @@ func (a *botAdapter) send(ctx context.Context, chat, text string, meta map[strin
 	if reply.id == "" {
 		return platforms.PublicConnectionError("WeCom has no active reply context for this chat.")
 	}
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := a.respond(ctx, reply, chunk); err != nil {
-			return err
-		}
-	}
-	return nil
+	return platforms.SendTextChunks(platforms.SplitMarkdownText(a.Platform(), text), func(chunk string) error {
+		return a.respond(ctx, reply, chunk)
+	})
 }
 
 func (a *botAdapter) respond(ctx context.Context, reply replyContext, text string) error {

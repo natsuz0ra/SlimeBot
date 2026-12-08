@@ -75,6 +75,8 @@ func NewRuntimeAdapter(raw string, deps platforms.AdapterDeps) (platforms.Runtim
 
 func (w *Worker) Platform() string { return constants.TelegramPlatformName }
 
+func (w *Worker) ChunksOutboundText() {}
+
 func (w *Worker) SendText(chatID, text string) error {
 	return w.adapter.SendText(chatID, text)
 }

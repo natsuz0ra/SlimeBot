@@ -172,10 +172,7 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 	if err != nil || to.Address != chat || strings.ContainsAny(chat, "\r\n\x00") {
 		return platforms.PublicConnectionError("Invalid email recipient.")
 	}
-	for _, chunk := range platforms.SplitPlatformText(a.Platform(), text) {
-		if err := a.deliver(ctx, chat, replyMail(a.cfg.Address, chat, chunk, meta)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return platforms.SendTextChunks(platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, true)), func(chunk string) error {
+		return a.deliver(ctx, chat, replyMail(a.cfg.Address, chat, chunk, meta))
+	})
 }

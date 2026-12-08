@@ -14,7 +14,7 @@ import (
 
 const externalSkillStateFilename = ".external-skill-state.json"
 
-// SkillSource describes a directory owned by an external agent.
+// SkillSource describes a directory of shared agent skills.
 type SkillSource struct {
 	Provider string
 	Label    string
@@ -34,43 +34,24 @@ type skillEnabledState struct {
 	Enabled map[string]bool `json:"enabled"`
 }
 
-// DefaultGlobalSkillSources returns the built-in global agent skill directories.
-func DefaultGlobalSkillSources(extraHermesRoots []string) []SkillSource {
+// DefaultGlobalSkillSources returns the standard global agent skills directory.
+func DefaultGlobalSkillSources() []SkillSource {
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
 		return nil
 	}
-	sources := []SkillSource{
-		{Provider: "codex", Label: "Codex", Scope: "global", Root: filepath.Join(home, ".codex", "skills"), ReadOnly: true},
-		{Provider: "claude", Label: "Claude Code", Scope: "global", Root: filepath.Join(home, ".claude", "skills"), ReadOnly: true},
-		{Provider: "hermes", Label: "Hermes Agent", Scope: "global", Root: filepath.Join(home, ".hermes", "skills"), ReadOnly: true},
+	return []SkillSource{
+		{Provider: "agent", Label: "Agent Skills", Scope: "global", Root: filepath.Join(home, ".agents", "skills"), ReadOnly: true},
 	}
-	for _, root := range extraHermesRoots {
-		root = strings.TrimSpace(root)
-		if root == "" {
-			continue
-		}
-		sources = append(sources, SkillSource{
-			Provider: "hermes",
-			Label:    "Hermes Agent",
-			Scope:    "global",
-			Root:     sbruntime.ExpandHome(root),
-			ReadOnly: true,
-		})
-	}
-	return sources
 }
 
-// ProjectSkillSources returns project-relative skill directories for CLI mode.
+// ProjectSkillSources returns the standard project agent skills directory for CLI mode.
 func ProjectSkillSources(workingDir string) []SkillSource {
 	workingDir = strings.TrimSpace(workingDir)
 	if workingDir == "" {
 		return nil
 	}
 	return []SkillSource{
-		{Provider: "codex", Label: "Codex", Scope: "project", Root: filepath.Join(workingDir, ".codex", "skills"), ReadOnly: true},
-		{Provider: "claude", Label: "Claude Code", Scope: "project", Root: filepath.Join(workingDir, ".claude", "skills"), ReadOnly: true},
-		{Provider: "hermes", Label: "Hermes Agent", Scope: "project", Root: filepath.Join(workingDir, ".hermes", "skills"), ReadOnly: true},
 		{Provider: "agent", Label: "Agent Skills", Scope: "project", Root: filepath.Join(workingDir, ".agents", "skills"), ReadOnly: true},
 	}
 }

@@ -88,19 +88,14 @@ func TestDesktopConfigUsesSharedDataPaths(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "web.db")
 	skillsRoot := filepath.Join(t.TempDir(), "web-skills")
 	uploadRoot := filepath.Join(t.TempDir(), "web-uploads")
-	hermesRoot := t.TempDir()
 	t.Setenv("DB_PATH", dbPath)
 	t.Setenv("SKILLS_ROOT", skillsRoot)
 	t.Setenv("CHAT_UPLOAD_ROOT", uploadRoot)
-	t.Setenv("HERMES_SKILLS_ROOTS", hermesRoot)
 	cfg, err := config.LoadValidated()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.DBPath != dbPath || cfg.SkillsRoot != skillsRoot || cfg.ChatUploadRoot != uploadRoot {
 		t.Fatalf("desktop does not use the shared data paths: %+v", cfg)
-	}
-	if len(cfg.HermesSkillsRoots) != 1 || cfg.HermesSkillsRoots[0] != hermesRoot {
-		t.Fatalf("desktop config did not preserve shared skills and local access settings: %+v", cfg)
 	}
 }

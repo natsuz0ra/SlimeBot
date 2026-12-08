@@ -16,11 +16,10 @@ const (
 )
 
 type Config struct {
-	DBPath            string
-	ConfigPath        string
-	DaemonListenAddr  string
-	SkillsRoot        string
-	HermesSkillsRoots []string
+	DBPath           string
+	ConfigPath       string
+	DaemonListenAddr string
+	SkillsRoot       string
 
 	ChatUploadRoot string
 
@@ -51,12 +50,11 @@ func LoadValidated() (Config, error) {
 func load(strict bool) (Config, error) {
 	home := runtime.SlimeBotHomeDir()
 	cfg := Config{
-		DBPath:            getPathEnv("DB_PATH", filepath.Join(home, "storage", "data.db")),
-		ConfigPath:        getPathEnv("SLIMEBOT_CONFIG", filepath.Join(home, "config.json")),
-		DaemonListenAddr:  strings.TrimSpace(getEnv("DAEMON_LISTEN_ADDR", "127.0.0.1:0")),
-		SkillsRoot:        getPathEnv("SKILLS_ROOT", filepath.Join(home, "skills")),
-		HermesSkillsRoots: getPathListEnv("HERMES_SKILLS_ROOTS"),
-		ChatUploadRoot:    getPathEnv("CHAT_UPLOAD_ROOT", filepath.Join(home, "storage", "chat_uploads")),
+		DBPath:           getPathEnv("DB_PATH", filepath.Join(home, "storage", "data.db")),
+		ConfigPath:       getPathEnv("SLIMEBOT_CONFIG", filepath.Join(home, "config.json")),
+		DaemonListenAddr: strings.TrimSpace(getEnv("DAEMON_LISTEN_ADDR", "127.0.0.1:0")),
+		SkillsRoot:       getPathEnv("SKILLS_ROOT", filepath.Join(home, "skills")),
+		ChatUploadRoot:   getPathEnv("CHAT_UPLOAD_ROOT", filepath.Join(home, "storage", "chat_uploads")),
 	}
 	for _, item := range []struct {
 		key      string
@@ -104,22 +102,6 @@ func parseIntEnv(key string, fallback int) (int, error) {
 		return 0, fmt.Errorf("%s must be an integer, got %q: %w", key, raw, err)
 	}
 	return parsed, nil
-}
-
-func getPathListEnv(key string) []string {
-	raw := getEnv(key, "")
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	parts := strings.Split(raw, string(os.PathListSeparator))
-	paths := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part != "" {
-			paths = append(paths, runtime.ExpandHome(part))
-		}
-	}
-	return paths
 }
 
 func getEnv(key, fallback string) string {

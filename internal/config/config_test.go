@@ -1,7 +1,6 @@
 package config
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,6 +45,7 @@ func TestLoadDefaultRuntimePaths(t *testing.T) {
 func TestLoadExpandsTildePath(t *testing.T) {
 	t.Setenv("DB_PATH", "~/.slimebot/storage/custom.db")
 	t.Setenv("SLIMEBOT_CONFIG", "~/slimebot-profiles/config.json")
+	t.Setenv("SKILLS_ROOT", "~/.slimebot/custom-skills")
 	t.Setenv("CONTEXT_HISTORY_ROUNDS", "30")
 	t.Setenv("DEFAULT_CONTEXT_SIZE", "2048")
 	cfg := Load()
@@ -55,25 +55,14 @@ func TestLoadExpandsTildePath(t *testing.T) {
 	if cfg.ConfigPath != runtime.ExpandHome("~/slimebot-profiles/config.json") {
 		t.Fatalf("unexpected expanded config path: %s", cfg.ConfigPath)
 	}
+	if cfg.SkillsRoot != runtime.ExpandHome("~/.slimebot/custom-skills") {
+		t.Fatalf("unexpected expanded skill path: %s", cfg.SkillsRoot)
+	}
 	if cfg.ContextHistoryRounds != 30 {
 		t.Fatalf("expected CONTEXT_HISTORY_ROUNDS=30, got=%d", cfg.ContextHistoryRounds)
 	}
 	if cfg.DefaultContextSize != 2048 {
 		t.Fatalf("expected DEFAULT_CONTEXT_SIZE=2048, got=%d", cfg.DefaultContextSize)
-	}
-}
-
-func TestLoadParsesHermesSkillRoots(t *testing.T) {
-	t.Setenv("HERMES_SKILLS_ROOTS", "~/one"+string(os.PathListSeparator)+"/tmp/two")
-	cfg := Load()
-	if len(cfg.HermesSkillsRoots) != 2 {
-		t.Fatalf("expected 2 Hermes roots, got %#v", cfg.HermesSkillsRoots)
-	}
-	if cfg.HermesSkillsRoots[0] == "~/one" {
-		t.Fatalf("expected Hermes root to expand home directory")
-	}
-	if cfg.HermesSkillsRoots[1] != "/tmp/two" {
-		t.Fatalf("unexpected second Hermes root: %s", cfg.HermesSkillsRoots[1])
 	}
 }
 

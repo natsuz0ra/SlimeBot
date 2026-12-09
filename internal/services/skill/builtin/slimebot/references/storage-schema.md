@@ -14,7 +14,7 @@
 | `plans/<id>.md` | 计划文档。 |
 | `skills/<name>/SKILL.md` | 本地技能。技能根目录可由 `SKILLS_ROOT` 覆盖，`.external-skill-state.json` 保存外部技能启用状态。 |
 | `memories/MEMORY.md`、`memories/USER.md` | 长期记忆和用户偏好。记忆设置可以指定其他目录。 |
-| `AGENTS.md` | 全局自定义指令。 |
+| `AGENTS.md` | 设置中的「自定义指令」。全局内容自动附加到每次对话的系统提示词，工作区的 `AGENTS.md` 会补充项目指令。 |
 | `daemon.json`、`daemon.json.lock` | daemon 发现文件和写入锁。 |
 | `log/server-YYYYMMDD.log`、`log/cli-YYYYMMDD.log` | Go 后端和 CLI 启动器日志。 |
 

@@ -520,10 +520,9 @@ async function saveAgentsInstructions() {
   agentsInstructionsSaving.value = true
   try {
     await agentsInstructionsAPI.update(agentsInstructionsContent.value)
-    toast.success(t('saveSuccess'))
-  } catch (err: unknown) {
-    const response = err as { response?: { data?: { error?: string } } }
-    toast.error(response.response?.data?.error || t('agentsSaveFailed'))
+    toast.success(t('agentsSaveSuccess'))
+  } catch {
+    toast.error(t('agentsSaveFailed'))
   } finally {
     agentsInstructionsSaving.value = false
   }

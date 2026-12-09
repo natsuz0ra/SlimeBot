@@ -255,11 +255,7 @@ func (s *ChatService) sessionContextPrefix(ctx context.Context, sessionID string
 	}
 	surface := constants.ClientSurfaceFromContext(ctx)
 	platform := constants.MessagingPlatformFromContext(ctx)
-	build := func(ctx context.Context, catalog, memory string) ([]llmsvc.ChatMessage, error) {
-		prefix, err := s.buildStableContextPrefix(ctx)
-		if err != nil {
-			return nil, err
-		}
+	build := func(ctx context.Context, prefix []llmsvc.ChatMessage, catalog, memory string) ([]llmsvc.ChatMessage, error) {
 		tail, err := s.buildContextTail(ctx, directory, catalog, memory)
 		if err != nil {
 			return nil, err
@@ -279,14 +275,22 @@ func (s *ChatService) sessionContextPrefix(ctx context.Context, sessionID string
 			if err != nil {
 				return nil, err
 			}
-			return build(rebuildCtx, catalog, memory)
+			prefix, err := s.buildStableContextPrefix(rebuildCtx)
+			if err != nil {
+				return nil, err
+			}
+			return build(rebuildCtx, prefix, catalog, memory)
 		},
 	}
-	if frozen, ok := contextsvc.FrozenPrefix(head, directory); ok {
+	stable, err := s.buildStableContextPrefix(ctx)
+	if err != nil {
+		return nil, contextsvc.PrefixOptions{}, err
+	}
+	if frozen, ok := contextsvc.FrozenPrefix(head, directory, stable[0].Content); ok {
 		options.LoadedFrozen = true
 		return frozen, options, nil
 	}
-	prefix, err := build(ctx, catalog, memory)
+	prefix, err := build(ctx, stable, catalog, memory)
 	return prefix, options, err
 }
 
@@ -736,21 +740,7 @@ func (s *ChatService) buildAgentsInstructionsPrompt(ctx context.Context) (string
 		return "", nil
 	}
 
-	directory := strings.TrimSpace(s.runContext.WorkingDir)
-	if directory == "" {
-		directory = strings.TrimSpace(s.runContext.ConfigHomeDir)
-	}
-	if directory == "" {
-		directory = "global"
-	}
-
-	var b strings.Builder
-	b.WriteString("# AGENTS.md instructions for ")
-	b.WriteString(directory)
-	b.WriteString("\n\n<INSTRUCTIONS>\n")
-	b.WriteString(globalContent)
-	b.WriteString("\n</INSTRUCTIONS>")
-	return b.String(), nil
+	return "# Global Custom Instructions\n\n<USER_INSTRUCTIONS>\n" + globalContent + "\n</USER_INSTRUCTIONS>", nil
 }
 
 func (s *ChatService) buildRuntimeEnvironmentPrompt(workingDirectory ...string) string {

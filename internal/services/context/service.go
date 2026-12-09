@@ -137,7 +137,7 @@ func (s *Service) Begin(ctx context.Context, scope, request string, prefix []llm
 			s.release(scope, g)
 			return nil, err
 		}
-		if _, frozen := FrozenPrefix(head, prefixOptions.WorkingDirectory); !frozen && prefixOptions.LoadedFrozen && prefixOptions.Rebuild != nil {
+		if _, frozen := FrozenPrefix(head, prefixOptions.WorkingDirectory, getPrefixLayer(prefix, "system")); !frozen && prefixOptions.LoadedFrozen && prefixOptions.Rebuild != nil {
 			prefix, err = prefixOptions.Rebuild(ctx)
 			if err != nil {
 				s.release(scope, g)
@@ -157,9 +157,12 @@ func (s *Service) Begin(ctx context.Context, scope, request string, prefix []llm
 		s.release(scope, g)
 		return nil, err
 	}
-	if len(options) > 0 {
-		if frozen, ok := FrozenPrefix(snap.Head, prefixOptions.WorkingDirectory); ok {
+	cacheClock := readCacheClock(snap.Head.CacheStateJSON)
+	if len(options) > 0 && snap.Head.FrozenPrefixJSON != "" {
+		if frozen, ok := FrozenPrefix(snap.Head, prefixOptions.WorkingDirectory, getPrefixLayer(prefix, "system")); ok {
 			prefix = frozen
+		} else {
+			cacheClock = PromptCacheClock{}
 		}
 	}
 	seq := int64(0)
@@ -169,7 +172,7 @@ func (s *Service) Begin(ctx context.Context, scope, request string, prefix []llm
 		}
 	}
 	run := &Run{service: s, snapshot: snap, prefix: prefix, prefixOptions: prefixOptions, scope: scope, request: request, messageSeq: seq, gate: g, calibration: 1}
-	run.cacheClock = readCacheClock(snap.Head.CacheStateJSON)
+	run.cacheClock = cacheClock
 	if snap.Head.CompactionCooldownUntil != nil {
 		run.cooldownUntil = *snap.Head.CompactionCooldownUntil
 	}

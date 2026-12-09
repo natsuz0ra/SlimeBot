@@ -55,9 +55,10 @@ function onContentChange(value: unknown) {
 
 <template>
   <div>
+    <p class="settings-item-sub mb-3">{{ t('agentsDescription') }}</p>
     <div class="flex items-center justify-between gap-3 mb-3">
-      <div class="min-w-0">
-        <p class="settings-item-meta truncate">{{ path }}</p>
+      <div class="min-w-0 flex-1">
+        <p v-if="path" class="settings-item-meta truncate" v-tooltip.truncate="path">{{ t('agentsStorageFile', { path }) }}</p>
       </div>
       <button
         type="button"
@@ -73,6 +74,7 @@ function onContentChange(value: unknown) {
         :model-value="content"
         class="json-codemirror agents-codemirror"
         :extensions="agentsEditorExtensions"
+        :placeholder="t('agentsPlaceholder')"
         :indent-with-tab="true"
         :tab-size="2"
         @update:model-value="onContentChange"

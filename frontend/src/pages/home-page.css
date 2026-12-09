@@ -143,28 +143,68 @@ textarea::placeholder {
   color: var(--text-muted);
 }
 
+.composer-primary-action {
+  position: relative;
+  box-shadow: none;
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+.composer-primary-action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
 .send-btn {
-  box-shadow: none;
-}
-.send-btn:hover {
-  box-shadow: none;
-}
-.send-btn.btn-primary {
   background: var(--color-primary);
-  box-shadow: none;
+  color: #ffffff;
+  border: none;
 }
-.send-btn.btn-primary:hover {
+.send-btn:hover:not(:disabled) {
   background: var(--color-primary-hover);
-  box-shadow: none;
+}
+.send-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.composer-send-icon {
+  transition: transform 150ms ease;
+}
+.send-btn:hover:not(:disabled) .composer-send-icon {
+  transform: translateY(-1px);
 }
 .stop-btn {
   background: var(--danger-alpha-12);
   color: var(--color-danger);
   border: 1px solid var(--danger-alpha-24);
 }
-.stop-btn:hover {
+.stop-btn:hover:not(:disabled) {
   background: var(--danger-alpha-20);
 }
+.composer-stop-icon {
+  width: 10px;
+  height: 10px;
+  border-radius: 2.5px;
+  background: currentColor;
+}
+.stop-btn::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  border-top-color: currentColor;
+  opacity: 0.72;
+  animation: composer-stop-spin 1.1s linear infinite;
+  pointer-events: none;
+}
+@keyframes composer-stop-spin {
+  to { transform: rotate(1turn); }
+}
+.composer-primary-action:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
 .attach-btn {
   background: transparent;
   color: var(--text-secondary);
@@ -173,12 +213,6 @@ textarea::placeholder {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
-.send-btn-disabled {
-  background: var(--bg-subtle);
-  color: var(--text-muted);
-  cursor: not-allowed;
-}
-
 .chat-upload-chip {
   background: var(--bg-subtle);
   color: var(--text-primary);
@@ -363,5 +397,12 @@ textarea {
   .chat-content-shell--switching.chat-content-shell--from-right,
   .chat-content-shell--switching.chat-content-shell--from-left {
     animation: none !important;
+  }
+  .stop-btn::after {
+    animation: none;
+  }
+  .send-btn:active:not(:disabled),
+  .send-btn:hover:not(:disabled) .composer-send-icon {
+    transform: none;
   }
 }

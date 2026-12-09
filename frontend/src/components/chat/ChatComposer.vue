@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
-import { mdiCheck, mdiClose, mdiMicrophoneOff, mdiMicrophoneOutline, mdiPaperclip, mdiSend, mdiStop } from '@mdi/js'
+import { mdiCheck, mdiClose, mdiMicrophoneOff, mdiMicrophoneOutline, mdiPaperclip } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
-import { Eye, Pencil } from 'lucide-vue-next'
+import { ArrowUp, Eye, Pencil } from 'lucide-vue-next'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
@@ -1004,12 +1004,13 @@ onUnmounted(() => {
           type="button"
           v-tooltip="showStopAction || isStreaming ? primaryActionLabel : undefined"
           :aria-label="primaryActionLabel"
-          class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
-          :class="primaryActionDisabled ? 'send-btn-disabled' : (showStopAction ? 'stop-btn' : 'send-btn btn-primary')"
+          class="composer-primary-action flex size-8 shrink-0 items-center justify-center rounded-full cursor-pointer"
+          :class="showStopAction ? 'stop-btn' : 'send-btn'"
           :disabled="primaryActionDisabled"
           @click="onPrimaryAction"
         >
-          <MdiIcon :path="showStopAction ? mdiStop : mdiSend" :size="15" />
+          <span v-if="showStopAction" class="composer-stop-icon" aria-hidden="true" />
+          <ArrowUp v-else class="composer-send-icon" :size="16" :stroke-width="2.2" aria-hidden="true" />
         </button>
       </div>
     </div>

@@ -1,16 +1,16 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Braces, ChevronDown, ChevronUp, Pencil, Plus, RefreshCw, Trash2, Wrench } from 'lucide-vue-next'
+import { Braces, ChevronDown, ChevronUp, Pencil, Plus, RefreshCw, Trash2, TriangleAlert, Wrench } from 'lucide-vue-next'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import type { MCPConfig, MCPToolItem, MCPToolListResponse } from '@/types/settings'
 import { formatMCPToolParameters, getMCPToolsBadge } from '@/utils/mcpTools'
 
-defineProps<{
+const props = defineProps<{
   mcpRows: MCPConfig[]
   mcpPreview: (item: MCPConfig) => string
-  updateMcp: (item: MCPConfig) => void
+  updateMcp: (item: MCPConfig, enabled: boolean) => void
   expandedMcpToolsId: string
   mcpToolLoading: Record<string, boolean>
   mcpToolResponses: Record<string, MCPToolListResponse | undefined>
@@ -29,6 +29,9 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const schemaExpanded = ref<Record<string, boolean>>({})
+const badges = computed(() => Object.fromEntries(
+  props.mcpRows.map(item => [item.id, getMCPToolsBadge(item.isEnabled, !!props.mcpToolLoading[item.id], item.runtimeStatus)]),
+))
 
 function readInput(event: Event) {
   return (event.target as HTMLInputElement).value
@@ -65,42 +68,41 @@ function schemaText(tool: MCPToolItem) {
             <div class="settings-item-sub mt-0.5">{{ mcpPreview(item) }}</div>
             <div class="flex flex-wrap items-center gap-1.5 mt-2">
               <span class="mcp-tool-badge" :class="item.isEnabled ? 'mcp-tool-badge-ok' : ''">
-                {{ item.isEnabled ? '已启用' : '未启用' }}
+                {{ item.isEnabled ? t('mcpEnabled') : t('mcpDisabled') }}
               </span>
               <span
                 class="mcp-tool-badge"
-                :class="`mcp-tool-badge-${getMCPToolsBadge(item.isEnabled, !!mcpToolLoading[item.id], mcpToolResponses[item.id]).tone}`"
+                :class="`mcp-tool-badge-${badges[item.id]?.tone}`"
               >
-                {{ getMCPToolsBadge(item.isEnabled, !!mcpToolLoading[item.id], mcpToolResponses[item.id]).label }}
+                {{ t(badges[item.id]?.label ?? 'mcpToolsUnchecked', { count: badges[item.id]?.count ?? 0 }) }}
               </span>
+            </div>
+            <div v-if="item.isEnabled && item.runtimeStatus?.status === 'error'" class="mcp-tools-state mcp-tools-state-warn mt-2 flex items-start gap-1.5" role="status">
+              <TriangleAlert :size="13" class="mt-0.5 shrink-0" aria-hidden="true" />
+              <span class="mcp-tools-error min-w-0">{{ item.runtimeStatus.error || t('mcpToolsCheckFailed') }}</span>
             </div>
           </div>
           <div class="flex items-center gap-2 flex-shrink-0">
             <ToggleSwitch
               :model-value="item.isEnabled"
-              @update:model-value="
-                (v) => {
-                  item.isEnabled = v
-                  updateMcp(item)
-                }
-              "
+              @update:model-value="updateMcp(item, $event)"
             />
             <button
               type="button"
               class="w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer action-icon-btn"
               :class="expandedMcpToolsId === item.id ? 'mcp-tool-btn-active' : ''"
-              v-tooltip="'查看 tools'"
-              aria-label="查看 tools"
+              v-tooltip="t('mcpToolsView')"
+              :aria-label="t('mcpToolsView')"
               @click="toggleMcpTools(item)"
             >
               <Wrench :size="14" :stroke-width="1.75" aria-hidden="true" />
             </button>
             <button
-              v-if="expandedMcpToolsId === item.id && item.isEnabled"
+              v-if="item.isEnabled && (expandedMcpToolsId === item.id || item.runtimeStatus?.status === 'error')"
               type="button"
               class="w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer action-icon-btn"
-              v-tooltip="'刷新 tools'"
-              aria-label="刷新 tools"
+              v-tooltip="t('mcpToolsRefresh')"
+              :aria-label="t('mcpToolsRefresh')"
               :disabled="mcpToolLoading[item.id]"
               @click="loadMcpTools(item, true)"
             >
@@ -117,25 +119,22 @@ function schemaText(tool: MCPToolItem) {
         </div>
 
         <div v-if="expandedMcpToolsId === item.id" class="mcp-tools-panel mx-4 mb-3 pt-3">
-          <div v-if="!item.isEnabled" class="mcp-tools-state">该 MCP 未启用，暂不加载 tools。</div>
+          <div v-if="!item.isEnabled" class="mcp-tools-state">{{ t('mcpToolsDisabled') }}</div>
           <div v-else-if="mcpToolLoading[item.id]" class="mcp-tools-state flex items-center gap-2">
             <LoadingSpinner size-class="w-3.5 h-3.5" />
-            正在加载 MCP tools...
+            {{ t('mcpToolsChecking') }}
           </div>
-          <div v-else-if="mcpToolResponses[item.id]?.status === 'error'" class="mcp-tools-state mcp-tools-state-warn">
-            {{ mcpToolResponses[item.id]?.error || 'MCP tools 加载失败' }}
-          </div>
-          <template v-else-if="mcpToolResponses[item.id]?.status === 'loaded'">
+          <template v-else-if="item.runtimeStatus?.status !== 'error' && mcpToolResponses[item.id]?.status === 'loaded'">
             <div class="flex items-center justify-between gap-3 mb-2">
-              <div class="mcp-tools-title">支持的 tools</div>
+              <div class="mcp-tools-title">{{ t('mcpToolsSupported') }}</div>
               <input
                 class="mcp-tools-search"
                 :value="mcpToolQueries[item.id] || ''"
-                placeholder="搜索 tools"
+                :placeholder="t('mcpToolsSearch')"
                 @input="setMcpToolsQuery(item.id, readInput($event))"
               >
             </div>
-            <div v-if="visibleMcpTools(item.id).length === 0" class="mcp-tools-state">没有匹配的 tools。</div>
+            <div v-if="visibleMcpTools(item.id).length === 0" class="mcp-tools-state">{{ t('mcpToolsNoMatch') }}</div>
             <div v-else class="mcp-tools-list">
               <div v-for="tool in visibleMcpTools(item.id)" :key="tool.name" class="mcp-tool-row">
                 <div class="min-w-0">
@@ -151,7 +150,7 @@ function schemaText(tool: MCPToolItem) {
               </div>
             </div>
           </template>
-          <div v-else class="mcp-tools-state">点击刷新加载该 MCP 支持的 tools。</div>
+          <div v-else-if="item.runtimeStatus?.status !== 'error'" class="mcp-tools-state">{{ t('mcpToolsRefreshHint') }}</div>
         </div>
       </div>
       <div v-if="mcpRows.length === 0" class="empty-state text-center py-10 rounded-xl">{{ t('add') }} MCP</div>
@@ -221,6 +220,10 @@ function schemaText(tool: MCPToolItem) {
 
 .mcp-tools-state-warn {
   color: var(--color-warning);
+}
+
+.mcp-tools-error {
+  overflow-wrap: anywhere;
 }
 
 .mcp-tools-list {

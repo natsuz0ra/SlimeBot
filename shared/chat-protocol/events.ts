@@ -89,6 +89,9 @@ const eventShapes = {
   start: { turnId: optional(id), startedAt: optional(string), background: optional(boolean) },
   stopping: {},
   chunk: { content: string },
+  mcp_warning: {
+    sessionId: id, warnings: array(object({ configId: id, serverName: id, error: id })),
+  },
   model_retry: {
     ...agent, sessionId: id, attempt: positiveInteger, maxAttempts: positiveInteger, delayMs: positiveInteger,
     reason: id, statusCode: optional(positiveInteger), nextRetryAt: optional(string),

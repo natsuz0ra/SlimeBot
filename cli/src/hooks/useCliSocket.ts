@@ -115,6 +115,9 @@ export function useCliSocket({
       onChunk: (chunk) => {
         dispatch({ type: "STREAM_CHUNK", chunk });
       },
+      onMCPWarning: (warnings, sid) => {
+        if (sid === sessionRef.current.id) dispatch({ type: "MCP_WARNING", warnings });
+      },
       onModelRetry: (retry) => {
         dispatch({ type: "MODEL_RETRY", retry });
       },

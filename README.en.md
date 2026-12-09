@@ -22,7 +22,8 @@ SlimeBot is a local-first AI agent desktop workbench and terminal assistant. It 
 - **Background Command Continuation**: Long-running commands transition to managed background execution and automatically resume the same session upon completion. See [Agent Execution Control](AGENT-FLOW.md).
 - **Persistent Subagents & Isolated Worktrees**: Spawn persistent subagents that work in isolated Git worktrees with validation and recoverable artifact integration.
 - **Scheduled Tasks & Usage Analytics**: Dedicated Task Center for one-shot, interval, and cron tasks with execution timeline replays; Settings includes per-session, per-model, and per-project token accounting with cache hit rates.
-- **Rich Tooling**: Built-in file, exec, web fetch, web search, long-term memory, task list, Desktop Computer Use (macOS, Windows, and Linux with approval for sensitive actions), MCP servers, Skills (including a bundled SlimeBot guide skill), and `AGENTS.md` instructions.
+- **Rich Tooling**: Built-in file, exec, web fetch, web search, long-term memory, task list, Desktop Computer Use (macOS, Windows, and Linux with approval for sensitive actions), MCP servers, and Skills (including a bundled SlimeBot guide skill).
+- **Custom Instructions**: Add global instructions to the system prompt for every conversation. Workspace `AGENTS.md` files supply additional project instructions.
 
 ### Multi-Provider Models & Bidirectional ACP
 - **62 Provider Presets & Native Protocols**: Bundled presets for 62 providers and gateways, native **OpenAI**, **Anthropic**, and **Google Gemini** protocols, automatic model discovery, and `models.dev`-backed thinking / reasoning effort mapping.

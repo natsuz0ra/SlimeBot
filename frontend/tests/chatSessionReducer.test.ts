@@ -33,6 +33,27 @@ function startRuntime(state = createEmptyChatRuntimeState()): ChatRuntimeState {
   }, testDeps())
 }
 
+test('MCP warnings stay outside message history and clear on dismiss or the next turn', () => {
+  const deps = testDeps()
+  const sessionId = 'session-consistency'
+  const warnings = [{ configId: 'docs', serverName: 'Docs', error: 'connection closed' }]
+  const event = { type: 'mcp_warning', warnings } as const
+  const idle = createEmptyChatRuntimeState()
+  assert.equal(reduceChatRuntimeEvent(idle, event, deps), idle)
+
+  const started = startRuntime()
+  const noticed = reduceChatRuntimeEvent(started, event, deps)
+  assert.deepEqual(noticed.mcpWarnings, warnings)
+  assert.equal(noticed.messages, started.messages)
+  assert.equal(noticed.replyBatches, started.replyBatches)
+  const done = reduceChatRuntimeEvent(noticed, { type: 'done', sessionId, answer: 'Done.' }, deps)
+  assert.deepEqual(done.mcpWarnings, warnings)
+  assert.deepEqual(done.messages.map(message => message.content), ['Done.'])
+  assert.deepEqual(reduceChatRuntimeEvent(done, { type: 'dismiss_mcp_warning' }, deps).mcpWarnings, [])
+  assert.deepEqual(reduceChatRuntimeEvent(done, { type: 'start', sessionId, meta: { turnId: 'turn-2' } }, deps).mcpWarnings, [])
+  assert.deepEqual(reduceChatRuntimeEvent(noticed, { type: 'connection_closed' }, deps).mcpWarnings, [])
+})
+
 const retryData = { attempt: 2, maxAttempts: 5, delayMs: 2000, reason: 'HTTP 429 Rate Limit' }
 
 test('model retry notices are scoped to the active turn and cleared when streaming resumes', () => {

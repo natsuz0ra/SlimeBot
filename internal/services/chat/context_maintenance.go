@@ -108,7 +108,7 @@ func (s *ChatService) compactContext(ctx context.Context, sessionID, modelID, re
 		return ContextUsage{}, false, err
 	}
 	run.SetRuntimeState(runtimeState)
-	toolDefs, _, err := s.agent.buildRuntimeToolDefs(ctx, nil, 0, false)
+	toolDefs, _, _, err := s.agent.buildRuntimeToolDefs(ctx, nil, 0, false)
 	if err != nil {
 		return ContextUsage{}, false, err
 	}

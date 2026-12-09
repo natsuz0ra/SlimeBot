@@ -54,7 +54,7 @@ func TestCheckpointRefreshesFrozenPrefixAndCacheClockTogether(t *testing.T) {
 		t.Fatalf("checkpoint refresh: compacted=%v rebuilds=%d err=%v", prepared.Compacted, rebuilds, err)
 	}
 	head, err := repo.GetContextHead(ctx, legacy.scope)
-	frozen, ok := FrozenPrefix(head, "project")
+	frozen, ok := FrozenPrefix(head, "project", refreshed[0].Content)
 	if err != nil || !ok || !reflect.DeepEqual(frozen, refreshed) || head.CacheStateJSON != "" || head.ProjectionRevision != 1 {
 		t.Fatalf("checkpoint did not atomically refresh prefix and clock: %+v %v", head, err)
 	}

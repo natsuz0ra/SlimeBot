@@ -13,6 +13,7 @@ import (
 	"slimebot/internal/domain"
 	sandboxpolicy "slimebot/internal/sandbox"
 	agentssvc "slimebot/internal/services/agents"
+	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
 	memorysvc "slimebot/internal/services/memory"
 	skillsvc "slimebot/internal/services/skill"
@@ -47,7 +48,12 @@ func TestWebSessionsKeepProjectInstructionsSeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := NewChatService(repo, nil, nil, nil, nil)
-	svc.SetAgentsInstructions(agentssvc.NewService(filepath.Join(root, "global", "AGENTS.md")))
+	agents := agentssvc.NewService(filepath.Join(root, "global", "AGENTS.md"))
+	if err := agents.UpdateGlobal(ctx, "shared instructions"); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetAgentsInstructions(agents)
+	var stablePrompt string
 	for i, session := range []*domain.Session{first, second} {
 		messages, err := svc.BuildContextMessages(ctx, session.ID, llmsvc.ModelRuntimeConfig{})
 		if err != nil {
@@ -57,6 +63,12 @@ func TestWebSessionsKeepProjectInstructionsSeparate(t *testing.T) {
 		other := fmt.Sprintf("project-%d", 1-i)
 		if len(messages) < 2 || !strings.Contains(messages[1].Content, own) || strings.Contains(messages[1].Content, other) {
 			t.Fatalf("project instructions leaked between sessions: %+v", messages)
+		}
+		if i == 0 {
+			stablePrompt = messages[0].Content
+		}
+		if messages[0].Content != stablePrompt || !strings.Contains(stablePrompt, "<USER_INSTRUCTIONS>\nshared instructions\n</USER_INSTRUCTIONS>") {
+			t.Fatalf("session %d did not get the shared stable prompt: %q", i, messages[0].Content)
 		}
 	}
 }
@@ -266,7 +278,7 @@ func TestBuildContextMessages_NoRunContext_OmitsConfigDir(t *testing.T) {
 	}
 }
 
-func TestBuildContextMessages_IncludesGlobalAgentsInstructions(t *testing.T) {
+func TestBuildContextMessages_IncludesGlobalCustomInstructions(t *testing.T) {
 	repo := newTestRepo(t)
 	agents := &stubAgentsInstructions{globalContent: "全局规则"}
 	svc := NewChatService(repo, nil, nil, nil, nil)
@@ -276,15 +288,13 @@ func TestBuildContextMessages_IncludesGlobalAgentsInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildContextMessages failed: %v", err)
 	}
-	if len(msgs) == 0 || !strings.Contains(msgs[0].Content, "# AGENTS.md instructions") {
-		t.Fatalf("expected AGENTS instructions in stable prompt, got %#v", msgs)
-	}
-	if !strings.Contains(msgs[0].Content, "全局规则") {
-		t.Fatalf("expected global agents content, got %q", msgs[0].Content)
+	const want = "# Global Custom Instructions\n\n<USER_INSTRUCTIONS>\n全局规则\n</USER_INSTRUCTIONS>"
+	if len(msgs) == 0 || msgs[0].Role != "system" || msgs[0].ContextLayer != "system" || !strings.HasSuffix(msgs[0].Content, want) {
+		t.Fatalf("expected global custom instructions in stable prompt, got %#v", msgs)
 	}
 }
 
-func TestBuildContextMessages_EmptyAgentsInstructionsAreOmitted(t *testing.T) {
+func TestBuildContextMessages_EmptyCustomInstructionsAreOmitted(t *testing.T) {
 	repo := newTestRepo(t)
 	svc := NewChatService(repo, nil, nil, nil, nil)
 	svc.SetAgentsInstructions(&stubAgentsInstructions{})
@@ -293,8 +303,8 @@ func TestBuildContextMessages_EmptyAgentsInstructionsAreOmitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildContextMessages failed: %v", err)
 	}
-	if strings.Contains(msgs[0].Content, "# AGENTS.md instructions") {
-		t.Fatalf("empty AGENTS content should be omitted, got %q", msgs[0].Content)
+	if strings.Contains(msgs[0].Content, "# Global Custom Instructions") {
+		t.Fatalf("empty custom instructions should be omitted, got %q", msgs[0].Content)
 	}
 }
 
@@ -311,10 +321,11 @@ func TestBuildContextMessages_CLIIncludesProjectAgentsInstructions(t *testing.T)
 	if err != nil {
 		t.Fatalf("BuildContextMessages failed: %v", err)
 	}
-	if !strings.Contains(msgs[0].Content, "global doc") || strings.Contains(msgs[0].Content, "project doc") {
-		t.Fatalf("stable prompt should contain only global AGENTS content, got %q", msgs[0].Content)
+	if !strings.Contains(msgs[0].Content, "<USER_INSTRUCTIONS>\nglobal doc\n</USER_INSTRUCTIONS>") || strings.Contains(msgs[0].Content, "# AGENTS.md instructions") {
+		t.Fatalf("expected global custom instructions in the stable prompt, got %q", msgs[0].Content)
 	}
-	if len(msgs) < 2 || !strings.Contains(msgs[1].Content, "project doc") || msgs[1].ContextLayer != "project" {
+	const wantProject = "# AGENTS.md instructions for /workspace/project\n\n<INSTRUCTIONS>\nproject doc\n</INSTRUCTIONS>"
+	if len(msgs) < 2 || msgs[1].Content != wantProject || msgs[1].ContextLayer != "project" {
 		t.Fatalf("project AGENTS content should have its own layer, got %#v", msgs)
 	}
 }
@@ -337,23 +348,72 @@ func TestBuildContextMessages_ServerModeDoesNotReadProjectAgentsInstructions(t *
 	}
 }
 
-func TestBuildContextMessages_AgentsInstructionsInvalidateStablePromptCache(t *testing.T) {
+func TestCustomInstructionsInvalidateFrozenPrefixAndCache(t *testing.T) {
+	ctx := t.Context()
 	repo := newTestRepo(t)
-	agents := &stubAgentsInstructions{globalContent: "first doc"}
-	svc := NewChatService(repo, nil, nil, nil, nil)
-	svc.SetAgentsInstructions(agents)
+	dir := t.TempDir()
+	session, err := repo.CreateSession(ctx, "custom instructions", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := &stubAgentsInstructions{projectContent: "project doc"}
+	svc := NewChatServiceWithDeps(ChatServiceDeps{Store: repo, ContextStore: repo, AgentsInstructions: agents})
+	base := strings.TrimSpace(prompts.SystemPrompt())
+	const cachedState = `{"Tier":"5m"}`
 
-	msgs1, err := svc.BuildContextMessages(context.Background(), "session-agents-cache", llmsvc.ModelRuntimeConfig{})
-	if err != nil {
-		t.Fatalf("first BuildContextMessages failed: %v", err)
-	}
-	agents.globalContent = "second doc"
-	msgs2, err := svc.BuildContextMessages(context.Background(), "session-agents-cache", llmsvc.ModelRuntimeConfig{})
-	if err != nil {
-		t.Fatalf("second BuildContextMessages failed: %v", err)
-	}
-	if !strings.Contains(msgs1[0].Content, "first doc") || !strings.Contains(msgs2[0].Content, "second doc") {
-		t.Fatalf("expected AGENTS changes to invalidate cache, first=%q second=%q", msgs1[0].Content, msgs2[0].Content)
+	for _, turn := range []struct {
+		name, instructions, wantCache string
+		reusesPrefix                  bool
+	}{
+		{name: "initial", instructions: "first doc"},
+		{name: "unchanged", instructions: "first doc", wantCache: cachedState, reusesPrefix: true},
+		{name: "updated", instructions: "second doc"},
+		{name: "cleared", instructions: " \n "},
+	} {
+		t.Run(turn.name, func(t *testing.T) {
+			agents.globalContent = turn.instructions
+			user, err := repo.AddMessageWithInput(ctx, domain.AddMessageInput{SessionID: session.ID, Role: "user", Content: turn.name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := svc.buildContextMessagesDetailed(ctx, session.ID, llmsvc.ModelRuntimeConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.prefixOptions.LoadedFrozen != turn.reusesPrefix {
+				t.Fatalf("frozen prefix reused = %v, want %v", result.prefixOptions.LoadedFrozen, turn.reusesPrefix)
+			}
+			want := base
+			if content := strings.TrimSpace(turn.instructions); content != "" {
+				want += "\n\n# Global Custom Instructions\n\n<USER_INSTRUCTIONS>\n" + content + "\n</USER_INSTRUCTIONS>"
+			}
+			if result.messages[0].Content != want {
+				t.Fatalf("unexpected live system prompt: %q", result.messages[0].Content)
+			}
+			result.prefixOptions.UserMessageID = user.ID
+			run, err := svc.beginContextRun(ctx, session.ID, turn.name, &chatTurnState{
+				userMessageID: user.ID, modelUser: llmsvc.ChatMessage{Role: "user", Content: turn.name},
+				contextMessages: result.messages, prefixOptions: result.prefixOptions,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run.Close()
+			head, err := repo.GetContextHead(ctx, session.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			frozen, ok := contextsvc.FrozenPrefix(head, dir, want)
+			if !ok || len(frozen) < 2 || frozen[1].ContextLayer != "project" {
+				t.Fatalf("expected the current stable prompt and project layer in the frozen prefix: %v", frozen)
+			}
+			if head.CacheStateJSON != turn.wantCache {
+				t.Fatalf("cache state = %q, want %q", head.CacheStateJSON, turn.wantCache)
+			}
+			if err := repo.SaveContextCacheState(ctx, session.ID, head.HistoryRevision, head.ProjectionRevision, cachedState); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

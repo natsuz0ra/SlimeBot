@@ -36,7 +36,8 @@ type frozenMessage struct {
 	ContextLayer string `json:"contextLayer,omitempty"`
 }
 
-func FrozenPrefix(h domain.ContextHead, workingDirectory string) ([]llm.ChatMessage, bool) {
+// FrozenPrefix reuses a snapshot only while its workspace and stable system prompt match.
+func FrozenPrefix(h domain.ContextHead, workingDirectory, stableSystemPrompt string) ([]llm.ChatMessage, bool) {
 	var meta prefixMeta
 	var frozen []frozenMessage
 	if json.Unmarshal([]byte(h.PrefixMetaJSON), &meta) != nil || meta.WorkingDirectory != workingDirectory ||
@@ -47,6 +48,9 @@ func FrozenPrefix(h domain.ContextHead, workingDirectory string) ([]llm.ChatMess
 	for _, m := range frozen {
 		m.ChatMessage.ContextLayer = m.ContextLayer
 		prefix = append(prefix, m.ChatMessage)
+	}
+	if getPrefixLayer(prefix, "system") != stableSystemPrompt {
+		return nil, false
 	}
 	return prefix, true
 }
@@ -81,7 +85,7 @@ func encodePrefix(prefix []llm.ChatMessage, meta prefixMeta, head domain.Context
 }
 
 func preparePrefix(head domain.ContextHead, live []llm.ChatMessage, options PrefixOptions, seeds []domain.ContextSeed) ([]llm.ChatMessage, []domain.ContextSeed, []domain.ContextPrefixUpdate) {
-	frozen, reused := FrozenPrefix(head, options.WorkingDirectory)
+	frozen, reused := FrozenPrefix(head, options.WorkingDirectory, getPrefixLayer(live, "system"))
 	if !reused {
 		frozen = live
 	}

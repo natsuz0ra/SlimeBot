@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // ServerConfig describes how to connect to one MCP server.
@@ -16,6 +17,14 @@ type ServerConfig struct {
 	Headers        map[string]string `json:"headers"`
 	Timeout        int               `json:"timeout"`
 	SSEReadTimeout int               `json:"sse_read_timeout"`
+}
+
+func (cfg ServerConfig) requestTimeout() time.Duration {
+	if cfg.Timeout <= 0 {
+		return 30 * time.Second
+	}
+	// Guard against converting an out-of-range number of seconds to Duration.
+	return time.Duration(min(int64(cfg.Timeout), int64((1<<63-1)/time.Second))) * time.Second
 }
 
 func (cfg ServerConfig) EffectiveTransport() string {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"slimebot/internal/domain"
+	"slimebot/internal/mcp"
 	chatsvc "slimebot/internal/services/chat"
 	llmsvc "slimebot/internal/services/llm"
 )
@@ -76,6 +77,10 @@ func TestChatWSEventsMatchGolden(t *testing.T) {
 	meta := chatsvc.AgentEventMeta{
 		ParentToolCallID: "parent-1", SubagentRunID: "run-1", TeamRunID: "team-1", MemberRunID: "member-1",
 	}
+	capture("mcp_warning", callbacks.OnMCPWarning([]mcp.LoadWarning{
+		{ConfigID: "docs", ServerName: "Documentation", Error: "initialize: context deadline exceeded"},
+		{ConfigID: "search", ServerName: "Search", Error: "list tools: service unavailable"},
+	}))
 	capture("model_retry", callbacks.OnModelRetry(chatsvc.ModelRetryEvent{
 		Attempt: 2, MaxAttempts: 5, DelayMs: 2750, Reason: "HTTP 429 Rate Limit", StatusCode: 429,
 		NextRetryAt: finished.Format(time.RFC3339Nano), Meta: meta,

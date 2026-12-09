@@ -28,10 +28,20 @@
     LangString OPTIONS_CLI_PATH ${LANG_SIMPCHINESE} "将 slimebot 命令行工具添加到用户 PATH"
     LangString DETAIL_ADD_CLI_PATH ${LANG_ENGLISH} "Adding slimebot to the user PATH"
     LangString DETAIL_ADD_CLI_PATH ${LANG_SIMPCHINESE} "正在将 slimebot 添加到用户 PATH"
+    LangString DETAIL_PREPARING_INSTALLATION ${LANG_ENGLISH} "Preparing installation..."
+    LangString DETAIL_PREPARING_INSTALLATION ${LANG_SIMPCHINESE} "正在准备安装…"
+    LangString DETAIL_REMOVING_PREVIOUS_VERSION ${LANG_ENGLISH} "Removing previous version..."
+    LangString DETAIL_REMOVING_PREVIOUS_VERSION ${LANG_SIMPCHINESE} "正在卸载旧版本…"
+    LangString DETAIL_PREPARING_PACKAGE ${LANG_ENGLISH} "Preparing installation package..."
+    LangString DETAIL_PREPARING_PACKAGE ${LANG_SIMPCHINESE} "正在准备安装包…"
     LangString DETAIL_EXTRACTING ${LANG_ENGLISH} "Extracting files: %s"
     LangString DETAIL_EXTRACTING ${LANG_SIMPCHINESE} "正在解压文件：%s"
+    LangString DETAIL_COPYING_APPLICATION_FILES ${LANG_ENGLISH} "Copying application files..."
+    LangString DETAIL_COPYING_APPLICATION_FILES ${LANG_SIMPCHINESE} "正在复制应用文件…"
     LangString DETAIL_INSTALLED_FILE ${LANG_ENGLISH} "Copied: $OUTDIR$0\$2"
     LangString DETAIL_INSTALLED_FILE ${LANG_SIMPCHINESE} "已复制：$OUTDIR$0\$2"
+    LangString DETAIL_FINALIZING_INSTALLATION ${LANG_ENGLISH} "Creating shortcuts and registering application..."
+    LangString DETAIL_FINALIZING_INSTALLATION ${LANG_SIMPCHINESE} "正在创建快捷方式并注册应用…"
     LangString ERROR_UNINSTALL_LAUNCH ${LANG_ENGLISH} "Could not start the previous version's uninstaller."
     LangString ERROR_UNINSTALL_LAUNCH ${LANG_SIMPCHINESE} "无法启动旧版本的卸载程序。"
   !endif
@@ -52,6 +62,15 @@
   ${If} $0 == ${LANG_ENGLISH}
   ${OrIf} $0 == ${LANG_SIMPCHINESE}
     StrCpy $LANGUAGE $0
+  ${EndIf}
+!macroend
+
+!macro slimebotInstallStatus message
+  ${IfNot} ${Silent}
+    SetDetailsPrint both
+    DetailPrint "${message}"
+    ; The install section suppresses internal paths between stage messages.
+    SetDetailsPrint lastused
   ${EndIf}
 !macroend
 
@@ -173,7 +192,7 @@ FunctionEnd
 !macroend
 
 !macro slimebotCopyFiles
-  SetDetailsPrint both
+  !insertmacro slimebotInstallStatus "$(DETAIL_COPYING_APPLICATION_FILES)"
   ClearErrors
   CopyFiles /SILENT "$PLUGINSDIR\7z-out\*" "$OUTDIR"
   ${If} ${Errors}

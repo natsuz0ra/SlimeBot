@@ -70,7 +70,7 @@ type llmConfigService interface {
 }
 
 type mcpConfigService interface {
-	List(ctx context.Context) ([]domain.MCPConfig, error)
+	List(ctx context.Context) ([]configsvc.MCPConfigView, error)
 	ValidateConfig(raw string) error
 	Create(ctx context.Context, input configsvc.MCPConfigInput) (*domain.MCPConfig, error)
 	Update(ctx context.Context, id string, input configsvc.MCPConfigInput) error

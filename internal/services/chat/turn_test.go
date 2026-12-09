@@ -5,14 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	"slimebot/internal/mcp"
 	"slimebot/internal/repositories"
 	llmsvc "slimebot/internal/services/llm"
 )
@@ -137,6 +141,94 @@ func TestRunTurnPersistsOnlySuccessfulModelAttempts(t *testing.T) {
 	records, err := repo.ListSessionToolCallRecordsByAssistantMessageIDs(ctx, req.SessionID, []string{assistant.ID})
 	if err != nil || len(records) != 1 || records[0].ToolCallID != "list-todos" || records[0].Status != "completed" || records[0].Output == "" {
 		t.Fatalf("tool history = %+v, %v", records, err)
+	}
+}
+
+type mcpTurnProvider struct {
+	defs     []llmsvc.ToolDef
+	messages []llmsvc.ChatMessage
+}
+
+func (p *mcpTurnProvider) StreamChatWithTools(_ context.Context, _ llmsvc.ModelRuntimeConfig, messages []llmsvc.ChatMessage, defs []llmsvc.ToolDef, cb llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error) {
+	p.defs, p.messages = defs, messages
+	return &llmsvc.StreamResult{Type: llmsvc.StreamResultText}, cb.OnChunk("complete answer")
+}
+
+func TestRunTurnWithUnavailableMCPEmitsEphemeralWarningAndRecovers(t *testing.T) {
+	const failure = "test MCP discovery failed"
+	ctx := t.Context()
+	repo := newTestRepo(t)
+	req := turnTestRequest(t, repo)
+	var offline atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthy":
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","result":{"tools":[{"name":"healthy_tool"}]}}`)
+		case "/intermittent":
+			if offline.Load() {
+				http.Error(w, failure, http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","result":{"tools":[{"name":"intermittent_tool"}]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	for _, name := range []string{"healthy", "intermittent"} {
+		if _, err := repo.CreateMCPConfig(ctx, domain.MCPConfig{
+			Name: name, Config: fmt.Sprintf(`{"url":%q}`, server.URL+"/"+name), IsEnabled: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager := mcp.NewManager()
+	t.Cleanup(manager.CloseAll)
+	provider := &mcpTurnProvider{}
+	service := NewChatService(repo, nil, llmsvc.NewFactory(provider), manager, nil)
+	for i, unavailable := range []bool{true, false, true} {
+		offline.Store(unavailable)
+		req.RequestID = fmt.Sprintf("mcp-turn-%d", i)
+		var warnings []mcp.LoadWarning
+		result, err := service.RunTurn(ctx, req, AgentCallbacks{
+			OnMCPWarning: func(failures []mcp.LoadWarning) error {
+				warnings = append(warnings, failures...)
+				return nil
+			},
+		})
+		if err != nil || result == nil || result.Answer != "complete answer" {
+			t.Fatalf("turn %d: result=%+v, error=%v", i, result, err)
+		}
+		if unavailable {
+			if len(warnings) != 1 || warnings[0].ServerName != "intermittent" || !strings.Contains(warnings[0].Error, failure) {
+				t.Fatalf("turn %d: unexpected warnings: %+v", i, warnings)
+			}
+		} else if len(warnings) != 0 {
+			t.Fatalf("turn %d: warning after recovery: %+v", i, warnings)
+		}
+		var builtin, healthy, intermittent bool
+		for _, def := range provider.defs {
+			builtin = builtin || def.Name == "todo__list"
+			healthy = healthy || strings.HasSuffix(def.Name, "__healthy_tool")
+			intermittent = intermittent || strings.HasSuffix(def.Name, "__intermittent_tool")
+		}
+		if !builtin || !healthy || intermittent == unavailable {
+			t.Fatalf("turn %d tool definitions: builtin=%t healthy=%t intermittent=%t", i, builtin, healthy, intermittent)
+		}
+		for _, message := range provider.messages {
+			if strings.Contains(message.Content, failure) {
+				t.Fatalf("warning reached model context: %+v", message)
+			}
+		}
+	}
+	messages, err := repo.ListAllSessionMessages(ctx, req.SessionID, 100)
+	if err != nil || len(messages) != 6 {
+		t.Fatalf("unexpected history: %+v, %v", messages, err)
+	}
+	for _, message := range messages {
+		if message.Role == "assistant" && message.Content != "complete answer" || strings.Contains(message.Content, failure) {
+			t.Fatalf("warning was persisted in history: %+v", message)
+		}
 	}
 }
 

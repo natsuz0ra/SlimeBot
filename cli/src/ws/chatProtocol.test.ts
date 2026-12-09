@@ -16,6 +16,7 @@ test('dispatches the shared WebSocket golden fixtures', () => {
   for (const [name, event] of Object.entries(wire)) {
     const result = dispatch(JSON.stringify(event), {
       onStart: () => {},
+      onMCPWarning: (warnings, sessionId) => sync.push({ type: 'mcp_warning', sessionId, warnings }),
       onModelRetry: (data, sessionId) => sync.push({ type: 'model_retry', sessionId, ...data }),
       onThinkingStart: data => thinking.push(data),
       onThinkingChunk: data => thinking.push(data),
@@ -29,7 +30,7 @@ test('dispatches the shared WebSocket golden fixtures', () => {
     assert.equal(result.ok, true, name)
   }
   assert.deepEqual(diagnostics, [])
-  assert.deepEqual(sync, [wire.user_message, wire.session_sync, wire.model_retry, wire.model_retry_rollback, wire.plan_status])
+  assert.deepEqual(sync, [wire.user_message, wire.session_sync, wire.mcp_warning, wire.model_retry, wire.model_retry_rollback, wire.plan_status])
   assert.equal(thinking.length, 3)
   assert.equal(thinking[0]?.startedAt, wire.thinking_start.startedAt)
   assert.equal(thinking[1]?.content, wire.thinking_chunk.content)

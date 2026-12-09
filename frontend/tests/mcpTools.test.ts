@@ -5,7 +5,7 @@ import {
   formatMCPToolParameters,
   getMCPToolsBadge,
 } from '../src/utils/mcpTools'
-import type { MCPToolListResponse } from '../src/types/settings'
+import type { MCPRuntimeStatus } from '../src/types/settings'
 
 test('formatMCPToolParameters prefers required parameter names', () => {
   assert.equal(
@@ -32,21 +32,14 @@ test('formatMCPToolParameters tolerates null required parameters from API respon
   )
 })
 
-test('getMCPToolsBadge describes loaded, error, disabled and idle states', () => {
-  const loaded: MCPToolListResponse = {
-    configId: 'mcp-1',
-    name: 'github',
-    isEnabled: true,
-    status: 'loaded',
-    toolCount: 2,
-    loadedAt: '',
-    tools: [],
-    error: '',
-  }
-  assert.deepEqual(getMCPToolsBadge(true, false, loaded), { label: '2 tools', tone: 'ok' })
-  assert.deepEqual(getMCPToolsBadge(true, true, undefined), { label: '加载中', tone: 'muted' })
-  assert.deepEqual(getMCPToolsBadge(true, false, { ...loaded, status: 'error', error: 'failed' }), { label: 'tools 加载失败', tone: 'warn' })
-  assert.deepEqual(getMCPToolsBadge(false, false, undefined), { label: '不加载 tools', tone: 'muted' })
+test('getMCPToolsBadge uses the runtime snapshot before tools are opened', () => {
+  const status: MCPRuntimeStatus = { status: 'ok', toolCount: 2, checkedAt: '2026-04-29T01:02:03Z' }
+  const failed: MCPRuntimeStatus = { ...status, status: 'error', error: 'failed' }
+  assert.deepEqual(getMCPToolsBadge(true, false, status), { label: 'mcpToolsCount', count: 2, tone: 'ok' })
+  assert.deepEqual(getMCPToolsBadge(true, true, undefined), { label: 'mcpToolsChecking', tone: 'muted' })
+  assert.deepEqual(getMCPToolsBadge(true, false, failed), { label: 'mcpToolsUnavailable', tone: 'warn' })
+  assert.deepEqual(getMCPToolsBadge(true, true, failed), { label: 'mcpToolsUnavailable', tone: 'warn' })
+  assert.deepEqual(getMCPToolsBadge(false, false, failed), { label: 'mcpToolsDisabled', tone: 'muted' })
 })
 
 test('filterMCPTools matches name and description case insensitively', () => {

@@ -53,7 +53,7 @@ func TestStdioClientInheritsAndOverridesEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := newStdioClient(&ServerConfig{
+	client, err := newStdioClient(t.Context(), &ServerConfig{
 		Command: executable,
 		Args:    []string{"-test.run=^TestStdioEnvironmentHelper$"},
 		Env: map[string]string{

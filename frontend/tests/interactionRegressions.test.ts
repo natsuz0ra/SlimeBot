@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test, type TestContext } from 'node:test'
-import { createRenderer, h, nextTick, reactive, ref, ssrContextKey, type Component, type Ref, type SetupContext } from 'vue'
+import { createRenderer, createSSRApp, h, nextTick, reactive, ref, ssrContextKey, type Component, type Ref, type SetupContext } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -135,6 +135,40 @@ async function composerFixture(t: TestContext, gesture: VoiceOptions['gesture'],
 }
 
 const dictation = { code: 'KeyD', ctrlKey: true, shiftKey: true }
+
+test('the composer renders the send arrow or stop square with the matching label and disabled state', async t => {
+  rendererFixture(t)
+  const { default: composer } = await server.ssrLoadModule('/src/components/chat/ChatComposer.vue') as { default: Component }
+  const scenarios = [
+    { modelValue: 'draft', label: 'Send', mode: 'send' },
+    { modelValue: '', sendDisabled: true, label: 'Send', mode: 'send', disabled: true },
+    { modelValue: '', sendDisabled: true, isStreaming: true, label: 'Stop', mode: 'stop' },
+    { modelValue: '', sendDisabled: true, isStreaming: true, stopDisabled: true, label: 'Stop', mode: 'stop', disabled: true },
+    { modelValue: 'follow-up', isStreaming: true, label: 'Steer', mode: 'send' },
+  ]
+  for (const { label, mode, disabled = false, ...props } of scenarios) {
+    const app = createSSRApp(() => h(composer, {
+      modelSelectOptions: [], thinkingSelectOptions: [], subagentModelSelectOptions: [], pendingFiles: [],
+      selectedModelId: '', selectedThinkingLevel: '', selectedSubagentModelId: '', modelOptionsCount: 0,
+      sendDisabled: false, sendBlocked: false, stopDisabled: false, isStreaming: false,
+      stopBackgroundTask: async () => false, stopBackgroundTasks: () => false,
+      sessionId: 'a', workingDirectory: '', placeholder: '', planMode: false, approvalMode: 'standard', workspaceEditable: false,
+      ...props,
+    }))
+    app.use(createI18n({ legacy: false, locale: 'en', missingWarn: false, messages: {
+      en: { send: 'Send', shortcutStopStream: 'Stop', steerSend: 'Steer' },
+    } }))
+    app.directive('tooltip', {})
+    const html = await renderToString(app)
+    const action = html.match(new RegExp(`(<button\\b[^>]*aria-label="${label}"[^>]*>)([\\s\\S]*?)<\\/button>`))
+    assert.ok(action, label)
+    assert.match(action[1], /\brounded-full\b/)
+    assert.match(action[1], new RegExp(`\\b${mode}-btn\\b`))
+    assert.equal(/\sdisabled(?=[\s>])/.test(action[1]), disabled, label)
+    assert.match(action[2], mode === 'send' ? /lucide-arrow-up/ : /composer-stop-icon/)
+    assert.match(action[2], /aria-hidden="true"/)
+  }
+})
 
 test('the global dictation shortcut leaves an open dialog and its keyboard event alone', async t => {
   const { browserWindow, composer, setDialog } = await composerFixture(t, 'hold')

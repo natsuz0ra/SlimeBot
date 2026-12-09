@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"slimebot/internal/domain"
+	"slimebot/internal/mcp"
 	sandboxpolicy "slimebot/internal/sandbox"
 	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
@@ -171,6 +172,7 @@ type AgentCallbacks struct {
 	TitlePrefix   string
 	OnChunk       func(chunk string) error
 	OnModelRetry  func(ModelRetryEvent) error
+	OnMCPWarning  func([]mcp.LoadWarning) error
 	// OnModelStepDone runs after a successful model step, before tool execution.
 	OnModelStepDone        func(AgentEventMeta) error
 	OnSteeringApplied      func(change SteeringMessage) error

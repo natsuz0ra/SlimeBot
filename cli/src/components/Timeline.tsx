@@ -6,8 +6,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Box, Text } from "ink";
 import { splitMessageFileReferences } from "../../../shared/chat-protocol/messageFileReferences.js";
-import type { ModelRetryData } from "../../../shared/chat-protocol/dispatch.js";
-import { DOT, trimLeadingBlankLines } from "../utils/terminal.js";
+import type { MCPWarning, ModelRetryData } from "../../../shared/chat-protocol/dispatch.js";
+import { DOT, stripAnsi, trimLeadingBlankLines } from "../utils/terminal.js";
 import { CLI_STATUS_COLORS, CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
 import { fitTerminalLine, stringWidth } from "../utils/stringWidth.js";
 import { buildFileToolDisplays } from "../utils/fileToolDisplay.js";
@@ -60,6 +60,7 @@ interface TimelineProps {
   blinkOn?: boolean;
   streaming: boolean;
   modelRetry?: ModelRetryData | null;
+  mcpWarnings?: MCPWarning[];
   liveAssistant: string;
   maxWidth: number;
   compact: boolean;
@@ -396,6 +397,7 @@ export const Timeline = React.memo(function Timeline({
   blinkOn = true,
   streaming,
   modelRetry,
+  mcpWarnings = [],
   liveAssistant,
   maxWidth,
   compact,
@@ -497,6 +499,14 @@ export const Timeline = React.memo(function Timeline({
         );
       })}
 
+      {mcpWarnings.length > 0 && (
+        <Box flexDirection="column" marginTop={1}>
+          <Text color={CLI_THEME.warning}>MCP tools unavailable. Check /mcp.</Text>
+          {mcpWarnings.map(warning => (
+            <Text key={warning.configId} color={CLI_THEME.warning}>{stripAnsi(warning.serverName)} - {stripAnsi(warning.error)}</Text>
+          ))}
+        </Box>
+      )}
       {streaming && (
         <>
           {(liveAssistant.trim() || status) && needsBlankLine(entryKindAt(displayRows.length - 1), "assistant") && <Text> </Text>}

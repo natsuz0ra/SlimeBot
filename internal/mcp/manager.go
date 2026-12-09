@@ -4,14 +4,15 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"slimebot/internal/domain"
-	"slimebot/internal/logging"
 	"strings"
 	"sync"
 	"time"
 
 	"slimebot/internal/constants"
+	"slimebot/internal/domain"
+	"slimebot/internal/logging"
 )
 
 // ToolMeta maps function-call metadata to an MCP server's real tool name.
@@ -22,6 +23,19 @@ type ToolMeta struct {
 	ToolName    string
 }
 
+type LoadWarning struct {
+	ConfigID   string `json:"configId"`
+	ServerName string `json:"serverName"`
+	Error      string `json:"error"`
+}
+
+type ServerStatus struct {
+	Status    string    `json:"status"`
+	Error     string    `json:"error,omitempty"`
+	CheckedAt time.Time `json:"checkedAt"`
+	ToolCount int       `json:"toolCount"`
+}
+
 // Manager owns MCP client connections and exposes tool loading and execution.
 type Manager struct {
 	mu      sync.Mutex
@@ -29,18 +43,54 @@ type Manager struct {
 }
 
 type managedClient struct {
-	configID string
-	raw      string
-	alias    string
-	client   Client
-	clientMu sync.Mutex
+	item   domain.MCPConfig
+	cfg    *ServerConfig
+	cfgErr error
+	alias  string
+	ctx    context.Context
+	cancel context.CancelFunc
+	gate   chan struct{}
+	client Client       // protected by gate
+	status ServerStatus // protected by Manager.mu
+}
+
+func newManagedClient(item domain.MCPConfig) *managedClient {
+	ctx, cancel := context.WithCancel(context.Background())
+	cfg, err := ParseAndValidateConfig(item.Config)
+	return &managedClient{
+		item: item, cfg: cfg, cfgErr: err, alias: "mcp_" + sanitizeToken(item.ID),
+		ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1),
+	}
+}
+
+func (e *managedClient) matches(item domain.MCPConfig) bool {
+	return e.item.Config == item.Config && e.item.Name == item.Name && e.item.UpdatedAt.Equal(item.UpdatedAt)
+}
+
+func (e *managedClient) name() string {
+	if name := strings.TrimSpace(e.item.Name); name != "" {
+		return name
+	}
+	return e.alias
+}
+
+func (e *managedClient) disconnect() {
+	if e.client != nil {
+		_ = e.client.Close()
+		e.client = nil
+	}
+}
+
+func (e *managedClient) close() {
+	e.cancel()
+	e.gate <- struct{}{}
+	defer func() { <-e.gate }()
+	e.disconnect()
 }
 
 // NewManager constructs an MCP manager.
 func NewManager() *Manager {
-	return &Manager{
-		clients: make(map[string]*managedClient),
-	}
+	return &Manager{clients: make(map[string]*managedClient)}
 }
 
 // CloseAll closes and clears every managed MCP client.
@@ -48,241 +98,283 @@ func (m *Manager) CloseAll() {
 	if m == nil {
 		return
 	}
+	m.Reconcile(nil)
+}
+
+// Invalidate discards the connection and status after a configuration mutation.
+func (m *Manager) Invalidate(id string) {
 	m.mu.Lock()
-	entries := make([]*managedClient, 0, len(m.clients))
-	for _, e := range m.clients {
-		entries = append(entries, e)
-	}
-	m.clients = make(map[string]*managedClient)
+	entry := m.clients[id]
+	delete(m.clients, id)
 	m.mu.Unlock()
-	for _, entry := range entries {
-		entry.clientMu.Lock()
-		_ = entry.client.Close()
-		entry.clientMu.Unlock()
+	if entry != nil {
+		entry.close()
 	}
 }
 
-// LoadTools loads tools from enabled servers; returns func metadata and OpenAI tool defs.
-func (m *Manager) LoadTools(ctx context.Context, configs []domain.MCPConfig) ([]ToolMeta, []map[string]any, error) {
-	alive := make(map[string]bool, len(configs))
-	var metas []ToolMeta
-	var defs []map[string]any
-
-	type target struct {
-		item  domain.MCPConfig
-		entry *managedClient
-	}
-	var targets []target
-	var toClose []*managedClient
-
+// Status returns the latest completed check for the supplied configuration.
+func (m *Manager) Status(item domain.MCPConfig) (ServerStatus, bool) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry := m.clients[item.ID]
+	if !item.IsEnabled || entry == nil || !entry.matches(item) || entry.status.Status == "" {
+		return ServerStatus{}, false
+	}
+	return entry.status, true
+}
+
+func (m *Manager) clientFor(item domain.MCPConfig) *managedClient {
+	m.mu.Lock()
+	entry := m.clients[item.ID]
+	if entry != nil && entry.matches(item) {
+		m.mu.Unlock()
+		return entry
+	}
+	replacement := newManagedClient(item)
+	m.clients[item.ID] = replacement
+	m.mu.Unlock()
+	if entry != nil {
+		entry.close()
+	}
+	return replacement
+}
+
+// Reconcile retires clients and statuses that no longer match the config store.
+func (m *Manager) Reconcile(configs []domain.MCPConfig) {
+	m.mu.Lock()
+	retired := m.detachStaleClientsLocked(configs)
+	m.mu.Unlock()
+	for _, entry := range retired {
+		entry.cancel()
+	}
+	for _, entry := range retired {
+		entry.close()
+	}
+}
+
+func (m *Manager) detachStaleClientsLocked(configs []domain.MCPConfig) map[string]*managedClient {
+	enabled := make(map[string]domain.MCPConfig, len(configs))
 	for _, item := range configs {
+		if item.IsEnabled {
+			enabled[item.ID] = item
+		}
+	}
+	retired := make(map[string]*managedClient)
+	for id, entry := range m.clients {
+		item, ok := enabled[id]
+		if !ok || !entry.matches(item) {
+			retired[id] = entry
+			delete(m.clients, id)
+		}
+	}
+	return retired
+}
+
+// LoadTools discovers each enabled server independently and returns tools in
+// configuration order, along with warnings for the servers that failed.
+func (m *Manager) LoadTools(ctx context.Context, configs []domain.MCPConfig) ([]ToolMeta, []map[string]any, []LoadWarning) {
+	type listResult struct {
+		metas   []ToolMeta
+		tools   []Tool
+		warning *LoadWarning
+	}
+	entries := make([]*managedClient, len(configs))
+	m.mu.Lock()
+	retired := m.detachStaleClientsLocked(configs)
+	for i, item := range configs {
 		if !item.IsEnabled {
 			continue
 		}
-		alive[item.ID] = true
-		entry, err := m.ensureClientLocked(item)
-		if err != nil {
-			m.mu.Unlock()
-			return nil, nil, fmt.Errorf("failed to initialize MCP service (%s): %w", item.Name, err)
+		entry := m.clients[item.ID]
+		if entry == nil {
+			entry = newManagedClient(item)
+			m.clients[item.ID] = entry
 		}
-		targets = append(targets, target{item: item, entry: entry})
-	}
-
-	for id, entry := range m.clients {
-		if alive[id] {
-			continue
-		}
-		// Drop connections when a server is disabled or removed to avoid stale clients.
-		toClose = append(toClose, entry)
-		delete(m.clients, id)
+		entries[i] = entry
 	}
 	m.mu.Unlock()
-
-	defer func() {
-		for _, entry := range toClose {
-			entry.clientMu.Lock()
-			_ = entry.client.Close()
-			entry.clientMu.Unlock()
-		}
-	}()
-
-	type listResult struct {
-		metas []ToolMeta
-		defs  []map[string]any
-		err   error
+	for _, entry := range retired {
+		entry.cancel()
 	}
-	results := make([]listResult, len(targets))
+
+	results := make([]listResult, len(configs))
 	var wg sync.WaitGroup
 	parallelStart := time.Now()
-	for i, t := range targets {
-		wg.Add(1)
-		go func(i int, t target) {
-			defer wg.Done()
-			entry := t.entry
-			entry.clientMu.Lock()
-			tools, err := entry.client.ListTools(ctx)
-			entry.clientMu.Unlock()
+	for i, entry := range entries {
+		if entry == nil {
+			continue
+		}
+		previous := retired[entry.item.ID]
+		delete(retired, entry.item.ID)
+		wg.Go(func() {
+			if previous != nil {
+				previous.close()
+			}
+			metas, tools, err := m.listTools(ctx, entry)
 			if err != nil {
-				results[i].err = fmt.Errorf("failed to load MCP tools (%s): %w", t.item.Name, err)
+				results[i].warning = &LoadWarning{ConfigID: entry.item.ID, ServerName: entry.name(), Error: err.Error()}
 				return
 			}
-			var lm []ToolMeta
-			var ld []map[string]any
-			serverName := strings.TrimSpace(t.item.Name)
-			if serverName == "" {
-				serverName = entry.alias
-			}
-			for _, tool := range tools {
-				funcName := BuildFuncName(entry.alias, tool.Name)
-				inputSchema := tool.InputSchema
-				if inputSchema == nil {
-					inputSchema = map[string]any{
-						"type":       "object",
-						"properties": map[string]any{},
-					}
-				}
-				ld = append(ld, map[string]any{
-					"name":        funcName,
-					"description": fmt.Sprintf("[mcp:%s] %s", t.item.Name, strings.TrimSpace(tool.Description)),
-					"parameters":  inputSchema,
-				})
-				lm = append(lm, ToolMeta{
-					FuncName:    funcName,
-					ServerAlias: entry.alias,
-					ServerName:  serverName,
-					ToolName:    tool.Name,
-				})
-			}
-			results[i].metas = lm
-			results[i].defs = ld
-		}(i, t)
+			results[i] = listResult{metas: metas, tools: tools}
+		})
+	}
+	for _, entry := range retired {
+		entry.close()
 	}
 	wg.Wait()
 	logging.Span("mcp_list_tools_parallel", parallelStart)
-	for _, r := range results {
-		if r.err != nil {
-			return nil, nil, r.err
-		}
-		metas = append(metas, r.metas...)
-		defs = append(defs, r.defs...)
-	}
 
-	return metas, defs, nil
+	var metas []ToolMeta
+	var defs []map[string]any
+	var warnings []LoadWarning
+	for _, result := range results {
+		if result.warning != nil {
+			warnings = append(warnings, *result.warning)
+			continue
+		}
+		for i, tool := range result.tools {
+			meta := result.metas[i]
+			defs = append(defs, map[string]any{
+				"name":        meta.FuncName,
+				"description": fmt.Sprintf("[mcp:%s] %s", meta.ServerName, strings.TrimSpace(tool.Description)),
+				"parameters":  tool.InputSchema,
+			})
+		}
+		metas = append(metas, result.metas...)
+	}
+	return metas, defs, warnings
 }
 
-// ListToolsForConfig loads tools for one MCP config and returns both display tools
-// and the model-facing metadata used to call them.
+// ListToolsForConfig loads the display tools and model-facing tool names for one server.
 func (m *Manager) ListToolsForConfig(ctx context.Context, item domain.MCPConfig) ([]ToolMeta, []Tool, error) {
-	m.mu.Lock()
-	entry, err := m.ensureClientLocked(item)
-	m.mu.Unlock()
+	if !item.IsEnabled {
+		return nil, nil, errors.New("MCP service is disabled")
+	}
+	return m.listTools(ctx, m.clientFor(item))
+}
+
+func (m *Manager) listTools(ctx context.Context, entry *managedClient) ([]ToolMeta, []Tool, error) {
+	var tools []Tool
+	err := m.withClient(ctx, entry, true, func(ctx context.Context, client Client) (int, error) {
+		var err error
+		tools, err = client.ListTools(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("list tools: %w", err)
+		}
+		return len(tools), nil
+	})
 	if err != nil {
 		return nil, nil, err
 	}
 
-	entry.clientMu.Lock()
-	tools, err := entry.client.ListTools(ctx)
-	entry.clientMu.Unlock()
-	if err != nil {
-		return nil, nil, err
-	}
-
-	serverName := strings.TrimSpace(item.Name)
-	if serverName == "" {
-		serverName = entry.alias
-	}
+	tools = append([]Tool(nil), tools...)
 	metas := make([]ToolMeta, 0, len(tools))
 	for i := range tools {
 		if tools[i].InputSchema == nil {
-			tools[i].InputSchema = map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			}
+			tools[i].InputSchema = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
 		metas = append(metas, ToolMeta{
 			FuncName:    BuildFuncName(entry.alias, tools[i].Name),
 			ServerAlias: entry.alias,
-			ServerName:  serverName,
+			ServerName:  entry.name(),
 			ToolName:    tools[i].Name,
 		})
 	}
 	return metas, tools, nil
 }
 
-// ensureClientLocked returns a live client for the config, reconnecting if config changed.
-func (m *Manager) ensureClientLocked(item domain.MCPConfig) (*managedClient, error) {
-	existing, ok := m.clients[item.ID]
-	if ok && existing.raw == item.Config {
-		// Reuse the existing connection when config is unchanged.
-		return existing, nil
+// withClient serializes calls only for this server. Retiring an entry cancels
+// in-flight I/O and prevents it from publishing status for its replacement.
+func (m *Manager) withClient(ctx context.Context, entry *managedClient, listing bool, use func(context.Context, Client) (int, error)) error {
+	callCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(entry.ctx, cancel)
+	defer stop()
+	if entry.cfgErr != nil {
+		err := fmt.Errorf("initialize: %w", entry.cfgErr)
+		m.recordStatus(ctx, entry, listing, 0, err)
+		return err
 	}
-	if ok {
-		existing.clientMu.Lock()
-		_ = existing.client.Close()
-		existing.clientMu.Unlock()
-		delete(m.clients, item.ID)
+	if listing {
+		var cancelList context.CancelFunc
+		callCtx, cancelList = context.WithTimeout(callCtx, entry.cfg.requestTimeout())
+		defer cancelList()
+	}
+	select {
+	case entry.gate <- struct{}{}:
+		defer func() { <-entry.gate }()
+	case <-callCtx.Done():
+		err := fmt.Errorf("wait for MCP connection: %w", callCtx.Err())
+		m.recordStatus(ctx, entry, listing, 0, err)
+		return err
+	}
+	if err := entry.ctx.Err(); err != nil {
+		return err
+	}
+	if err := callCtx.Err(); err != nil {
+		m.recordStatus(ctx, entry, listing, 0, err)
+		return err
 	}
 
-	cfg, err := ParseAndValidateConfig(item.Config)
-	if err != nil {
-		return nil, err
-	}
-	var cli Client
-	switch cfg.Transport {
-	case "stdio":
-		cli, err = newStdioClient(cfg)
-	case "streamable_http", "sse":
-		cli = newHTTPClient(cfg)
-	default:
-		err = fmt.Errorf("unsupported transport: %s", cfg.Transport)
-	}
-	if err != nil {
-		return nil, err
-	}
+	count, err := entry.call(callCtx, use)
+	m.recordStatus(ctx, entry, listing, count, err)
+	return err
+}
 
-	alias := "mcp_" + sanitizeToken(item.ID)
-	entry := &managedClient{
-		configID: item.ID,
-		raw:      item.Config,
-		alias:    alias,
-		client:   cli,
+func (m *Manager) recordStatus(ctx context.Context, entry *managedClient, listing bool, count int, err error) {
+	if ctx.Err() != nil {
+		return
 	}
-	m.clients[item.ID] = entry
-	return entry, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.clients[entry.item.ID] != entry {
+		return
+	}
+	status := &entry.status
+	status.CheckedAt = time.Now().UTC()
+	status.Status, status.Error = "ok", ""
+	if err != nil {
+		status.Status, status.Error = "error", err.Error()
+	}
+	if listing {
+		status.ToolCount = count
+	}
+}
+
+func (e *managedClient) call(ctx context.Context, use func(context.Context, Client) (int, error)) (int, error) {
+	if e.client == nil {
+		if e.cfg.Transport == "stdio" {
+			client, err := newStdioClient(ctx, e.cfg)
+			if err != nil {
+				return 0, fmt.Errorf("initialize: %w", err)
+			}
+			e.client = client
+		} else {
+			e.client = newHTTPClient(e.cfg)
+		}
+	}
+	count, err := use(ctx, e.client)
+	if err != nil {
+		e.disconnect()
+	}
+	return count, err
 }
 
 // Execute resolves the MCP server by alias and runs the named tool.
 func (m *Manager) Execute(ctx context.Context, configs []domain.MCPConfig, serverAlias, toolName string, arguments map[string]any) (*CallResult, error) {
-	var target domain.MCPConfig
-	found := false
-	var entry *managedClient
-
 	for _, item := range configs {
-		if !item.IsEnabled {
+		if !item.IsEnabled || "mcp_"+sanitizeToken(item.ID) != serverAlias {
 			continue
 		}
-		if "mcp_"+sanitizeToken(item.ID) == serverAlias {
-			target = item
-			found = true
-			break
-		}
+		var result *CallResult
+		err := m.withClient(ctx, m.clientFor(item), false, func(ctx context.Context, client Client) (int, error) {
+			var err error
+			result, err = client.CallTool(ctx, toolName, arguments)
+			return 0, err
+		})
+		return result, err
 	}
-	if !found {
-		return nil, fmt.Errorf("MCP service not found or disabled: %s", serverAlias)
-	}
-	m.mu.Lock()
-	var err error
-	entry, err = m.ensureClientLocked(target)
-	m.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-
-	entry.clientMu.Lock()
-	res, callErr := entry.client.CallTool(ctx, toolName, arguments)
-	entry.clientMu.Unlock()
-	return res, callErr
+	return nil, fmt.Errorf("MCP service not found or disabled: %s", serverAlias)
 }
 
 // sanitizeToken normalizes identifiers for safe use in function names and aliases.

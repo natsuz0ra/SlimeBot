@@ -16,6 +16,7 @@ test('dispatches the shared WebSocket golden fixtures', () => {
   for (const [name, event] of Object.entries(wire)) {
     const result = dispatch(JSON.stringify(event), {
       onStart: () => {},
+      onMCPWarning: (warnings, sessionId) => sync.push({ type: 'mcp_warning', sessionId, warnings }),
       onModelRetry: (data, sessionId) => sync.push({ type: 'model_retry', sessionId, ...data }),
       onThinkingStart: data => thinking.push(data),
       onThinkingChunk: data => thinking.push(data),
@@ -29,7 +30,7 @@ test('dispatches the shared WebSocket golden fixtures', () => {
     assert.equal(result, true, name)
   }
   assert.deepEqual(diagnostics, [])
-  assert.deepEqual(sync, [wire.user_message, wire.session_sync, wire.model_retry, wire.model_retry_rollback, wire.plan_status])
+  assert.deepEqual(sync, [wire.user_message, wire.session_sync, wire.mcp_warning, wire.model_retry, wire.model_retry_rollback, wire.plan_status])
   assert.equal(thinking.length, 3)
   assert.equal(thinking[0]?.startedAt, wire.thinking_start.startedAt)
   assert.equal(thinking[1]?.content, wire.thinking_chunk.content)
@@ -61,6 +62,12 @@ test('reports explicit diagnostics for unknown and malformed WebSocket frames', 
     { code: 'invalid_field', eventType: 'chunk', field: 'content' },
     { code: 'invalid_field', eventType: 'done', field: 'skillLearning' },
   ])
+})
+
+test('validates MCP warning session and individual errors', () => {
+  const handlers = { onMCPWarning: () => assert.fail('invalid MCP warning was dispatched') }
+  assert.equal(dispatch(JSON.stringify({ ...wire.mcp_warning, sessionId: '' }), handlers), false)
+  assert.equal(dispatch(JSON.stringify({ ...wire.mcp_warning, warnings: [{ configId: 'docs', serverName: 'Docs' }] }), handlers), false)
 })
 
 test('rejects invalid model retry fields', () => {

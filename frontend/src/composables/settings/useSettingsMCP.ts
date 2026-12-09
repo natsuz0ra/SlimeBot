@@ -1,4 +1,5 @@
-import { computed, ref, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
+import { isAxiosError } from 'axios'
 import { json } from '@codemirror/lang-json'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { lineNumbers } from '@codemirror/view'
@@ -17,26 +18,60 @@ type MCPTransport = 'stdio' | 'sse' | 'streamable_http'
 
 export function useSettingsMCP(options: {
   mcpList: Ref<MCPConfig[]>
+  active: Readonly<Ref<boolean>>
   mcpDialogVisible: Ref<boolean>
   mcpSubmitting: Ref<boolean>
   toast: ToastLike
   t: Translate
 }) {
-  const { mcpList, mcpDialogVisible, mcpSubmitting, toast, t } = options
+  const { mcpList, active, mcpDialogVisible, mcpSubmitting, toast, t } = options
   const mcpEditingID = ref('')
   const mcpForm = ref({ name: '', config: '', isEnabled: true })
   const mcpTemplateType = ref<MCPTransport>('stdio')
   const expandedMCPToolsID = ref('')
   const mcpToolLoading = ref<Record<string, boolean>>({})
+  const toolRequests = new Map<string, symbol>()
   const mcpToolResponses = ref<Record<string, MCPToolListResponse | undefined>>({})
   const mcpToolQueries = ref<Record<string, string>>({})
   const mcpEditorExtensions = [lineNumbers(), json(), oneDark]
   const mcpRows = computed(() => mcpList.value || [])
   const mcpDialogTitle = computed(() => (mcpEditingID.value ? t('editMcp') : t('addMcp')))
 
-  async function refreshMCP() {
-    mcpList.value = await mcpAPI.list()
+  function clearMCPTools(id: string) {
+    toolRequests.delete(id)
+    delete mcpToolLoading.value[id]
+    delete mcpToolResponses.value[id]
   }
+
+  async function refreshMCP() {
+    const items = await mcpAPI.list()
+    for (const previous of mcpList.value) {
+      const item = items.find(({ id }) => id === previous.id)
+      if (!item || item.config !== previous.config || item.name !== previous.name || item.isEnabled !== previous.isEnabled) {
+        clearMCPTools(previous.id)
+      }
+    }
+    mcpList.value = items
+  }
+
+  watch(active, async (open) => {
+    if (!open) return
+    try {
+      await refreshMCP()
+      if (active.value) {
+        for (const item of mcpRows.value) void loadMCPTools(item, true)
+      }
+    } catch {
+      toast.error(t('mcpListFailed'))
+    }
+  }, { immediate: true })
+
+  watch(mcpRows, (items) => {
+    if (!active.value) return
+    for (const item of items) {
+      if (item.isEnabled && !item.runtimeStatus) void loadMCPTools(item, true)
+    }
+  })
 
   function buildTemplate(transport: MCPTransport) {
     if (transport === 'stdio') {
@@ -93,6 +128,7 @@ export function useSettingsMCP(options: {
       }
       if (mcpEditingID.value) {
         await mcpAPI.update(mcpEditingID.value, payload)
+        clearMCPTools(mcpEditingID.value)
       } else {
         await mcpAPI.create(payload)
       }
@@ -104,15 +140,21 @@ export function useSettingsMCP(options: {
     }
   }
 
-  async function updateMCP(item: MCPConfig) {
-    await mcpAPI.update(item.id, { name: item.name, config: item.config, isEnabled: item.isEnabled })
-    mcpToolResponses.value[item.id] = undefined
+  async function updateMCP(item: MCPConfig, isEnabled: boolean) {
+    try {
+      await mcpAPI.update(item.id, { name: item.name, config: item.config, isEnabled })
+      clearMCPTools(item.id)
+      item.isEnabled = isEnabled
+      item.runtimeStatus = undefined
+      if (isEnabled) void loadMCPTools(item)
+    } catch (err) {
+      toast.error(isAxiosError<{ error?: string }>(err) && err.response?.data?.error || t('mcpUpdateFailed'))
+    }
   }
 
   async function deleteMCP(id: string) {
     await mcpAPI.remove(id)
-    delete mcpToolLoading.value[id]
-    delete mcpToolResponses.value[id]
+    clearMCPTools(id)
     delete mcpToolQueries.value[id]
     if (expandedMCPToolsID.value === id) {
       expandedMCPToolsID.value = ''
@@ -125,16 +167,33 @@ export function useSettingsMCP(options: {
   }
 
   async function loadMCPTools(item: MCPConfig, force = false) {
-    if (!item.isEnabled) return
+    if (!item.isEnabled || toolRequests.has(item.id)) return
     if (!force && mcpToolResponses.value[item.id]) return
+    const request = Symbol()
+    toolRequests.set(item.id, request)
     mcpToolLoading.value[item.id] = true
+
+    let response: MCPToolListResponse
     try {
-      mcpToolResponses.value[item.id] = await mcpAPI.tools(item.id)
-    } catch (err: unknown) {
-      const response = err as { response?: { data?: { error?: string } } }
-      toast.error(response.response?.data?.error || 'MCP tools 加载失败')
-    } finally {
-      mcpToolLoading.value[item.id] = false
+      response = await mcpAPI.tools(item.id)
+    } catch (err) {
+      const error = isAxiosError<{ error?: string }>(err) ? err.response?.data?.error : undefined
+      response = {
+        configId: item.id, name: item.name, isEnabled: true, status: 'error',
+        tools: [], toolCount: 0, loadedAt: '', error: error || t('mcpToolsCheckFailed'),
+      }
+    }
+
+    if (toolRequests.get(item.id) !== request) return
+    clearMCPTools(item.id)
+    const current = mcpList.value.find(({ id }) => id === item.id)
+    if (!current?.isEnabled || response.status === 'disabled') return
+    mcpToolResponses.value[item.id] = response
+    current.runtimeStatus = {
+      status: response.status === 'loaded' ? 'ok' : 'error',
+      error: response.error,
+      checkedAt: response.loadedAt || new Date().toISOString(),
+      toolCount: response.toolCount,
     }
   }
 

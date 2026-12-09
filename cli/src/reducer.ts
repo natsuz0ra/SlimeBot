@@ -28,6 +28,7 @@ export function createInitialState(
     historyCursor: undefined,
     streaming: false,
     modelRetries: [],
+    mcpWarnings: [],
     assistantWaiting: false,
     liveAssistant: "",
     compact: true,

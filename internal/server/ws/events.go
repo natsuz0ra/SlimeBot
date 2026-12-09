@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"slimebot/internal/domain"
+	"slimebot/internal/mcp"
 	chatsvc "slimebot/internal/services/chat"
 	llmsvc "slimebot/internal/services/llm"
 )
@@ -40,6 +41,11 @@ type wsStart struct {
 type wsOutChunk struct {
 	wsSessionEvent
 	Content string `json:"content"`
+}
+
+type wsMCPWarning struct {
+	wsSessionEvent
+	Warnings []mcp.LoadWarning `json:"warnings"`
 }
 
 type wsModelRetry struct {

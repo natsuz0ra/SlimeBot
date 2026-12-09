@@ -23,6 +23,25 @@ function withSilentDefault(messageBox) {
   return [messageBox, `${messageBox} /SD IDOK`]
 }
 
+// Shared templates also run without the custom include in portable builds.
+function withCustomMacro(indent, original, name, call) {
+  return [
+    `${indent}!ifmacrodef ${name}`,
+    ...call.map(line => `${indent}  ${line}`),
+    ...(original ? [`${indent}!else`, `${indent}  ${original}`] : []),
+    `${indent}!endif`,
+  ].join('\n')
+}
+
+function installStatus(indent, message, fallback) {
+  return withCustomMacro(indent, fallback, 'slimebotInstallStatus', [`!insertmacro slimebotInstallStatus "$(${message})"`])
+}
+
+function prependInstallStatus(indent, instruction, message) {
+  const before = `${indent}${instruction}`
+  return [before, `${installStatus(indent, message)}\n${before}`]
+}
+
 const languageSelector = [
   '  !ifdef DISPLAY_LANG_SELECTOR',
   '    !ifndef BUILD_UNINSTALLER',
@@ -65,7 +84,8 @@ patchTemplate('assistedInstaller.nsh', [
 ])
 
 patchTemplate('installSection.nsh', [
-  ['Var /GLOBAL keepShortcuts', 'SetDetailsPrint none\n\nVar /GLOBAL keepShortcuts'],
+  prependInstallStatus('', 'StrCpy $appExe', 'DETAIL_PREPARING_INSTALLATION'),
+  prependInstallStatus('', '!insertmacro registryAddInstallInfo', 'DETAIL_FINALIZING_INSTALLATION'),
   [
     [
       '# for assisted installer run only if silent, because assisted installer has run after finish option',
@@ -84,18 +104,9 @@ patchTemplate('installSection.nsh', [
       '  ${endIf}',
     ].join('\n'),
   ],
-], source => source.replace('  SetDetailsPrint none\n', '  SetDetailsPrint both\n'))
-
-// The shared extraction template is also used by portable builds without the custom include.
-function withCustomMacro(indent, original, name, call) {
-  return [
-    `${indent}!ifmacrodef ${name}`,
-    ...call.map(line => `${indent}  ${line}`),
-    `${indent}!else`,
-    `${indent}  ${original}`,
-    `${indent}!endif`,
-  ].join('\n')
-}
+], source => source
+  .replace('  SetDetailsPrint both\n${endif}\n', '  SetDetailsPrint none\n${endif}\n')
+  .replace('SetDetailsPrint none\n\nVar /GLOBAL keepShortcuts', 'Var /GLOBAL keepShortcuts'))
 
 const extract = 'Nsis7z::Extract "${FILE}"'
 const copy = 'CopyFiles /SILENT "$PLUGINSDIR\\7z-out\\*" $OUTDIR'
@@ -107,6 +118,7 @@ const stagedExtractMacro = withCustomMacro('  ', extract, 'slimebotExtract', unp
 const directExtractMacro = withCustomMacro('    ', extract, 'slimebotExtract', unpackCall)
 
 patchTemplate('include/extractAppPackage.nsh', [
+  prependInstallStatus('  ', '!insertmacro compute_files_for_current_arch', 'DETAIL_PREPARING_PACKAGE'),
   [`${stagedExtract}  ${extract}\n`, `${stagedExtract}${stagedExtractMacro}\n`],
   [`${directExtract}    ${extract}\n`, `${directExtract}${directExtractMacro}\n`],
   [`\n    ${copy}\n`, `\n${withCustomMacro('    ', copy, 'slimebotCopyFiles', ['!insertmacro slimebotCopyFiles'])}\n`],
@@ -116,11 +128,15 @@ patchTemplate('include/extractAppPackage.nsh', [
   .replaceAll('Nsis7z::ExtractWithDetails "${FILE}" "正在解压 / Extracting %s"', extract)
   .replaceAll('    DetailPrint "正在复制文件到 $OUTDIR / Copying files to $OUTDIR"\n', ''))
 
+const appClosing = 'DetailPrint "$(appClosing)"'
+const waitingForApp = 'DetailPrint `Waiting for "${PRODUCT_NAME}" to close.`'
 patchTemplate('include/allowOnlyOneInstallerInstance.nsh', [
-  ['`Waiting for "${PRODUCT_NAME}" to close.`', '"$(DETAIL_WAITING_FOR_APP)"'],
-])
+  [`      ${appClosing}`, installStatus('      ', 'appClosing', appClosing)],
+  [`            ${waitingForApp}`, installStatus('            ', 'DETAIL_WAITING_FOR_APP', waitingForApp)],
+], source => source.replace('DetailPrint "$(DETAIL_WAITING_FOR_APP)"', waitingForApp))
 
 patchTemplate('include/installUtil.nsh', [
+  prependInstallStatus('  ', 'StrCpy $uninstallerFileNameTemp', 'DETAIL_REMOVING_PREVIOUS_VERSION'),
   [
     '  IfErrors 0 +3\n  DetailPrint `Uninstall was not successful. Not able to launch uninstaller!`\n  Return',
     [

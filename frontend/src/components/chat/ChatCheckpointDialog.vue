@@ -269,7 +269,7 @@ function onClose() {
       <div class="rollback-actions">
         <button ref="cancelButton" type="button" class="checkpoint-button" :disabled="rollingBack" @click="closeConfirmation">{{ t('cancel') }}</button>
         <button type="button" class="checkpoint-button button-danger" :disabled="!canConfirm" @click="rollback">
-          <LoadingSpinner v-if="rollingBack" size-class="size-3.5" aria-hidden="true" />
+          <LoadingSpinner v-if="rollingBack" size-class="size-3.5" tone="current" aria-hidden="true" />
           {{ isUndo ? undoLabel : t('checkpoints.restore') }}
         </button>
       </div>

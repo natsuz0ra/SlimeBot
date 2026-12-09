@@ -2,7 +2,8 @@ import path from 'path'
 import { readFileSync } from 'fs'
 import { dirname } from 'path'
 import { fileURLToPath } from 'url'
-import { defineConfig, searchForWorkspaceRoot } from 'vite'
+import { searchForWorkspaceRoot } from 'vite'
+import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -20,6 +21,9 @@ export default defineConfig({
   build: {
     outDir: '../web/dist',
     emptyOutDir: true,
+  },
+  test: {
+    css: true,
   },
   server: {
     host: '127.0.0.1',

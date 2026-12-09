@@ -454,7 +454,7 @@ func (s *ChatService) runCooperativeTurn(ctx context.Context, d domain.AgentDesc
 	}
 	allowed := map[string]struct{}{}
 	if d.Profile != "worker" {
-		defs, _, e := s.agent.buildRuntimeToolDefs(ctx, mcp, d.Depth, false)
+		defs, _, _, e := s.agent.buildRuntimeToolDefs(ctx, nil, d.Depth, false)
 		if e != nil {
 			return agentruntime.Result{}, e
 		}

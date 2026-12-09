@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	sbruntime "slimebot/internal/runtime"
 )
@@ -21,12 +20,18 @@ type stdioClient struct {
 	stdout io.ReadCloser
 	reader *bufio.Reader
 
-	mu sync.Mutex
-	id int64
+	mu        sync.Mutex
+	closeOnce sync.Once
+	id        int64
 }
 
 // newStdioClient starts an MCP subprocess and completes the initialize handshake.
-func newStdioClient(cfg *ServerConfig) (Client, error) {
+func newStdioClient(ctx context.Context, cfg *ServerConfig) (Client, error) {
+	ctx, cancel := context.WithTimeout(ctx, cfg.requestTimeout())
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	command := strings.TrimSpace(cfg.Command)
 	if command == "" {
 		return nil, fmt.Errorf("stdio command is required")
@@ -40,7 +45,6 @@ func newStdioClient(cfg *ServerConfig) (Client, error) {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
-	cmd.Stderr = io.Discard
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -59,15 +63,11 @@ func newStdioClient(cfg *ServerConfig) (Client, error) {
 		stdout: stdout,
 		reader: bufio.NewReader(stdout),
 	}
-	if err := client.initialize(context.Background()); err != nil {
+	if err := client.initialize(ctx); err != nil {
 		_ = client.Close()
 		return nil, err
 	}
 	return client, nil
-}
-
-func (c *stdioClient) nextID() int64 {
-	return atomic.AddInt64(&c.id, 1)
 }
 
 // initialize runs MCP initialize and sends initialized.
@@ -83,17 +83,23 @@ func (c *stdioClient) initialize(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("initialize failed: %w", err)
 	}
-	return c.notify("notifications/initialized", map[string]any{})
+	return c.notify(ctx, "notifications/initialized", map[string]any{})
 }
 
 // request sends one JSON-RPC over stdio and reads the matching response.
-func (c *stdioClient) request(ctx context.Context, method string, params map[string]any) (map[string]any, error) {
+func (c *stdioClient) request(ctx context.Context, method string, params map[string]any) (_ map[string]any, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	finish := c.cancelOnDone(ctx)
+	defer finish(&err)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
+	c.id++
 	payload := map[string]any{
 		"jsonrpc": "2.0",
-		"id":      c.nextID(),
+		"id":      c.id,
 		"method":  method,
 		"params":  params,
 	}
@@ -111,7 +117,7 @@ func (c *stdioClient) request(ctx context.Context, method string, params map[str
 	if c.reader == nil {
 		c.reader = bufio.NewReader(c.stdout)
 	}
-	respRaw, err := readRPCMessage(ctx, c.reader)
+	respRaw, err := readRPCMessage(c.reader)
 	if err != nil {
 		return nil, err
 	}
@@ -128,9 +134,14 @@ func (c *stdioClient) request(ctx context.Context, method string, params map[str
 }
 
 // notify sends one JSON-RPC notification over stdio without waiting for a response.
-func (c *stdioClient) notify(method string, params map[string]any) error {
+func (c *stdioClient) notify(ctx context.Context, method string, params map[string]any) (err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	finish := c.cancelOnDone(ctx)
+	defer finish(&err)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	payload := map[string]any{
 		"jsonrpc": "2.0",
@@ -148,26 +159,23 @@ func (c *stdioClient) notify(method string, params map[string]any) error {
 	return err
 }
 
-func readRPCMessage(ctx context.Context, r io.Reader) ([]byte, error) {
-	reader := r.(*bufio.Reader)
-	type rpcResult struct {
-		data []byte
-		err  error
-	}
-	ch := make(chan rpcResult, 1)
-	go func() {
-		data, err := readRPCMessageBlocking(reader)
-		ch <- rpcResult{data: data, err: err}
-	}()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case res := <-ch:
-		return res.data, res.err
+// cancelOnDone interrupts both reads and writes. A canceled request cannot
+// leave a pending response on a connection that another request might reuse.
+func (c *stdioClient) cancelOnDone(ctx context.Context) func(*error) {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.Close()
+		close(done)
+	})
+	return func(err *error) {
+		if !stop() {
+			<-done
+			*err = ctx.Err()
+		}
 	}
 }
 
-func readRPCMessageBlocking(reader *bufio.Reader) ([]byte, error) {
+func readRPCMessage(reader *bufio.Reader) ([]byte, error) {
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -204,15 +212,19 @@ func (c *stdioClient) CallTool(ctx context.Context, name string, arguments map[s
 
 // Close closes stdio and terminates the child process to avoid zombies.
 func (c *stdioClient) Close() error {
-	if c.stdin != nil {
-		_ = c.stdin.Close()
-	}
-	if c.stdout != nil {
-		_ = c.stdout.Close()
-	}
-	if c.cmd != nil && c.cmd.Process != nil {
-		_ = c.cmd.Process.Kill()
-		_, _ = c.cmd.Process.Wait()
-	}
+	c.closeOnce.Do(func() {
+		if c.cmd != nil {
+			_ = c.cmd.Process.Kill()
+		}
+		if c.stdin != nil {
+			_ = c.stdin.Close()
+		}
+		if c.stdout != nil {
+			_ = c.stdout.Close()
+		}
+		if c.cmd != nil {
+			_ = c.cmd.Wait()
+		}
+	})
 	return nil
 }

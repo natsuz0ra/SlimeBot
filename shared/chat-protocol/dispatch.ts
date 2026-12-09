@@ -34,6 +34,7 @@ export type ChatEventHandlers = {
   onSession?: (sessionId: string) => void
   onStart?: (sessionId?: string, meta?: ChatStartData) => void
   onChunk?: (chunk: string, sessionId?: string) => void
+  onMCPWarning?: (warnings: MCPWarning[], sessionId: string) => void
   onModelRetry?: (data: ModelRetryData, sessionId: string) => void
   onSessionTitle?: (title: string, sessionId?: string) => void
   onPromptSuggestion?: (suggestion: string, sessionId?: string) => void
@@ -68,6 +69,8 @@ export type ChatEventHandlers = {
 }
 
 export type UserMessageData = Omit<Extract<ChatWSEvent, { type: 'user_message' }>, 'type' | 'sessionId'>
+export type MCPWarning = Extract<ChatWSEvent, { type: 'mcp_warning' }>['warnings'][number]
+
 export type ModelRetryData = Omit<Extract<ChatWSEvent, { type: 'model_retry' }>, 'type' | 'sessionId'>
 
 export function isModelRetryScope(
@@ -379,6 +382,9 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
       break
     case 'chunk':
       handlers.onChunk?.(data.content, sid)
+      break
+    case 'mcp_warning':
+      handlers.onMCPWarning?.(data.warnings, data.sessionId)
       break
     case 'model_retry': {
       const { type, sessionId, ...retry } = data

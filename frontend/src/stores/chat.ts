@@ -258,6 +258,7 @@ export const useChatStore = defineStore('chat', () => {
   const waiting = bindRuntimeRef((runtime) => runtime.waiting)
   const streamingStarted = bindRuntimeRef((runtime) => runtime.streamingStarted)
   const modelRetry = computed(() => activeRuntime.value.modelRetry.value)
+  const mcpWarnings = computed(() => activeRuntime.value.mcpWarnings.value)
   const hasMoreHistory = bindRuntimeRef((runtime) => runtime.hasMoreHistory)
   const loadingOlderHistory = bindRuntimeRef((runtime) => runtime.loadingOlderHistory)
   const loadingNewerMessages = bindRuntimeRef((runtime) => runtime.loadingNewerMessages)
@@ -814,6 +815,8 @@ export const useChatStore = defineStore('chat', () => {
     waiting,
     streamingStarted,
     modelRetry,
+    mcpWarnings,
+    dismissMCPWarning: () => activeRuntime.value.dismissMCPWarning(),
     hasMoreHistory,
     loadingOlderHistory,
     connectionStatus,

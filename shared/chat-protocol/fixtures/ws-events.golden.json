@@ -108,6 +108,22 @@
     "sessionId": "session-1",
     "suggestion": "Commit these changes in logical batches"
   },
+  "mcp_warning": {
+    "type": "mcp_warning",
+    "sessionId": "session-1",
+    "warnings": [
+      {
+        "configId": "docs",
+        "serverName": "Documentation",
+        "error": "initialize: context deadline exceeded"
+      },
+      {
+        "configId": "search",
+        "serverName": "Search",
+        "error": "list tools: service unavailable"
+      }
+    ]
+  },
   "model_retry": {
     "type": "model_retry",
     "sessionId": "session-1",

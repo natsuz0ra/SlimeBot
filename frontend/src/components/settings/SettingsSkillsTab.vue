@@ -67,7 +67,7 @@ function readChecked(event: Event) {
         :disabled="skillsUploading"
         @click="emit('openPicker')"
       >
-        <LoadingSpinner v-if="skillsUploading" size-class="w-3 h-3" />
+        <LoadingSpinner v-if="skillsUploading" size-class="w-3 h-3" tone="current" />
         <Plus v-else :size="13" :stroke-width="1.75" aria-hidden="true" />
         {{ t('skillsUploadButton') }}
       </button>

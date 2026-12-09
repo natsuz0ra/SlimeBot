@@ -875,6 +875,12 @@ func TestResponseStyleUsesOnlyRuntimeLayer(t *testing.T) {
 		}
 		if len(msgs) != 2 || msgs[0].Content != base[0].Content || msgs[1].ContextLayer != "runtime" || !strings.Contains(msgs[1].Content, tc.hint) {
 			t.Errorf("surface %q platform %q did not preserve the stable prefix and add its runtime hint", tc.surface, tc.platform)
+			continue
+		}
+		for _, hint := range []string{"cannot see live tool calls", "one-line progress updates", "For simple single-step tasks, reply directly"} {
+			if strings.Contains(msgs[1].Content, hint) != (tc.surface == constants.ClientSurfaceMessaging) {
+				t.Errorf("surface %q platform %q has incorrect progress guidance for %q", tc.surface, tc.platform, hint)
+			}
 		}
 	}
 }

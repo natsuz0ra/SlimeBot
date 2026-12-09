@@ -14,12 +14,14 @@ import (
 	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
+	"slimebot/internal/logging"
 	chatsvc "slimebot/internal/services/chat"
 
 	"github.com/google/uuid"
 )
 
 const approvalCommandMaxRunes = 160
+const qqbotIntermediateReplyLimit = 3
 
 var finalMarkerRegex = regexp.MustCompile(`(?s)\n?<!-- (?:TOOL_CALL:.+?|THINKING:.+?|STEERING:.+?|PLAN_START|PLAN_END) -->\n?`)
 
@@ -85,7 +87,7 @@ func (d *Dispatcher) SetHomeChannelHandler(handler func(ctx context.Context, pla
 // HandleInbound is the main platform entry:
 // 1) validate inbound payload and resolve chat/session/model;
 // 2) wire AgentCallbacks for tool start, approval wait, and tool results;
-// 3) send the final model reply back to the platform.
+// 3) send intermediate updates and the final reply back to the platform.
 func (d *Dispatcher) HandleInbound(ctx context.Context, message InboundMessage, sender OutboundSender) error {
 	return d.HandleInboundPrepared(ctx, message, sender, nil)
 }
@@ -104,7 +106,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		message.Platform = spec.ID
 	}
 	contextual, _ := sender.(ContextualSender)
-	sendText := func(text string) error {
+	sendTextWithContext := func(ctx context.Context, text string) error {
 		for _, chunk := range outboundTextChunks(sender, spec, text) {
 			var err error
 			if contextual != nil {
@@ -118,6 +120,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		}
 		return nil
 	}
+	sendText := func(text string) error { return sendTextWithContext(ctx, text) }
 	approvalPlatform, approvalChat := message.approvalScope()
 	approval, isApproval := ApprovalCommand(content)
 	if isApproval {
@@ -264,12 +267,47 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	// Track ask_questions toolCallIDs for auto-approval on platforms without Q&A UI.
 	askQuestionsIDs := make(map[string]string) // toolCallID -> questions JSON
 	quietToolProgress := message.Platform == "qqbot"
+	var stepMu sync.Mutex
+	var stepText strings.Builder
+	type progressReply struct{ toolCallID, text string }
+	var sentProgress []progressReply
+	intermediateAttempts := 0
+	flushIntermediate := func(toolCallID string) {
+		stepMu.Lock()
+		defer stepMu.Unlock()
+		text := strings.TrimSpace(stepText.String())
+		stepText.Reset()
+		if text == "" || turnCtx.Err() != nil || quietToolProgress && intermediateAttempts >= qqbotIntermediateReplyLimit {
+			return
+		}
+		// QQ Bot v2 allows up to five passive replies to an inbound message.
+		intermediateAttempts++
+		if err := sendTextWithContext(turnCtx, text); err != nil {
+			logging.Warn("platform_intermediate_reply_failed", "platform", message.Platform, "chat_id", chatID, "session_id", current.SessionID, "err", err)
+			return
+		}
+		sentProgress = append(sentProgress, progressReply{toolCallID: toolCallID, text: text})
+	}
 
 	callbacks := chatsvc.AgentCallbacks{
-		OnChunk: func(_ string) error {
+		OnChunk: func(chunk string) error {
+			stepMu.Lock()
+			stepText.WriteString(chunk)
+			stepMu.Unlock()
+			return nil
+		},
+		OnModelRetry: func(event chatsvc.ModelRetryEvent) error {
+			if event.ResetStream && event.Meta.ParentToolCallID == "" && event.Meta.SubagentRunID == "" {
+				stepMu.Lock()
+				stepText.Reset()
+				stepMu.Unlock()
+			}
 			return nil
 		},
 		OnToolCallStart: func(req chatsvc.ApprovalRequest) error {
+			if req.ParentToolCallID == "" && req.SubagentRunID == "" {
+				flushIntermediate(req.ToolCallID)
+			}
 			// Messaging platforms use defaults in place of an interactive Q&A UI.
 			autoAnswer := req.ToolName == constants.AskQuestionsTool
 			if autoAnswer {
@@ -346,10 +384,28 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		return nil
 	}
 	answer := strings.TrimSpace(streamResult.Answer)
-	if answer == "" {
+	if answer == "" && len(sentProgress) == 0 {
 		answer = "The model returned no content."
 	}
-	blocks := splitFinalAnswerBlocks(answer)
+	var blocks []string
+	for _, progress := range sentProgress {
+		// Only omit the block that preceded this tool call. The model may
+		// repeat the same text elsewhere or an earlier send may have failed.
+		before, after, found := strings.Cut(answer, "<!-- TOOL_CALL:"+progress.toolCallID+" -->")
+		if !found {
+			continue
+		}
+		prefix := splitFinalAnswerBlocks(before)
+		if len(prefix) > 0 && prefix[len(prefix)-1] == progress.text {
+			prefix = prefix[:len(prefix)-1]
+		}
+		blocks = append(blocks, prefix...)
+		answer = after
+	}
+	blocks = append(blocks, splitFinalAnswerBlocks(answer)...)
+	if len(blocks) == 0 {
+		return nil
+	}
 	if quietToolProgress {
 		return sendText(strings.Join(blocks, "\n\n"))
 	}

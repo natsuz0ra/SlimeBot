@@ -2,6 +2,7 @@ package platforms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -396,11 +397,14 @@ func (qqbotToolProgressChat) RunTurn(_ context.Context, _ chatsvc.ChatTurnReques
 		if err := cb.OnToolCallStart(event); err != nil {
 			return nil, err
 		}
-		if err := cb.OnToolCallResult(chatsvc.ToolCallResult{ToolCallID: event.ToolCallID, ToolName: event.ToolName}); err != nil {
+		if err := cb.OnToolCallResult(chatsvc.ToolCallResult{ToolCallID: event.ToolCallID, ToolName: event.ToolName, Status: constants.ToolCallStatusCompleted}); err != nil {
 			return nil, err
 		}
 	}
-	if err := cb.OnToolApprovalReview(chatsvc.ApprovalReviewEvent{ReviewStatus: "approved"}); err != nil {
+	if err := cb.OnToolApprovalReview(chatsvc.ApprovalReviewEvent{ToolName: "exec", ReviewStatus: "approved"}); err != nil {
+		return nil, err
+	}
+	if err := cb.OnToolCallResult(chatsvc.ToolCallResult{ToolName: "inspect", Status: constants.ToolCallStatusError}); err != nil {
 		return nil, err
 	}
 	return &chatsvc.ChatStreamResult{Answer: "Summary\n<!-- TOOL_CALL:normal -->\nFinal answer"}, nil
@@ -409,12 +413,187 @@ func (qqbotToolProgressChat) RunTurn(_ context.Context, _ chatsvc.ChatTurnReques
 func TestQQBotDispatcherSkipsToolProgressButSendsApprovalAndAnswer(t *testing.T) {
 	dispatcher := NewDispatcher(&qqbotToolProgressChat{}, newMockApprovalBroker())
 	sender := &mockSender{}
-	err := dispatcher.HandleInbound(t.Context(), InboundMessage{Platform: "qqbot", ChatID: "group:room", Text: "run tools"}, sender)
+	err := dispatcher.HandleInbound(t.Context(), InboundMessage{Platform: "qqbot", ChatID: "group:room", Text: "run tools", ShowToolProgress: true}, sender)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(sender.items) != 2 || !strings.Contains(sender.items[0], "Reply /approve") || sender.items[1] != "Summary\n\nFinal answer" {
 		t.Fatalf("sent replies = %q", sender.items)
+	}
+}
+
+type scriptedPlatformChat struct {
+	mockPlatformChatService
+	run func(context.Context, chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error)
+}
+
+func (chat scriptedPlatformChat) RunTurn(ctx context.Context, _ chatsvc.ChatTurnRequest, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+	return chat.run(ctx, cb)
+}
+
+func TestDispatcherSendsIntermediateTextBeforeToolProgress(t *testing.T) {
+	sender := &mockSender{}
+	chat := &scriptedPlatformChat{run: func(_ context.Context, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+		for _, chunk := range []string{"Checking", " the inputs.\n"} {
+			if err := cb.OnChunk(chunk); err != nil {
+				return nil, err
+			}
+		}
+		if len(sender.items) != 0 {
+			t.Fatalf("messages before tool start = %q", sender.items)
+		}
+		if err := cb.OnToolCallStart(chatsvc.ApprovalRequest{ToolCallID: "inspect", ToolName: "inspect"}); err != nil {
+			return nil, err
+		}
+		want := []string{"Checking the inputs.", "Tool execution started: inspect"}
+		if !slices.Equal(sender.items, want) {
+			t.Fatalf("messages during turn = %q, want %q", sender.items, want)
+		}
+		if err := cb.OnChunk("All inputs are valid."); err != nil {
+			return nil, err
+		}
+		if !slices.Equal(sender.items, want) {
+			t.Fatalf("final answer was sent before the turn returned: %q", sender.items)
+		}
+		return &chatsvc.ChatStreamResult{Answer: "Checking the inputs.\n<!-- TOOL_CALL:inspect -->\nAll inputs are valid."}, nil
+	}}
+	dispatcher := NewDispatcher(chat, nil)
+	message := InboundMessage{Platform: "telegram", ChatID: "room", Text: "check", ShowToolProgress: true}
+	if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Checking the inputs.", "Tool execution started: inspect", "All inputs are valid."}
+	if !slices.Equal(sender.items, want) {
+		t.Fatalf("messages = %q, want %q", sender.items, want)
+	}
+}
+
+func TestDispatcherClearsIntermediateTextOnTopLevelRetry(t *testing.T) {
+	sender := &mockSender{}
+	chat := &scriptedPlatformChat{run: func(_ context.Context, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+		if err := cb.OnChunk("Failed attempt."); err != nil {
+			return nil, err
+		}
+		retry := chatsvc.ModelRetryEvent{ModelRetryRollback: chatsvc.ModelRetryRollback{ResetStream: true}}
+		if err := cb.OnModelRetry(retry); err != nil {
+			return nil, err
+		}
+		if err := cb.OnChunk("Trying again."); err != nil {
+			return nil, err
+		}
+		retry.Meta.SubagentRunID = "child"
+		if err := cb.OnModelRetry(retry); err != nil {
+			return nil, err
+		}
+		if err := cb.OnToolCallStart(chatsvc.ApprovalRequest{ToolCallID: "nested", ParentToolCallID: "parent"}); err != nil {
+			return nil, err
+		}
+		if len(sender.items) != 0 {
+			t.Fatalf("nested tool flushed parent text: %q", sender.items)
+		}
+		if err := cb.OnToolCallStart(chatsvc.ApprovalRequest{ToolCallID: "inspect"}); err != nil {
+			return nil, err
+		}
+		return &chatsvc.ChatStreamResult{Answer: "Trying again.\n<!-- TOOL_CALL:inspect -->\nDone."}, nil
+	}}
+	dispatcher := NewDispatcher(chat, nil)
+	message := InboundMessage{Platform: "telegram", ChatID: "room", Text: "check"}
+	if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Trying again.", "Done."}; !slices.Equal(sender.items, want) {
+		t.Fatalf("messages = %q, want %q", sender.items, want)
+	}
+}
+
+func TestDispatcherIntermediateTextWithoutFinalText(t *testing.T) {
+	for name, answer := range map[string]string{
+		"empty answer":      "",
+		"intermediate only": "Checking.\n<!-- TOOL_CALL:inspect -->\n<!-- THINKING:final -->",
+	} {
+		t.Run(name, func(t *testing.T) {
+			chat := &scriptedPlatformChat{run: func(_ context.Context, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+				if err := cb.OnChunk("Checking."); err != nil {
+					return nil, err
+				}
+				return &chatsvc.ChatStreamResult{Answer: answer}, cb.OnToolCallStart(chatsvc.ApprovalRequest{ToolCallID: "inspect"})
+			}}
+			dispatcher := NewDispatcher(chat, nil)
+			sender := &mockSender{}
+			message := InboundMessage{Platform: "telegram", ChatID: "room", Text: "check"}
+			if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"Checking."}; !slices.Equal(sender.items, want) {
+				t.Fatalf("messages = %q, want %q", sender.items, want)
+			}
+		})
+	}
+}
+
+func TestDispatcherIncludesFailedIntermediateSendInFinalReply(t *testing.T) {
+	var delivered []string
+	sender := AdapterSender{Send: func(_ context.Context, _, text string, _ map[string]string) error {
+		if text == "Checking." && len(delivered) == 0 {
+			return errors.New("send failed")
+		}
+		delivered = append(delivered, text)
+		return nil
+	}}
+	chat := &scriptedPlatformChat{run: func(_ context.Context, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+		if err := cb.OnChunk("Checking."); err != nil {
+			return nil, err
+		}
+		if err := cb.OnToolCallStart(chatsvc.ApprovalRequest{ToolCallID: "inspect"}); err != nil {
+			return nil, err
+		}
+		if err := cb.OnChunk("Verifying."); err != nil {
+			return nil, err
+		}
+		if err := cb.OnToolCallStart(chatsvc.ApprovalRequest{ToolCallID: "verify"}); err != nil {
+			return nil, err
+		}
+		return &chatsvc.ChatStreamResult{Answer: "Checking.\n<!-- TOOL_CALL:inspect -->\nVerifying.\n<!-- TOOL_CALL:verify -->\nVerifying."}, nil
+	}}
+	dispatcher := NewDispatcher(chat, nil)
+	message := InboundMessage{Platform: "telegram", ChatID: "room", Text: "check"}
+	if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Verifying.", "Checking.", "Verifying."}; !slices.Equal(delivered, want) {
+		t.Fatalf("messages = %q, want %q", delivered, want)
+	}
+}
+
+func TestQQBotDispatcherCapsIntermediateRepliesAndJoinsFinalBlocks(t *testing.T) {
+	sender := &mockSender{}
+	chat := &scriptedPlatformChat{run: func(_ context.Context, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+		var answer strings.Builder
+		for i := 1; i <= 5; i++ {
+			line := fmt.Sprintf("Progress %d.", i)
+			toolID := fmt.Sprintf("tool_%d", i)
+			if err := cb.OnChunk(line); err != nil {
+				return nil, err
+			}
+			if err := cb.OnToolCallStart(chatsvc.ApprovalRequest{ToolCallID: toolID}); err != nil {
+				return nil, err
+			}
+			fmt.Fprintf(&answer, "%s\n<!-- TOOL_CALL:%s -->\n", line, toolID)
+		}
+		if want := []string{"Progress 1.", "Progress 2.", "Progress 3."}; !slices.Equal(sender.items, want) {
+			t.Fatalf("messages during turn = %q, want %q", sender.items, want)
+		}
+		answer.WriteString("Done.")
+		return &chatsvc.ChatStreamResult{Answer: answer.String()}, nil
+	}}
+	dispatcher := NewDispatcher(chat, nil)
+	message := InboundMessage{Platform: "qqbot", ChatID: "group:room", Text: "check"}
+	if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Progress 1.", "Progress 2.", "Progress 3.", "Progress 4.\n\nProgress 5.\n\nDone."}
+	if !slices.Equal(sender.items, want) {
+		t.Fatalf("messages = %q, want %q", sender.items, want)
 	}
 }
 

@@ -336,7 +336,8 @@ func (s *ChatService) liveContextCatalogAndMemory(ctx context.Context) (catalog,
 func responseStyleHint(ctx context.Context) string {
 	switch constants.ClientSurfaceFromContext(ctx) {
 	case constants.ClientSurfaceMessaging:
-		hint := "You are replying on a messaging platform. Keep paragraphs short and easy to scan on a phone.\nUse tight bullet points in place of wide Markdown tables or deeply nested headings. Omit filler."
+		hint := "You are replying on a messaging platform. Keep paragraphs short and easy to scan on a phone.\nUse tight bullet points in place of wide Markdown tables or deeply nested headings. Omit filler.\n" +
+			"The user cannot see live tool calls here. For multi-step or slow tool-using tasks, write brief one-line progress updates before the first major tool phase and between major phases. Say what you are checking, what you found, or what comes next. For simple single-step tasks, reply directly."
 		switch constants.MessagingPlatformFromContext(ctx) {
 		case "qqbot":
 			return hint + "\nQQ Bot usually delivers plain text. Use simple lists and write any essential URLs explicitly."

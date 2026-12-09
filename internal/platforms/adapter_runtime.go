@@ -11,10 +11,7 @@ import (
 	"slimebot/internal/logging"
 )
 
-const (
-	dispatchTimeout = 180 * time.Second
-	noticeTimeout   = 8 * time.Second
-)
+const noticeTimeout = 8 * time.Second
 
 // AdapterRuntime owns one adapter generation's cancellation, dispatch slots and deduplication.
 type AdapterRuntime struct {
@@ -162,11 +159,9 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 		if retry && a.Seen(message.ChatID, message.MessageID) {
 			return
 		}
-		task, cancel := context.WithTimeout(ctx, dispatchTimeout)
-		defer cancel()
-		if err := a.Deps.Dispatcher.HandleInboundPrepared(task, message, sender, prepare); err != nil {
+		if err := a.Deps.Dispatcher.HandleInboundPrepared(ctx, message, sender, prepare); err != nil {
 			message.LogDispatchError(err)
-			if task.Err() == nil {
+			if ctx.Err() == nil {
 				a.notice(ctx, message, sender, "Failed to process the message. Please try again later.")
 			}
 		}

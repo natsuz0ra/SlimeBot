@@ -7,7 +7,7 @@
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit -p tsconfig.app.json",
     "build": "vue-tsc -b && vite build",
-    "test": "node --import tsx --test \"tests/**/*.test.ts\" && vitest run tests/tooltip.spec.ts tests/updateInstallDialog.spec.ts tests/toast.spec.ts --environment jsdom",
+    "test": "node --import tsx --test \"tests/**/*.test.ts\" && vitest run tests/tooltip.spec.ts tests/updateInstallDialog.spec.ts tests/toast.spec.ts tests/sidebarSessionRow.spec.ts --environment jsdom",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -468,13 +468,6 @@ function togglePlatformSessions(platform: string) {
 @media (prefers-reduced-motion: reduce) { .session-running-spinner { animation-duration: 2.5s; } }
 .workspace-session-row-active .workspace-session-main { font-weight: 600; }
 .workspace-session-main:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
-.workspace-session-menu { color: var(--text-muted); opacity: 0; }
-.workspace-session-row:hover .workspace-session-menu, .workspace-session-row:focus-within .workspace-session-menu { opacity: 1; }
-.workspace-session-row--with-menu:hover .session-activity, .workspace-session-row--with-menu:focus-within .session-activity { opacity: 0; }
+.workspace-session-menu { color: var(--text-muted); }
 .workspace-session-menu:hover, .workspace-session-menu:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
-@media (hover: none) {
-  .workspace-session-menu { opacity: 1; }
-  .workspace-session-row--with-menu .session-activity { right: 2rem; }
-  .workspace-session-row--with-menu:hover .session-activity, .workspace-session-row--with-menu:focus-within .session-activity { opacity: 1; }
-}
 </style>

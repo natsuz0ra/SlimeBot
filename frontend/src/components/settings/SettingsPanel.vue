@@ -27,7 +27,6 @@ import PlatformConfigDialog from '@/components/settings/PlatformConfigDialog.vue
 import SettingsUpdateTab from '@/components/settings/SettingsUpdateTab.vue'
 import SettingsAboutTab from '@/components/settings/SettingsAboutTab.vue'
 import { llmAPI } from '@/api/llm'
-import { mcpAPI } from '@/api/mcp'
 import { settingAPI } from '@/api/settings'
 import { memoryAPI } from '@/api/memory'
 import { agentsInstructionsAPI } from '@/api/agentsInstructions'
@@ -221,6 +220,7 @@ const {
   visibleMCPTools,
 } = useSettingsMCP({
   mcpList,
+  active: computed(() => tab.value === 'mcp'),
   mcpDialogVisible,
   mcpSubmitting,
   toast,
@@ -310,7 +310,6 @@ async function loadData() {
       messagePlatformDefaultModel.value = ''
       await settingAPI.update({ messagePlatformDefaultModel: '' })
     }
-    mcpList.value = await mcpAPI.list()
     skillsList.value = await skillsAPI.list()
     const agentsInstructions = await agentsInstructionsAPI.get()
     agentsInstructionsContent.value = agentsInstructions.content

@@ -3,6 +3,7 @@ import type {
   ChatDoneData,
   ChatStartData,
   MessageEditedData,
+  MCPWarning,
   ModelRetryData,
   SteeringData,
   SubagentChunkData,
@@ -62,6 +63,7 @@ export interface ChatRuntimeState {
   waiting: boolean
   streamingStarted: boolean
   modelRetries: ModelRetryData[]
+  mcpWarnings: MCPWarning[]
   planGenerating: boolean
   assistantErrorIds: Set<string>
   failedUserMessageIds: Set<string>
@@ -86,6 +88,8 @@ export type ChatRuntimeEvent =
   | { type: 'error'; sessionId: string; error: string }
   | { type: 'connection_closed'; error?: string }
   | { type: 'model_retry'; data: ModelRetryData }
+  | { type: 'mcp_warning'; warnings: MCPWarning[] }
+  | { type: 'dismiss_mcp_warning' }
   | { type: 'stopping' }
   | { type: 'tool_call_start'; data: ToolCallStartData }
   | { type: 'tool_call_review'; data: ToolCallReviewData }
@@ -116,6 +120,7 @@ export function createEmptyChatRuntimeState(): ChatRuntimeState {
     waiting: false,
     streamingStarted: false,
     modelRetries: [],
+    mcpWarnings: [],
     planGenerating: false,
     assistantErrorIds: new Set(),
     failedUserMessageIds: new Set(),
@@ -204,6 +209,7 @@ function lastReplyText(timeline: AssistantReplyTimelineItem[]) {
 
 function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { type: 'start' }>, deps: ChatRuntimeReducerDeps): ChatRuntimeState {
   if (event.meta?.turnId && state.activeTurnId === event.meta.turnId && state.currentBatchId) return state
+  if (state.mcpWarnings.length) state = { ...state, mcpWarnings: [] }
   if (event.reuseBatchId) {
     const existing = state.replyBatches.find(batch => batch.id === event.reuseBatchId)
     const assistant = existing && state.messages.find(message => message.id === existing.assistantMessageId)
@@ -567,6 +573,10 @@ export function reduceChatRuntimeEvent(
   switch (event.type) {
     case 'model_retry':
       return reduceModelRetry(state, event.data)
+    case 'mcp_warning':
+      return state.waiting ? { ...state, mcpWarnings: event.warnings } : state
+    case 'dismiss_mcp_warning':
+      return { ...state, mcpWarnings: [] }
     case 'stopping':
       return state
     case 'start':
@@ -627,6 +637,7 @@ export function reduceChatRuntimeEvent(
       return reduceError(state, event, deps)
     case 'connection_closed': {
       const next = mutableState(state)
+      next.mcpWarnings = []
       next.activeTurnId = ''
       next.waiting = false
       next.streamingStarted = false

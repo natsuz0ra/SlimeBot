@@ -20,6 +20,11 @@ type MCPConfigInput struct {
 	IsEnabled bool
 }
 
+type MCPConfigView struct {
+	domain.MCPConfig
+	RuntimeStatus *mcp.ServerStatus `json:"runtimeStatus,omitempty"`
+}
+
 type MCPToolLoadStatus string
 
 const (
@@ -58,6 +63,9 @@ type MCPToolListResponse struct {
 
 type mcpToolsLoader interface {
 	ListToolsForConfig(ctx context.Context, item domain.MCPConfig) ([]mcp.ToolMeta, []mcp.Tool, error)
+	Status(item domain.MCPConfig) (mcp.ServerStatus, bool)
+	Invalidate(id string)
+	Reconcile(configs []domain.MCPConfig)
 }
 
 type MCPConfigService struct {
@@ -73,8 +81,25 @@ func NewMCPConfigServiceWithTools(store domain.MCPConfigStore, tools mcpToolsLoa
 	return &MCPConfigService{store: store, tools: tools}
 }
 
-func (s *MCPConfigService) List(ctx context.Context) ([]domain.MCPConfig, error) {
-	return s.store.ListMCPConfigs(ctx)
+func (s *MCPConfigService) List(ctx context.Context) ([]MCPConfigView, error) {
+	items, err := s.store.ListMCPConfigs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.tools != nil {
+		s.tools.Reconcile(items)
+	}
+	result := make([]MCPConfigView, 0, len(items))
+	for _, item := range items {
+		view := MCPConfigView{MCPConfig: item}
+		if s.tools != nil {
+			if status, ok := s.tools.Status(item); ok {
+				view.RuntimeStatus = &status
+			}
+		}
+		result = append(result, view)
+	}
+	return result, nil
 }
 
 func (s *MCPConfigService) ValidateConfig(raw string) error {
@@ -91,15 +116,23 @@ func (s *MCPConfigService) Create(ctx context.Context, input MCPConfigInput) (*d
 }
 
 func (s *MCPConfigService) Update(ctx context.Context, id string, input MCPConfigInput) error {
-	return s.store.UpdateMCPConfig(ctx, id, domain.MCPConfig{
+	err := s.store.UpdateMCPConfig(ctx, id, domain.MCPConfig{
 		Name:      strings.TrimSpace(input.Name),
 		Config:    strings.TrimSpace(input.Config),
 		IsEnabled: input.IsEnabled,
 	})
+	if err == nil && s.tools != nil {
+		s.tools.Invalidate(id)
+	}
+	return err
 }
 
 func (s *MCPConfigService) Delete(ctx context.Context, id string) error {
-	return s.store.DeleteMCPConfig(ctx, id)
+	err := s.store.DeleteMCPConfig(ctx, id)
+	if err == nil && s.tools != nil {
+		s.tools.Invalidate(id)
+	}
+	return err
 }
 
 func (s *MCPConfigService) GetTools(ctx context.Context, id string) (*MCPToolListResponse, error) {

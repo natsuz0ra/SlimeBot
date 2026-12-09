@@ -9,7 +9,8 @@ func wrapSubagentCallbacks(base AgentCallbacks, meta AgentEventMeta) AgentCallba
 		MemberRunID:      meta.MemberRunID,
 	}
 	return AgentCallbacks{
-		OnPrivacy: base.OnPrivacy,
+		OnPrivacy:    base.OnPrivacy,
+		OnMCPWarning: base.OnMCPWarning,
 		OnModelStepDone: func(_ AgentEventMeta) error {
 			if base.OnModelStepDone == nil {
 				return nil

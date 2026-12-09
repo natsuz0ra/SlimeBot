@@ -85,6 +85,14 @@ async function paintTimeline(entries: TimelineEntry[], maxWidth = 80, options: P
   return { lines, cell };
 }
 
+test("Timeline shows the last turn's MCP warning and a settings hint", async () => {
+  const { lines } = await paintTimeline([{ kind: "assistant", content: "Done." }], 80, {
+    mcpWarnings: [{ configId: "docs", serverName: "Docs", error: "connection closed" }],
+  });
+  assert.ok(lines.some(line => line.includes("Check /mcp.")));
+  assert.ok(lines.some(line => line.includes("Docs - connection closed")));
+});
+
 const terminalResult = {
   output: "terminal buffer",
   stdout: "hello\nworld",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"slimebot/internal/domain"
 	"slimebot/internal/logging"
 	"sort"
@@ -217,7 +218,7 @@ func (a *AgentService) browserAvailable() bool {
 	return a.browser != nil
 }
 
-func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domain.MCPConfig, depth int, allowBrowser bool) ([]llmsvc.ToolDef, map[string]mcp.ToolMeta, error) {
+func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domain.MCPConfig, depth int, allowBrowser bool) ([]llmsvc.ToolDef, map[string]mcp.ToolMeta, []mcp.LoadWarning, error) {
 	cacheKey := buildToolDefsCacheKey(configs, depth)
 	surface := constants.ClientSurfaceFromContext(ctx)
 	if surface != "" {
@@ -228,7 +229,7 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	if skillRuntime != nil {
 		skills, err := skillRuntime.ListRuntimeSkills()
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		specialOpts.Skills = skills
 		if tools.BuildActivateSkillToolDef(skills) != nil {
@@ -245,8 +246,12 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	if browserAvailable {
 		cacheKey += "|browser"
 	}
-	if defs, metaByFunc, ok := a.getCachedToolDefs(cacheKey); ok {
-		return defs, metaByFunc, nil
+	// Refresh MCP discovery each turn so an outage or recovery is visible immediately.
+	cacheable := a.mcp == nil || len(configs) == 0
+	if cacheable {
+		if defs, metaByFunc, ok := a.getCachedToolDefs(cacheKey); ok {
+			return defs, metaByFunc, nil, nil
+		}
 	}
 	defs := BuildToolDefs()
 	if surface == constants.ClientSurfaceWeb {
@@ -264,13 +269,15 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 	metaByFunc := make(map[string]mcp.ToolMeta)
 	defs = append(defs, tools.BuildSpecialToolDefs(specialOpts)...)
 
+	var warnings []mcp.LoadWarning
 	if a.mcp != nil && len(configs) > 0 {
 		loadStart := time.Now()
-		metas, mcpDefs, err := a.mcp.LoadTools(ctx, configs)
+		metas, mcpDefs, failures := a.mcp.LoadTools(ctx, configs)
 		logging.Span("mcp_load_tools", loadStart)
-		if err != nil {
-			return nil, nil, err
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
 		}
+		warnings = failures
 		for _, def := range mcpDefs {
 			name, _ := def["name"].(string)
 			description, _ := def["description"].(string)
@@ -288,7 +295,7 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 		nameLen := len(def.Name)
 		if nameLen > constants.MaxToolNameLen {
 			logging.Warn("tool_name_too_long", "name", def.Name, "len", nameLen)
-			return nil, nil, fmt.Errorf("tool name is too long: %s (len=%d, max=%d)", def.Name, nameLen, constants.MaxToolNameLen)
+			return nil, nil, nil, fmt.Errorf("tool name is too long: %s (len=%d, max=%d)", def.Name, nameLen, constants.MaxToolNameLen)
 		}
 	}
 	sort.Slice(defs, func(i, j int) bool {
@@ -297,8 +304,10 @@ func (a *AgentService) buildRuntimeToolDefs(ctx context.Context, configs []domai
 		}
 		return defs[i].Name < defs[j].Name
 	})
-	a.setCachedToolDefs(cacheKey, defs, metaByFunc)
-	return defs, metaByFunc, nil
+	if cacheable {
+		a.setCachedToolDefs(cacheKey, defs, metaByFunc)
+	}
+	return defs, metaByFunc, warnings, nil
 }
 
 func requireExplicitPathForWebFileSearch(defs []llmsvc.ToolDef) []llmsvc.ToolDef {
@@ -447,9 +456,15 @@ func (a *AgentService) RunAgentLoop(
 	browserAvailable := opts.allowBrowser && opts.Depth == 0 &&
 		scope.Source != "background" && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceWeb &&
 		!constants.IsMessagePlatformSessionID(sessionID) && a.browserAvailable()
-	toolDefs, mcpToolMeta, err := a.buildRuntimeToolDefs(ctx, mcpConfigs, opts.Depth, browserAvailable)
+	if a.mcp != nil && len(mcpConfigs) == 0 {
+		a.mcp.Reconcile(nil)
+	}
+	toolDefs, mcpToolMeta, mcpWarnings, err := a.buildRuntimeToolDefs(ctx, mcpConfigs, opts.Depth, browserAvailable)
 	if err != nil {
-		return "", fmt.Errorf("failed to load MCP tools: %w", err)
+		return "", fmt.Errorf("failed to build tool definitions: %w", err)
+	}
+	if len(mcpWarnings) > 0 && callbacks.OnMCPWarning != nil {
+		_ = callbacks.OnMCPWarning(mcpWarnings)
 	}
 
 	if opts.Depth > 0 && opts.ContextRun == nil && opts.PlanMode {
@@ -502,6 +517,11 @@ func (a *AgentService) RunAgentLoop(
 		toolDefs = append(toolDefs, planTools...)
 	}
 	toolDefs, unavailableTools := contextRun.PinTools(toolDefs)
+	if len(mcpWarnings) > 0 {
+		toolDefs = slices.DeleteFunc(toolDefs, func(def llmsvc.ToolDef) bool {
+			return unavailableTools[def.Name] && strings.HasPrefix(def.Name, "mcp_")
+		})
+	}
 	if !browserAvailable {
 		toolDefs = filterToolDefsByToolName(toolDefs, "browser")
 	}

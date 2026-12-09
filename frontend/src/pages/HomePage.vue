@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, toRef, watch } from 'v
 import { useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { apiClient } from '@/api/client'
-import { CalendarClock, Download, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2 } from 'lucide-vue-next'
+import { CalendarClock, Download, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2, TriangleAlert, X } from 'lucide-vue-next'
 
 import QuestionAnswerDrawer from '@/components/chat/QuestionAnswerDrawer.vue'
 import TodoPanel from '@/components/chat/TodoPanel.vue'
@@ -1092,6 +1092,23 @@ onUnmounted(() => {
             class="composer-footer px-4 py-3"
           >
             <div class="max-w-[760px] mx-auto">
+              <aside v-if="store.mcpWarnings.length" class="mcp-chat-warning mb-2 flex items-start gap-2 rounded-lg px-3 py-2">
+                <TriangleAlert :size="15" class="mt-0.5 shrink-0" aria-hidden="true" />
+                <div class="min-w-0 flex-1" role="status">
+                  <div class="font-medium">{{ t('mcpChatWarning') }}</div>
+                  <ul class="mcp-chat-warning-reasons mt-1">
+                    <li v-for="warning in store.mcpWarnings" :key="warning.configId">
+                      <span class="font-medium">{{ warning.serverName }}</span> · {{ warning.error }}
+                    </li>
+                  </ul>
+                  <button type="button" class="mt-1 cursor-pointer underline" @click="openSettings('mcp')">
+                    {{ t('mcpOpenSettings') }}
+                  </button>
+                </div>
+                <button type="button" class="shrink-0 cursor-pointer p-0.5" :aria-label="t('mcpDismissWarning')" @click="store.dismissMCPWarning()">
+                  <X :size="14" aria-hidden="true" />
+                </button>
+              </aside>
               <ChatComposer
                 ref="composerRef"
                 v-model="composer.inputValue"
@@ -1303,6 +1320,20 @@ onUnmounted(() => {
 
 <style>
 @import './home-page.css';
+
+.mcp-chat-warning {
+  background: color-mix(in srgb, var(--color-warning) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 22%, transparent);
+  color: var(--color-warning);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.mcp-chat-warning-reasons {
+  max-height: 6rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 
 .chat-drop-overlay {
   position: absolute;

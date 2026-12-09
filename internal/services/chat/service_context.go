@@ -168,7 +168,7 @@ func (s *ChatService) buildContextMessagesDetailed(ctx context.Context, sessionI
 		meterConfig = *compression.meterConfig
 	} else if s.agent != nil {
 		// Built-in definitions can be read without connecting to MCP or invoking a model.
-		meterTools, _, err = s.agent.buildRuntimeToolDefs(ctx, nil, 0, false)
+		meterTools, _, _, err = s.agent.buildRuntimeToolDefs(ctx, nil, 0, false)
 		if err != nil {
 			return contextBuildResult{}, err
 		}

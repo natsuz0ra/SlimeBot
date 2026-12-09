@@ -17,7 +17,7 @@ func TestBuildRuntimeToolDefs_IncludesRunSubagentAtDepth0Only(t *testing.T) {
 	ctx := context.Background()
 	agent := NewAgentService(nil, nil, nil)
 
-	defs0, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
+	defs0, _, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
 	if err != nil {
 		t.Fatalf("depth 0: %v", err)
 	}
@@ -25,7 +25,7 @@ func TestBuildRuntimeToolDefs_IncludesRunSubagentAtDepth0Only(t *testing.T) {
 		t.Fatal("expected run_subagent in defs at depth 0")
 	}
 
-	defs1, _, err := agent.buildRuntimeToolDefs(ctx, nil, 1, false)
+	defs1, _, _, err := agent.buildRuntimeToolDefs(ctx, nil, 1, false)
 	if err != nil {
 		t.Fatalf("depth 1: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestBuildRuntimeToolDefs_ExposesSpecialToolsOnlyWithStableNames(t *testing.
 	ctx := context.Background()
 	agent := NewAgentService(nil, nil, nil)
 
-	defs, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
+	defs, _, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
 	if err != nil {
 		t.Fatalf("buildRuntimeToolDefs failed: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestBuildRuntimeToolDefs_ExposesActivateSkillOnlyWhenSkillsExist(t *testing
 	ctx := context.Background()
 
 	withoutSkills := NewAgentService(nil, nil, nil)
-	defs, _, err := withoutSkills.buildRuntimeToolDefs(ctx, nil, 0, false)
+	defs, _, _, err := withoutSkills.buildRuntimeToolDefs(ctx, nil, 0, false)
 	if err != nil {
 		t.Fatalf("buildRuntimeToolDefs without skills failed: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestBuildRuntimeToolDefs_ExposesActivateSkillOnlyWhenSkillsExist(t *testing
 	writeChatToolSkill(t, root, "alpha", "Alpha skill", "Alpha body")
 	runtime := skillsvc.NewSkillRuntimeService(skillsvc.NewFileSystemSkillStore(root), root)
 	withSkills := NewAgentService(nil, nil, runtime)
-	defs, _, err = withSkills.buildRuntimeToolDefs(ctx, nil, 0, false)
+	defs, _, _, err = withSkills.buildRuntimeToolDefs(ctx, nil, 0, false)
 	if err != nil {
 		t.Fatalf("buildRuntimeToolDefs with skills failed: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestBuildRuntimeToolDefs_ExposesActivateSkillOnlyWhenSkillsExist(t *testing
 func TestBuildRuntimeToolDefsIncludesHiddenBuiltinAndResource(t *testing.T) {
 	root := t.TempDir()
 	runtime := skillsvc.NewSkillRuntimeServiceWithOptions(skillsvc.NewFileSystemSkillStore(root), root, skillsvc.SkillRuntimeOptions{IncludeBuiltin: true})
-	defs, _, err := NewAgentService(nil, nil, runtime).buildRuntimeToolDefs(t.Context(), nil, 0, false)
+	defs, _, _, err := NewAgentService(nil, nil, runtime).buildRuntimeToolDefs(t.Context(), nil, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestBuildRuntimeToolDefs_DoesNotExposeSearchMemory(t *testing.T) {
 	ctx := context.Background()
 	agent := NewAgentService(nil, nil, nil)
 
-	defs, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
+	defs, _, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
 	if err != nil {
 		t.Fatalf("buildRuntimeToolDefs failed: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestBuildRuntimeToolDefs_ExposesTodoUpdateAliasOnly(t *testing.T) {
 	ctx := context.Background()
 	agent := NewAgentService(nil, nil, nil)
 
-	defs, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
+	defs, _, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
 	if err != nil {
 		t.Fatalf("buildRuntimeToolDefs failed: %v", err)
 	}
@@ -205,7 +205,7 @@ func TestBuildRuntimeToolDefs_WebRequiresExplicitSearchPath(t *testing.T) {
 	ctx := constants.WithClientSurface(context.Background(), constants.ClientSurfaceWeb)
 	agent := NewAgentService(nil, nil, nil)
 
-	defs, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
+	defs, _, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
 	if err != nil {
 		t.Fatalf("buildRuntimeToolDefs failed: %v", err)
 	}

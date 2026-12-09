@@ -12,6 +12,23 @@ function initialState() {
   return createInitialState("http://localhost", "token", "C:/repo", "1.37.0");
 }
 
+test("MCP warnings survive turn completion outside the timeline and clear for the next turn", () => {
+  const warnings = [{ configId: "docs", serverName: "Docs", error: "connection closed" }];
+  const event = { type: "MCP_WARNING", warnings } as const;
+  const idle = initialState();
+  assert.equal(reducer(idle, event), idle);
+  const started = reducer(idle, { type: "STREAM_START", turnId: "turn-1" });
+  const noticed = reducer(started, event);
+  assert.deepEqual(noticed.mcpWarnings, warnings);
+  assert.equal(noticed.timeline, started.timeline);
+  const streamed = reducer(noticed, { type: "STREAM_CHUNK", chunk: "Done." });
+  const done = reducer(streamed, { type: "STREAM_DONE", error: null });
+  assert.deepEqual(done.mcpWarnings, warnings);
+  assert.deepEqual(done.timeline.map(entry => entry.content), ["Done."]);
+  assert.deepEqual(reducer(done, { type: "STREAM_START", turnId: "turn-2" }).mcpWarnings, []);
+  assert.deepEqual(reducer(done, { type: "RESET_SESSION" }).mcpWarnings, []);
+});
+
 test("model retries show only during an active turn and clear on resumed output or stop", () => {
   const retry = { attempt: 2, maxAttempts: 5, delayMs: 2000, reason: "HTTP 429 Rate Limit" };
   const event = { type: "MODEL_RETRY", retry } as const;

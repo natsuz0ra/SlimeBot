@@ -9,6 +9,7 @@ import (
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 	"slimebot/internal/logging"
+	"slimebot/internal/mcp"
 	"strings"
 	"sync"
 	"time"
@@ -608,6 +609,9 @@ func (w *Controller) buildCallbacks(
 				*firstChunkSentAt = now()
 			}
 			return emit(&wsOutChunk{wsSessionEvent{"chunk", sessionID}, chunk})
+		},
+		OnMCPWarning: func(warnings []mcp.LoadWarning) error {
+			return emit(wsMCPWarning{wsSessionEvent: wsSessionEvent{"mcp_warning", sessionID}, Warnings: warnings})
 		},
 		OnModelRetry: func(event chatsvc.ModelRetryEvent) error {
 			return emit(wsModelRetry{

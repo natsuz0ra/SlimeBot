@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strings"
 	"sync/atomic"
-	"time"
 )
 
 type httpClient struct {
@@ -21,15 +20,11 @@ type httpClient struct {
 
 // newHTTPClient builds an HTTP transport client from server config.
 func newHTTPClient(cfg *ServerConfig) Client {
-	timeoutSec := cfg.Timeout
-	if timeoutSec <= 0 {
-		timeoutSec = 30
-	}
 	return &httpClient{
 		url:     strings.TrimSpace(cfg.URL),
 		headers: cfg.Headers,
 		httpClient: &http.Client{
-			Timeout: time.Duration(timeoutSec) * time.Second,
+			Timeout: cfg.requestTimeout(),
 		},
 	}
 }

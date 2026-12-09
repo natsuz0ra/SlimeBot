@@ -158,6 +158,14 @@ export interface MCPConfig {
   isEnabled: boolean
   createdAt?: string
   updatedAt?: string
+  runtimeStatus?: MCPRuntimeStatus
+}
+
+export interface MCPRuntimeStatus {
+  status: 'ok' | 'error'
+  error?: string
+  checkedAt: string
+  toolCount: number
 }
 
 export type MCPToolLoadStatus = 'loaded' | 'error' | 'disabled'

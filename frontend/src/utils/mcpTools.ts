@@ -1,9 +1,10 @@
-import type { MCPToolItem, MCPToolListResponse } from '@/types/settings'
+import type { MCPRuntimeStatus, MCPToolItem } from '@/types/settings'
 
 export type MCPToolsBadgeTone = 'ok' | 'warn' | 'muted'
 
 export interface MCPToolsBadge {
   label: string
+  count?: number
   tone: MCPToolsBadgeTone
 }
 
@@ -16,23 +17,12 @@ export function formatMCPToolParameters(tool: Pick<MCPToolItem, 'parameterCount'
   return `${count} · 必填 ${requiredParameters.join(', ')}`
 }
 
-export function getMCPToolsBadge(enabled: boolean, loading: boolean, response?: MCPToolListResponse): MCPToolsBadge {
-  if (!enabled) {
-    return { label: '不加载 tools', tone: 'muted' }
-  }
-  if (loading) {
-    return { label: '加载中', tone: 'muted' }
-  }
-  if (!response) {
-    return { label: '未加载 tools', tone: 'muted' }
-  }
-  if (response.status === 'error') {
-    return { label: 'tools 加载失败', tone: 'warn' }
-  }
-  if (response.status === 'disabled') {
-    return { label: '不加载 tools', tone: 'muted' }
-  }
-  return { label: `${response.toolCount} tools`, tone: 'ok' }
+export function getMCPToolsBadge(enabled: boolean, loading: boolean, status?: MCPRuntimeStatus): MCPToolsBadge {
+  if (!enabled) return { label: 'mcpToolsDisabled', tone: 'muted' }
+  if (status?.status === 'error') return { label: 'mcpToolsUnavailable', tone: 'warn' }
+  if (loading) return { label: 'mcpToolsChecking', tone: 'muted' }
+  if (!status) return { label: 'mcpToolsUnchecked', tone: 'muted' }
+  return { label: 'mcpToolsCount', count: status.toolCount, tone: 'ok' }
 }
 
 export function filterMCPTools(tools: MCPToolItem[], query: string) {

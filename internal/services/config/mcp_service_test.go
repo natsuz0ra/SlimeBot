@@ -36,12 +36,54 @@ type mcpToolsLoaderStub struct {
 	calls int
 }
 
+func (s *mcpToolsLoaderStub) Status(domain.MCPConfig) (mcp.ServerStatus, bool) {
+	return mcp.ServerStatus{}, false
+}
+
+func (s *mcpToolsLoaderStub) Invalidate(string) {}
+
+func (s *mcpToolsLoaderStub) Reconcile([]domain.MCPConfig) {}
+
 func (s *mcpToolsLoaderStub) ListToolsForConfig(ctx context.Context, item domain.MCPConfig) ([]mcp.ToolMeta, []mcp.Tool, error) {
 	s.calls++
 	if s.err != nil {
 		return nil, nil, s.err
 	}
 	return s.metas, s.tools, nil
+}
+
+func TestMCPConfigMutationsClearRuntimeStatus(t *testing.T) {
+	item := domain.MCPConfig{ID: "docs", Name: "Docs", Config: `{"command":" "}`, IsEnabled: true}
+	manager := mcp.NewManager()
+	t.Cleanup(manager.CloseAll)
+	service := NewMCPConfigServiceWithTools(&mcpStoreStub{items: []domain.MCPConfig{item}}, manager)
+	for _, change := range []struct {
+		name   string
+		mutate func(context.Context) error
+	}{
+		{"update", func(ctx context.Context) error {
+			return service.Update(ctx, item.ID, MCPConfigInput{Name: item.Name, Config: item.Config, IsEnabled: false})
+		}},
+		{"delete", func(ctx context.Context) error { return service.Delete(ctx, item.ID) }},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			ctx := t.Context()
+			response, err := service.GetTools(ctx, item.ID)
+			if err != nil || response.Status != MCPToolStatusError {
+				t.Fatalf("expected failed check, got %+v, %v", response, err)
+			}
+			items, err := service.List(ctx)
+			if err != nil || len(items) != 1 || items[0].RuntimeStatus == nil || items[0].RuntimeStatus.Error != response.Error {
+				t.Fatalf("expected cached error, got %+v, %v", items, err)
+			}
+			if err := change.mutate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := manager.Status(item); ok {
+				t.Fatal("configuration mutation left a stale status")
+			}
+		})
+	}
 }
 
 func TestGetToolsReturnsDisabledWithoutLoading(t *testing.T) {

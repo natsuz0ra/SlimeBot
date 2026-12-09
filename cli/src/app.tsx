@@ -1531,6 +1531,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
             entries={state.timeline}
             streaming={state.streaming}
             modelRetry={state.modelRetries.at(-1)}
+            mcpWarnings={state.mcpWarnings}
             liveAssistant={state.liveAssistant}
             maxWidth={width}
             compact={state.compact}

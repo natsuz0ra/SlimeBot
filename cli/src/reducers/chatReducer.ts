@@ -15,6 +15,7 @@ const SOCKET_INTERRUPTION = "WebSocket connection interrupted.";
 function clearTurnStats() {
   return {
     modelRetries: [],
+    mcpWarnings: [],
     turnId: undefined,
     disconnectedTurn: undefined,
     turnStartedAt: undefined,
@@ -219,6 +220,8 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
     }
   }
   switch (action.type) {
+    case "MCP_WARNING":
+      return state.streaming ? { ...state, mcpWarnings: action.warnings } : state;
     case "MODEL_RETRY":
       if (!state.streaming) return state;
       return {
@@ -241,6 +244,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         ...state,
         timeline,
         turnId: action.turnId,
+        mcpWarnings: [],
         disconnectedTurn: undefined,
         streaming: true,
         assistantWaiting: true,
@@ -302,6 +306,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         planGenerating: false,
         planReceived: false,
         ...clearTurnStats(),
+        mcpWarnings: disconnected ? [] : state.mcpWarnings,
         ...(disconnected ? {
           disconnectedTurn: state.turnId ? { id: state.turnId, timelineStart: state.turnTimelineStart } : state.disconnectedTurn,
           ...clearPendingApprovals(),

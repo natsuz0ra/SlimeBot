@@ -55,6 +55,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const waiting = ref(false)
   const streamingStarted = ref(false)
   const modelRetries = ref<ChatRuntimeState['modelRetries']>([])
+  const mcpWarnings = ref<ChatRuntimeState['mcpWarnings']>([])
   const modelRetry = computed(() => modelRetries.value[modelRetries.value.length - 1] ?? null)
   const hasMoreHistory = ref(false)
   const loadingOlderHistory = ref(false)
@@ -140,6 +141,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     replyBatches.value = []
     currentBatchId.value = ''
     modelRetries.value = []
+    mcpWarnings.value = []
     assistantErrorIds.value.clear()
     failedUserMessageIds.value.clear()
     pendingQuestions.value = null
@@ -443,6 +445,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       waiting: waiting.value,
       streamingStarted: streamingStarted.value,
       modelRetries: modelRetries.value,
+      mcpWarnings: mcpWarnings.value,
       planGenerating: planGenerating.value,
       assistantErrorIds: assistantErrorIds.value,
       failedUserMessageIds: failedUserMessageIds.value,
@@ -460,6 +463,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     if (waiting.value !== next.waiting) waiting.value = next.waiting
     if (streamingStarted.value !== next.streamingStarted) streamingStarted.value = next.streamingStarted
     if (modelRetries.value !== next.modelRetries) modelRetries.value = next.modelRetries
+    if (mcpWarnings.value !== next.mcpWarnings) mcpWarnings.value = next.mcpWarnings
     if (planGenerating.value !== next.planGenerating) planGenerating.value = next.planGenerating
     if (assistantErrorIds.value !== next.assistantErrorIds) assistantErrorIds.value = next.assistantErrorIds
     if (failedUserMessageIds.value !== next.failedUserMessageIds) failedUserMessageIds.value = next.failedUserMessageIds
@@ -508,6 +512,9 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         clearPromptSuggestion()
         if (!reuseBatchId) clearRuntimeTodos()
         if (meta?.turnId) turnBatches.set(meta.turnId, currentBatchId.value)
+      },
+      onMCPWarning: (warnings, sessionId) => {
+        if (sessionId === currentSessionId.value) applyRuntimeEvent({ type: 'mcp_warning', warnings })
       },
       onModelRetry: (data, sessionId) => {
         if (sessionId === currentSessionId.value) applyRuntimeEvent({ type: 'model_retry', data })
@@ -740,7 +747,8 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   return {
-    sessionId: currentSessionId, ws, connectSocket, closeSocket, connectionRequested, modelRetry,
+    sessionId: currentSessionId, ws, connectSocket, closeSocket, connectionRequested, modelRetry, mcpWarnings,
+    dismissMCPWarning: () => applyRuntimeEvent({ type: 'dismiss_mcp_warning' }),
     messages, learnedSkills, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, contextCompactionActivities, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
     resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,

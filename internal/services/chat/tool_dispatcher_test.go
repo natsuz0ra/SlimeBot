@@ -66,7 +66,7 @@ func TestSessionSearchRuntimeWiringInPlanMode(t *testing.T) {
 			deps.SessionSearch = repo
 		}
 		agent := NewChatServiceWithDeps(deps).agent
-		definitions, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
+		definitions, _, _, err := agent.buildRuntimeToolDefs(ctx, nil, 0, false)
 		if err != nil {
 			t.Fatal(err)
 		}

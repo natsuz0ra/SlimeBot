@@ -1,4 +1,4 @@
-import type { RuntimeTodoItem, ContextUsageData as ContextUsage, ModelRetryData } from "../../shared/chat-protocol/dispatch.js";
+import type { RuntimeTodoItem, ContextUsageData as ContextUsage, MCPWarning, ModelRetryData } from "../../shared/chat-protocol/dispatch.js";
 import type { ToolCallStatus } from "../../shared/chat-protocol/events.js";
 
 import type { ApprovalMode, QAAnswer, QAQuestion, ThinkingCapability, ThinkingLevel } from "./types/uiTypes.js";
@@ -603,6 +603,7 @@ export interface AppState {
   historyCursor?: { createdAt: string; seq: number };
   streaming: boolean;
   modelRetries: ModelRetryData[];
+  mcpWarnings: MCPWarning[];
   assistantWaiting: boolean;
   liveAssistant: string;
   compact: boolean;
@@ -734,6 +735,7 @@ export type AppAction =
   | { type: "STREAM_CHUNK"; chunk: string }
   | { type: "STREAM_STOPPING" }
   | { type: "MODEL_RETRY"; retry: ModelRetryData }
+  | { type: "MCP_WARNING"; warnings: MCPWarning[] }
   | { type: "STREAM_DONE"; error: string | null; finishedAt?: number; durationMs?: number; isInterrupted?: boolean }
   | { type: "SOCKET_DISCONNECTED" }
   | { type: "CONTEXT_USAGE"; usage: ContextUsage }

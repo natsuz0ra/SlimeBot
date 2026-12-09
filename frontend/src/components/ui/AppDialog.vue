@@ -206,7 +206,7 @@ onUnmounted(() => {
                 :disabled="confirmLoading"
                 @click="onConfirm"
               >
-                <LoadingSpinner v-if="confirmLoading" size-class="w-3.5 h-3.5" />
+                <LoadingSpinner v-if="confirmLoading" size-class="w-3.5 h-3.5" tone="current" />
                 {{ resolvedConfirmText }}
               </button>
             </slot>

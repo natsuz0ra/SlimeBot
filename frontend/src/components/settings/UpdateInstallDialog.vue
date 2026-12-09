@@ -101,7 +101,7 @@ async function installUpdate() {
         :aria-busy="submitting"
         @click="installUpdate"
       >
-        <LoadingSpinner v-if="submitting" size-class="w-3.5 h-3.5" />
+        <LoadingSpinner v-if="submitting" size-class="w-3.5 h-3.5" tone="current" />
         {{ t(submitting ? 'updateStartingInstaller' : 'updateConfirmInstall') }}
       </button>
     </template>

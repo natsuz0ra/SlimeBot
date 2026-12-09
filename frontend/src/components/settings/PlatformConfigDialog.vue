@@ -379,7 +379,7 @@ async function testConnection() {
               {{ t('cancel') }}
             </button>
             <button type="button" class="btn-primary action-btn settings-action-text config-button" :disabled="saving" @click="save">
-              <LoadingSpinner v-if="saving" size-class="w-3.5 h-3.5" />
+              <LoadingSpinner v-if="saving" size-class="w-3.5 h-3.5" tone="current" />
               {{ t('save') }}
             </button>
           </div>

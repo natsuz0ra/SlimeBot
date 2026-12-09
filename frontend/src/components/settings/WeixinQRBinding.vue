@@ -95,7 +95,7 @@ async function start() {
       :disabled="state === 'start'"
       @click="start"
     >
-      <LoadingSpinner v-if="state === 'start'" size-class="w-4 h-4" />
+      <LoadingSpinner v-if="state === 'start'" size-class="w-4 h-4" tone="current" />
       <QrCode v-else :size="16" :stroke-width="1.75" aria-hidden="true" />
       {{ t(state === 'idle' ? 'platformGateway.qrBind' : 'platformGateway.qrRetry') }}
     </button>

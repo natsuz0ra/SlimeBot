@@ -359,7 +359,7 @@ onMounted(() => {
               type="button" class="btn-primary basic-button"
               :disabled="Boolean(cliAction) || cliStatus.status === 'relocate_required'" @click="manageCLI('install')"
             >
-              <LoadingSpinner v-if="cliAction === 'install'" size-class="w-3.5 h-3.5" aria-hidden="true" />
+              <LoadingSpinner v-if="cliAction === 'install'" size-class="w-3.5 h-3.5" tone="current" aria-hidden="true" />
               {{ t(cliStatus.status === 'stale' ? 'basicCliRepair' : 'basicCliInstall') }}
             </button>
             <button

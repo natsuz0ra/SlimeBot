@@ -44,19 +44,23 @@ test('agent reveal opens only the selected browser session and removes its liste
   assert.equal(subscribeBrowserReveal(undefined, () => session, () => assert.fail()), undefined)
 })
 
-test('background task bar uses its original tint while the popover matches the composer', () => {
+test('background task bar uses a frosted composer surface and expands upward as a unified drawer', () => {
   const tasks = readFileSync(new URL('../src/components/chat/BackgroundTasksBar.vue', import.meta.url), 'utf8')
   const composer = readFileSync(new URL('../src/components/chat/ChatComposer.vue', import.meta.url), 'utf8')
-  const popover = tasks.match(/\.bg-tasks-popover\s*\{([^}]+)\}/)?.[1] ?? ''
-  assert.match(tasks, /\.bg-tasks-bar\s*\{[^}]*background: var\(--primary-alpha-05\)/)
+  const bar = tasks.match(/\.bg-tasks-bar\s*\{([^}]+)\}/)?.[1] ?? ''
+  assert.match(tasks, /\.bg-tasks-header\s*\{[^}]*background: var\(--primary-alpha-05\)/)
   assert.doesNotMatch(tasks, /<Terminal\b/)
   for (const rule of ['background: var(--glass-composer)', 'backdrop-filter: blur(20px) saturate(125%)']) {
-    assert.ok(popover.includes(rule))
+    assert.ok(bar.includes(rule))
     assert.ok(composer.includes(rule))
   }
-  assert.match(popover, /box-shadow: 0 5px 16px rgb\(0 0 0 \/ 12%\)/)
+  assert.match(bar, /position:\s*absolute/)
+  assert.match(bar, /bottom:\s*0/)
+  assert.match(tasks, /\.bg-tasks-bar\.is-open\s*\{[^}]*box-shadow: 0 -6px 20px rgb\(0 0 0 \/ 12%\)/)
+  assert.match(tasks, /\.bg-tasks-drawer\s*\{[^}]*grid-template-rows:\s*0fr/)
+  assert.match(tasks, /\.bg-tasks-bar\.is-open \.bg-tasks-drawer\s*\{[^}]*grid-template-rows:\s*1fr/)
   assert.match(tasks, /:focus-visible\s*\{/)
-  assert.match(tasks, /v-if="open"\s+class="bg-tasks-popover/)
+  assert.match(tasks, /:class="\{\s*'is-open bg-tasks-popover': open\s*\}"/)
 })
 test('clicking the same agent inspector target toggles it closed', () => {
   assert.equal(shouldToggleCloseAgentInspector(

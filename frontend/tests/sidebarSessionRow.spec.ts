@@ -74,7 +74,7 @@ it('shows the same compact time on normal and pinned sessions without a pin icon
   expect(container.querySelector('.lucide-pin')).toBeNull()
 })
 
-it('keeps the time alongside unread and running indicators', async () => {
+it('keeps the time alongside unread indicators and places the running spinner in the activity slot', async () => {
   const { container } = mount([{ id: 'chat', name: 'Chat', updatedAt }])
   store.unreadSessionIds.add('chat')
   await nextTick()
@@ -83,9 +83,9 @@ it('keeps the time alongside unread and running indicators', async () => {
 
   store.runningSessionIds.add('chat')
   await nextTick()
-  expect(container.querySelector('[aria-label="Running"] .session-running-spinner')).not.toBeNull()
+  expect(container.querySelector('.session-activity [aria-label="Running"] .session-running-spinner')).not.toBeNull()
   expect(container.querySelector('.session-unread-dot')).toBeNull()
-  expect(container.querySelector('time')?.textContent).toBe('5m')
+  expect(container.querySelector('time')).toBeNull()
 })
 
 it('updates the displayed time with changes to the session and locale', async () => {

@@ -46,17 +46,25 @@ function openContextMenu(event: MouseEvent) {
       <span v-if="active" class="session-active-indicator absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full" />
       <TruncationTooltip inherit-group :text="item.name" wrapper-class="min-w-0 flex-1" content-class="text-sm" />
       <span
-        v-if="running || unread"
+        v-if="unread && !running"
         class="flex h-4 w-4 shrink-0 items-center justify-center"
         role="img"
-        :aria-label="t(running ? 'sessionRunning' : 'sessionUnread')"
-        v-tooltip="t(running ? 'sessionRunning' : 'sessionUnread')"
+        :aria-label="t('sessionUnread')"
+        v-tooltip="t('sessionUnread')"
       >
-        <LoadingSpinner v-if="running" size-class="w-3.5 h-3.5" class="session-running-spinner" aria-hidden="true" />
-        <span v-else class="session-unread-dot h-1.5 w-1.5 rounded-full" />
+        <span class="session-unread-dot h-1.5 w-1.5 rounded-full" />
       </span>
-      <span v-if="relativeTime || hasMenu" class="session-activity shrink-0 text-right">
-        <time v-if="relativeTime" :datetime="item.updatedAt" class="sb-text-muted whitespace-nowrap text-[11px] tabular-nums">{{ relativeTime }}</time>
+      <span v-if="running || relativeTime || hasMenu" class="session-activity inline-flex shrink-0 items-center justify-end text-right">
+        <span
+          v-if="running"
+          class="flex h-4 w-5 items-center justify-center"
+          role="img"
+          :aria-label="t('sessionRunning')"
+          v-tooltip="t('sessionRunning')"
+        >
+          <LoadingSpinner size-class="w-3.5 h-3.5" class="session-running-spinner" aria-hidden="true" />
+        </span>
+        <time v-else-if="relativeTime" :datetime="item.updatedAt" class="sb-text-muted whitespace-nowrap text-[11px] tabular-nums">{{ relativeTime }}</time>
       </span>
     </button>
     <button

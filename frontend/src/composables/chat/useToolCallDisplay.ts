@@ -7,7 +7,20 @@ type Translate = (key: string) => string
 
 export function getToolCallIcon(toolName: string) {
   if (toolName === 'exec') return mdiConsoleLine
-  if (toolName === 'run_subagent') return mdiSourceBranch
+  if (
+    toolName === 'run_subagent' ||
+    toolName === 'spawn_agent' ||
+    toolName === 'send_message' ||
+    toolName === 'wait_agents' ||
+    toolName === 'wait_team' ||
+    toolName === 'list_agents' ||
+    toolName === 'interrupt_agent' ||
+    toolName === 'read_agent_result' ||
+    toolName === 'validate_artifact' ||
+    toolName === 'inspect_artifact' ||
+    toolName === 'integrate_artifact'
+  ) return mdiSourceBranch
+  if (toolName === 'team_task') return mdiFormatListChecks
   if (toolName === 'http_request' || toolName === 'web_search') return mdiWeb
   if (toolName === 'grep' || toolName === 'glob' || toolName === 'search_files') return mdiFileSearchOutline
   if (toolName === 'web_extract' || toolName === 'html_render') return mdiWebBox
@@ -37,6 +50,17 @@ export function getToolCallLabel(toolName: string, t: Translate) {
   if (toolName === 'process') return t('toolProcess')
   if (toolName === 'schedule') return t('toolSchedule')
   if (toolName === 'run_subagent') return t('toolRunSubagent')
+  if (toolName === 'spawn_agent') return t('toolSpawnAgent')
+  if (toolName === 'send_message') return t('toolSendAgentMessage')
+  if (toolName === 'wait_agents') return t('toolWaitAgents')
+  if (toolName === 'wait_team') return t('toolWaitTeam')
+  if (toolName === 'list_agents') return t('toolListAgents')
+  if (toolName === 'interrupt_agent') return t('toolInterruptAgent')
+  if (toolName === 'read_agent_result') return t('toolReadAgentResult')
+  if (toolName === 'team_task') return t('toolTeamTask')
+  if (toolName === 'validate_artifact') return t('toolValidateArtifact')
+  if (toolName === 'inspect_artifact') return t('toolInspectArtifact')
+  if (toolName === 'integrate_artifact') return t('toolIntegrateArtifact')
   if (toolName === 'ask_questions') return t('toolAskQuestions')
   if (toolName === 'file_read') return t('toolFileRead')
   if (toolName === 'file_edit') return t('toolFileEdit')

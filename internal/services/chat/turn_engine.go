@@ -231,7 +231,10 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 		allowBrowser:    state.session.Kind == domain.SessionKindChat && len(state.backgroundInput) == 0,
 		PlatformOrigin:  turn.request.PlatformOrigin,
 		Cooperative:     cooperative,
-		steering:        func() *turnInbox { v, _ := ctx.Value(turnInboxKey{}).(*turnInbox); return v }(),
+		steering: func() *turnInbox { v, _ := ctx.Value(turnInboxKey{}).(*turnInbox); return v }(),
+		onBackgroundWake: func(wake backgroundWake) bool {
+			return s.backgrounds().consumeWakeInTurn(sessionID, wake)
+		},
 		ApprovalMode:    approvalMode,
 		PlanMode:        planMode,
 		PlanComplete:    &planCompleted,

@@ -378,6 +378,9 @@ func TestBackgroundExecFlowsThroughAgentAndPersistsContinuation(t *testing.T) {
 	if err != nil || !strings.Contains(result.Answer, "background started") {
 		t.Fatalf("root turn: %v %v", result, err)
 	}
+	if strings.Contains(result.Answer, "background completed") {
+		return
+	}
 	deadline := time.After(8 * time.Second)
 	for {
 		select {
@@ -510,5 +513,243 @@ func TestSubscribeSessionEventsSkipsCompletedTasksAndStopTargetsSingleTask(t *te
 	other, err := s.GetBackgroundTask(context.Background(), "background:run-2")
 	if err != nil || other.Status != domain.BackgroundStatusRunning {
 		t.Fatalf("unrelated task should remain running, got %+v err=%v", other, err)
+	}
+}
+
+func TestBackgroundCompletionInjectsIntoActiveTurn(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	session, err := repo.CreateSession(ctx, "in-turn background")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := repo.CreateLLMConfig(ctx, domain.LLMConfig{
+		Name: "fake", Provider: llm.ProviderOpenAI, Model: "fake",
+		BaseURL: "http://fake.invalid", APIKey: "synthetic",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bgDone := make(chan struct{})
+	var mu sync.Mutex
+	var calls int
+	var lastMessages []llm.ChatMessage
+	p := &backgroundCaptureProvider{call: func(callCtx context.Context, messages []llm.ChatMessage) error {
+		mu.Lock()
+		calls++
+		call := calls
+		lastMessages = append([]llm.ChatMessage{}, messages...)
+		mu.Unlock()
+		if call == 1 {
+			observer, ok := tools.BackgroundObserverFromContext(callCtx)
+			if !ok {
+				return fmt.Errorf("missing background observer")
+			}
+			event := tools.ProcessCompletion{
+				ID: "proc-inline", Command: "go test ./...", Status: "completed",
+				Output: "all checks green", AutoWake: true,
+			}
+			observer.Started(event)
+			// Complete asynchronously while the same turn is still active.
+			go func() {
+				observer.Completed(event)
+				close(bgDone)
+			}()
+			select {
+			case <-bgDone:
+			case <-callCtx.Done():
+				return callCtx.Err()
+			}
+		}
+		return nil
+	}}
+	s := NewChatService(repo, repo, llm.NewFactory(p), nil, nil)
+	defer s.CloseBackground(ctx)
+
+	var toolStarts []ApprovalRequest
+	var toolResults []ToolCallResult
+	result, err := s.HandleChatStream(ctx, session.ID, "turn-inline", "启动后台检查", "", model.ID, nil, "off", false, "", "", AgentCallbacks{
+		OnToolCallStart: func(req ApprovalRequest) error {
+			toolStarts = append(toolStarts, req)
+			return nil
+		},
+		OnToolCallResult: func(res ToolCallResult) error {
+			toolResults = append(toolResults, res)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("HandleChatStream failed: %v", err)
+	}
+	waitBackgroundWorkers(t, s)
+
+	mu.Lock()
+	gotCalls := calls
+	gotMessages := lastMessages
+	mu.Unlock()
+	if gotCalls != 2 {
+		t.Fatalf("expected 2 model calls inside the same turn, got %d", gotCalls)
+	}
+	if len(gotMessages) == 0 || gotMessages[len(gotMessages)-1].Role != "tool" || gotMessages[len(gotMessages)-1].Content != "all checks green" {
+		t.Fatalf("injected background output missing from next iteration: %+v", gotMessages)
+	}
+	if len(toolStarts) != 1 || toolStarts[0].ModelFuncName != "process__status" {
+		t.Fatalf("expected 1 process__status tool start, got %+v", toolStarts)
+	}
+	if len(toolResults) != 1 || toolResults[0].Output != "all checks green" {
+		t.Fatalf("expected 1 process__status tool result, got %+v", toolResults)
+	}
+	if !strings.Contains(result.Answer, fmt.Sprintf(toolCallMarkerFmt, toolStarts[0].ToolCallID)) {
+		t.Fatalf("assistant answer missing tool call marker: %q", result.Answer)
+	}
+
+	// Verify everything was persisted into a single assistant turn (no extra continuation message).
+	messages, err := repo.ListAllSessionMessages(ctx, session.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistants := 0
+	var assistantID string
+	for _, msg := range messages {
+		if msg.Role == "assistant" {
+			assistants++
+			assistantID = msg.ID
+		}
+	}
+	if assistants != 1 {
+		t.Fatalf("expected 1 assistant message (in-turn injection), got %d", assistants)
+	}
+	records, err := repo.ListSessionToolCallRecordsByAssistantMessageIDs(ctx, session.ID, []string{assistantID})
+	if err != nil || len(records) != 1 || records[0].Output != "all checks green" {
+		t.Fatalf("persisted tool records = %+v, err=%v", records, err)
+	}
+	s.backgrounds().mu.Lock()
+	remaining := len(s.backgrounds().tasks[session.ID])
+	s.backgrounds().mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("expected 0 active background tasks after in-turn consumption, got %d", remaining)
+	}
+}
+
+func TestBackgroundCompletionInjectsIntoSubsequentActiveTurn(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	session, err := repo.CreateSession(ctx, "cross-turn background")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := repo.CreateLLMConfig(ctx, domain.LLMConfig{
+		Name: "fake", Provider: llm.ProviderOpenAI, Model: "fake",
+		BaseURL: "http://fake.invalid", APIKey: "synthetic",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var observer tools.BackgroundObserver
+	turn2Running := make(chan struct{})
+	releaseTurn2 := make(chan struct{})
+	var mu sync.Mutex
+	var calls int
+	var lastMessages []llm.ChatMessage
+
+	p := &backgroundCaptureProvider{call: func(callCtx context.Context, messages []llm.ChatMessage) error {
+		mu.Lock()
+		calls++
+		call := calls
+		lastMessages = append([]llm.ChatMessage{}, messages...)
+		mu.Unlock()
+		switch call {
+		case 1:
+			var ok bool
+			observer, ok = tools.BackgroundObserverFromContext(callCtx)
+			if !ok {
+				return fmt.Errorf("missing background observer")
+			}
+			observer.Started(tools.ProcessCompletion{
+				ID: "proc-cross", Command: "build", Status: "running", AutoWake: true,
+			})
+		case 2:
+			close(turn2Running)
+			select {
+			case <-releaseTurn2:
+			case <-callCtx.Done():
+				return callCtx.Err()
+			}
+		}
+		return nil
+	}}
+	s := NewChatService(repo, repo, llm.NewFactory(p), nil, nil)
+	defer s.CloseBackground(ctx)
+
+	// Turn 1 starts a background task and finishes while it is still running.
+	if _, err := s.HandleChatStream(ctx, session.ID, "turn-1", "开始后台构建", "", model.ID, nil, "off", false, "", "", AgentCallbacks{}); err != nil {
+		t.Fatalf("turn 1 failed: %v", err)
+	}
+
+	// Turn 2 starts; while Turn 2 is running, Turn 1's background task completes.
+	turn2Done := make(chan error, 1)
+	go func() {
+		_, err := s.HandleChatStream(ctx, session.ID, "turn-2", "顺便帮我看下配置", "", model.ID, nil, "off", false, "", "", AgentCallbacks{})
+		turn2Done <- err
+	}()
+	select {
+	case <-turn2Running:
+	case <-time.After(3 * time.Second):
+		t.Fatal("turn 2 did not start")
+	}
+	observer.Completed(tools.ProcessCompletion{
+		ID: "proc-cross", Command: "build", Status: "completed",
+		Output: "build succeeded", AutoWake: true,
+	})
+	close(releaseTurn2)
+	if err := <-turn2Done; err != nil {
+		t.Fatalf("turn 2 failed: %v", err)
+	}
+	waitBackgroundWorkers(t, s)
+
+	mu.Lock()
+	gotCalls := calls
+	gotMessages := lastMessages
+	mu.Unlock()
+	if gotCalls != 3 {
+		t.Fatalf("expected 3 total model calls (1 in turn1 + 2 in turn2), got %d", gotCalls)
+	}
+	if len(gotMessages) == 0 || gotMessages[len(gotMessages)-1].Role != "tool" || gotMessages[len(gotMessages)-1].Content != "build succeeded" {
+		t.Fatalf("cross-turn background output was not injected into turn 2: %+v", gotMessages)
+	}
+	messages, err := repo.ListAllSessionMessages(ctx, session.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistants := 0
+	for _, msg := range messages {
+		if msg.Role == "assistant" {
+			assistants++
+		}
+	}
+	if assistants != 2 {
+		t.Fatalf("expected 2 assistant messages (turn 1 + turn 2, no extra continuation turn), got %d", assistants)
+	}
+}
+
+func TestBackgroundUnconsumedWakeRequeuesOnTurnError(t *testing.T) {
+	p := &backgroundCaptureProvider{}
+	s, sid, model, ctx, end, delivered := backgroundFixture(t, p)
+	// Open the inbox so Completed enqueues into the active turn, then exit the
+	// turn without ever draining it (simulating a turn error or cancellation).
+	ctx.Value(turnInboxKey{}).(*turnInbox).open()
+	queueSyntheticBackground(t, s, sid, model, ctx)
+	end()
+	close(delivered)
+	waitBackgroundWorkers(t, s)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.count != 1 {
+		t.Fatalf("expected unconsumed wake to be requeued and executed, got %d provider calls", p.count)
+	}
+	if len(p.messages) == 0 || p.messages[len(p.messages)-1].Role != "tool" || !strings.Contains(p.messages[len(p.messages)-1].Content, "all tests passed") {
+		t.Fatalf("requeued completion output missing: %+v", p.messages)
 	}
 }

@@ -24,16 +24,17 @@ type SteeringMessage struct {
 }
 
 type turnInbox struct {
-	mu        sync.Mutex
-	id        string
-	closed    bool
-	ready     bool
-	pending   []SteeringMessage
-	accepted  map[string]SteeringMessage
-	changed   chan struct{}
-	finished  bool
-	delivered <-chan struct{}
-	done      chan struct{}
+	mu                sync.Mutex
+	id                string
+	closed            bool
+	ready             bool
+	pending           []SteeringMessage
+	pendingBackground []backgroundWake
+	accepted          map[string]SteeringMessage
+	changed           chan struct{}
+	finished          bool
+	delivered         <-chan struct{}
+	done              chan struct{}
 }
 type turnInboxKey struct{}
 
@@ -74,9 +75,14 @@ func (s *ChatService) beginTurn(ctx context.Context, sessionID, requestID string
 		}
 		inbox.finished = true
 		inbox.closed = true
+		unconsumed := inbox.pendingBackground
+		inbox.pendingBackground = nil
 		release()
 		close(inbox.done)
 		inbox.mu.Unlock()
+		if len(unconsumed) > 0 {
+			s.requeueBackgroundWakes(sessionID, unconsumed)
+		}
 		remove := func() { s.turnInboxes.CompareAndDelete(sessionID, inbox) }
 		if inbox.delivered == nil {
 			remove()
@@ -143,21 +149,42 @@ func (i *turnInbox) hasPending() bool {
 	return len(i.pending) > 0
 }
 
-// seal and acceptance share the same lock: every acknowledged message is either
-// consumed by the loop or remains persisted if the user cancels the turn.
-func (i *turnInbox) drain(seal bool) []SteeringMessage {
+func (i *turnInbox) enqueueBackground(wake backgroundWake) bool {
 	if i == nil {
-		return nil
+		return false
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.closed || !i.ready {
+		return false
+	}
+	i.pendingBackground = append(i.pendingBackground, wake)
+	return true
+}
+
+// seal and acceptance share the same lock: every acknowledged message or
+// background completion is either consumed by the loop or handled on exit.
+func (i *turnInbox) drainTurnInputs(seal bool) ([]SteeringMessage, []backgroundWake) {
+	if i == nil {
+		return nil, nil
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	items := i.pending
 	i.pending = nil
+	wakes := i.pendingBackground
+	i.pendingBackground = nil
 	if len(items) > 0 {
 		i.changed = make(chan struct{})
-	} else if seal {
+	}
+	if len(items) == 0 && len(wakes) == 0 && seal {
 		i.closed = true
 	}
+	return items, wakes
+}
+
+func (i *turnInbox) drain(seal bool) []SteeringMessage {
+	items, _ := i.drainTurnInputs(seal)
 	return items
 }
 

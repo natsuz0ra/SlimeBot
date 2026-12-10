@@ -549,6 +549,28 @@ func (a *AgentService) RunAgentLoop(
 		dispatcher.runtime.Browser = a.browser
 	}
 
+	appendBackgroundWakes := func(wakes []backgroundWake) error {
+		for _, wake := range wakes {
+			if opts.onBackgroundWake != nil && !opts.onBackgroundWake(wake) {
+				continue
+			}
+			_, msgs, request, completion := buildBackgroundCompletionInput(wake, opts.PlanMode)
+			if err := contextRun.Append(ctx, msgs...); err != nil {
+				return err
+			}
+			if callbacks.OnToolCallStart != nil {
+				if err := callbacks.OnToolCallStart(request); err != nil {
+					return err
+				}
+			}
+			if callbacks.OnToolCallResult != nil {
+				if err := callbacks.OnToolCallResult(completion); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	appendChanges := func(changes []SteeringMessage) error {
 		for _, change := range changes {
 			if err := contextRun.AppendSteering(ctx, change.MessageID, change.messageSeq, change.Content); err != nil {
@@ -561,6 +583,12 @@ func (a *AgentService) RunAgentLoop(
 			}
 		}
 		return nil
+	}
+	appendTurnInputs := func(changes []SteeringMessage, wakes []backgroundWake) error {
+		if err := appendBackgroundWakes(wakes); err != nil {
+			return err
+		}
+		return appendChanges(changes)
 	}
 	provider, err := a.providerFactory.ResolveProvider(modelConfig.Provider)
 	if err != nil {
@@ -591,8 +619,10 @@ func (a *AgentService) RunAgentLoop(
 			}
 		}
 
-		if err := appendChanges(opts.steering.drain(false)); err != nil {
-			return finalAnswer.String(), err
+		if changes, wakes := opts.steering.drainTurnInputs(false); len(changes) > 0 || len(wakes) > 0 {
+			if err := appendTurnInputs(changes, wakes); err != nil {
+				return finalAnswer.String(), err
+			}
 		}
 		prepared, prepareErr := contextRun.Prepare(ctx, modelConfig, toolDefs, false)
 		if prepareErr != nil {
@@ -818,8 +848,8 @@ func (a *AgentService) RunAgentLoop(
 					continue
 				}
 			}
-			if changes := opts.steering.drain(true); len(changes) > 0 {
-				if err := appendChanges(changes); err != nil {
+			if changes, wakes := opts.steering.drainTurnInputs(true); len(changes) > 0 || len(wakes) > 0 {
+				if err := appendTurnInputs(changes, wakes); err != nil {
 					return finalAnswer.String(), err
 				}
 				continue
@@ -835,9 +865,9 @@ func (a *AgentService) RunAgentLoop(
 		}
 		// If plan_complete was called, return immediately so the caller can save the plan.
 		if opts.PlanComplete != nil && *opts.PlanComplete {
-			if changes := opts.steering.drain(true); len(changes) > 0 {
+			if changes, wakes := opts.steering.drainTurnInputs(true); len(changes) > 0 || len(wakes) > 0 {
 				*opts.PlanComplete = false
-				if err := appendChanges(changes); err != nil {
+				if err := appendTurnInputs(changes, wakes); err != nil {
 					return finalAnswer.String(), err
 				}
 				continue

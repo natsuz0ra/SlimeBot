@@ -214,6 +214,7 @@ type AgentLoopOptions struct {
 	// It must not mutate the messages it receives; nil sends them unchanged.
 	PrepareWireMessages  func([]llmsvc.ChatMessage) []llmsvc.ChatMessage
 	steering             *turnInbox
+	onBackgroundWake     func(backgroundWake) bool
 	Depth                int
 	ApprovalMode         string
 	PlanMode             bool

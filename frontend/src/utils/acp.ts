@@ -22,10 +22,17 @@ export function composeEngineOptions(local: SelectOption[], external: ACPConfig[
   ]
 }
 
-export function chooseEngine(options: SelectOption[], selected: string | undefined, boundAgent: string | undefined, remembered: string | null) {
+export function chooseEngine(
+  options: SelectOption[],
+  selected: string | undefined,
+  boundAgent: string | undefined,
+  remembered: string | null,
+  fallbackRemembered?: string | null,
+) {
   if (selected && options.some(option => option.value === selected)) return selected
   if (boundAgent) return acpEngineId(boundAgent)
   if (remembered && options.some(option => option.value === remembered)) return remembered
+  if (fallbackRemembered && options.some(option => option.value === fallbackRemembered)) return fallbackRemembered
   return options[0]?.value || ''
 }
 

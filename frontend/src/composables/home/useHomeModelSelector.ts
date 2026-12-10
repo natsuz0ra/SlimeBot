@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { llmAPI } from '@/api/llm'
 import { acpAPI, type ACPConfig } from '@/api/acp'
+import { settingAPI } from '@/api/settings'
 import type { LLMConfig } from '@/types/settings'
 import { buildThinkingOptions, fixedThinkingLabel, normalizeThinkingLevel, selectThinkingLevel } from '@/utils/thinkingLevels'
 import { groupedModelOptions } from '@/utils/modelSelectOptions'
@@ -64,11 +65,27 @@ export function useHomeModelSelector() {
     return !!value && engineSelectOptions.value.some(option => option.value === value)
   }
 
+  function persistDefaultModel(modelId: string) {
+    if (!modelId || isACPEngine(modelId)) return
+    void settingAPI.update({ defaultModel: modelId }).catch(() => {})
+  }
+
   async function refreshModelOptions(useRemembered = false) {
-    const latestModels = await llmAPI.list().catch(() => modelOptions.value)
-    await loadACPConfigs()
+    const [latestModels, , persistedSettings] = await Promise.all([
+      llmAPI.list().catch(() => modelOptions.value),
+      loadACPConfigs(),
+      useRemembered ? settingAPI.get().catch(() => null) : Promise.resolve(null),
+    ])
     modelOptions.value = latestModels
-    const remembered = localStorage.getItem(MODEL_STORAGE_KEY)
+    const localRemembered = localStorage.getItem(MODEL_STORAGE_KEY)
+    const serverRemembered = persistedSettings?.defaultModel?.trim() || null
+    if (useRemembered && !localStorage.getItem(THINKING_STORAGE_KEY) && persistedSettings?.thinkingLevel) {
+      const normalized = normalizeThinkingLevel(persistedSettings.thinkingLevel)
+      if (normalized) {
+        preferredThinkingLevel.value = normalized
+        localStorage.setItem(THINKING_STORAGE_KEY, normalized)
+      }
+    }
     const bound = boundAgentId.value && enabledACPAgents.value.some(agent => agent.id === boundAgentId.value)
       ? boundAgentId.value
       : undefined
@@ -76,15 +93,20 @@ export function useHomeModelSelector() {
       engineSelectOptions.value,
       isSelectableEngine(selectedModelId.value) ? selectedModelId.value : undefined,
       bound,
-      useRemembered && isSelectableEngine(remembered) ? remembered : null,
+      useRemembered && isSelectableEngine(localRemembered) ? localRemembered : null,
+      useRemembered && isSelectableEngine(serverRemembered) ? serverRemembered : null,
     )
     selectedModelId.value = next
     syncModelToLocal(next)
+    if (useRemembered && persistedSettings !== null && !serverRemembered && localRemembered && next === localRemembered) {
+      persistDefaultModel(next)
+    }
   }
 
   async function onModelChange(modelId: string) {
     selectedModelId.value = modelId
     syncModelToLocal(modelId)
+    persistDefaultModel(modelId)
   }
 
   function applySessionAgent(agentId?: string, existingSession = false) {
@@ -106,6 +128,7 @@ export function useHomeModelSelector() {
   function onThinkingLevelChange(level: string) {
     preferredThinkingLevel.value = selectThinkingLevel(level, thinkingCapability.value)
     localStorage.setItem(THINKING_STORAGE_KEY, preferredThinkingLevel.value)
+    void settingAPI.update({ thinkingLevel: preferredThinkingLevel.value }).catch(() => {})
   }
 
   const subagentModelSelectOptions = computed(() => [

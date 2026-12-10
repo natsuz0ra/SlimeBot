@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 
@@ -19,6 +20,7 @@ import (
 )
 
 const intents = (1 << 25) | (1 << 30) | (1 << 12) | (1 << 26)
+const codeTokenExpiredOrMissing = 11244
 
 type config struct {
 	AppID, ClientSecret string
@@ -326,7 +328,32 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 	} else {
 		chunks = platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, false))
 	}
-	return platforms.SendTextChunks(chunks, func(chunk string) error {
+	var sendPlain func(string) error
+	sendPlain = func(chunk string) error {
+		err := a.deliver(ctx, path, replyPayload(chunk, r, v2))
+		var rejection *platforms.PlatformResponseError
+		if !errors.As(err, &rejection) {
+			return err
+		}
+		if isLinkRejection(rejection) {
+			defanged := defangLinks(chunk)
+			if defanged != chunk {
+				logging.Warn("qqbot_message_link_rejected", "chat_id", chat, "http_status", int(rejection.Status),
+					"provider_code", rejection.Code, "provider_message", rejection.BodySnippet)
+				chunk = defanged
+				err = a.deliver(ctx, path, replyPayload(chunk, r, v2))
+				if !errors.As(err, &rejection) {
+					return err
+				}
+			}
+		}
+		if isLengthRejection(rejection) {
+			return retryShorterMessage(chat, chunk, false, rejection, sendPlain)
+		}
+		return err
+	}
+	var sendChunk func(string) error
+	sendChunk = func(chunk string) error {
 		if tryMarkdown {
 			payload := replyPayload(chunk, r, true)
 			delete(payload, "content")
@@ -334,7 +361,13 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 			payload["markdown"] = map[string]string{"content": chunk}
 			err := a.deliver(ctx, path, payload)
 			var rejected *platforms.PlatformResponseError
-			if !errors.As(err, &rejected) || !canFallbackToText(rejected.Status) {
+			if !errors.As(err, &rejected) {
+				return err
+			}
+			if isLengthRejection(rejected) {
+				return retryShorterMessage(chat, chunk, true, rejected, sendChunk)
+			}
+			if !canFallbackToText(rejected.Status) {
 				return err
 			}
 			// The provider explicitly rejected Markdown. Use text for the
@@ -347,18 +380,24 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 				return nil
 			}
 		}
-		err := a.deliver(ctx, path, replyPayload(chunk, r, v2))
-		var rejection *platforms.PlatformResponseError
-		if errors.As(err, &rejection) && isLinkRejection(rejection) {
-			defanged := defangLinks(chunk)
-			if defanged != chunk {
-				logging.Warn("qqbot_message_link_rejected", "chat_id", chat, "http_status", int(rejection.Status),
-					"provider_code", rejection.Code, "provider_message", rejection.BodySnippet)
-				err = a.deliver(ctx, path, replyPayload(defanged, r, v2))
-			}
-		}
-		return err
-	})
+		return sendPlain(chunk)
+	}
+	return platforms.SendTextChunks(chunks, sendChunk)
+}
+
+func retryShorterMessage(chat, chunk string, markdown bool, rejection *platforms.PlatformResponseError, send func(string) error) error {
+	const minSplitRunes = 200
+	size := utf8.RuneCountInString(chunk)
+	if size <= minSplitRunes {
+		return rejection
+	}
+	left, right := platforms.BisectMessageText(chunk, markdown)
+	if left == "" || right == "" || utf8.RuneCountInString(left) >= size || utf8.RuneCountInString(right) >= size {
+		return rejection
+	}
+	logging.Warn("qqbot_message_length_rejected", "chat_id", chat, "http_status", int(rejection.Status),
+		"provider_code", rejection.Code, "provider_message", rejection.BodySnippet, "runes", size)
+	return platforms.SendTextChunks([]string{left, right}, send)
 }
 
 func canFallbackToText(status platforms.PlatformHTTPError) bool {
@@ -383,6 +422,30 @@ func isLinkRejection(err *platforms.PlatformResponseError) bool {
 	message := strings.ToLower(err.BodySnippet)
 	return err.Code == 40054005 || err.Code == 304003 || strings.Contains(message, "url") ||
 		strings.Contains(message, "link") || strings.Contains(message, "链接") || strings.Contains(message, "外链")
+}
+
+var lengthMetric = regexp.MustCompile(`\b(length|bytes?|characters?|size)\b|长度|字数|字符|字节`)
+var upperLimit = regexp.MustCompile(`\b(exceed\w*|limit\w*|max(?:imum)?)\b|超|限制|上限|最多`)
+var authDiagnostic = regexp.MustCompile(`\b(token|authorization|authentication|credentials?|signature|app[_ ]?id)\b|unauthori[sz]ed|鉴权|授权|凭证|密钥|签名`)
+
+func isLengthRejection(err *platforms.PlatformResponseError) bool {
+	switch err.Status {
+	case 0, http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+	default:
+		return false
+	}
+	switch err.Code {
+	case http.StatusUnauthorized, http.StatusForbidden, codeTokenExpiredOrMissing:
+		return false
+	}
+	message := strings.ToLower(err.BodySnippet)
+	if isLinkRejection(err) || authDiagnostic.MatchString(message) {
+		return false
+	}
+	return err.Status == http.StatusRequestEntityTooLarge || err.Code == http.StatusRequestEntityTooLarge ||
+		strings.Contains(message, "too long") || strings.Contains(message, "too large") ||
+		strings.Contains(message, "过长") || strings.Contains(message, "超长") ||
+		lengthMetric.MatchString(message) && upperLimit.MatchString(message)
 }
 
 func defangLinks(content string) string {

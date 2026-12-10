@@ -960,7 +960,10 @@ onUnmounted(() => {
         </HomeHeaderBar>
         <div
           class="desktop-body"
-          :class="{ 'desktop-body--has-rail': layout.rail }"
+          :class="{
+            'desktop-body--has-rail': layout.rail,
+            'desktop-body--resizing-rail': utilityRailResizing,
+          }"
           :style="{ '--utility-rail-width': `${utilityRailWidth}px` }"
         >
           <div class="desktop-chat-column">

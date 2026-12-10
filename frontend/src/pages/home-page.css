@@ -24,6 +24,14 @@
 .desktop-windows .desktop-drag, .desktop-mac .desktop-drag { -webkit-app-region: drag; user-select: none; }
 .desktop-drag :is(button, input, select, textarea, a, [role="button"], [contenteditable], .top-menu-glass) { -webkit-app-region: no-drag; }
 .desktop-body { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; background: var(--bg-main); }
+.desktop-body .messages-section,
+.desktop-body .composer-footer,
+.desktop-body .welcome-stage { transition: padding-inline-end 220ms var(--ease-out-expo); }
+.desktop-body .scroll-bottom-anchor { transition: right 220ms var(--ease-out-expo); }
+.desktop-body--resizing-rail .messages-section,
+.desktop-body--resizing-rail .composer-footer,
+.desktop-body--resizing-rail .welcome-stage,
+.desktop-body--resizing-rail .scroll-bottom-anchor { transition: none !important; }
 .desktop-body--has-rail .messages-section,
 .desktop-body--has-rail .composer-footer,
 .desktop-body--has-rail .welcome-stage { padding-inline-end: calc(var(--utility-rail-width, 206px) + 28px); }
@@ -310,7 +318,7 @@ textarea::placeholder {
 .sidebar-enter-from,
 .sidebar-leave-to { flex-basis: 0; opacity: 0; border-right-width: 0; }
 .utility-rail-enter-active,
-.utility-rail-leave-active { transition: transform 190ms var(--ease-out-expo), opacity 150ms ease; }
+.utility-rail-leave-active { transition: transform 220ms var(--ease-out-expo), opacity 170ms ease; }
 .utility-rail-leave-active { pointer-events: none; }
 .utility-rail-enter-from,
 .utility-rail-leave-to { transform: translateX(10px); opacity: 0; }
@@ -394,6 +402,12 @@ textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .desktop-body .messages-section,
+  .desktop-body .composer-footer,
+  .desktop-body .welcome-stage,
+  .desktop-body .scroll-bottom-anchor {
+    transition: none !important;
+  }
   .chat-content-shell--switching.chat-content-shell--from-right,
   .chat-content-shell--switching.chat-content-shell--from-left {
     animation: none !important;

@@ -123,6 +123,63 @@ func SplitMarkdownText(platform, text string) []string {
 	return chunks
 }
 
+// BisectMessageText splits a rejected chunk near its rune midpoint, preferring
+// paragraph and line boundaries. It closes and reopens any split code fence.
+func BisectMessageText(text string, markdown bool) (string, string) {
+	mid := utf8.RuneCountInString(text) / 2
+	cut := textCutoff(text, mid, "runes")
+	lineDistance, paragraphDistance := mid/2+1, mid/2+1
+	var paragraphCut, runes int
+	for i, r := range text {
+		runes++
+		if r != '\n' || i+1 == len(text) {
+			continue
+		}
+		distance := max(mid-runes, runes-mid)
+		if distance < lineDistance {
+			cut, lineDistance = i+1, distance
+		}
+		if i > 0 && text[i-1] == '\n' && distance < paragraphDistance {
+			paragraphCut, paragraphDistance = i+1, distance
+		}
+	}
+	if paragraphCut != 0 {
+		cut = paragraphCut
+	}
+	if !markdown {
+		return text[:cut], text[cut:]
+	}
+
+	var fence, opening string
+	offset := 0
+	for line := range strings.SplitSeq(text, "\n") {
+		if offset >= cut {
+			break
+		}
+		end := offset + len(line)
+		marker, info := markdownFence(line)
+		switch {
+		case fence == "" && marker != "":
+			if cut <= end {
+				return text[:offset], text[offset:]
+			}
+			fence, opening = marker, line
+		case fence != "" && info == "" && strings.HasPrefix(marker, fence):
+			if cut <= end {
+				cut = min(end+1, len(text))
+			}
+			fence = ""
+		}
+		offset = end + 1
+	}
+	left, right := text[:cut], text[cut:]
+	if fence != "" {
+		left += "\n" + fence
+		right = opening + "\n" + right
+	}
+	return left, right
+}
+
 type inlineCodeSpan struct {
 	start, end, width int
 }

@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"slimebot/internal/platforms"
 	"slimebot/internal/platforms/platformtest"
@@ -307,5 +309,234 @@ func TestSendRetriesLinkRejectionOnceWithDefangedURL(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSendLongTextUsesCatalogLimit(t *testing.T) {
+	first, second := strings.Repeat("甲", 2500), strings.Repeat("乙", 1800)
+	paragraph := strings.Repeat("丙", 1000) + "\n" + second
+	for _, tc := range []struct {
+		name, text string
+		want       []string
+	}{
+		{"single message", first, []string{first}},
+		{"paragraph boundary", first + "\n\n" + paragraph, []string{first, paragraph}},
+		{"line boundary", first + "\n" + second, []string{first, second}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests, err := sendMockQQText(t, false, tc.text, acceptQQText)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertQQTextRequests(t, requests, 0, tc.want...)
+		})
+	}
+}
+
+func TestSendRetriesLengthRejection(t *testing.T) {
+	left, right := strings.Repeat("甲", 1000)+"\n", strings.Repeat("乙", 1250)
+	text := left + right
+	for _, tc := range []struct {
+		name, message string
+		status        int
+	}{
+		{"HTTP error", "Message content length exceeded", http.StatusBadRequest},
+		{"API error", "消息内容超过字数限制", http.StatusOK},
+		{"payload too large status", "", http.StatusRequestEntityTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests, err := sendMockQQText(t, false, text, func(attempt int) (int, string) {
+				if attempt == 1 {
+					return tc.status, fmt.Sprintf(`{"code":123,"message":%q}`, tc.message)
+				}
+				return acceptQQText(attempt)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertQQTextRequests(t, requests, 0, text, left, right)
+		})
+	}
+}
+
+func TestSendRetriesLengthRejectionWithBalancedMarkdownFences(t *testing.T) {
+	const opening, closing = "````go\n", "\n````"
+	left, right := "    "+strings.Repeat("甲", 1000)+"\n", "    "+strings.Repeat("乙", 1250)
+	text := opening + left + right + closing
+	requests, err := sendMockQQText(t, true, text, func(attempt int) (int, string) {
+		if attempt == 1 {
+			return http.StatusBadRequest, `{"code":123,"message":"Markdown content too long"}`
+		}
+		return acceptQQText(attempt)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertQQTextRequests(t, requests, 2, text, opening+left+closing, opening+right+closing)
+}
+
+func TestSendStopsSplittingAtMinimumLength(t *testing.T) {
+	requests, err := sendMockQQText(t, false, strings.Repeat("字", 1200), func(_ int) (int, string) {
+		return http.StatusBadRequest, `{"code":123,"message":"内容过长"}`
+	})
+	var rejection *platforms.PlatformResponseError
+	if !errors.As(err, &rejection) || rejection.Status != http.StatusBadRequest || rejection.Code != 123 || err != rejection {
+		t.Fatalf("send error = %v, rejection = %#v", err, rejection)
+	}
+	assertQQTextRequests(t, requests, 0, strings.Repeat("字", 1200), strings.Repeat("字", 600),
+		strings.Repeat("字", 300), strings.Repeat("字", 150))
+}
+
+func TestSendLengthFallbackReportsPartialDelivery(t *testing.T) {
+	left, right := strings.Repeat("甲", 1000)+"\n", strings.Repeat("乙", 1000)
+	requests, err := sendMockQQText(t, false, left+right, func(attempt int) (int, string) {
+		switch attempt {
+		case 1:
+			return http.StatusBadRequest, `{"code":123,"message":"内容过长"}`
+		case 3:
+			return http.StatusBadGateway, `{"code":456,"message":"Service unavailable"}`
+		default:
+			return acceptQQText(attempt)
+		}
+	})
+	var rejection *platforms.PlatformResponseError
+	if !errors.As(err, &rejection) || rejection.Code != 456 || errors.Unwrap(err) != rejection {
+		t.Fatalf("expected wrapped partial delivery error, got %v (%#v)", err, rejection)
+	}
+	assertQQTextRequests(t, requests, 0, left+right, left, right)
+}
+
+func TestSendLengthFallbackAndLinkDefanging(t *testing.T) {
+	left := strings.Repeat("甲", 1000) + " https://example.org\n"
+	defangedLeft := strings.Repeat("甲", 1000) + " example[.]org\n"
+	right := strings.Repeat("乙", 1000)
+	const lengthRejection = `{"code":123,"message":"Content too long"}`
+	const linkRejection = `{"code":40054005,"message":"URL too long"}`
+	for _, tc := range []struct {
+		name   string
+		errors []string
+		want   []string
+	}{
+		{"length rejection then link", []string{lengthRejection, linkRejection}, []string{left + right, left, defangedLeft, right}},
+		{"link rejection then length", []string{linkRejection, lengthRejection}, []string{left + right, defangedLeft + right, defangedLeft, right}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests, err := sendMockQQText(t, false, left+right, func(attempt int) (int, string) {
+				if attempt <= len(tc.errors) {
+					return http.StatusBadRequest, tc.errors[attempt-1]
+				}
+				return acceptQQText(attempt)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertQQTextRequests(t, requests, 0, tc.want...)
+		})
+	}
+}
+
+func TestIsLengthRejection(t *testing.T) {
+	for _, tc := range []struct {
+		status  platforms.PlatformHTTPError
+		code    int
+		message string
+		want    bool
+	}{
+		{http.StatusBadRequest, 0, "Message exceeds the maximum size", true},
+		{0, 123, "消息内容超长", true},
+		{0, 123, "消息长度超出范围", true},
+		{http.StatusBadRequest, 40054005, "Content too long", false},
+		{http.StatusBadRequest, 0, "Link length exceeded", false},
+		{http.StatusUnauthorized, 0, "Too long", false},
+		{0, 401, "Too long", false},
+		{0, 11244, "Too long", false},
+		{http.StatusBadRequest, 0, "Access token length exceeded", false},
+		{0, 123, "Passive reply limit exceeded", false},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			err := &platforms.PlatformResponseError{Status: tc.status, Code: tc.code, BodySnippet: tc.message}
+			if got := isLengthRejection(err); got != tc.want {
+				t.Errorf("isLengthRejection(%+v) = %t, want %t", tc, got, tc.want)
+			}
+		})
+	}
+}
+
+type qqTextRequest struct {
+	Content  string
+	Markdown *struct{ Content string }
+	MsgType  int    `json:"msg_type"`
+	MsgID    string `json:"msg_id"`
+	MsgSeq   uint32 `json:"msg_seq"`
+}
+
+func acceptQQText(_ int) (int, string) { return http.StatusOK, `{"id":"sent"}` }
+
+func sendMockQQText(t *testing.T, markdown bool, text string, respond func(attempt int) (int, string)) ([]qqTextRequest, error) {
+	t.Helper()
+	var mu sync.Mutex
+	var requests []qqTextRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			fmt.Fprint(w, `{"access_token":"test-token","expires_in":3600}`)
+		case "/v2/groups/room/messages":
+			var request qqTextRequest
+			if !platformtest.JSON(t, r, &request) {
+				http.Error(w, "invalid request", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			requests = append(requests, request)
+			attempt := len(requests)
+			mu.Unlock()
+			if attempt > 10 {
+				t.Error("too many send attempts")
+				http.Error(w, "unexpected send", http.StatusInternalServerError)
+				return
+			}
+			status, body := respond(attempt)
+			w.WriteHeader(status)
+			fmt.Fprint(w, body)
+		default:
+			t.Errorf("unexpected QQ request: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	rt, err := NewRuntimeAdapter(fmt.Sprintf(`{"appId":"app","clientSecret":"mock-secret","markdownSupport":%t}`, markdown), platforms.AdapterDeps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := rt.(*adapter)
+	a.api, a.oauth, a.client = server.URL, server.URL+"/token", platformtest.Client(t, server)
+	a.replies.Put("group:room\x00inbound", &reply{id: "inbound"})
+	err = a.SendTextWithContext(t.Context(), "group:room", text, map[string]string{"messageID": "inbound"})
+	mu.Lock()
+	defer mu.Unlock()
+	return requests, err
+}
+
+func assertQQTextRequests(t *testing.T, requests []qqTextRequest, msgType int, want ...string) {
+	t.Helper()
+	if len(requests) != len(want) {
+		t.Fatalf("got %d send attempts, want %d", len(requests), len(want))
+	}
+	for i, request := range requests {
+		if request.MsgID != "inbound" || request.MsgSeq != uint32(i+1) || request.MsgType != msgType {
+			t.Fatalf("attempt %d: msg_id = %q, msg_seq = %d, msg_type = %d", i+1, request.MsgID, request.MsgSeq, request.MsgType)
+		}
+		content := request.Content
+		if msgType == 2 {
+			if request.Markdown == nil || content != "" {
+				t.Fatalf("attempt %d did not send native Markdown", i+1)
+			}
+			content = request.Markdown.Content
+		} else if request.Markdown != nil {
+			t.Fatalf("attempt %d did not send plain text", i+1)
+		}
+		if content != want[i] {
+			t.Errorf("attempt %d content differs from expected (got %d runes, want %d)", i+1, utf8.RuneCountInString(content), utf8.RuneCountInString(want[i]))
+		}
 	}
 }

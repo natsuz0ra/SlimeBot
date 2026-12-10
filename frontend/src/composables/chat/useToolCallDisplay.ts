@@ -70,8 +70,9 @@ export function getToolCallLabel(toolName: string, t: Translate) {
 
 export function getToolCallCommandLabel(toolName: string, command: string, t: Translate) {
   const label = getToolCallLabel(toolName, t)
-  if (label !== toolName) return ''
-  return command.trim()
+  const trimmed = command.trim()
+  if (label !== toolName || !trimmed || trimmed === toolName) return ''
+  return trimmed
 }
 
 export function getToolCallStatusLabel(status: ToolCallItem['status'], t: Translate) {

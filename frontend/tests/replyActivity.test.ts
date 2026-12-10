@@ -222,10 +222,12 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       ['web_search', 'search', '网络搜索', 'Web Search'],
       ['web_extract', 'extract', '网页提取', 'Web Extract'],
       ['run_subagent', 'run', '子代理', 'Sub-agent'],
+      ['wait_agents', 'wait_agents', '等待子代理', 'Wait for Agents'],
       ['computer', 'screenshot', '电脑操作 · screenshot', 'Computer Use · screenshot'],
       ['memory', 'add', '记忆 · add', 'Memory · add'],
       ['schedule', 'create', '定时任务', 'Schedule'],
       ['github', 'search_repositories', 'github · search_repositories', 'github · search_repositories'],
+      ['custom_tool', 'custom_tool', 'custom_tool', 'custom_tool'],
       ['custom_tool', '', 'custom_tool', 'custom_tool'],
     ] as const
 

@@ -44,5 +44,7 @@ test('tool call display maps statuses to labels and tones', () => {
 
 test('tool call display includes command for MCP-style custom tools', () => {
   assert.equal(getToolCallCommandLabel('github', 'search_repositories', t), 'search_repositories')
+  assert.equal(getToolCallCommandLabel('custom_tool', 'custom_tool', t), '')
+  assert.equal(getToolCallCommandLabel('wait_agents', 'wait_agents', t), '')
   assert.equal(getToolCallCommandLabel('exec', 'run', t), '')
 })

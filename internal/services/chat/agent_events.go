@@ -9,6 +9,7 @@ import (
 	sandboxpolicy "slimebot/internal/sandbox"
 	contextsvc "slimebot/internal/services/context"
 	llmsvc "slimebot/internal/services/llm"
+	"slimebot/internal/tools"
 )
 
 // ApprovalRequest is sent to the client for tool-call approval.
@@ -31,9 +32,12 @@ type ApprovalRequest struct {
 
 // ApprovalResponse is the client's approval decision.
 type ApprovalResponse struct {
-	ToolCallID string `json:"toolCallId"`
-	Approved   bool   `json:"approved"`
-	Answers    string `json:"answers,omitempty"` // JSON-encoded answers for ask_questions tool
+	ToolCallID string              `json:"toolCallId"`
+	Approved   bool                `json:"approved"`
+	Answers    string              `json:"answers,omitempty"` // JSON-encoded answers for ask_questions tool
+	Secrets    tools.SecretPayload `json:"-"`
+	// SecretDone optionally acknowledges the file write to the submitting platform.
+	SecretDone chan<- bool `json:"-"`
 }
 
 type ApprovalReviewDecision string

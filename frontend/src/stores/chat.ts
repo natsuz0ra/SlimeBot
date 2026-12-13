@@ -8,6 +8,7 @@ import { isImageFile } from '@/utils/chatAttachments'
 import { withAttachmentPreviews } from '@/utils/attachmentPreviews'
 import { reconcilePersistedUserMessages } from '@/utils/messageEditing'
 import { markToolApprovalDecision } from '@/utils/toolApprovals'
+import { parseSecretRequest, SECRET_TOOL, type SecretValues } from '../../../shared/chat-protocol/secretRequest.js'
 import { acpAgentIdFromEngine } from '@/utils/acp'
 import { clampOlderHistoryPageSize } from '@/utils/historyPagination'
 import { createChatSessionRuntime } from './chatSessionRuntime'
@@ -282,6 +283,16 @@ export const useChatStore = defineStore('chat', () => {
   const pendingPlanConfirmation = bindRuntimeRef((runtime) => runtime.pendingPlanConfirmation)
   const pendingEditMessageId = bindRuntimeRef((runtime) => runtime.pendingEditMessageId)
   const pendingQuestions = bindRuntimeRef((runtime) => runtime.pendingQuestions)
+  const pendingSecret = computed(() => {
+    for (const batch of replyBatches.value) {
+      for (const item of batch.toolCalls) {
+        if (item.toolName !== SECRET_TOOL || item.status !== 'pending') continue
+        const request = parseSecretRequest(item.params)
+        if (request) return { toolCallId: item.toolCallId, request }
+      }
+    }
+    return null
+  })
   const isSocketReady = computed(() => activeRuntime.value.isSocketReady.value)
   const pendingApprovalToolCallIds = computed(() => activeRuntime.value.pendingApprovalToolCallIds.value)
   const latestEditableUserMessageId = computed(() => activeRuntime.value.latestEditableUserMessageId.value)
@@ -736,6 +747,15 @@ export const useChatStore = defineStore('chat', () => {
     pendingQuestions.value = null
   }
 
+  function submitSecret(toolCallId: string, values: SecretValues | null) {
+    const item = replyBatches.value.flatMap((batch) => batch.toolCalls)
+      .find((call) => call.toolCallId === toolCallId && call.toolName === SECRET_TOOL && call.status === 'pending')
+    const sessionId = currentSessionId.value
+    if (!item || !sessionId || !activeRuntime.value.ws.sendSecret(toolCallId, sessionId, values)) return false
+    item.status = 'executing'
+    return true
+  }
+
   function cancelQuestionAnswers(toolCallId: string) {
     const batch = replyBatches.value.find((group) => group.toolCalls.some((tc) => tc.toolCallId === toolCallId))
     const item = batch?.toolCalls.find((tc) => tc.toolCallId === toolCallId)
@@ -873,6 +893,8 @@ export const useChatStore = defineStore('chat', () => {
     approveAllPendingToolCalls,
     rejectAllPendingToolCalls,
     submitQuestionAnswers,
+    pendingSecret,
+    submitSecret,
     cancelQuestionAnswers,
     runtimeTodos,
     runtimeTodoNote,

@@ -73,6 +73,12 @@ var metadataByTool = map[string]ToolMetadata{
 	constants.AskQuestionsTool: {
 		Name: constants.AskQuestionsTool,
 	},
+	constants.RequestSecretTool: {
+		Name:              constants.RequestSecretTool,
+		StableName:        true,
+		DefaultCommand:    "request",
+		ApprovalSensitive: true,
+	},
 	"web_search": {
 		Name:              "web_search",
 		AllowedInPlanMode: true,

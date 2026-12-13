@@ -19,6 +19,7 @@ import (
 	plansvc "slimebot/internal/services/plan"
 	settingssvc "slimebot/internal/services/settings"
 	"slimebot/internal/services/terminal"
+	"slimebot/internal/tools"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -136,37 +137,86 @@ func (w *Controller) acquireBroker(sessionID string) (*approvalBroker, func()) {
 type approvalBroker struct {
 	refs     int // Guarded by Controller.brokersMu.
 	mu       sync.Mutex
-	channels map[string]chan chatsvc.ApprovalResponse
+	channels map[string]approvalEntry
+}
+
+type approvalEntry struct {
+	ch     chan chatsvc.ApprovalResponse
+	secret bool
 }
 
 func newApprovalBroker() *approvalBroker {
-	return &approvalBroker{channels: make(map[string]chan chatsvc.ApprovalResponse)}
+	return &approvalBroker{channels: make(map[string]approvalEntry)}
 }
 
 func (b *approvalBroker) Register(toolCallID string) chan chatsvc.ApprovalResponse {
+	return b.register(toolCallID, false)
+}
+
+func (b *approvalBroker) register(toolCallID string, secret bool) chan chatsvc.ApprovalResponse {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if existing := b.channels[toolCallID]; existing != nil {
-		return existing
+	if existing := b.channels[toolCallID]; existing.ch != nil {
+		return existing.ch
 	}
 	ch := make(chan chatsvc.ApprovalResponse, 1)
-	b.channels[toolCallID] = ch
+	b.channels[toolCallID] = approvalEntry{ch: ch, secret: secret}
 	return ch
 }
 
 func (b *approvalBroker) resolve(toolCallID string, resp chatsvc.ApprovalResponse) {
+	b.deliver(toolCallID, resp, false)
+}
+
+func (b *approvalBroker) deliver(toolCallID string, resp chatsvc.ApprovalResponse, secret bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	select {
-	case b.channels[toolCallID] <- resp:
-	default:
+	entry := b.channels[toolCallID]
+	if entry.secret == secret {
+		select {
+		case entry.ch <- resp:
+			return
+		default:
+		}
 	}
+	resp.Secrets.Clear()
 }
 
 func (b *approvalBroker) Remove(toolCallID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	select {
+	case resp := <-b.channels[toolCallID].ch:
+		resp.Secrets.Clear()
+	default:
+	}
 	delete(b.channels, toolCallID)
+}
+
+func (w *Controller) submitSecret(payload []byte, sessionID string, incoming chatIncoming) {
+	if sessionID == "" || incoming.ToolCallID == "" || incoming.Approved == nil ||
+		len(payload) > 2*tools.MaxSecretFields*tools.MaxSecretBytes {
+		return
+	}
+	w.brokersMu.Lock()
+	broker := w.sessionBrokers[sessionID]
+	w.brokersMu.Unlock()
+	if broker == nil {
+		return
+	}
+	response := chatsvc.ApprovalResponse{ToolCallID: incoming.ToolCallID, Approved: *incoming.Approved}
+	if response.Approved {
+		// JSON decodes base64 directly into mutable byte slices, never strings.
+		var submission struct {
+			Secrets tools.SecretPayload `json:"secrets"`
+		}
+		if err := json.Unmarshal(payload, &submission); err != nil {
+			submission.Secrets.Clear()
+			return
+		}
+		response.Secrets = submission.Secrets
+	}
+	broker.deliver(incoming.ToolCallID, response, true)
 }
 
 func watchedControlSession(requested, watched string) string {
@@ -313,12 +363,19 @@ func (w *Controller) startReadLoop(
 
 			var incoming chatIncoming
 			if err := json.Unmarshal(payload, &incoming); err != nil {
+				clear(payload)
 				if !enqueue(wsError{Type: "error", Error: "Invalid message format."}) {
 					cancelSession()
 					return
 				}
 				continue
 			}
+			if incoming.Type == "secret_submit" {
+				w.submitSecret(payload, watchedControlSession(strings.TrimSpace(incoming.SessionID), currentSession()), incoming)
+				clear(payload)
+				continue
+			}
+			clear(payload)
 
 			if incoming.Type == "chat" || incoming.Type == "chat_edit" {
 				incoming.ThinkingLevel = llmsvc.NormalizeThinkingLevel(incoming.ThinkingLevel)
@@ -644,7 +701,7 @@ func (w *Controller) buildCallbacks(
 		},
 		OnToolCallStart: func(req chatsvc.ApprovalRequest) error {
 			if req.RequiresApproval {
-				broker.Register(req.ToolCallID)
+				broker.register(req.ToolCallID, req.ToolName == constants.RequestSecretTool)
 			}
 			return emit(wsToolCallStart{
 				wsSessionEvent: wsSessionEvent{"tool_call_start", sessionID},

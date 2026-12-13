@@ -28,6 +28,7 @@ const todoUpdateFuncName = tools.TodoUpdateFunctionName
 
 // AgentService runs the LLM loop with tools, approvals, and MCP/skill loading.
 type AgentService struct {
+	secrets                 secretFileStore
 	providerFactory         *llmsvc.Factory
 	modelRetryWait          func(context.Context, time.Duration) error
 	mcp                     *mcp.Manager
@@ -1055,7 +1056,7 @@ func executeToolCall(ctx context.Context, toolName, command string, params map[s
 }
 
 func determineToolApprovalPolicy(toolName string, isMCP bool, approvalMode string) toolApprovalPolicy {
-	if toolName == constants.AskQuestionsTool {
+	if toolName == constants.AskQuestionsTool || !isMCP && toolName == constants.RequestSecretTool {
 		return toolApprovalPolicyManual
 	}
 	if approvalMode == constants.ApprovalModeScheduledAuto {

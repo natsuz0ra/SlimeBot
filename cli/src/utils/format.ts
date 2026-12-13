@@ -5,6 +5,7 @@ import type { TimelineEntry, ToolCallStatus } from "../types.js";
 
 const BUILTIN_TOOL_NAMES = new Set([
   "ask_questions",
+  "request_secret",
   "exec",
   "file_edit",
   "file_read",
@@ -56,6 +57,7 @@ export function getToolSummaryParamKeys(
   const cmd = command.trim().toLowerCase();
   if (tool === "") return [];
   if (tool === "html_render") return ["title", "html"];
+  if (tool === "request_secret") return ["label"];
 
   if (isFileToolName(tool)) {
     const keys: string[] = [];
@@ -115,6 +117,7 @@ export function formatToolCallSummary(
   const cmd = command.trim().toLowerCase();
 
   if (tool === "html_render") return normalizedParam(params, "title");
+  if (tool === "request_secret") return normalizedParam(params, "label");
 
   if (isFileToolName(tool)) {
     return fileToolSummaryFromParams(tool, params);
@@ -175,7 +178,7 @@ export function filterToolParamsForDetail(
   command: string,
   params?: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (!params) return {};
+  if (!params || toolName === "request_secret") return {};
   const hidden = new Set(getToolSummaryParamKeys(toolName, command, params));
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(params)) {

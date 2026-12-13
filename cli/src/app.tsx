@@ -12,6 +12,7 @@ import { APIClient } from "./api/client.js";
 import { ApprovalView } from "./components/ApprovalView.js";
 import { PlanConfirmView } from "./components/PlanConfirmView.js";
 import QuestionAnswerView from "./components/QuestionAnswerView.js";
+import SecretInputView from "./components/SecretInputView.js";
 import { Banner, CompactBanner } from "./components/Banner.js";
 import { EmptySessionView } from "./components/EmptySessionView.js";
 import { CheckpointView } from "./components/CheckpointView.js";
@@ -122,10 +123,12 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   terminalRowsRef.current = terminalRows;
   const border = "─".repeat(width);
 
-  const [state, dispatch] = useReducer(
+  const [appState, dispatch] = useReducer(
     reducer,
     createInitialState(apiURL, cliToken, process.env.SLIMEBOT_CLI_CWD || process.cwd(), version),
   );
+  const pendingSecret = appState.pendingSecrets[0];
+  const state: AppState = pendingSecret ? { ...appState, view: "secret-input" } : appState;
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -1499,7 +1502,8 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
   const isFullSubview = state.view !== "chat"
     && state.view !== "approval"
     && state.view !== "plan-confirm"
-    && state.view !== "question-answer";
+    && state.view !== "question-answer"
+    && state.view !== "secret-input";
 
   return (
     <Box flexDirection="column" minHeight={state.view === "chat" && stdout?.isTTY ? Math.max(0, terminalRows - 1) : undefined}>
@@ -1738,7 +1742,20 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         />
       )}
 
-            {state.view === "question-answer" && (
+      {pendingSecret && (
+        <SecretInputView
+          key={`${state.sessionId}:${pendingSecret.toolCallId}`}
+          request={pendingSecret.request}
+          onSubmit={(values) => {
+            const sent = socketRef.current?.sendSecret(pendingSecret.toolCallId, state.sessionId, values) ?? false;
+            if (sent) dispatch({ type: "REMOVE_PENDING_SECRET", toolCallId: pendingSecret.toolCallId });
+            return sent;
+          }}
+          columns={width}
+        />
+      )}
+
+      {state.view === "question-answer" && (
         <QuestionAnswerView
           questions={state.qaQuestions}
           currentIndex={state.qaCurrentIndex}

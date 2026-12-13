@@ -269,6 +269,7 @@ export function useCliKeyboard({
   onTimelineScroll,
 }: UseCliKeyboardProps): void {
   useInput((input, key) => {
+    if (state.view === "secret-input") return;
     if (isCtrlKey(input, key, "c")) {
       if (state.streaming) {
         const sent = state.sessionId && socketRef.current?.sendStop(state.sessionId) || false;

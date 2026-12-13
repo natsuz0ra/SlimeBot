@@ -38,6 +38,7 @@ type Dispatcher struct {
 	mu          sync.Mutex
 	running     map[string]context.CancelFunc
 	choices     map[string]commandChoice
+	secrets     secretBroker
 }
 
 type platformChatService interface {
@@ -122,6 +123,9 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	}
 	sendText := func(text string) error { return sendTextWithContext(ctx, text) }
 	approvalPlatform, approvalChat := message.approvalScope()
+	if handled, err := d.HandleSecretInbound(ctx, message, sender); handled {
+		return err
+	}
 	approval, isApproval := ApprovalCommand(content)
 	if isApproval {
 		if err := d.touchActivePlatformSession(ctx, message); err != nil {
@@ -200,6 +204,18 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		return err
 	}
 	defer end()
+	scope := secretScopeFor(message)
+	var secretMu sync.Mutex
+	var secretRequest *platformSecretRequest
+	closeSecret := func(toolCallID string) {
+		secretMu.Lock()
+		defer secretMu.Unlock()
+		if secretRequest != nil && (toolCallID == "" || secretRequest.id == toolCallID) {
+			d.secrets.remove(scope, secretRequest)
+			secretRequest = nil
+		}
+	}
+	defer closeSecret("")
 	message.SessionID = current.SessionID
 	defer func() {
 		if err != nil {
@@ -308,6 +324,26 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			if req.ParentToolCallID == "" && req.SubagentRunID == "" {
 				flushIntermediate(req.ToolCallID)
 			}
+			if req.ToolName == constants.RequestSecretTool {
+				secretMu.Lock()
+				entry, err := d.secrets.register(scope, message.SenderID, req)
+				if err == nil {
+					secretRequest = entry
+				}
+				secretMu.Unlock()
+				if err != nil {
+					return err
+				}
+				prompt := entry.prompt()
+				if menu, ok := sender.(CommandMenuSender); spec.SupportsButtons && ok {
+					chunks := outboundTextChunks(sender, spec, prompt)
+					if len(chunks) == 1 {
+						buttons := [][]CommandButton{{{Label: "Decline", Data: entry.decline}}}
+						return menu.SendCommandMenu(turnCtx, chatID, chunks[0], buttons, message.Metadata)
+					}
+				}
+				return sendTextWithContext(turnCtx, prompt)
+			}
 			// Messaging platforms use defaults in place of an interactive Q&A UI.
 			autoAnswer := req.ToolName == constants.AskQuestionsTool
 			if autoAnswer {
@@ -342,6 +378,12 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		},
 		OnToolApprovalRequired: sendApproval,
 		WaitApproval: func(waitCtx context.Context, toolCallID string) (*chatsvc.ApprovalResponse, error) {
+			secretMu.Lock()
+			entry := secretRequest
+			secretMu.Unlock()
+			if entry != nil && entry.id == toolCallID {
+				return entry.wait(waitCtx)
+			}
 			// ask_questions: auto-approve with a default response.
 			if questionsJSON, ok := askQuestionsIDs[toolCallID]; ok {
 				delete(askQuestionsIDs, toolCallID)
@@ -357,6 +399,10 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			return d.approvals.Wait(waitCtx, toolCallID)
 		},
 		OnToolCallResult: func(result chatsvc.ToolCallResult) error {
+			if result.ToolName == constants.RequestSecretTool {
+				closeSecret(result.ToolCallID)
+				return nil
+			}
 			if quietToolProgress {
 				return nil
 			}

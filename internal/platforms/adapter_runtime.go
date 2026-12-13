@@ -139,7 +139,7 @@ func (a *AdapterRuntime) TryDispatch(message InboundMessage, sender ContextualSe
 }
 
 func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSender, prepare func(context.Context, *InboundMessage) error, retry bool) bool {
-	if a.Deps.Dispatcher == nil || message.ChatID == "" || message.SenderID == "" || !a.Policy.Allows(message) {
+	if a.Deps.Dispatcher == nil || message.ChatID == "" || message.SenderID == "" || !a.Policy.AllowsSender(message.SenderID) {
 		return true
 	}
 	message.Platform = a.name
@@ -147,6 +147,25 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 	message.ShowToolProgress = a.Policy.ShowToolProgress
 	a.Policy.SetCommandAccess(&message)
 	if !retry && a.Seen(message.ChatID, message.MessageID) {
+		return true
+	}
+	a.mu.Lock()
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	if reply, handled := a.Deps.Dispatcher.prepareSecretReply(message, sender); handled {
+		if reply != nil {
+			a.launch(a.commands, func(ctx context.Context) {
+				if err := reply(ctx); err != nil {
+					logging.Warn("platform_secret_reply_failed", "platform", a.name, "err", err)
+				}
+			})
+		}
+		return true
+	}
+	if !a.Policy.Allows(message) {
 		return true
 	}
 	slots := a.turns

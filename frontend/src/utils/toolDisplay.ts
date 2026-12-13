@@ -565,6 +565,7 @@ export function buildToolCallSummary(toolCall: ToolCallSummaryInput): string {
   const command = toolCall.command.trim().toLowerCase()
   const params = toolCall.params || {}
   if (toolName === 'html_render') return normalizedParam(params, 'title')
+  if (toolName === 'request_secret') return normalizedParam(params, 'label')
 
   if (isFileToolName(toolName)) {
     return fileToolSummaryFromParams(toolName, params)
@@ -641,7 +642,7 @@ export function buildToolCallSummary(toolCall: ToolCallSummaryInput): string {
 }
 
 export function filterToolParamsForDetail(toolCall: ToolCallSummaryInput): Record<string, unknown> {
-  if (toolCall.toolName === 'html_render') return {}
+  if (toolCall.toolName === 'html_render' || toolCall.toolName === 'request_secret') return {}
   const hidden = new Set(getToolSummaryParamKeys(toolCall))
   const result: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(toolCall.params || {})) {
@@ -651,6 +652,7 @@ export function filterToolParamsForDetail(toolCall: ToolCallSummaryInput): Recor
 }
 
 export function buildToolResultDisplay(toolName: string, command: string, output?: string): ToolResultDisplay {
+  if (toolName === 'request_secret') return { mode: 'text', outputText: '' }
   const raw = output || ''
   if (toolName === 'exec' && command === 'run') {
     const exec = parseExecOutputPayload(raw)

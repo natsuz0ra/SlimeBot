@@ -306,6 +306,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         planGenerating: false,
         planReceived: false,
         ...clearTurnStats(),
+        pendingSecrets: [],
         mcpWarnings: disconnected ? [] : state.mcpWarnings,
         ...(disconnected ? {
           disconnectedTurn: state.turnId ? { id: state.turnId, timelineStart: state.turnTimelineStart } : state.disconnectedTurn,
@@ -478,6 +479,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         teamMemberCursor: 0,
         view: "chat",
         pendingApprovals: [],
+        pendingSecrets: [],
         approvalCursor: 0,
         markedApprovalIds: [],
         menuKind: null,
@@ -507,6 +509,11 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         approvalParams: {},
         approvalReplyCh: null,
       };
+    case "ADD_PENDING_SECRET":
+      if (state.pendingSecrets.some((item) => item.toolCallId === action.item.toolCallId)) return state;
+      return { ...state, pendingSecrets: [...state.pendingSecrets, action.item] };
+    case "REMOVE_PENDING_SECRET":
+      return { ...state, pendingSecrets: state.pendingSecrets.filter((item) => item.toolCallId !== action.toolCallId) };
     case "ADD_PENDING_APPROVAL": {
       const existing = state.pendingApprovals.find(item => item.toolCallId === action.item.toolCallId);
       const pendingApprovals = existing

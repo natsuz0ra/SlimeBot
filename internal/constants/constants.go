@@ -50,6 +50,7 @@ const (
 	ExecMaxOutputBytes             = 64 * 1024
 	ExecToolName                   = "exec"
 	AskQuestionsTool               = "ask_questions"
+	RequestSecretTool              = "request_secret"
 	AskQuestionsMaxQuestions       = 5
 	AskQuestionsMaxOptionsPerQ     = 5
 	ActivateSkillTool              = "activate_skill"

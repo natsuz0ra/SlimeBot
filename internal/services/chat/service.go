@@ -206,6 +206,10 @@ func NewChatService(store domain.ChatStore, settingsStore domain.SettingsStore, 
 	return NewChatServiceWithDeps(deps)
 }
 
+func (s *ChatService) CleanupSecrets() error {
+	return s.agent.secrets.cleanup()
+}
+
 func (s *ChatService) SetSkillLearningService(service *skillsvc.LearningService) {
 	s.skillLearning = service
 }

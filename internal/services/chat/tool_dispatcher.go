@@ -148,6 +148,8 @@ func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc
 		return b.runSerial(ctx, invocation, b.handleActivateSkill)
 	case invocation.toolName == constants.AskQuestionsTool:
 		return b.runSerial(ctx, invocation, b.handleAskQuestions)
+	case !invocation.isMCP && invocation.toolName == constants.RequestSecretTool:
+		return b.runSerial(ctx, invocation, b.handleRequestSecret)
 	default:
 		return b.enqueue(ctx, index, invocation)
 	}

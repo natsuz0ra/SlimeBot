@@ -97,6 +97,7 @@ export function createInitialState(
     approvalParams: {},
     approvalReplyCh: null,
     pendingApprovals: [],
+    pendingSecrets: [],
     approvalReviewItems: [],
     approvalCursor: 0,
     markedApprovalIds: [],

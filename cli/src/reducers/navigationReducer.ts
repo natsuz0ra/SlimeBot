@@ -18,7 +18,7 @@ export function navigationReducer(state: AppState, action: AppAction): AppState 
           : (action.sessionId !== state.sessionId ? "" : state.sessionName),
         contextUsage: action.sessionId !== state.sessionId ? null : state.contextUsage,
         ...(action.sessionId !== state.sessionId
-          ? { runtimeTodos: [], runtimeTodosNote: "", runtimeTodosUpdatedAt: undefined }
+          ? { runtimeTodos: [], runtimeTodosNote: "", runtimeTodosUpdatedAt: undefined, pendingSecrets: [] }
           : {}),
       };
     case "SET_SESSION_NAME":

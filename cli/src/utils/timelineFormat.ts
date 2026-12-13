@@ -18,6 +18,7 @@ import {
 import { formatFileReadSummary, isFileToolName, parseFileReadOutput, type FileToolDisplay } from "./fileToolDisplay.js";
 import { getCliShortcuts } from "./shortcuts.js";
 import { getSubagentThinkings } from "./subagentThinking.js";
+import { getSecretDisplayStatus } from "../../../shared/chat-protocol/secretRequest.js";
 
 export const PLAN_GOLD = CLI_THEME.plan;
 export const WAITING_STATS_COLOR = CLI_THEME.hint;
@@ -28,7 +29,7 @@ const TOOL_LABELS = new Map(Object.entries({
   glob: "Searched", grep: "Searched", search_file: "Searched", search_files: "Searched",
   web_search: "Searched", search: "Searched", web_extract: "Fetched", http_request: "Fetched", fetch: "Fetched",
   run_subagent: "Delegated", ask_questions: "Asked", skills: "Used", todo: "Updated",
-  html_render: "HTML Visual",
+  html_render: "HTML Visual", request_secret: "Sensitive input",
 }));
 const TOOL_DETAIL_LINES = 8;
 export const TOOL_DETAIL_PREFIX = `  ${CLI_SYMBOLS.border} `;
@@ -47,6 +48,10 @@ function firstLine(value: string): string {
 export function formatToolTitle(entry: TimelineEntry, resultPath?: string): string {
   const name = entry.toolName?.trim().toLowerCase() || "";
   const label = formatTimelineToolInvocation(entry.toolName, entry.command);
+  if (name === "request_secret") {
+    const title = firstLine(formatToolCallSummary(name, entry.command ?? "", entry.params));
+    return title ? label + " " + title : label;
+  }
   const light = buildLightweightToolDisplay(entry);
   const fileTarget = resultPath || entry.params?.file_path;
   const title = entry.subagentTitle || entry.params?.title;
@@ -151,6 +156,17 @@ export function formatToolSummaryLine(summary: string, maxWidth: number, suffix 
 }
 
 export function formatToolOutputLines(entry: TimelineEntry, maxWidth: number, expanded: boolean, result = readTimelineToolResult(entry), limit = TOOL_DETAIL_LINES): string[] {
+  if (entry.toolName === "request_secret") {
+    const labels = {
+      saved: "Saved in a local temporary file",
+      declined: "Request declined",
+      timed_out: "Request timed out",
+      cancelled: "Request cancelled",
+      failed: "Could not save the secret",
+    };
+    const status = getSecretDisplayStatus(entry.status, entry.metadata);
+    return [detailLine(status ? labels[status] : "Waiting for sensitive input", maxWidth)];
+  }
   const failed = isToolFailure(result.status);
   if (!failed && result.status !== "completed" && (!expanded || !result.raw)) return [];
   const metadata = toolMetadata(result);
@@ -197,6 +213,7 @@ function formatSearchResultSummary(name: string, raw: string): string {
 }
 
 export function formatToolParamLines(entry: TimelineEntry, maxWidth: number, expanded = false, limit = TOOL_DETAIL_LINES): string[] {
+  if (entry.toolName === "request_secret") return [];
   if (!expanded) return [];
   const params = { ...entry.params };
   if (entry.toolName === "html_render") delete params.html;
@@ -444,7 +461,7 @@ export function buildTimelineDisplayRows(entries: TimelineEntry[]): TimelineDisp
     if (entry.kind === "tool" && ((id && teamMemberToolIds.has(id)) || (entry.parentToolCallId && toolsById.has(entry.parentToolCallId)))) continue;
     const nestedTools = id ? childrenByParent.get(id) : undefined;
     if (entry.kind === "tool" && !entry.parentToolCallId && !nestedTools && !isRunSubagentEntry(entry)
-      && entry.toolName !== "ask_questions" && entry.toolName !== "html_render") {
+      && entry.toolName !== "ask_questions" && entry.toolName !== "html_render" && entry.toolName !== "request_secret") {
       const light = buildLightweightToolDisplay(entry);
       const { status } = readTimelineToolResult(entry);
       items.push(light ? { ...light, status } : {

@@ -6,6 +6,7 @@ import { apiClient } from '@/api/client'
 import { CalendarClock, Download, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2, TriangleAlert, X } from 'lucide-vue-next'
 
 import QuestionAnswerDrawer from '@/components/chat/QuestionAnswerDrawer.vue'
+import SecretRequestDrawer from '@/components/chat/SecretRequestDrawer.vue'
 import TodoPanel from '@/components/chat/TodoPanel.vue'
 import ChatComposer from '@/components/chat/ChatComposer.vue'
 import TerminalDrawer from '@/components/chat/TerminalDrawer.vue'
@@ -46,7 +47,7 @@ import { skillsAPI } from '@/api/skills'
 import { updateAPI } from '@/api/update'
 import { sessionAPI, type HistoryNavItem, type SessionItem } from '@/api/chat'
 import { checkpointAPI } from '@/api/checkpoints'
-import { inspectionState, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, shouldToggleCloseAgentInspector, subscribeBrowserReveal, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
+import { inspectionState, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, shouldToggleCloseAgentInspector, subscribeBrowserReveal, workspaceAccess, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
 import { canManageSession, isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
@@ -207,12 +208,18 @@ const workspaceDirectory = computed(() => store.currentWorkingDirectory.trim())
 const previewDirectory = computed(() => workspaceDirectory.value || requestedFile.value?.directory || '')
 const layout = computed(() => inspectionState(railVisible.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen))
 const platform = window.slimebotDesktop?.platform
+const access = workspaceAccess(platform)
 const editorAvailable = ref(false)
 let statusRequest: AbortController | undefined
 let checkpointRequest: AbortController | undefined
 
 async function refreshWorkspace() {
   await Promise.all([refreshGitStatus(), refreshCheckpointCount()])
+}
+
+function refreshInspector() {
+  void refreshGitStatus(inspectorTab.value === 'diff')
+  void refreshCheckpointCount()
 }
 
 function onBranchSwitched(id: string, branch: string) {
@@ -259,7 +266,7 @@ function openInspector(action: InspectorAction, focus?: string) {
     selectedTool.value = undefined
   }
   inspectorTab.value = action
-  if (action === 'diff') void refreshGitStatus()
+  if (action === 'diff') void refreshGitStatus(true)
 }
 
 function openWorkspaceFile(path: string, lineStart?: number, lineEnd?: number) {
@@ -350,25 +357,39 @@ async function changeWorkspaceDirectory() {
   }
 }
 
-async function refreshGitStatus() {
-  statusRequest?.abort()
+async function refreshGitStatus(explicit = false) {
   const id = store.currentSessionId
-  if (isTasksWorkspace.value || !id || !workspaceDirectory.value) return
+  const directory = workspaceDirectory.value
+  if (isTasksWorkspace.value || !id || !directory) return
+  if (!explicit && (!access.canRefresh(directory) || gitLoading.value)) return
+  statusRequest?.abort()
   const request = new AbortController()
   statusRequest = request
   gitLoading.value = true
   gitFailed.value = false
   try {
     const status = await workspaceAPI.status(id, request.signal)
-    if (!request.signal.aborted) gitStatus.value = status
-  } catch {
-    if (!request.signal.aborted) gitFailed.value = true
+    if (!request.signal.aborted) {
+      if (explicit) access.allow(directory)
+      gitStatus.value = status
+    }
+  } catch (error) {
+    if (request.signal.aborted) return
+    if (isAxiosError(error) && error.response?.status === 403) {
+      access.deny(directory)
+      gitStatus.value = undefined
+    }
+    gitFailed.value = true
   } finally {
     if (!request.signal.aborted) gitLoading.value = false
   }
 }
 
 watch([() => store.currentSessionId, workspaceDirectory, isTasksWorkspace], () => {
+  statusRequest?.abort()
+  if (!access.canRefresh(workspaceDirectory.value) && (inspectorTab.value === 'files' || inspectorTab.value === 'diff')) {
+    inspectorTab.value = null
+  }
   requestedPath.value = ''
   requestedFile.value = undefined
   focusedAgent.value = undefined
@@ -1207,7 +1228,7 @@ onUnmounted(() => {
                 :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed"
                 :requested-path="requestedPath" :requested-file="requestedFile"
                 :can-quote="!sessions.isMessagePlatformSession" :can-checkpoint="Boolean(checkpointSession)" :editor-available="editorAvailable"
-                @refresh="refreshWorkspace" @quote="quoteWorkspacePath" @checkpoints="openCheckpoints"
+                @refresh="refreshInspector" @access-denied="access.deny" @quote="quoteWorkspacePath" @checkpoints="openCheckpoints"
               />
               <p v-else class="desktop-panel-empty">{{ t('slashNeedsWorkspace') }}</p>
             </template>
@@ -1278,6 +1299,13 @@ onUnmounted(() => {
       :tool-call-id="store.pendingQuestions?.toolCallId ?? ''"
       @submit="store.submitQuestionAnswers"
       @cancel="store.cancelQuestionAnswers"
+    />
+    <SecretRequestDrawer
+      v-if="store.pendingSecret"
+      :key="`${store.currentSessionId}:${store.pendingSecret.toolCallId}`"
+      :request="store.pendingSecret.request"
+      :tool-call-id="store.pendingSecret.toolCallId"
+      :submit="store.submitSecret"
     />
 
     <SettingsModal

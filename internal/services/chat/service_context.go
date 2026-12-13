@@ -661,7 +661,7 @@ func historicalToolFunctionName(record domain.ToolCallRecord) string {
 
 func isLikelyMCPToolRecord(toolName string) bool {
 	switch toolName {
-	case "file_read", "file_edit", "file_write", "web_search", "exec", "http_request", constants.AskQuestionsTool:
+	case "file_read", "file_edit", "file_write", "web_search", "exec", "http_request", constants.AskQuestionsTool, constants.RequestSecretTool:
 		return false
 	default:
 		return true

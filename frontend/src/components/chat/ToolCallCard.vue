@@ -12,6 +12,7 @@ import { useToolCallDisplay } from '@/composables/chat/useToolCallDisplay'
 import { buildSubagentTimeline } from '@/utils/subagentTimeline'
 import { buildLightweightToolDisplay, buildLightweightToolRows, buildToolResultDisplay, filterToolParamsForDetail, formatDisplayText, formatToolParams, parseAskQuestionsReadableAnswers } from '@/utils/toolDisplay'
 import { isFileTool } from '@/utils/fileToolDisplay'
+import { getSecretDisplayStatus } from '../../../../shared/chat-protocol/secretRequest.js'
 
 const props = withDefaults(defineProps<{
   item: ToolCallItem & { preamble?: string }
@@ -68,7 +69,7 @@ const subagentTaskSummary = computed(() => {
 const showSubagentContext = computed(() => subagentContextSummary.value !== '')
 const showSubagentTask = computed(() => subagentTaskSummary.value !== '')
 
-const showActions = computed(() => props.item.status === 'pending' && !isAskQuestions.value)
+const showActions = computed(() => props.item.status === 'pending' && !isAskQuestions.value && !isSecret.value)
 const showResult = computed(() => props.item.status === 'completed' || props.item.status === 'error')
 const resultDisplay = computed(() => buildToolResultDisplay(props.item.toolName, props.item.command, props.item.output))
 const errorDisplay = computed(() => (props.item.error ? formatDisplayText(props.item.error) : ''))
@@ -81,6 +82,8 @@ const execExitOk = computed(() => resultDisplay.value.mode === 'exec' && resultD
 const shouldShowPreamble = computed(() => !!props.showPreamble && !!props.item.preamble && !isRunSubagent.value)
 const outputPanelId = computed(() => `tool-output-${props.item.toolCallId}`)
 const isAskQuestions = computed(() => props.item.toolName === 'ask_questions')
+const isSecret = computed(() => props.item.toolName === 'request_secret')
+const secretStatus = computed(() => getSecretDisplayStatus(props.item.status, props.item.metadata))
 
 const askQuestionsData = computed(() => {
   if (!isAskQuestions.value) return null
@@ -123,6 +126,9 @@ function toggleSubagentTimeline() {
       :collapsed="isCollapsed"
       @toggle="toggleCollapse"
     />
+    <p v-if="isSecret && secretStatus" class="tool-section mt-2">
+      {{ t(`secretStatus_${secretStatus}`) }}
+    </p>
 
     <!-- ask_questions: custom Q&A result section (hidden when collapsed) -->
     <template v-if="isAskQuestions && !isCollapsed">
@@ -161,7 +167,7 @@ function toggleSubagentTimeline() {
       </div>
     </section>
 
-    <section v-if="!isRunSubagent && !isAskQuestions && !isFileToolCall && showResult" class="tool-section mt-2">
+    <section v-if="!isRunSubagent && !isAskQuestions && !isFileToolCall && !isSecret && showResult" class="tool-section mt-2">
       <details v-if="item.output" class="tool-output-details text-sm" @toggle="onOutputToggle">
         <summary
           class="tool-result-summary"

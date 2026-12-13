@@ -1,6 +1,7 @@
 import type { RuntimeTodoItem, ContextUsageData as ContextUsage, MCPWarning, ModelRetryData } from "../../shared/chat-protocol/dispatch.js";
 import type { ToolCallStatus } from "../../shared/chat-protocol/events.js";
 
+import type { SecretRequest } from "../../shared/chat-protocol/secretRequest.js";
 import type { ApprovalMode, QAAnswer, QAQuestion, ThinkingCapability, ThinkingLevel } from "./types/uiTypes.js";
 import type { MemoryConsoleEditField, MemoryConsoleMode } from "./utils/memoryConsole.js";
 
@@ -385,7 +386,12 @@ export interface UsageSummary {
 
 // ===== UI state types =====
 
-export type ViewMode = "chat" | "menu" | "mcp-editor" | "mcp-template" | "mcp-tools" | "model-editor" | "provider-editor" | "approval" | "plan-confirm" | "question-answer" | "update" | "memory-console" | "team-detail" | "checkpoint" | "usage" | "context";
+export type ViewMode = "chat" | "menu" | "mcp-editor" | "mcp-template" | "mcp-tools" | "model-editor" | "provider-editor" | "approval" | "plan-confirm" | "question-answer" | "secret-input" | "update" | "memory-console" | "team-detail" | "checkpoint" | "usage" | "context";
+
+export interface PendingSecretRequest {
+  toolCallId: string;
+  request: SecretRequest;
+}
 
 export type MenuKind =
   | "session"
@@ -694,6 +700,7 @@ export interface AppState {
   approvalParams: Record<string, unknown>;
   approvalReplyCh: ((approved: boolean) => void) | null;
   pendingApprovals: PendingApprovalItem[];
+  pendingSecrets: PendingSecretRequest[];
   approvalReviewItems: ApprovalReviewItem[];
   approvalCursor: number;
   markedApprovalIds: string[];
@@ -786,6 +793,8 @@ export type AppAction =
   | { type: "SET_APPROVAL"; toolCallId: string; toolName: string; command: string; params: Record<string, unknown>; replyCh: (approved: boolean) => void }
   | { type: "CLEAR_APPROVAL" }
   | { type: "ADD_PENDING_APPROVAL"; item: PendingApprovalItem }
+  | { type: "ADD_PENDING_SECRET"; item: PendingSecretRequest }
+  | { type: "REMOVE_PENDING_SECRET"; toolCallId: string }
   | { type: "REMOVE_PENDING_APPROVAL"; toolCallId: string; approved?: boolean }
   | { type: "CLEAR_PENDING_APPROVALS" }
   | { type: "APPROVAL_NAV"; delta: number }

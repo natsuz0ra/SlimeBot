@@ -1,5 +1,5 @@
 import { computed, type MaybeRefOrGetter, toValue } from 'vue'
-import { mdiBookOpenOutline, mdiCalendarClockOutline, mdiCogPlayOutline, mdiConsoleLine, mdiFileDocumentOutline, mdiFileEditOutline, mdiFilePlusOutline, mdiFileSearchOutline, mdiFormatListChecks, mdiHelpCircleOutline, mdiServerNetwork, mdiSourceBranch, mdiWeb, mdiWebBox } from '@mdi/js'
+import { mdiBookOpenOutline, mdiCalendarClockOutline, mdiCogPlayOutline, mdiConsoleLine, mdiFileDocumentOutline, mdiFileEditOutline, mdiFilePlusOutline, mdiFileSearchOutline, mdiFormatListChecks, mdiHelpCircleOutline, mdiLockOutline, mdiServerNetwork, mdiSourceBranch, mdiWeb, mdiWebBox } from '@mdi/js'
 import type { ToolCallItem } from '../../api/chat'
 import { buildToolCallSummary } from '../../utils/toolDisplay'
 
@@ -29,6 +29,7 @@ export function getToolCallIcon(toolName: string) {
   if (toolName === 'process') return mdiCogPlayOutline
   if (toolName === 'schedule') return mdiCalendarClockOutline
   if (toolName === 'ask_questions') return mdiHelpCircleOutline
+  if (toolName === 'request_secret') return mdiLockOutline
   if (toolName === 'file_read') return mdiFileDocumentOutline
   if (toolName === 'file_edit') return mdiFileEditOutline
   if (toolName === 'file_write') return mdiFilePlusOutline
@@ -62,6 +63,7 @@ export function getToolCallLabel(toolName: string, t: Translate) {
   if (toolName === 'inspect_artifact') return t('toolInspectArtifact')
   if (toolName === 'integrate_artifact') return t('toolIntegrateArtifact')
   if (toolName === 'ask_questions') return t('toolAskQuestions')
+  if (toolName === 'request_secret') return t('toolRequestSecret')
   if (toolName === 'file_read') return t('toolFileRead')
   if (toolName === 'file_edit') return t('toolFileEdit')
   if (toolName === 'file_write') return t('toolFileWrite')

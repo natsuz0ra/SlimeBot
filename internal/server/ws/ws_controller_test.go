@@ -6,6 +6,7 @@ import (
 
 	"slimebot/internal/domain"
 	chatsvc "slimebot/internal/services/chat"
+	"slimebot/internal/tools"
 )
 
 func TestChatTimingPayloadsUseServerReceivedAndDoneTimes(t *testing.T) {
@@ -62,6 +63,44 @@ func TestApprovalBrokerDeliversResponseBeforeWait(t *testing.T) {
 	}
 
 	broker.Remove("call-fast")
+}
+
+func TestSecretSubmissionUsesOnlySecretApprovalChannel(t *testing.T) {
+	broker := newApprovalBroker()
+	controller := &Controller{sessionBrokers: map[string]*approvalBroker{"session": broker}}
+	secret := broker.register("secret", true)
+	regular := broker.Register("regular")
+	response := chatsvc.ApprovalResponse{Approved: true}
+	broker.resolve("secret", response)
+	if len(secret) != 0 {
+		t.Fatal("ordinary tool approval bypassed secret input")
+	}
+	raw := []byte(`{"secrets":{"value":"dGVzdCBzZWNyZXQ="}}`)
+	controller.submitSecret(raw, "session", chatIncoming{ToolCallID: "regular", Approved: new(true)})
+	if len(regular) != 0 {
+		t.Fatal("secret input was accepted as a regular approval")
+	}
+	controller.submitSecret(raw, "different-session", chatIncoming{ToolCallID: "secret", Approved: new(true)})
+	if len(secret) != 0 {
+		t.Fatal("secret input reached a different session")
+	}
+	controller.submitSecret(raw, "session", chatIncoming{ToolCallID: "secret", Approved: new(true)})
+	if len(secret) != 1 {
+		t.Fatal("secret response was not delivered")
+	}
+	got := <-secret
+	defer got.Secrets.Clear()
+	if !got.Approved || string(got.Secrets["value"]) != "test secret" {
+		t.Fatal("incorrect transient response")
+	}
+	value := []byte("unconsumed")
+	broker.deliver("secret", chatsvc.ApprovalResponse{Approved: true, Secrets: tools.SecretPayload{"value": value}}, true)
+	broker.Remove("secret")
+	for _, b := range value {
+		if b != 0 {
+			t.Fatal("broker retained an unconsumed secret")
+		}
+	}
 }
 
 func TestBuildTodoUpdatePayloadIncludesSessionScopedItems(t *testing.T) {

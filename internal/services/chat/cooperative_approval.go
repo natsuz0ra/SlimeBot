@@ -3,9 +3,13 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+
+	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 	subagent "slimebot/internal/services/subagent"
-	"time"
 )
 
 // The transport is one subscriber; durable approval decisions remain available
@@ -25,7 +29,15 @@ func (s *ChatService) cooperativeApprovals(ctx context.Context, c subagent.Calle
 		return nil
 	}
 	start, required, wait, result := cb.OnToolCallStart, cb.OnToolApprovalRequired, cb.WaitApproval, cb.OnToolCallResult
+	var secretRequests sync.Map
 	cb.OnToolCallStart = func(req ApprovalRequest) error {
+		if req.ToolName == constants.RequestSecretTool {
+			if start == nil || wait == nil {
+				return errors.New("secure input is unavailable")
+			}
+			secretRequests.Store(req.ToolCallID, struct{}{})
+			return start(req)
+		}
 		if req.RequiresApproval && req.ReviewStatus != "reviewing" {
 			if err := record(req); err != nil {
 				return err
@@ -46,6 +58,9 @@ func (s *ChatService) cooperativeApprovals(ctx context.Context, c subagent.Calle
 		return nil
 	}
 	cb.WaitApproval = func(waitCtx context.Context, tool string) (*ApprovalResponse, error) {
+		if _, secret := secretRequests.Load(tool); secret {
+			return wait(waitCtx, tool)
+		}
 		listen, cancel := context.WithCancel(waitCtx)
 		defer cancel()
 		answers := make(chan *ApprovalResponse, 1)
@@ -89,7 +104,11 @@ func (s *ChatService) cooperativeApprovals(ctx context.Context, c subagent.Calle
 		}
 	}
 	cb.OnToolCallResult = func(x ToolCallResult) error {
-		_ = s.cooperative.Store.ResolveAgentApproval(context.WithoutCancel(ctx), id(x.ToolCallID), "expired")
+		if x.ToolName == constants.RequestSecretTool {
+			secretRequests.Delete(x.ToolCallID)
+		} else {
+			_ = s.cooperative.Store.ResolveAgentApproval(context.WithoutCancel(ctx), id(x.ToolCallID), "expired")
+		}
 		if result != nil {
 			return result(x)
 		}

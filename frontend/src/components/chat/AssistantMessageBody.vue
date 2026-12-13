@@ -108,7 +108,7 @@ const assistantImages = computed(() => getAssistantMessageImages(
 const pendingApprovalIds = computed(() => fullTimeline.value
   .filter((entry) => entry.kind === 'tool_start')
   .map((entry) => entry.kind === 'tool_start' ? ctx.getReplyToolItem(props.item.id, entry.toolCallId) : undefined)
-  .filter((tool) => tool && tool.status === 'pending' && tool.toolName !== 'ask_questions')
+  .filter((tool) => tool && tool.status === 'pending' && tool.toolName !== 'ask_questions' && tool.toolName !== 'request_secret')
   .map((tool) => tool!.toolCallId))
 const showBatchApprovalActions = computed(() => pendingApprovalIds.value.length > 1)
 const isTypingPlaceholder = computed(() => ctx.isEmptyPlaceholder(props.item.id) && ctx.waiting)

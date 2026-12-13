@@ -46,9 +46,7 @@ func (d *Deduplicator) Seen(id string) bool {
 	defer d.mu.Unlock()
 
 	now := d.now()
-	for first := d.order.Front(); first != nil && !now.Before(first.Value.(dedupEntry).expires); first = d.order.Front() {
-		d.removeOldest()
-	}
+	d.prune(now)
 	if _, exists := d.entries[id]; exists {
 		return true
 	}
@@ -58,6 +56,20 @@ func (d *Deduplicator) Seen(id string) bool {
 	d.entries[id] = struct{}{}
 	d.order.PushBack(dedupEntry{id: id, expires: now.Add(d.ttl)})
 	return false
+}
+
+func (d *Deduplicator) contains(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.prune(d.now())
+	_, exists := d.entries[id]
+	return exists
+}
+
+func (d *Deduplicator) prune(now time.Time) {
+	for first := d.order.Front(); first != nil && !now.Before(first.Value.(dedupEntry).expires); first = d.order.Front() {
+		d.removeOldest()
+	}
 }
 
 func (d *Deduplicator) removeOldest() {

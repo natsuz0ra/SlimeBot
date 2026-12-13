@@ -1,5 +1,6 @@
 import { decodeChatWSEvent, describeChatWSDiagnostic } from '../../../shared/chat-protocol/events.js'
 import { dispatchChatWSEvent, type ChatEventHandlers } from '../../../shared/chat-protocol/dispatch.js'
+import { buildSecretSubmission, type SecretValues } from '../../../shared/chat-protocol/secretRequest.js'
 
 export type {
   BackgroundTaskData, ContextLayerUsage, ContextUsageData, MessageEditedData, RuntimeTodoItem, RuntimeTodoStatus,
@@ -111,6 +112,16 @@ export class ChatSocket {
     if (answers) payload.answers = answers
     this.ws.send(JSON.stringify(payload))
     return true
+  }
+
+  sendSecret(toolCallId: string, sessionId: string, values: SecretValues | null) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    try {
+      this.ws.send(JSON.stringify(buildSecretSubmission(toolCallId, sessionId, values)))
+      return true
+    } catch {
+      return false
+    }
   }
 
   sendPlanApprove(planId: string, sessionId: string, modelId: string, displayContent?: string) {

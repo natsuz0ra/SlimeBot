@@ -55,6 +55,15 @@ func menuLabel(label string) string {
 }
 
 func (d *Dispatcher) HandleCommandChoice(ctx context.Context, message InboundMessage, sender OutboundSender, data string) (bool, error) {
+	if strings.HasPrefix(data, secretDeclinePrefix) {
+		if !d.secrets.declineButton(message, data) {
+			return false, nil
+		}
+		if menu, ok := sender.(CommandMenuSender); ok {
+			return true, menu.SendCommandMenu(ctx, message.ChatID, "Secret request declined.", nil, message.Metadata)
+		}
+		return true, sender.SendText(message.ChatID, "Secret request declined.")
+	}
 	d.mu.Lock()
 	choice, ok := d.choices[data]
 	ok = ok && choice.key == message.conversationKey() && choice.user == message.SenderID && time.Now().Before(choice.expires)

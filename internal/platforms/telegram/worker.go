@@ -18,21 +18,22 @@ import (
 )
 
 type Worker struct {
-	adapter         *Adapter
-	configID        string
-	policy          platforms.AccessPolicy
-	dedup           *platforms.Deduplicator
-	bot             user
-	dispatcher      *platforms.Dispatcher
-	uploads         platforms.AttachmentRegistrar
-	report          func(error)
-	dispatchInbound func(context.Context, platforms.InboundMessage, platforms.OutboundSender, func(context.Context, *platforms.InboundMessage) error) error
-	dispatchSlots   chan struct{}
-	commandSlots    chan struct{}
-	forumMenus      map[int64]bool
-	dispatches      sync.WaitGroup
-	cancel          context.CancelFunc
-	done            chan struct{}
+	adapter             *Adapter
+	configID            string
+	policy              platforms.AccessPolicy
+	dedup               *platforms.Deduplicator
+	bot                 user
+	dispatcher          *platforms.Dispatcher
+	uploads             platforms.AttachmentRegistrar
+	report              func(error)
+	dispatchInbound     func(context.Context, platforms.InboundMessage, platforms.OutboundSender, func(context.Context, *platforms.InboundMessage) error) error
+	handleSecretInbound func(context.Context, platforms.InboundMessage, platforms.OutboundSender) (bool, error)
+	dispatchSlots       chan struct{}
+	commandSlots        chan struct{}
+	forumMenus          map[int64]bool
+	dispatches          sync.WaitGroup
+	cancel              context.CancelFunc
+	done                chan struct{}
 }
 
 var (
@@ -70,6 +71,7 @@ func NewRuntimeAdapter(raw string, deps platforms.AdapterDeps) (platforms.Runtim
 		forumMenus:    make(map[int64]bool),
 	}
 	w.dispatchInbound = deps.Dispatcher.HandleInboundPrepared
+	w.handleSecretInbound = deps.Dispatcher.HandleSecretInbound
 	return w, nil
 }
 
@@ -185,6 +187,14 @@ func (w *Worker) processUpdates(ctx context.Context, adapter *Adapter, updates [
 		inbound, addressed := w.normalizeMessage(msg)
 		if !addressed {
 			continue
+		}
+		if w.handleSecretInbound != nil && w.policy.AllowsSender(inbound.SenderID) {
+			if handled, err := w.handleSecretInbound(ctx, inbound, adapter); handled {
+				if err != nil {
+					inbound.LogDispatchError(err)
+				}
+				continue
+			}
 		}
 		if !w.policy.Allows(inbound) {
 			if !w.policy.AllowsSender(inbound.SenderID) {

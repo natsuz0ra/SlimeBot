@@ -5,6 +5,7 @@ import type { AppAction, ToolCallResultData, ToolCallStartData } from "../types.
 import { CLISocket } from "../ws/socket.js";
 import { describeChatWSDiagnostic } from "../../../shared/chat-protocol/events.js";
 import { parseChatTimestamp } from "../../../shared/chat-protocol/timeline.js";
+import { parseSecretRequest, SECRET_TOOL } from "../../../shared/chat-protocol/secretRequest.js";
 
 interface UseCliSocketProps {
   apiURL: string;
@@ -198,6 +199,11 @@ export function useCliSocket({
         });
 
         if (!data.requiresApproval || data.reviewStatus === "reviewing") return;
+        if (data.toolName === SECRET_TOOL) {
+          const request = parseSecretRequest(data.params);
+          if (request) dispatch({ type: "ADD_PENDING_SECRET", item: { toolCallId: data.toolCallId, request } });
+          return;
+        }
         const questionsRaw = data.params?.questions;
         if (data.toolName === "ask_questions" && typeof questionsRaw === "string") {
           try {
@@ -279,7 +285,11 @@ export function useCliSocket({
             memberRunId: data.memberRunId,
           },
         });
-        dispatch({ type: "REMOVE_PENDING_APPROVAL", toolCallId: data.toolCallId });
+        if (data.toolName === SECRET_TOOL) {
+          dispatch({ type: "REMOVE_PENDING_SECRET", toolCallId: data.toolCallId });
+        } else {
+          dispatch({ type: "REMOVE_PENDING_APPROVAL", toolCallId: data.toolCallId });
+        }
       },
       onSubagentStart: (data) => {
         if (!data.parentToolCallId) return;

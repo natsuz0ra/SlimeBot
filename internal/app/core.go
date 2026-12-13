@@ -198,6 +198,9 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		ACPClient:            acpManager,
 		ContextHistoryRounds: cfg.ContextHistoryRounds,
 	})
+	if err := chatService.SweepOrphanedSecretFiles(); err != nil {
+		logging.Warn("secret_expiry_sweep_failed")
+	}
 	if err := chatService.RecoverBackgroundTasks(context.Background()); err != nil {
 		return nil, fmt.Errorf("recover background tasks: %w", err)
 	}
@@ -271,6 +274,9 @@ func (c *Core) Close(ctx context.Context) {
 		c.ChatService.CloseBackground(ctx)
 		if err := c.ChatService.CloseCooperative(ctx); err != nil {
 			logging.Warn("agent_runtime_close", "err", err)
+		}
+		if err := c.ChatService.CleanupSecrets(); err != nil {
+			logging.Warn("secret_cleanup_failed")
 		}
 	}
 	if c.MCPManager != nil {

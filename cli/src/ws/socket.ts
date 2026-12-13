@@ -2,6 +2,7 @@ import { daemonWorkspaceHeaders } from "../api/client.js";
 import WebSocket from "ws";
 import { decodeChatWSEvent, type ChatWSDecodeResult } from "../../../shared/chat-protocol/events.js";
 import { dispatchChatWSEvent, type ChatEventHandlers, type BackgroundTaskData } from "../../../shared/chat-protocol/dispatch.js";
+import { buildSecretSubmission, type SecretValues } from "../../../shared/chat-protocol/secretRequest.js";
 
 export type { ThinkingEventData, BackgroundTaskData } from "../../../shared/chat-protocol/dispatch.js";
 
@@ -126,6 +127,16 @@ export class CLISocket {
     if (answers) payload.answers = answers;
     this.ws.send(JSON.stringify(payload));
     return true;
+  }
+
+  sendSecret(toolCallId: string, sessionId: string, values: SecretValues | null): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      this.ws.send(JSON.stringify(buildSecretSubmission(toolCallId, sessionId, values)));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   sendPlanApprove(planId: string, sessionId: string, modelId: string, displayContent: string = ""): boolean {

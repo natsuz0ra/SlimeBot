@@ -19,6 +19,7 @@ func TestGatewayDispatchAndRESTTokenRefresh(t *testing.T) {
 	type outbound struct {
 		path, auth string
 		Content    string
+		Markdown   map[string]string
 		MsgID      string `json:"msg_id"`
 		MsgSeq     *int   `json:"msg_seq"`
 		MsgType    *int   `json:"msg_type"`
@@ -135,9 +136,9 @@ func TestGatewayDispatchAndRESTTokenRefresh(t *testing.T) {
 		got := platformtest.Await(t, requests)
 		match, ok := want[got.path]
 		v2 := strings.HasPrefix(got.path, "/v2/")
-		if !ok || got.MsgID != match.id || got.Content != match.text ||
-			v2 && (got.MsgSeq == nil || *got.MsgSeq != 1 || got.MsgType == nil || *got.MsgType != 0) ||
-			!v2 && (got.MsgSeq != nil || got.MsgType != nil) {
+		if !ok || got.MsgID != match.id ||
+			v2 && (got.Content != "" || got.Markdown["content"] != match.text || got.MsgSeq == nil || *got.MsgSeq != 1 || got.MsgType == nil || *got.MsgType != 2) ||
+			!v2 && (got.Content != match.text || got.Markdown != nil || got.MsgSeq != nil || got.MsgType != nil) {
 			t.Errorf("unexpected initial REST reply: %+v", got)
 		}
 		seen[got.path] = append(seen[got.path], got)
@@ -154,7 +155,7 @@ func TestGatewayDispatchAndRESTTokenRefresh(t *testing.T) {
 	if err := a.SendTextWithContext(t.Context(), "c2c:peer", "second", map[string]string{"messageID": "direct-id"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := platformtest.Await(t, requests); got.path != direct || got.auth != "QQBot token-2" || got.MsgID != "direct-id" || got.MsgSeq == nil || *got.MsgSeq != 2 || got.Content != "second" {
+	if got := platformtest.Await(t, requests); got.path != direct || got.auth != "QQBot token-2" || got.MsgID != "direct-id" || got.MsgSeq == nil || *got.MsgSeq != 2 || got.MsgType == nil || *got.MsgType != 2 || got.Content != "" || got.Markdown["content"] != "second" {
 		t.Fatalf("second reply: %+v", got)
 	}
 	platformtest.Stop(t, a)
@@ -178,9 +179,9 @@ func TestSendMarkdownPolicy(t *testing.T) {
 		reject       bool
 		want         []int
 	}{
-		{"plain by default", "", false, []int{0}},
-		{"native markdown", `,"markdownSupport":true`, false, []int{2}},
-		{"markdown rejection plus URL rejection", `,"markdownSupport":true`, true, []int{2, 0, 0}},
+		{"native markdown by default", "", false, []int{2}},
+		{"plain when disabled", `,"markdownSupport":false`, false, []int{0}},
+		{"markdown rejection plus URL rejection", "", true, []int{2, 0, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := make(chan outbound, len(tc.want)+1)
@@ -281,7 +282,7 @@ func TestSendRetriesLinkRejectionOnceWithDefangedURL(t *testing.T) {
 				fmt.Fprint(w, `{"id":"sent"}`)
 			}))
 			defer server.Close()
-			runtime, err := NewRuntimeAdapter(`{"appId":"app","clientSecret":"mock-secret"}`, platforms.AdapterDeps{})
+			runtime, err := NewRuntimeAdapter(`{"appId":"app","clientSecret":"mock-secret","markdownSupport":false}`, platforms.AdapterDeps{})
 			if err != nil {
 				t.Fatal(err)
 			}

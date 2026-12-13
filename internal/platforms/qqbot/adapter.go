@@ -71,7 +71,12 @@ var botMention = regexp.MustCompile(`^<@!?[0-9]+>\s*`)
 var linkHost = regexp.MustCompile(`(?i)(?:https?://|\bwww\.)(?:\[[a-f0-9:.]+\]|[\pL\pN_-]+(?:\.[\pL\pN_-]+)*)`)
 
 func NewRuntimeAdapter(raw string, deps platforms.AdapterDeps) (platforms.RuntimeAdapter, error) {
-	a := &adapter{client: platforms.AdapterHTTPClient(15 * time.Second), api: "https://api.sgroup.qq.com", oauth: "https://bots.qq.com/app/getAppAccessToken"}
+	a := &adapter{
+		cfg:    config{MarkdownSupport: true},
+		client: platforms.AdapterHTTPClient(15 * time.Second),
+		api:    "https://api.sgroup.qq.com",
+		oauth:  "https://bots.qq.com/app/getAppAccessToken",
+	}
 	rt, err := platforms.NewAdapterRuntime("qqbot", raw, &a.cfg, deps)
 	if err != nil {
 		return nil, err

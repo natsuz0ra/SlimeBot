@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -68,7 +69,14 @@ func (w *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func gitPermissionDenied(stderr string) bool {
+	// LC_ALL=C below. Git may report unreadable directories as warnings
+	// while returning success and an incomplete list of changes.
+	return strings.Contains(stderr, ": Operation not permitted") || strings.Contains(stderr, ": Permission denied")
+}
+
 func runGit(ctx context.Context, dir string, limit int, args ...string) (string, bool, error) {
+	statusQuery := len(args) > 0 && (args[0] == "status" || args[0] == "diff" || args[0] == "rev-parse")
 	args = append([]string{"--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"}, args...)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	sbruntime.HideConsoleWindow(cmd)
@@ -91,6 +99,9 @@ func runGit(ctx context.Context, dir string, limit int, args ...string) (string,
 	}
 	if ctx.Err() != nil {
 		return "", false, ctx.Err()
+	}
+	if statusQuery && gitPermissionDenied(stderr.buffer.String()) {
+		return "", false, fs.ErrPermission
 	}
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) || strings.Contains(stderr.buffer.String(), "not a git repository") {
@@ -128,18 +139,23 @@ func Status(ctx context.Context, directory string) (GitStatus, error) {
 	result = parseStatus(raw, strings.TrimSuffix(prefix, "\n"))
 	result.Truncated = result.Truncated || truncated
 	if len(result.Changes) > 0 {
-		populateLineStats(ctx, root, result.Changes)
+		if err := populateLineStats(ctx, root, result.Changes); err != nil {
+			return GitStatus{}, err
+		}
 	}
 	return result, nil
 }
 
-func populateLineStats(ctx context.Context, root string, changes []GitChange) {
+func populateLineStats(ctx context.Context, root string, changes []GitChange) error {
 	for _, staged := range []bool{true, false} {
 		args := []string{"diff", "--numstat", "-z", "--relative", "--no-ext-diff", "--no-textconv", "--find-renames"}
 		if staged {
 			args = append(args, "--cached")
 		}
 		raw, _, err := runGit(ctx, root, 4<<20, append(args, "--", ".")...)
+		if errors.Is(err, fs.ErrPermission) {
+			return err
+		}
 		if err != nil {
 			continue
 		}
@@ -155,13 +171,16 @@ func populateLineStats(ctx context.Context, root string, changes []GitChange) {
 	}
 	for i := range changes {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		change := &changes[i]
 		if !change.Untracked {
 			continue
 		}
 		file, err := ReadFile(root, change.Path)
+		if errors.Is(err, fs.ErrPermission) {
+			return err
+		}
 		if err != nil || file.Truncated {
 			continue
 		}
@@ -171,6 +190,7 @@ func populateLineStats(ctx context.Context, root string, changes []GitChange) {
 		}
 		change.UnstagedStats = &GitLineStats{Added: lines, Binary: file.Binary}
 	}
+	return nil
 }
 
 // In NUL-delimited numstat, a rename carries an empty path followed by

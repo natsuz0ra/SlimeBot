@@ -145,6 +145,13 @@ test('desktop reports a VS Code launch error when spawning and protocol fallback
   assert.equal(openExternal.mock.calls.length, 1)
 })
 
+test('macOS editor discovery on focus does not probe arbitrary PATH entries', t => {
+  const { context, existsSync } = editorContext(t, undefined, { platform: 'darwin' })
+  context.process.env.PATH = '/Users/test/Downloads/bin:/Volumes/external/bin'
+  assert.equal(runInNewContext('hasVSCode()', context), false)
+  assert.deepEqual(existsSync.mock.calls.map(call => call.arguments[0]), ['/Applications/Visual Studio Code.app'])
+})
+
 test('desktop opens a new VS Code window through the macOS bundle', async t => {
   const { context, spawn } = editorContext(t, '/Applications/Visual Studio Code.app', { platform: 'darwin' })
   assert.equal(runInNewContext('hasVSCode()', context), true)

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { isAxiosError } from 'axios'
 import hljs from 'highlight.js/lib/common'
 import { Check, ChevronDown, ChevronRight, ChevronsDownUp, Copy, Eye, EyeOff, FileText, Folder, GitBranch, RefreshCw, History, WrapText } from 'lucide-vue-next'
 import { workspaceAPI, type WorkspaceFile, type WorkspaceGitDiff, type WorkspaceGitStatus, type WorkspaceTreeEntry } from '@/api/workspace'
@@ -19,7 +20,7 @@ const props = defineProps<{
   requestedPath?: string; requestedFile?: WorkspaceFileRequest; canCheckpoint?: boolean
   editorAvailable?: boolean
 }>()
-const emit = defineEmits<{ refresh: []; quote: [path: string]; checkpoints: [] }>()
+const emit = defineEmits<{ refresh: []; quote: [path: string]; checkpoints: []; accessDenied: [directory: string] }>()
 const { t } = useI18n()
 const toast = useToast()
 const hidden = ref(false)
@@ -148,6 +149,7 @@ async function revealFolder(folderPath: string) {
   let parent = ''
   for (const name of folderPath.split('/').filter(Boolean)) {
     if (!folders.has(parent)) await loadFolder(parent)
+    if (folderErrors.has(parent)) return
     const path = parent ? `${parent}/${name}` : name
     parent = folders.get(parent)?.find(entry => entry.isDirectory && samePath(entry.path, path))?.path ?? path
     expanded.add(parent)
@@ -165,8 +167,10 @@ function loadFolder(path: string) {
     .then(items => {
       if (!controller.signal.aborted) folders.set(path, items)
     })
-    .catch(() => {
-      if (!controller.signal.aborted) folderErrors.add(path)
+    .catch(error => {
+      if (controller.signal.aborted) return
+      folderErrors.add(path)
+      if (isAxiosError(error) && error.response?.status === 403) emit('accessDenied', props.directory)
     })
     .finally(() => {
       if (folderRequests.get(path)?.controller === controller) {
@@ -209,7 +213,7 @@ async function revealRequestedFile(requested: WorkspaceFileRequest) {
   let parent = ''
   for (const name of ancestors) {
     if (!folders.has(parent)) await loadFolder(parent)
-    if (request !== previewRequest) return
+    if (request !== previewRequest || folderErrors.has(parent)) return
     const path = parent ? parent + '/' + name : name
     parent = folders.get(parent)?.find(entry => entry.isDirectory && samePath(entry.path, path))?.path ?? path
     expanded.add(parent)
@@ -228,8 +232,10 @@ async function selectChange(path: string, staged: boolean) {
     const oldPath = (staged ? change?.staged : change?.unstaged) === 'R' ? change?.oldPath : undefined
     const content = await workspaceAPI.diff(props.sessionId, path, staged, request.signal, oldPath)
     if (!request.signal.aborted) diff.value = content
-  } catch {
-    if (!request.signal.aborted) previewFailed.value = true
+  } catch (error) {
+    if (request.signal.aborted) return
+    previewFailed.value = true
+    if (isAxiosError(error) && error.response?.status === 403) emit('accessDenied', props.directory)
   } finally {
     if (!request.signal.aborted) previewBusy.value = false
   }

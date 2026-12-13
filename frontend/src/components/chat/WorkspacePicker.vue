@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { mdiAlertCircleOutline, mdiArrowUp, mdiFolderOutline, mdiHomeOutline, mdiMonitor, mdiSourceBranch } from '@mdi/js'
 import { sessionAPI } from '@/api/chat'
+import { deferWorkspaceAccess } from '@/utils/workspaceInspector'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 
@@ -24,6 +25,7 @@ const recent = ref<string[]>([])
 const branch = ref('')
 const pathAvailable = ref(true)
 let validationRequest = 0
+let selectedPath = ''
 let browseRequest = 0
 const recentKey = 'slimebot:recent-working-directories'
 const name = computed(() => props.path.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).pop() || props.path)
@@ -37,8 +39,11 @@ const folderName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).
 watch(() => props.editable, (editable) => { if (!editable) open.value = false })
 watch(() => props.path, async (path) => {
   const request = ++validationRequest
+  const selected = path && path === selectedPath
+  selectedPath = ''
+  if (selected) return
   branch.value = ''
-  if (!path) { pathAvailable.value = true; return }
+  if (!path || deferWorkspaceAccess(path, window.slimebotDesktop?.platform)) { pathAvailable.value = true; return }
   try {
     const result = await sessionAPI.validateWorkingDirectory(path)
     if (request === validationRequest) {
@@ -83,6 +88,10 @@ async function selectPath(path: string) {
   try {
     const result = await sessionAPI.validateWorkingDirectory(path)
     if (!props.editable) return
+    validationRequest++
+    selectedPath = result.path
+    pathAvailable.value = true
+    branch.value = result.branch
     emit('select', result.path)
     recent.value = [result.path, ...recent.value.filter((item) => item !== result.path)].slice(0, 8)
     try { window.localStorage.setItem(recentKey, JSON.stringify(recent.value)) } catch { /* Storage may be unavailable. */ }

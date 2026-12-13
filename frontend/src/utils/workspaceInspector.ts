@@ -6,6 +6,23 @@ export type InspectorTab = 'diff' | 'agents' | 'files' | 'browser' | 'launcher'
 export type InspectorAction = InspectorTab | 'terminal' | 'checkpoints'
 export type WorkspaceFileRequest = LocalFileTarget & { nonce: number; directory?: string }
 
+// A restored session or window focus is not a request to inspect a protected
+// directory. Check paths lexically so deciding whether to probe never does I/O.
+export function deferWorkspaceAccess(path: string, platform?: string) {
+  if (platform !== 'darwin') return false
+  return /^\/Volumes(?:\/|$)/i.test(path) || /^\/Users\/[^/]+\/?$/i.test(path)
+    || /^\/Users\/[^/]+\/(?:Desktop|Documents|Downloads|Library\/(?:Mobile Documents|CloudStorage))(?:\/|$)/i.test(path)
+}
+
+export function workspaceAccess(platform?: string) {
+  const decisions = new Map<string, boolean>()
+  return {
+    canRefresh: (path: string) => decisions.get(path) ?? !deferWorkspaceAccess(path, platform),
+    allow: (path: string) => decisions.set(path, true),
+    deny: (path: string) => decisions.set(path, false),
+  }
+}
+
 export interface AgentInspectorTarget {
   agentId?: string
   tool?: { messageId: string; toolCallId: string }

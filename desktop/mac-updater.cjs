@@ -291,6 +291,7 @@ function createMacUpdater({
         throw new Error('Invalid macOS update bundle layout')
       }
       verifyInfoPlist(await filesystem.promises.readFile(plist, 'utf8'), info.version)
+      await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', stagedAppPath])
       await filesystem.promises.unlink(zipPath)
       return { appPath: bundle.appPath, stagedAppPath, stagingDir }
     } catch (error) {

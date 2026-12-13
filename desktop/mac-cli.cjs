@@ -68,7 +68,7 @@ async function readMacLoginPath({ env = process.env, run = promisify(execFile) }
   const shell = shellName === 'bash' || shellName === 'zsh' ? env.SHELL : '/bin/zsh'
   try {
     const { stdout } = await run(shell, ['-ilc', 'builtin printf "\\0%s\\0" "$PATH"'], {
-      env, timeout: 1500, maxBuffer: 64 * 1024,
+      env, cwd: os.tmpdir(), timeout: 1500, maxBuffer: 64 * 1024,
     })
     return /\0([^\0]+)\0/.exec(stdout)?.[1] || ''
   } catch {

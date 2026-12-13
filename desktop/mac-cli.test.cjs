@@ -111,6 +111,7 @@ test('captures the login shell PATH despite profile output and falls back on she
     assert.equal(args[0], '-ilc')
     assert.equal(options.env, env)
     assert.ok(options.timeout > 0)
+    assert.equal(options.cwd, require('node:os').tmpdir())
     return { stdout: `welcome\n\0${brew}:/usr/bin\0\n` }
   }
   assert.equal(await readMacLoginPath({ env, run }), `${brew}:/usr/bin`)

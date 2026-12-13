@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { inspectionState, launcherShortcuts, resolveLauncherShortcut, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, selectWorkspaceChange, shouldToggleCloseAgentInspector, subscribeBrowserReveal, workspaceLineTotals } from '../src/utils/workspaceInspector'
+import { inspectionState, launcherShortcuts, resolveLauncherShortcut, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, selectWorkspaceChange, shouldToggleCloseAgentInspector, subscribeBrowserReveal, workspaceAccess, workspaceLineTotals } from '../src/utils/workspaceInspector'
+
+test('restoring a macOS workspace and refocusing after denial wait for an explicit retry', () => {
+  const access = workspaceAccess('darwin')
+  for (const path of ['/Users/test', '/Users/test/Desktop', '/Users/test/Documents/app', '/Users/test/downloads/', '/Volumes/external', '/Users/test/Library/Mobile Documents/app']) {
+    assert.equal(access.canRefresh(path), false, path)
+    assert.equal(workspaceAccess('linux').canRefresh(path), true)
+    access.allow(path)
+    assert.equal(access.canRefresh(path), true)
+  }
+  const path = '/Users/test/DocumentsBackup'
+  assert.equal(access.canRefresh(path), true)
+  access.deny(path)
+  assert.equal(access.canRefresh(path), false)
+  assert.equal(access.canRefresh('/Users/test/src'), true)
+  access.allow(path)
+  assert.equal(access.canRefresh(path), true)
+})
 
 test('the inspector replaces the rail and widening temporarily collapses the left sidebar', () => {
   assert.deepEqual(inspectionState(true, null, false, true), { rail: true, sidebar: true })

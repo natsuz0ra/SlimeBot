@@ -10,6 +10,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const clientsPath = '/api/host/clients'
 const browserPath = '/api/desktop/browser-bridge'
 const discoveryFiles = ['daemon.json', 'host.json']
+const accessDenied = error => error.code === 'EACCES' || error.code === 'EPERM'
 
 function expandHome(value, home) {
   if (value === '~') return home
@@ -78,7 +79,7 @@ async function discoverLocalHost(homeDir, { dbPath, signal } = {}) {
         return { ...state, origin, managed: file === 'host.json' && state.managed === true }
       }
     } catch (error) {
-      if (signal?.aborted) throw error
+      if (signal?.aborted || accessDenied(error)) throw error
     }
   }
 }
@@ -146,14 +147,19 @@ async function attachLocalHost(state, { browser, rendererPath, signal, onLost, h
 
 async function connectLocalHost({
   executable, browser, rendererPath, onLost,
-  cwd = os.homedir(), env = process.env, startupMs = 30_000,
+  userHome = os.homedir(), cwd = userHome, env = process.env, startupMs = 30_000,
   heartbeatMs = 5_000, signal, spawnProcess = spawn,
 }) {
+  // The desktop used to spawn in the user's home. Keep relative settings and
+  // discovery shared with the CLI even when the process starts in userData.
   const configuredHome = env.SLIMEBOT_HOME?.trim()
-  const homeDir = configuredHome ? path.resolve(expandHome(configuredHome, cwd)) : path.join(cwd, '.slimebot')
-  const configuredDB = env.DB_PATH?.trim()
-  const dbPath = configuredDB && path.resolve(cwd, expandHome(configuredDB, cwd))
+  const homeDir = configuredHome ? path.resolve(expandHome(configuredHome, userHome)) : path.join(userHome, '.slimebot')
   const childEnv = { ...env, SLIMEBOT_HOME: homeDir }
+  for (const key of ['DB_PATH', 'SLIMEBOT_CONFIG', 'SKILLS_ROOT', 'CHAT_UPLOAD_ROOT']) {
+    const value = env[key]?.trim()
+    if (value) childEnv[key] = path.resolve(userHome, expandHome(value, userHome))
+  }
+  const dbPath = childEnv.DB_PATH?.trim()
   delete childEnv.JWT_SECRET
   const deadline = AbortSignal.timeout(startupMs)
   const startup = signal ? AbortSignal.any([signal, deadline]) : deadline
@@ -162,6 +168,7 @@ async function connectLocalHost({
   let nextSpawnAt = 0
   try {
     while (!startup.aborted) {
+      if (lastError && accessDenied(lastError)) throw lastError
       const state = await discoverLocalHost(homeDir, { dbPath, signal: startup })
       if (state) {
         try {

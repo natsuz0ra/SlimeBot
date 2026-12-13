@@ -134,10 +134,16 @@ test('requires an installed writable-or-elevatable bundle and localizes move gui
   }
 })
 
-async function downloadFixture(t, { xml = plist(), source = archive } = {}) {
+async function downloadFixture(t, { xml = plist(), source = archive, invalidSignature = false } = {}) {
   const tempDir = await tempDirectory(t)
   const requests = []
-  const run = t.mock.fn(async (command, [flag, zipPath, dest]) => {
+  const run = t.mock.fn(async (command, [flag, zipPath, dest, bundle]) => {
+    if (command === '/usr/bin/codesign') {
+      assert.deepEqual([flag, zipPath, dest], ['--verify', '--deep', '--strict'])
+      assert.equal(path.basename(bundle), 'SlimeBot.app')
+      if (invalidSignature) throw new Error('invalid signature')
+      return
+    }
     assert.equal(command, '/usr/bin/ditto')
     assert.equal(flag, '-xk')
     assert.deepEqual(await fsp.readFile(zipPath), archive)
@@ -162,6 +168,12 @@ async function downloadFixture(t, { xml = plist(), source = archive } = {}) {
   await updater.check()
   return { updater, requests, root: path.join(tempDir, 'slimebot-update'), run }
 }
+
+test('rejects an update with a broken nested signature and cleans up staging', async t => {
+  const { updater, root } = await downloadFixture(t, { invalidSignature: true })
+  await assert.rejects(updater.download(), /invalid signature/)
+  assert.deepEqual(await fsp.readdir(root), [])
+})
 
 test('streams the ZIP, verifies SHA-512, extracts it and stages a verified app', async t => {
   const { updater, root, requests } = await downloadFixture(t)

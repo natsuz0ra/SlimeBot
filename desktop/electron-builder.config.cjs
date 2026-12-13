@@ -33,12 +33,21 @@ module.exports = {
     { from: '../frontend/node_modules/@fontsource-variable/jetbrains-mono/LICENSE', to: 'licenses/JetBrains-Mono.txt' },
   ],
   asar: true,
+  // Run on the final universal bundle, after merging architectures and setting Electron fuses.
+  afterSign: require('./scripts/sign-mac-adhoc.cjs'),
   mac: {
+    ...(process.env.CSC_LINK ? {} : { identity: null }),
+    entitlements: 'resources/entitlements.mac.plist',
+    entitlementsInherit: 'resources/entitlements.mac.plist',
     category: 'public.app-category.productivity',
     icon: 'resources/icon.icns',
     artifactName: 'SlimeBot-${version}-macos-${arch}.${ext}',
     hardenedRuntime: true,
     extendInfo: {
+      NSDesktopFolderUsageDescription: 'SlimeBot needs access to read and edit project files you choose on your Desktop.',
+      NSDocumentsFolderUsageDescription: 'SlimeBot needs access to read and edit project files you choose in Documents.',
+      NSDownloadsFolderUsageDescription: 'SlimeBot needs access to open downloads you attach or select as project files.',
+      NSRemovableVolumesUsageDescription: 'SlimeBot needs access to work with projects you choose on external drives.',
       NSMicrophoneUsageDescription: 'SlimeBot uses the microphone to transcribe voice input into the chat composer.',
     },
     singleArchFiles: 'node_modules/{@transcribe-cpp,@koromix}/**',

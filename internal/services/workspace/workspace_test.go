@@ -11,6 +11,20 @@ import (
 	"testing"
 )
 
+func TestGitPermissionDenied(t *testing.T) {
+	for _, diagnostic := range []string{
+		"warning: could not open directory 'Documents/': Operation not permitted\n",
+		"fatal: cannot change to 'Desktop': Permission denied\n",
+	} {
+		if !gitPermissionDenied(diagnostic) {
+			t.Errorf("missed %q", diagnostic)
+		}
+	}
+	if gitPermissionDenied("fatal: not a git repository") {
+		t.Fatal("ordinary Git errors must remain retryable")
+	}
+}
+
 func writeWorkspaceFile(t *testing.T, root, path string, content []byte) {
 	t.Helper()
 	file := filepath.Join(root, filepath.FromSlash(path))

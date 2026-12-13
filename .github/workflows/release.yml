@@ -134,6 +134,13 @@ jobs:
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
           fi
           npm --prefix desktop run package:mac
+      - name: Verify signatures after ZIP extraction
+        shell: bash
+        run: |
+          extracted="$(mktemp -d)"
+          ditto -xk "desktop/dist/SlimeBot-${RELEASE_VERSION#v}-macos-universal.zip" "$extracted"
+          codesign --verify --deep --strict "$extracted/SlimeBot.app"
+          codesign --verify --strict "$extracted/SlimeBot.app/Contents/Resources/bin/slimebot"
       - name: Verify macOS Desktop assets
         shell: bash
         run: |

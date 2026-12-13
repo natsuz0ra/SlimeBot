@@ -132,6 +132,30 @@ test('a detached startup loser discovers the winning host', async t => {
   assert.equal(connection.origin, `http://${f.state.address}`)
 })
 
+test('a safe backend cwd preserves shared data and permission errors stop startup retries', async t => {
+  const userHome = await mkdtemp(path.join(os.tmpdir(), 'slimebot-user-'))
+  t.after(() => rm(userHome, { recursive: true, force: true }))
+  const cwd = path.join(userHome, 'Application Support', 'SlimeBot')
+  for (const code of ['EPERM', 'EACCES']) {
+    let spawns = 0
+    await assert.rejects(connectLocalHost({
+      executable: 'slimebot', userHome, cwd, env: { DB_PATH: '~/custom.db', SLIMEBOT_CONFIG: 'config.json' },
+      spawnProcess(_, args, options) {
+        spawns++
+        assert.equal(options.cwd, cwd)
+        assert.equal(options.env.SLIMEBOT_HOME, path.join(userHome, '.slimebot'))
+        assert.equal(options.env.DB_PATH, path.join(userHome, 'custom.db'))
+        assert.equal(options.env.SLIMEBOT_CONFIG, path.join(userHome, 'config.json'))
+        const child = new EventEmitter()
+        child.unref = () => {}
+        setImmediate(() => child.emit('error', Object.assign(new Error('access denied'), { code })))
+        return child
+      },
+    }), { code })
+    assert.equal(spawns, 1)
+  }
+})
+
 test('Desktop update leaves an explicit daemon running', async t => {
   const f = await fixture(t, false)
   await f.publish()

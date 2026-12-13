@@ -167,7 +167,8 @@ async function startBackend() {
       executable: backendExecutable(),
       browser: browserBridge.config,
       rendererPath: app.isPackaged || existsSync(path.join(rendererPath, 'index.html')) ? rendererPath : undefined,
-      cwd: app.getPath('home'),
+      userHome: app.getPath('home'),
+      cwd: app.getPath('userData'),
       signal: startup.signal,
       async onLost(error) {
         if (backend !== connection || quitting) return
@@ -416,8 +417,9 @@ function hasVSCodeProtocolHandler() {
 }
 
 function hasVSCode() {
-  if (findVSCodeExecutable() || hasVSCodeProtocolHandler()) return true
-  if (process.platform !== 'darwin') return false
+  // This runs on every focus. macOS PATH entries may point into protected folders.
+  if (hasVSCodeProtocolHandler()) return true
+  if (process.platform !== 'darwin') return Boolean(findVSCodeExecutable())
   return [
     '/Applications/Visual Studio Code.app',
     ...(process.env.HOME ? [path.join(process.env.HOME, 'Applications', 'Visual Studio Code.app')] : []),
@@ -605,7 +607,7 @@ function registerSecurity() {
   ipcMain.handle('desktop:choose-working-directory', async (event, currentPath) => {
     verifySender(event)
     const options = { properties: ['openDirectory'] }
-    if (typeof currentPath === 'string' && path.isAbsolute(currentPath) && existsSync(currentPath)) options.defaultPath = currentPath
+    if (typeof currentPath === 'string' && path.isAbsolute(currentPath) && !currentPath.includes('\0')) options.defaultPath = currentPath
     const result = await dialog.showOpenDialog(window, options)
     return result.canceled ? '' : result.filePaths[0] || ''
   })

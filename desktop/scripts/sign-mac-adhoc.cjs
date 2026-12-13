@@ -21,23 +21,35 @@ function signBundle(app, identifier, run = execFileSync) {
   const sign = (target, ...args) => codesign('--force', '--sign', '-', '--timestamp=none', ...args, target)
   const runtime = ['--options', 'runtime', '--entitlements', path.resolve(__dirname, '../resources/entitlements.mac.plist')]
 
-  // Seal from the inside out. Preserve each Helper/framework's Info.plist
-  // identifier and never follow framework aliases or links outside the app.
+  // Seal from the inside out: sign nested directories/subcomponents before
+  // sibling Mach-O binaries (e.g. Electron Framework's Helpers/Libraries before
+  // Versions/A/Electron Framework), and leave root Contents/MacOS to the final
+  // bundle seal.
+  const rootContents = path.join(app, 'Contents')
   function visit(directory) {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const entries = fs.readdirSync(directory, { withFileTypes: true })
+    const dirs = []
+    const files = []
+    for (const entry of entries) {
+      if (entry.isDirectory()) dirs.push(entry)
+      else if (entry.isFile()) files.push(entry)
+    }
+    for (const entry of dirs) {
+      if (directory === rootContents && entry.name === 'MacOS') continue
       const file = path.join(directory, entry.name)
-      if (entry.isDirectory()) {
-        visit(file)
-        if (entry.name.endsWith('.app')) sign(file, ...runtime)
-        else if (/\.(framework|xpc)$/.test(entry.name)) sign(file)
-      } else if (entry.isFile() && isMachO(file)) {
-        const suffix = path.relative(app, file).replace(/[^a-zA-Z0-9.-]+/g, '.')
-        sign(file, '--identifier', identifier + '.' + suffix)
-      }
+      visit(file)
+      if (entry.name.endsWith('.app')) sign(file, ...runtime)
+      else if (/\.(framework|xpc)$/.test(entry.name)) sign(file)
+    }
+    for (const entry of files) {
+      const file = path.join(directory, entry.name)
+      if (!isMachO(file)) continue
+      const suffix = path.relative(app, file).replace(/[^a-zA-Z0-9.-]+/g, '.')
+      sign(file, '--identifier', identifier + '.' + suffix)
     }
   }
 
-  visit(path.join(app, 'Contents'))
+  visit(rootContents)
   sign(app, '--identifier', identifier, ...runtime)
   codesign('--verify', '--deep', '--strict', app)
 }

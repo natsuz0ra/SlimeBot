@@ -13,7 +13,10 @@ test('signs nested Mach-O files and bundles before sealing and verifying the mac
   const helper = 'Frameworks/SlimeBot Helper.app'
   const binaries = [
     'Resources/bin/slimebot', 'Resources/bin/vendor/ripgrep/darwin-arm64/rg',
-    'Resources/app.asar.unpacked/module.node', 'Frameworks/Electron.framework/Versions/A/lib.dylib',
+    'Resources/app.asar.unpacked/module.node',
+    'Frameworks/Electron.framework/Versions/A/Electron Framework',
+    'Frameworks/Electron.framework/Versions/A/Helpers/chrome_crashpad_handler',
+    'Frameworks/Electron.framework/Versions/A/Libraries/libffmpeg.dylib',
     helper + '/Contents/MacOS/SlimeBot Helper',
   ]
   for (const file of binaries) {
@@ -21,6 +24,9 @@ test('signs nested Mach-O files and bundles before sealing and verifying the mac
     fs.mkdirSync(path.dirname(target), { recursive: true })
     fs.writeFileSync(target, Buffer.from(file.endsWith('slimebot') ? 'cafebabe' : 'cffaedfe', 'hex'))
   }
+  const rootExecutable = path.join(contents, 'MacOS/SlimeBot')
+  fs.mkdirSync(path.dirname(rootExecutable), { recursive: true })
+  fs.writeFileSync(rootExecutable, Buffer.from('cffaedfe', 'hex'))
   fs.writeFileSync(path.join(contents, 'Resources/bin/slimebot-cli'), '#!/bin/sh')
   const calls = []
   config.afterSign.signBundle(app, config.appId, (command, args) => {
@@ -34,6 +40,10 @@ test('signs nested Mach-O files and bundles before sealing and verifying the mac
   assert.equal(outer[outer.indexOf('--entitlements') + 1], path.resolve(__dirname, config.mac.entitlements))
   const targets = calls.map(args => path.relative(contents, args.at(-1)).replaceAll('\\', '/'))
   assert.deepEqual(targets.slice().sort(), [...binaries, helper, 'Frameworks/Electron.framework'].sort())
+  assert.ok(targets.indexOf('Frameworks/Electron.framework/Versions/A/Electron Framework') >
+    targets.indexOf('Frameworks/Electron.framework/Versions/A/Helpers/chrome_crashpad_handler'))
+  assert.ok(targets.indexOf('Frameworks/Electron.framework/Versions/A/Electron Framework') >
+    targets.indexOf('Frameworks/Electron.framework/Versions/A/Libraries/libffmpeg.dylib'))
   assert.ok(targets.indexOf(helper) > targets.indexOf(binaries.at(-1)))
   assert.ok(calls[targets.indexOf(helper)].includes('--entitlements'))
 })

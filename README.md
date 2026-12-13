@@ -42,7 +42,7 @@ SlimeBot 是一个本地优先的 AI Agent 桌面工作台与终端助手，采�
 
 ## UI 预览
 
-以下截图基于 v2.1.0 桌面端与示例数据采集。
+桌面端截图采集自 v2.1.0，CLI 预览使用 v2.3.3 的 Ink 组件和示例会话渲染。
 
 ### 新对话与工作目录
 
@@ -67,6 +67,10 @@ SlimeBot 是一个本地优先的 AI Agent 桌面工作台与终端助手，采�
 ### 隐私与本地脱敏
 
 ![隐私与本地脱敏设置](assets/privacy-settings-preview.png)
+
+### CLI 终端界面（TUI）
+
+![SlimeBot CLI 中的代码差异、重试时间表、上下文用量与快捷键](assets/cli-tui-preview.png)
 
 ## 安装与使用
 

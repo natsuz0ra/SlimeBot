@@ -42,7 +42,7 @@ Configure and run **26 messaging platforms** from one gateway with per-platform 
 
 ## Screenshots
 
-Captured from the v2.1.0 desktop app with sample data.
+The desktop screenshots use v2.1.0. The CLI preview uses the v2.3.3 Ink components with a sample session.
 
 ### New Chat & Working Directory
 
@@ -67,6 +67,10 @@ Captured from the v2.1.0 desktop app with sample data.
 ### Privacy & Local Masking
 
 ![Privacy and local masking settings](assets/privacy-settings-preview.png)
+
+### CLI TUI
+
+![SlimeBot CLI with a code diff, retry schedule, context usage, and keyboard shortcuts](assets/cli-tui-preview.png)
 
 ## Installation & Usage
 

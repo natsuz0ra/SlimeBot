@@ -125,16 +125,12 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 	out := *result
 	out.AssistantMessage = result.AssistantMessage
 	restoredBefore := t.record.Restored
-	if out.AssistantMessage.Content, err = t.restore(result.AssistantMessage.Content); err != nil {
-		return nil, err
-	}
+	out.AssistantMessage.Content = t.restoreText(result.AssistantMessage.Content)
 	if callbacks.OnChunk != nil {
 		t.record.Restored = restoredBefore
 	}
 	restoredBefore = t.record.Restored
-	if out.AssistantMessage.ReasoningContent, err = t.restore(result.AssistantMessage.ReasoningContent); err != nil {
-		return nil, err
-	}
+	out.AssistantMessage.ReasoningContent = t.restoreText(result.AssistantMessage.ReasoningContent)
 	if callbacks.OnThinkingChunk != nil {
 		t.record.Restored = restoredBefore
 	}
@@ -297,10 +293,7 @@ func (s *restoreStream) Write(chunk string) error {
 	if cut == 0 {
 		return nil
 	}
-	text, err := s.tx.restore(s.pending[:cut])
-	if err != nil {
-		return err
-	}
+	text := s.tx.restoreText(s.pending[:cut])
 	s.pending = s.pending[cut:]
 	return s.emit(text)
 }
@@ -308,10 +301,7 @@ func (s *restoreStream) Finish() error {
 	if s.emit == nil || s.pending == "" {
 		return nil
 	}
-	text, err := s.tx.restore(s.pending)
+	text := s.tx.restoreText(s.pending)
 	s.pending = ""
-	if err != nil {
-		return err
-	}
 	return s.emit(text)
 }

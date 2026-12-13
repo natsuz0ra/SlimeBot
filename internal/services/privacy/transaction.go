@@ -339,6 +339,21 @@ func (t *transaction) maskJSON(ctx context.Context, raw string) (string, error) 
 	return string(data), err
 }
 
+func (t *transaction) restoreText(text string) string {
+	started := time.Now()
+	defer func() { t.restoreDuration += time.Since(started) }()
+	return placeholderRE.ReplaceAllStringFunc(text, func(p string) string {
+		body := placeholderRE.FindStringSubmatch(p)[1]
+		cut := strings.LastIndex(body, "_")
+		canonical := "{{" + strings.ToUpper(body[:cut]) + "_" + strings.ToLower(body[cut+1:]) + "}}"
+		if v, ok := t.values[canonical]; ok {
+			t.record.Restored++
+			return v.Value
+		}
+		return p
+	})
+}
+
 func (t *transaction) restore(text string) (string, error) {
 	started := time.Now()
 	defer func() { t.restoreDuration += time.Since(started) }()

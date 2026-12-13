@@ -396,3 +396,44 @@ func TestLearningScopesDoNotRestoreStreamOrResult(t *testing.T) {
 		})
 	}
 }
+
+func TestIncompletePlaceholderInProseOrThinkingDoesNotAbortTurn(t *testing.T) {
+	s, _, ctx := setup(t)
+	const secret = "TurnSecret123"
+	next := fakeProvider{run: func(_ context.Context, _ llm.ModelRuntimeConfig, messages []llm.ChatMessage, _ []llm.ToolDef, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+		p := placeholderRE.FindString(messages[0].Content)
+		if p == "" {
+			t.Fatalf("secret not masked: %q", messages[0].Content)
+		}
+		truncated := p[:20] + "..."
+		content := "Restored: " + p + ", abbreviated: " + truncated
+		reasoning := "Thinking about " + truncated
+		if err := cb.OnThinkingChunk(reasoning); err != nil {
+			return nil, err
+		}
+		if err := cb.OnChunk(content); err != nil {
+			return nil, err
+		}
+		return &llm.StreamResult{
+			AssistantMessage: llm.ChatMessage{
+				Role:             "assistant",
+				Content:          content,
+				ReasoningContent: reasoning,
+			},
+		}, nil
+	}}
+	var streamed, thinking strings.Builder
+	result, err := s.Wrap(next).StreamChatWithTools(ctx, llm.ModelRuntimeConfig{}, []llm.ChatMessage{{Role: "user", Content: "password: " + secret}}, nil, llm.StreamCallbacks{
+		OnChunk:         func(v string) error { streamed.WriteString(v); return nil },
+		OnThinkingChunk: func(v string) error { thinking.WriteString(v); return nil },
+	})
+	if err != nil {
+		t.Fatalf("expected incomplete placeholder in prose/thinking not to fail turn, got: %v", err)
+	}
+	if !strings.Contains(streamed.String(), "Restored: "+secret) || !strings.Contains(result.AssistantMessage.Content, "Restored: "+secret) {
+		t.Fatalf("known placeholder was not restored: stream=%q content=%q", streamed.String(), result.AssistantMessage.Content)
+	}
+	if !strings.Contains(thinking.String(), "{{SB_PASSWORD_") || !strings.Contains(result.AssistantMessage.ReasoningContent, "{{SB_PASSWORD_") {
+		t.Fatalf("truncated placeholder in thinking was not preserved: %q", result.AssistantMessage.ReasoningContent)
+	}
+}

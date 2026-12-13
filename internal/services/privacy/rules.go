@@ -60,18 +60,27 @@ func secretField(name string) bool {
 		return true
 	}
 	switch n {
-	case "key", "pwd", "pass", "authorization", "cookie", "口令", "密钥", "令牌":
+	case "pwd", "pass", "authorization", "cookie",
+		"access_key", "private_key", "auth_key", "signing_key", "encryption_key", "master_key", "client_key", "session_key", "app_key",
+		"口令", "密钥", "令牌":
 		return true
 	}
 	return (name == strings.ToUpper(name)) && (strings.HasSuffix(name, "_KEY") || strings.HasSuffix(name, "_PASS"))
 }
 
 func realSecret(v string) bool {
-	if len(v) < 4 || strings.HasPrefix(v, "$") || strings.HasPrefix(v, "{{") || strings.Trim(v, "*.") == "" {
+	if len(v) < 4 || strings.HasPrefix(v, "$") || strings.HasPrefix(v, "{{") || strings.HasPrefix(v, "=") || strings.Trim(v, "*.") == "" {
+		return false
+	}
+	if strings.ContainsAny(v, "()") {
 		return false
 	}
 	switch strings.ToLower(v) {
-	case "null", "true", "false", "none", "password", "changeme", "your_api_key", "example":
+	case "null", "true", "false", "none", "password", "changeme", "your_api_key", "example",
+		"lambda", "function", "func", "return", "import", "class", "struct", "interface", "const",
+		"string", "number", "boolean", "bool", "object", "array", "void", "undefined", "error",
+		"self", "this", "super", "async", "await", "yield", "default", "export", "public",
+		"private", "static", "readonly", "typeof", "unknown", "never", "empty", "placeholder", "redacted":
 		return false
 	}
 	return true
@@ -186,6 +195,10 @@ func candidates(text string, c Config) []span {
 	if c.Secrets {
 		for _, m := range assignments.FindAllStringSubmatchIndex(text, 20000) {
 			name, value := text[m[2]:m[3]], text[m[4]:m[5]]
+			sep := text[m[3]:m[4]]
+			if strings.Contains(sep, "==") || strings.Contains(sep, "!=") || strings.Contains(sep, "<=") || strings.Contains(sep, ">=") {
+				continue
+			}
 			if secretField(name) && realSecret(value) {
 				kind := "SECRET"
 				if strings.Contains(strings.ToLower(name), "pass") || strings.Contains(name, "密码") || strings.Contains(name, "密碼") {

@@ -170,6 +170,25 @@ func TestOverlappingBlockCannotBeHiddenByAnotherRule(t *testing.T) {
 	}
 }
 
+func TestCodeExpressionsAreNotMaskedAsSecrets(t *testing.T) {
+	s, _, ctx := setup(t)
+	c, _ := s.GetConfig(ctx)
+	for _, sample := range []string{
+		`sorted(files, key=lambda f: f.stat().st_mtime)`,
+		`items.sort(key=str.lower)`,
+		`{"key": "lambda f: f.name"}`,
+		`token = os.getenv("API_TOKEN")`,
+		`password: string`,
+		`if password == "expected": pass`,
+	} {
+		tx, _ := s.begin(ctx, c, true)
+		out, err := tx.maskText(ctx, sample, "")
+		if err != nil || out != sample {
+			t.Fatalf("code sample was falsely masked: %q -> %q (%v)", sample, out, err)
+		}
+	}
+}
+
 func BenchmarkMaskRequest(b *testing.B) {
 	for _, size := range []int{10000, 100000, 1000000} {
 		b.Run(strings.TrimSpace(strings.Repeat("x", 0))+map[int]string{10000: "10KB", 100000: "100KB", 1000000: "1MB"}[size], func(b *testing.B) {

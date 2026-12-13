@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  hasMarkdownSyntax, isInsideOpenCodeFence, markdownIndent, markdownNewline, toggleMarkdownWrap,
+  hasMarkdownSyntax, isInsideOpenCodeFence, markdownIndent, toggleMarkdownWrap,
   type ComposerMarkdownEdit,
 } from '../src/utils/composerMarkdown'
 
@@ -27,35 +27,6 @@ test('fence detection responds to caret position, indentation and matching fence
   assert.equal(isInsideOpenCodeFence(fence + backtick + '\n' + fence, 8), true)
   assert.equal(isInsideOpenCodeFence('~~~js\n' + fence, 9), true)
   assert.equal(isInsideOpenCodeFence('text ' + backtick + 'code' + backtick, 10), false)
-})
-
-test('Enter inside a fence inserts an indented newline and closing it restores submit', () => {
-  const text = fence + 'go\n  if ok {'
-  const expected = text + '\n  '
-  assert.deepEqual(apply(text, markdownNewline(text, text.length, text.length, false)), {
-    text: expected, start: expected.length, end: expected.length,
-  })
-  const closed = text + '\n' + fence
-  assert.equal(markdownNewline(closed, closed.length, closed.length, false), undefined)
-  const selected = fence + '\n  old text'
-  assert.equal(apply(selected, markdownNewline(selected, 6, selected.length, true)).text, fence + '\n  \n  ')
-})
-
-test('Shift+Enter continues and exits Markdown lists and quotes', () => {
-  for (const [item, next] of [
-    ['- one', '- '], ['* one', '* '], ['+ one', '+ '], ['- [ ] todo', '- [ ] '],
-    ['- [x] done', '- [ ] '], ['  9. count', '  10. '], ['> quote', '> '],
-  ] as const) {
-    assert.equal(apply(item, markdownNewline(item, item.length, item.length, true)).text, item + '\n' + next)
-    assert.equal(markdownNewline(item, item.length, item.length, false), undefined)
-  }
-  for (const item of ['- ', '* ', '+ ', '  - [ ] ', '- [x]', '9. ', '> ']) {
-    const text = 'previous\n' + item + '\nnext'
-    assert.deepEqual(apply(text, markdownNewline(text, 9 + item.length, 9 + item.length, true)), {
-      text: 'previous\n\nnext', start: 9, end: 9,
-    })
-  }
-  assert.equal(apply('plain', markdownNewline('plain', 5, 5, true)).text, 'plain\n')
 })
 
 test('Tab and Shift+Tab adjust indentation and selection inside lists and fences', () => {

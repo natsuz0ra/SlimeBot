@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
 import { mdiCheck, mdiClose, mdiMicrophoneOff, mdiMicrophoneOutline, mdiPaperclip } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
-import { ArrowUp, Eye, Pencil } from 'lucide-vue-next'
+import { ArrowUp } from 'lucide-vue-next'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
@@ -30,7 +30,7 @@ import {
   serializeComposerNodes,
   setSerializedSelection,
 } from '@/utils/composerRichInput'
-import { hasMarkdownSyntax, markdownIndent, markdownNewline, toggleMarkdownWrap, type ComposerMarkdownEdit } from '@/utils/composerMarkdown'
+import { markdownIndent, toggleMarkdownWrap, type ComposerMarkdownEdit } from '@/utils/composerMarkdown'
 import { useToast } from '@/composables/useToast'
 import type { BackgroundTaskData, ContextUsageData } from '@/api/chatSocket'
 import type { ApprovalMode } from '@/types/settings'
@@ -40,7 +40,6 @@ import ContextUsagePopover from '@/components/chat/ContextUsagePopover.vue'
 import ComposerModelMenu from '@/components/chat/ComposerModelMenu.vue'
 import SlashCommandMenu from '@/components/chat/SlashCommandMenu.vue'
 import FileMentionMenu from '@/components/chat/FileMentionMenu.vue'
-import UserMarkdown from '@/components/chat/UserMarkdown.vue'
 import { workspaceAPI } from '@/api/workspace'
 import { findFileMention } from '../../../../shared/chat-protocol/fileMentions.js'
 import { resolveWorkspaceFilePreviewPath } from '@/utils/workspaceInspector'
@@ -105,8 +104,6 @@ const emit = defineEmits<{
 }>()
 
 const editorRef = ref<HTMLDivElement | null>(null)
-const markdownPreview = ref(false)
-const hasDraftMarkdown = computed(() => hasMarkdownSyntax(props.modelValue))
 const lastEmittedValue = ref(props.modelValue)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const { t } = useI18n()
@@ -125,7 +122,6 @@ const voiceInput = proxyRefs(useVoiceInput(() => props.sessionId, insertVoiceTra
 }, { project: () => props.workingDirectory, feedback: 'tooltip' }))
 watch(() => voiceInput.state, (state) => {
   if (state !== 'recording') return
-  markdownPreview.value = false
   draftAtVoiceStart = editorRef.value ? serializeComposerNodes(editorRef.value) : props.modelValue
 }, { flush: 'sync' })
 const voiceUnavailable = computed(() => voiceInput.state === 'idle' &&
@@ -221,16 +217,12 @@ function requestSend() {
     sendAfterDictation.value = true
     return
   }
-  sendDraft()
-}
-function sendDraft() {
-  markdownPreview.value = false
   emit('send')
 }
 watch(() => voiceInput.completionRevision, () => {
   if (!sendAfterDictation.value) return
   sendAfterDictation.value = false
-  void nextTick(() => { if (!props.sendDisabled) sendDraft() })
+  void nextTick(() => { if (!props.sendDisabled) emit('send') })
 })
 watch(() => voiceInput.failureRevision, () => {
   sendAfterDictation.value = false
@@ -352,30 +344,6 @@ watch(() => props.modelValue, value => {
   if (value === lastEmittedValue.value) return
   restoreEditorValue(value)
 })
-
-watch(hasDraftMarkdown, (hasMarkdown) => {
-  if (!hasMarkdown) markdownPreview.value = false
-})
-
-async function toggleMarkdownPreview() {
-  if (composing.value || voiceInput.state !== 'idle') return
-  if (!markdownPreview.value) {
-    onEditorBlur()
-    markdownPreview.value = true
-    return
-  }
-  markdownPreview.value = false
-  await nextTick()
-  const editor = editorRef.value
-  if (!editor) return
-  editor.focus()
-  if (lastEditorSelection?.value === serializeComposerNodes(editor)) {
-    setSerializedSelection(editor, lastEditorSelection.start, lastEditorSelection.end)
-  } else {
-    placeComposerCaretAtEnd(editor)
-  }
-  syncCaret()
-}
 
 function restoreEditorValue(value = props.modelValue) {
   lastEmittedValue.value = value
@@ -525,7 +493,7 @@ function applyMarkdownKey(event: KeyboardEvent): boolean {
   const marker = !modified ? undefined : event.shiftKey
     ? ({ x: '~~', c: '\x60\x60\x60' } as Record<string, string>)[key]
     : ({ b: '**', i: '*', e: '\x60' } as Record<string, string>)[key]
-  if (modified ? !marker : key !== 'enter' && key !== 'tab') return false
+  if (modified ? !marker : key !== 'tab') return false
   const editor = editorRef.value
   const selection = editor?.ownerDocument.defaultView?.getSelection() ?? null
   const offsets = editor ? getSerializedSelectionOffsets(editor, selection) : null
@@ -535,8 +503,6 @@ function applyMarkdownKey(event: KeyboardEvent): boolean {
   let edit: ComposerMarkdownEdit | undefined
   if (marker) {
     edit = toggleMarkdownWrap(text, start, end, marker)
-  } else if (key === 'enter') {
-    edit = markdownNewline(text, start, end, event.shiftKey)
   } else {
     edit = markdownIndent(text, start, end, event.shiftKey)
   }
@@ -661,7 +627,7 @@ function onFileChange(event: Event) {
     isWindows: window.slimebotDesktop?.platform === 'win32',
   })
   addFiles(attachments)
-  if (references.length > 0) void insertReferences(references)
+  if (references.length > 0) insertReferences(references)
 }
 
 function onEditorPaste(event: ClipboardEvent) {
@@ -680,21 +646,16 @@ function onEditorPaste(event: ClipboardEvent) {
 }
 
 function focus() {
-  if (markdownPreview.value) {
-    void toggleMarkdownPreview()
-    return
-  }
   editorRef.value?.focus()
   syncCaret()
 }
 
-async function insertReferences(references: DroppedFileReference[]) {
+function insertReferences(references: DroppedFileReference[]) {
   if (references.length === 0 || props.planConfirmationVisible) return
   if (props.isStreaming) {
     toast.warning(t('uploadBlockedStreaming'))
     return
   }
-  if (markdownPreview.value) await toggleMarkdownPreview()
   const editor = editorRef.value
   if (!editor) return
   editor.focus()
@@ -703,11 +664,6 @@ async function insertReferences(references: DroppedFileReference[]) {
 }
 
 function focusAtEnd() {
-  if (markdownPreview.value) {
-    markdownPreview.value = false
-    void nextTick(focusAtEnd)
-    return
-  }
   const editor = editorRef.value
   if (!editor) return
   editor.focus()
@@ -745,7 +701,6 @@ const modelTriggerTitle = computed(() => [triggerLabels.value.model, triggerLabe
 
 watch([() => props.sessionId, () => props.workingDirectory, () => props.planConfirmationVisible], () => {
   menuOpen.value = false
-  markdownPreview.value = false
   lastEditorSelection = undefined
   sendAfterDictation.value = false
   shortcutPress = undefined
@@ -835,7 +790,6 @@ onUnmounted(() => {
     >
     <div class="composer-textarea-wrap relative">
       <div
-        v-show="!markdownPreview"
         ref="editorRef"
         data-chat-composer-input="true"
         role="textbox"
@@ -856,13 +810,6 @@ onUnmounted(() => {
         :aria-controls="mentionFiles.length ? mentionMenuId : slashMatches.length ? slashMenuId : undefined"
         :aria-activedescendant="mentionFiles.length ? `${mentionMenuId}-${mentionIndex}` : slashMatches.length ? `${slashMenuId}-${slashIndex}` : undefined"
         @paste="onEditorPaste"
-      />
-      <UserMarkdown
-        v-if="markdownPreview"
-        class="composer-markdown-preview sb-scrollbar px-4 pt-3.5 pb-1 text-sm leading-relaxed"
-        :content="modelValue"
-        :session-id="sessionId"
-        :open-file="path => emit('openFile', path)"
       />
       <Transition name="prompt-suggestion-fade">
         <div
@@ -895,20 +842,6 @@ onUnmounted(() => {
           @click="openFilePicker"
         >
           <MdiIcon :path="mdiPaperclip" :size="15" />
-        </button>
-        <button
-          v-if="hasDraftMarkdown"
-          type="button"
-          class="w-8 h-8 grid place-items-center rounded-xl shrink-0 attach-btn"
-          :disabled="voiceInput.state !== 'idle'"
-          :aria-pressed="markdownPreview"
-          :aria-label="t(markdownPreview ? 'composerMarkdownEdit' : 'composerMarkdownPreview')"
-          v-tooltip="t(markdownPreview ? 'composerMarkdownEdit' : 'composerMarkdownPreview')"
-          @mousedown.prevent
-          @click="toggleMarkdownPreview"
-        >
-          <Pencil v-if="markdownPreview" :size="15" aria-hidden="true" />
-          <Eye v-else :size="15" aria-hidden="true" />
         </button>
         <button
           v-if="planMode"
@@ -1262,14 +1195,10 @@ onUnmounted(() => {
   position: relative;
 }
 
-.composer-rich-input,
-.composer-markdown-preview {
+.composer-rich-input {
   min-height: 76px;
   max-height: 220px;
   overflow-y: auto;
-}
-
-.composer-rich-input {
   white-space: pre-wrap;
   overflow-wrap: break-word;
   cursor: text;

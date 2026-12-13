@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it'
+import { mathSyntax } from './markdownMath'
 
 type Selection = { start: number; end: number }
 type Replacement = Selection & { value: string }
@@ -35,29 +36,6 @@ export function isInsideOpenCodeFence(text: string, offset: number): boolean {
 
 function listMarker(line: string) {
   return /^([ \t]*)([-+*](?:[ \t]+\[[ xX]\])?|[0-9]{1,9}[.)]|>)([ \t]+|$)/.exec(line)
-}
-
-function replace(start: number, end: number, value: string): ComposerMarkdownEdit {
-  const caret = start + value.length
-  return { replacements: [{ start, end, value }], selection: { start: caret, end: caret } }
-}
-
-export function markdownNewline(text: string, start: number, end: number, shift: boolean): ComposerMarkdownEdit | undefined {
-  const line = currentLine(text, start)
-  if (isInsideOpenCodeFence(text, start)) {
-    const indent = /^[ \t]*/.exec(line.value.slice(0, start - line.start))?.[0] ?? ''
-    return replace(start, end, '\n' + indent)
-  }
-  if (!shift) return
-  const match = listMarker(line.value)
-  if (!match) return replace(start, end, '\n')
-  const [prefix, indent = '', marker = '', spacing = ''] = match
-  if (end <= line.end && !line.value.slice(prefix.length).trim()) return replace(line.start, line.end, '')
-  if (start < line.start + prefix.length) return replace(start, end, '\n')
-
-  const ordered = /^(\d+)([.)])$/.exec(marker)
-  const next = ordered ? String(Number(ordered[1]) + 1) + ordered[2] : marker.replace(/\[[xX]\]$/, '[ ]')
-  return replace(start, end, '\n' + indent + next + spacing)
 }
 
 export function markdownIndent(text: string, start: number, end: number, outdent: boolean): ComposerMarkdownEdit | undefined {
@@ -108,9 +86,9 @@ export function toggleMarkdownWrap(text: string, start: number, end: number, mar
   }
 }
 
-const markdown = new MarkdownIt({ html: false })
-const blockSyntax = new Set(['heading_open', 'fence', 'code_block', 'bullet_list_open', 'ordered_list_open', 'blockquote_open', 'table_open', 'hr'])
-const inlineSyntax = new Set(['strong_open', 'em_open', 's_open', 'code_inline', 'link_open', 'image'])
+const markdown = new MarkdownIt({ html: false }).use(mathSyntax)
+const blockSyntax = new Set(['heading_open', 'fence', 'code_block', 'bullet_list_open', 'ordered_list_open', 'blockquote_open', 'table_open', 'hr', 'math_display'])
+const inlineSyntax = new Set(['strong_open', 'em_open', 's_open', 'code_inline', 'link_open', 'image', 'math_inline', 'math_display'])
 
 export function hasMarkdownSyntax(text: string): boolean {
   if (!text.trim()) return false

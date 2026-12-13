@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { JSDOM } from 'jsdom'
 
 import { formatFileMention } from '../../shared/chat-protocol/fileMentions.js'
 import {
   findAdjacentFileToken,
   getSerializedCaretOffset,
+  insertTextAtSelection,
+  placeComposerCaretAtEnd,
+  renderPlainTextToComposer,
+  setSerializedSelection,
   isComposerVisuallyEmpty,
   renderFileReferencesToComposer,
   serializeComposerNodes,
@@ -243,12 +248,45 @@ test('formats rich reference tooltip lines for files, workspace roots and folder
   }), 'docs\n/work/docs')
 })
 
+test('Shift+Enter inserts exactly one newline at the selection and keeps the next keystroke on the new line', () => {
+  const { window } = new JSDOM('<div contenteditable="true"></div>')
+  const root = window.document.querySelector('div')!
+  for (const [value, start, end] of [
+    ['', 0, 0], ['abcd', 0, 0], ['abcd', 2, 2], ['abcd', 4, 4], ['abcd', 1, 4],
+    ['- item', 6, 6], ['~~~go\n  a', 9, 9], ['abc\n', 4, 4],
+  ] as const) {
+    renderPlainTextToComposer(root, value)
+    setSerializedSelection(root, start, end)
+    insertTextAtSelection(root, '\n')
+    const before = value.slice(0, start) + '\n'
+    const after = value.slice(end)
+    assert.equal(serializeComposerNodes(root), before + after)
+    assert.equal(getSerializedCaretOffset(root, window.getSelection()), before.length)
+    if (!after) {
+      assert.equal(root.lastChild?.nodeName, 'BR')
+      assert.equal(root.querySelectorAll('br').length, 1)
+    }
+    insertTextAtSelection(root, 'x')
+    assert.equal(serializeComposerNodes(root), before + 'x' + after)
+  }
+  renderFileReferencesToComposer(root, '@src/main.go\n')
+  placeComposerCaretAtEnd(root)
+  insertTextAtSelection(root, '\n')
+  insertTextAtSelection(root, '\n')
+  assert.equal(serializeComposerNodes(root), '@src/main.go\n\n\n')
+  assert.equal(root.querySelectorAll('br').length, 1)
+  window.close()
+})
+
 test('composer source keeps rich tokens, atomic deletion and shared picked-file classification wired', () => {
   const composer = readFileSync(new URL('../src/components/chat/ChatComposer.vue', import.meta.url), 'utf8')
   const richInput = readFileSync(new URL('../src/utils/composerRichInput.ts', import.meta.url), 'utf8')
   const i18n = readFileSync(new URL('../src/i18n.ts', import.meta.url), 'utf8')
 
   assert.match(composer, /contenteditable="true"/)
+  assert.doesNotMatch(composer, /markdownPreview|hasDraftMarkdown|UserMarkdown|markdownNewline/)
+  assert.doesNotMatch(i18n, /composerMarkdown(?:Preview|Edit)/)
+  assert.match(composer, /if \(e\.key === 'Enter'\) \{\s*e\.preventDefault\(\)\s*if \(e\.shiftKey\)[^]*?insertTextAtSelection\(editor, '\\n'\)[^]*?else \{\s*requestSend\(\)/)
   assert.doesNotMatch(composer, /<textarea\b/)
   assert.match(composer, /findAdjacentFileToken/)
   assert.match(composer, /replaceSerializedRangeWithFileTokens\(editor, activeMention\.start, activeMention\.end/)

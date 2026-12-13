@@ -212,9 +212,19 @@ export function setSerializedSelection(root: HTMLElement, start: number, end: nu
   selection.addRange(range)
 }
 
-function ensureTrailingBreak(root: HTMLElement, node: Node) {
-  if (node.parentNode !== root || root.lastChild !== node || !node.textContent?.endsWith('\n')) return
-  root.appendChild(root.ownerDocument.createElement('br'))
+function placeInsertionCaret(root: HTMLElement, node: Text, offset: number) {
+  // Range.insertNode splits a text node even at its end. The empty suffix
+  // must not hide the final newline from the contenteditable filler check.
+  while (node.nextSibling?.nodeType === TEXT_NODE && !node.nextSibling.textContent) node.nextSibling.remove()
+  if (node.parentNode === root && node.data.endsWith('\n') && !node.nextSibling) {
+    root.appendChild(root.ownerDocument.createElement('br'))
+  }
+  if (offset === node.length && node.data.endsWith('\n') && node.nextSibling === root.lastChild
+    && root.lastChild && isLineBreak(root.lastChild)) {
+    applyCaret(root.ownerDocument, { node: root, offset: root.childNodes.length - 1 })
+  } else {
+    applyCaret(root.ownerDocument, { node, offset })
+  }
 }
 
 /** Replace a serialized plain-text range without rebuilding unrelated file tokens. */
@@ -244,8 +254,7 @@ export function replaceSerializedRangeWithText(
   }
   const text = document.createTextNode(replacement)
   range.insertNode(text)
-  ensureTrailingBreak(root, text)
-  applyCaret(document, { node: text, offset: caretOffset })
+  placeInsertionCaret(root, text, caretOffset)
 }
 
 function insertionRange(root: HTMLElement): Range {
@@ -253,10 +262,15 @@ function insertionRange(root: HTMLElement): Range {
   const selection = document.defaultView?.getSelection()
   if (selection && selection.rangeCount > 0) {
     const current = selection.getRangeAt(0)
-    if (root.contains(current.startContainer) && root.contains(current.endContainer)) return current.cloneRange()
+    if (root.contains(current.startContainer) && root.contains(current.endContainer)) {
+      if (!current.collapsed || current.startContainer !== root || current.startOffset < root.childNodes.length) {
+        return current.cloneRange()
+      }
+    }
   }
   const range = document.createRange()
   range.selectNodeContents(root)
+  if (root.lastChild && isLineBreak(root.lastChild)) range.setEndBefore(root.lastChild)
   range.collapse(false)
   return range
 }
@@ -267,8 +281,7 @@ export function insertTextAtSelection(root: HTMLElement, text: string) {
   range.deleteContents()
   const node = root.ownerDocument.createTextNode(text)
   range.insertNode(node)
-  ensureTrailingBreak(root, node)
-  applyCaret(root.ownerDocument, { node, offset: text.length })
+  placeInsertionCaret(root, node, text.length)
 }
 
 function appendSvgIcon(token: HTMLElement, isDirectory: boolean) {
@@ -416,6 +429,7 @@ export function placeComposerCaretAtEnd(root: HTMLElement) {
   const document = root.ownerDocument
   const range = document.createRange()
   range.selectNodeContents(root)
+  if (root.lastChild && isLineBreak(root.lastChild)) range.setEndBefore(root.lastChild)
   range.collapse(false)
   const selection = document.defaultView?.getSelection()
   selection?.removeAllRanges()

@@ -1,6 +1,8 @@
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
+import katex from 'katex'
 import MarkdownIt from 'markdown-it'
+import { isClosedMathFence, matchMath, mathSyntax } from './markdownMath'
 import { isShellLanguage } from './terminalLink'
 import { decodeFileUrlToPath, parseLocalFileLink } from './localFileLink'
 import { splitMessageFileReferences } from '../../../shared/chat-protocol/messageFileReferences.js'
@@ -126,10 +128,11 @@ const md = new MarkdownIt({
     return highlightCode(code, language, false)
   },
 })
+md.use(mathSyntax)
 const defaultValidateLink = md.validateLink
 md.validateLink = url => defaultValidateLink(url) || (/^file:\/\//i.test(url) && !!parseLocalFileLink(url))
 
-const imagePreviewMarkdown = new MarkdownIt({ html: false })
+const imagePreviewMarkdown = new MarkdownIt({ html: false }).use(mathSyntax)
 imagePreviewMarkdown.validateLink = md.validateLink
 const MESSAGE_IMAGE_LIMIT = 8
 const BARE_IMAGE_CANDIDATE_RE = /"([^"\n]+)"|'([^'\n]+)'|[^\s"'<>()[\]{},，。；！？、（）【】“”‘’]+/g
@@ -204,6 +207,15 @@ interface MarkdownRenderEnv {
   streaming?: boolean
   fileReferences?: 'clickable' | 'static'
 }
+
+interface MathRenderEnv extends MarkdownRenderEnv {
+  math: (tex: string, display: boolean) => string
+}
+
+md.renderer.rules.math_inline = (tokens, index, _options, env: MathRenderEnv) =>
+  env.math(tokens[index]!.content, false)
+md.renderer.rules.math_display = (tokens, index, _options, env: MathRenderEnv) =>
+  env.math(tokens[index]!.content, true)
 
 // Markdown's inline parser consumes backticks and link destinations itself. Recognize
 // mentions as tokens only in prose, before emphasis can split underscores in paths.
@@ -283,8 +295,9 @@ md.renderer.rules.image = (tokens, idx, _options, env: MarkdownRenderEnv) => {
   return `<span class="markdown-image-frame" data-image-src="${escapeHtml(resolved.src)}" data-image-alt="${altAttr}" data-image-original="${escapeHtml(resolved.originalSrc)}"><img class="markdown-image" src="${escapeHtml(resolved.src)}" alt="${altAttr}"${titleAttr} loading="lazy" decoding="async" referrerpolicy="no-referrer" />${captionHtml}</span>`
 }
 
-md.renderer.rules.fence = (tokens, idx, _options, env: MarkdownRenderEnv) => {
+md.renderer.rules.fence = (tokens, idx, _options, env: MathRenderEnv) => {
   const token = tokens[idx]
+  if (token && isClosedMathFence(token)) return env.math(token.content.trim(), true)
   const code = token?.content ?? ''
   const info = token?.info ? md.utils.unescapeAll(token.info).trim() : ''
   const language = info ? (info.split(/\s+/g)[0] ?? '') : ''
@@ -364,18 +377,39 @@ function preprocessMarkdownPaths(text: string): string {
  * to work around markdown-it's CommonMark emphasis parsing limitations with CJK punctuation.
  */
 function preprocessCJKEmphasis(text: string): string {
+  if (!text.includes('*')) return text
+  let cursor = 0
+  let result = ''
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '$' && text[i] !== '\\') continue
+    const math = matchMath(text, i)
+    if (!math) {
+      if (text[i] === '\\') i++
+      continue
+    }
+    result += separateEmphasis(text.slice(cursor, i)) + text.slice(i, math.end)
+    cursor = math.end
+    i = math.end - 1
+  }
+  return result + separateEmphasis(text.slice(cursor))
+}
+
+function separateEmphasis(text: string): string {
   return text
     .replace(/([\u2e80-\u9fff\uff00-\uffef])(\*{1,3})/g, '$1\u200B$2')
     .replace(/(\*{1,3})([\u2e80-\u9fff\uff00-\uffef])/g, '$1\u200B$2')
 }
 
-md.core.ruler.before('inline', 'user_markdown_prose', state => {
+md.core.ruler.before('inline', 'markdown_prose', state => {
   const env: MarkdownRenderEnv = state.env
-  if (!env.fileReferences) return
   for (const token of state.tokens) {
     if (token.type !== 'inline') continue
     // Preserve inline code exactly while retaining the renderer's CJK emphasis handling.
-    const source = preprocessMarkdownPaths(token.content)
+    const source = env.fileReferences ? preprocessMarkdownPaths(token.content) : token.content
+    if (!source.includes('*')) {
+      token.content = source
+      continue
+    }
     let cursor = 0
     let prose = ''
     for (const span of source.matchAll(/(?<!\x60)(\x60+)(?!\x60)[\s\S]*?(?<!\x60)\1(?!\x60)/g)) {
@@ -416,7 +450,7 @@ export function getAssistantMessageImages(parts: readonly string[], sessionId?: 
   const paths: string[] = []
   const renderedImages = new Set<string>()
   for (const part of parts) {
-    const markdown = preprocessCJKEmphasis(preprocessMarkdownPaths(part))
+    const markdown = preprocessMarkdownPaths(part)
     for (const block of imagePreviewMarkdown.parse(markdown, {})) {
       let linkDepth = 0
       for (const token of block.children ?? []) {
@@ -483,9 +517,34 @@ export function renderMarkdown(content: string, options: MarkdownRenderEnv = {})
   const cacheKey = `${options.codeCopyButton ? '1' : '0'}|${options.streaming ? '1' : '0'}|${options.terminalLabel ?? ''}|${options.sessionId ?? ''}|${options.fileReferences ?? ''}|${options.codeCopyLabel ?? ''}\0${source}`
   const cached = lruGet(renderCache, cacheKey)
   if (cached !== undefined) return cached
-  const prepared = options.fileReferences ? source : preprocessCJKEmphasis(preprocessMarkdownPaths(source))
-  const raw = md.render(prepared, options)
-  const sanitized = sanitizeHtml(raw)
+  const prepared = options.fileReferences ? source : preprocessMarkdownPaths(source)
+  // Keep authored markup on the HTML-only sanitizer path. Only KaTeX output
+  // generated for this render may supply MathML, SVG or presentation styles.
+  const formulas: string[] = []
+  let nonce = ''
+  const env: MathRenderEnv = {
+    ...options,
+    math(tex, displayMode) {
+      nonce ||= 'sb-math-' + crypto.getRandomValues(new Uint32Array(4)).join('-')
+      let html: string
+      try {
+        html = katex.renderToString(tex, {
+          displayMode, throwOnError: false, strict: 'ignore', trust: false, maxSize: 50,
+        })
+      } catch {
+        // Even pathological nesting must not prevent the rest of the turn from rendering.
+        return escapeHtml(tex)
+      }
+      const mode = displayMode ? 'display' : 'inline'
+      const index = formulas.push('<span data-markdown-math="' + mode + '" data-markdown-copy="'
+        + escapeHtml(tex) + '" dir="ltr">' + html + '</span>') - 1
+      return nonce + ':' + index + ':'
+    },
+  }
+  let sanitized = sanitizeHtml(md.render(prepared, env))
+  if (formulas.length) {
+    sanitized = sanitized.replace(new RegExp(nonce + ':(\\d+):', 'g'), (_, index) => formulas[Number(index)]!)
+  }
   lruSet(renderCache, cacheKey, sanitized, RENDER_CACHE_LIMIT)
   return sanitized
 }

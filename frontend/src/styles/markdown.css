@@ -1,3 +1,14 @@
+@import 'katex/dist/katex.min.css';
+
+.bubble-markdown [data-markdown-math="display"] {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.bubble-markdown .katex-display { min-width: max-content; margin: 0.65em 0; }
+.bubble-markdown .katex { font-size: 1.1em; }
+
 .bubble-markdown {
   max-width: 100%;
   min-width: 0;

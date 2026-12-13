@@ -268,8 +268,8 @@ func (d *Dispatcher) runSessionCommand(ctx context.Context, q commandRequest) (c
 		if current.SessionID == "" {
 			return commandReply("No active session."), nil
 		}
-		if cancel := d.running[q.key]; cancel != nil {
-			cancel()
+		if running := d.running[q.key]; running != nil {
+			running.cancel()
 		}
 		d.stopWork(current.SessionID)
 		return commandReply("Stop requested for this session."), nil
@@ -472,7 +472,7 @@ func (d *Dispatcher) compactCommand(ctx context.Context, q commandRequest) (comm
 	if err != nil {
 		return commandResult{}, err
 	}
-	compactCtx, release := d.reservePlatformTurn(ctx, q.key)
+	compactCtx, release := d.reservePlatformTurn(ctx, q.key, q.current.SessionID, false)
 	return commandResult{afterUnlock: func() (commandResult, error) {
 		defer release()
 		result, err := compactor.CompactContext(compactCtx, q.current.SessionID, model)

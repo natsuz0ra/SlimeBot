@@ -96,19 +96,19 @@ func platformSessionLabel(name string) string {
 	return name
 }
 
-func (d *Dispatcher) beginPlatformTurn(ctx context.Context, message InboundMessage) (context.Context, domain.PlatformSession, func(), error) {
+func (d *Dispatcher) beginPlatformTurn(ctx context.Context, message InboundMessage) (context.Context, domain.PlatformSession, func(), bool, error) {
 	if d.sessions == nil {
 		session, err := d.chat.EnsureMessagePlatformSession(ctx, message.Platform)
 		if err != nil {
-			return ctx, domain.PlatformSession{}, nil, err
+			return ctx, domain.PlatformSession{}, nil, false, err
 		}
-		return ctx, domain.PlatformSession{SessionID: session.ID}, func() {}, nil
+		return ctx, domain.PlatformSession{SessionID: session.ID}, func() {}, false, nil
 	}
 	key := message.conversationKey()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.running[key] != nil {
-		return ctx, domain.PlatformSession{}, nil, chatsvc.ErrTurnBusy
+	if running := d.running[key]; running != nil {
+		return ctx, domain.PlatformSession{SessionID: running.sessionID}, nil, running.steerable, chatsvc.ErrTurnBusy
 	}
 	entry, err := d.activePlatformSession(ctx, key)
 	if err == nil && message.SessionID != "" && message.SessionID != entry.SessionID {
@@ -121,16 +121,16 @@ func (d *Dispatcher) beginPlatformTurn(ctx context.Context, message InboundMessa
 		err = d.sessions.UpdatePlatformSessionRoute(ctx, entry.SessionID, message.deliveryOrigin())
 	}
 	if err != nil {
-		return ctx, entry, nil, err
+		return ctx, entry, nil, false, err
 	}
-	turnCtx, release := d.reservePlatformTurn(ctx, key)
-	return turnCtx, entry, release, nil
+	turnCtx, release := d.reservePlatformTurn(ctx, key, entry.SessionID, true)
+	return turnCtx, entry, release, true, nil
 }
 
 // reservePlatformTurn requires d.mu and an idle conversation.
-func (d *Dispatcher) reservePlatformTurn(ctx context.Context, key string) (context.Context, func()) {
+func (d *Dispatcher) reservePlatformTurn(ctx context.Context, key, sessionID string, steerable bool) (context.Context, func()) {
 	turnCtx, cancel := context.WithCancel(ctx)
-	d.running[key] = cancel
+	d.running[key] = &platformRunningTurn{cancel: cancel, sessionID: sessionID, steerable: steerable}
 	return turnCtx, func() {
 		cancel()
 		d.mu.Lock()

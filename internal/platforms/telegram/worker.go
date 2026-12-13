@@ -298,7 +298,7 @@ func (w *Worker) dispatchInboundAsync(ctx context.Context, inbound platforms.Inb
 		return
 	}
 	slots := w.dispatchSlots
-	if platforms.IsControlCommand(inbound.Text) && w.commandSlots != nil {
+	if (platforms.IsControlCommand(inbound.Text) || (w.dispatcher != nil && w.dispatcher.HasRunningTurn(inbound))) && w.commandSlots != nil {
 		slots = w.commandSlots
 	}
 	select {

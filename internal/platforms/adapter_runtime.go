@@ -171,7 +171,7 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 	slots := a.turns
 	if _, approval := ApprovalCommand(message.Text); approval {
 		slots = a.commands
-	} else if IsControlCommand(message.Text) {
+	} else if IsControlCommand(message.Text) || a.Deps.Dispatcher.HasRunningTurn(message) {
 		slots = a.controls
 	}
 	if a.launch(slots, func(ctx context.Context) {

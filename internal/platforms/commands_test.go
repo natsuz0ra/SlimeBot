@@ -412,3 +412,143 @@ func TestCommandChoicesAreSingleUseAndBoundToSession(t *testing.T) {
 		t.Fatalf("stale choice = %v %v, messages = %v", used, err, sender.items)
 	}
 }
+
+func TestPlatformMidTurnPlainTextSteersActiveTurn(t *testing.T) {
+	d, chat, _ := testCommandDispatcher(t)
+	thread := InboundMessage{Platform: "telegram", ConfigID: "bot", ChatID: "chat", ThreadID: "thread-1", SenderID: "owner", Text: "hold"}
+	other := thread
+	other.ThreadID = "thread-2"
+	ended := make(chan error, 1)
+	go func() { ended <- d.HandleInbound(t.Context(), thread, &contextualTestSender{}) }()
+	first := <-chat.started
+
+	if !d.HasRunningTurn(thread) || d.HasRunningTurn(other) {
+		t.Fatalf("HasRunningTurn(thread)=%v, HasRunningTurn(other)=%v", d.HasRunningTurn(thread), d.HasRunningTurn(other))
+	}
+
+	// Plain text message steers the running turn without needing /steer.
+	interject := thread
+	interject.MessageID = "msg-42"
+	if reply := dispatchCommand(t, d, interject, "Switch to checking stderr"); !strings.Contains(reply, "Guidance added") {
+		t.Fatalf("plain text steer reply = %q", reply)
+	}
+	if got := <-chat.steered; got != [2]string{first.SessionID, "Switch to checking stderr"} {
+		t.Fatalf("steered = %q", got)
+	}
+
+	// Attachments cannot be added mid-turn and should not be silently dropped.
+	withMedia := thread
+	withMedia.Text = "check this image too"
+	mediaSender := &contextualTestSender{}
+	prepareCalled := false
+	if err := d.HandleInboundPrepared(t.Context(), withMedia, mediaSender, func(context.Context, *InboundMessage) error {
+		prepareCalled = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if prepareCalled || len(chat.steered) != 0 || !strings.Contains(strings.Join(mediaSender.items, "\n"), "Send text only to guide it") {
+		t.Fatalf("media interjection: prepareCalled=%v, steered=%d, replies=%v", prepareCalled, len(chat.steered), mediaSender.items)
+	}
+
+	// Stop the active turn and ensure HasRunningTurn clears.
+	if reply := dispatchCommand(t, d, thread, "/stop"); !strings.Contains(reply, "Stop requested") {
+		t.Fatal(reply)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("active turn was not cancelled")
+	}
+	<-chat.stopped
+	if d.HasRunningTurn(thread) {
+		t.Fatal("HasRunningTurn should be false after turn ends")
+	}
+}
+
+type busyExternalSteerChat struct {
+	captureAttachmentChatService
+	busy    bool
+	steered chan [3]string
+	stale   bool
+	onStale func()
+}
+
+func (c *busyExternalSteerChat) RunTurn(ctx context.Context, req chatsvc.ChatTurnRequest, callbacks chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+	if c.busy {
+		return nil, chatsvc.ErrTurnBusy
+	}
+	return c.captureAttachmentChatService.RunTurn(ctx, req, callbacks)
+}
+
+func (c *busyExternalSteerChat) StopPlatformWork(string) {}
+
+func (c *busyExternalSteerChat) SteerSession(_ context.Context, sessionID, submissionID, content string) (chatsvc.SteeringMessage, error) {
+	if c.stale {
+		if c.onStale != nil {
+			c.onStale()
+		}
+		return chatsvc.SteeringMessage{}, chatsvc.ErrStaleTurn
+	}
+	c.steered <- [3]string{sessionID, submissionID, content}
+	return chatsvc.SteeringMessage{SubmissionID: submissionID, Content: content}, nil
+}
+
+func TestPlatformMidTurnSteerHandlesCrossSurfaceBusyAndStaleRetry(t *testing.T) {
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "platform_steer_edge"))
+	t.Cleanup(func() { _ = repo.Close() })
+	chat := &busyExternalSteerChat{busy: true, steered: make(chan [3]string, 2)}
+	models := commandModels{{ID: "mock-model-id", Name: "Default", Provider: "openai"}}
+	d := NewSessionDispatcher(chat, NewApprovalBroker(), repo, models, commandSkills{})
+
+	msg := InboundMessage{Platform: "feishu", ConfigID: "app", ChatID: "room", SenderID: "user", MessageID: "om_1"}
+	// Cross-surface busy turn (e.g. Desktop/CLI running the same session) should be steered cleanly.
+	if reply := dispatchCommand(t, d, msg, "Adjust the approach"); !strings.Contains(reply, "Guidance added") {
+		t.Fatalf("cross-surface steer reply = %q", reply)
+	}
+	got := <-chat.steered
+	if got[2] != "Adjust the approach" || !strings.HasPrefix(got[1], "platform:") {
+		t.Fatalf("unexpected steer payload = %q", got)
+	}
+
+	// If SteerSession returns ErrStaleTurn because the active turn just ended, retry starts a fresh turn.
+	chat.busy = false
+	chat.stale = true
+	turnCtx, _, release, _, err := d.beginPlatformTurn(t.Context(), msg)
+	if err != nil || turnCtx == nil {
+		t.Fatalf("beginPlatformTurn = %v", err)
+	}
+	chat.onStale = func() { release() }
+	if reply := dispatchCommand(t, d, msg, "Start fresh after finish"); reply != "ok" {
+		t.Fatalf("stale retry reply = %q, want ok", reply)
+	}
+}
+
+func TestPlatformOnSteeringAppliedResetsStepText(t *testing.T) {
+	chat := &scriptedPlatformChat{run: func(_ context.Context, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+		_ = cb.OnChunk("First draft before steering.")
+		_ = cb.OnSteeringApplied(chatsvc.SteeringMessage{MessageID: "steer_1", Content: "check tool"})
+		_ = cb.OnChunk("Checking tool now.")
+		_ = cb.OnToolCallStart(chatsvc.ApprovalRequest{ToolCallID: "tc_1", ToolName: "exec"})
+		return &chatsvc.ChatStreamResult{
+			Answer: "First draft before steering.<!-- STEERING:steer_1 -->Checking tool now.<!-- TOOL_CALL:tc_1 -->Final answer.",
+		}, nil
+	}}
+	d := NewDispatcher(chat, NewApprovalBroker())
+	sender := &contextualTestSender{}
+	if err := d.HandleInbound(t.Context(), InboundMessage{Platform: "telegram", ChatID: "room", Text: "go"}, sender); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Checking tool now.", "First draft before steering.", "Final answer."}
+	if len(sender.items) != len(want) {
+		t.Fatalf("sent = %q, want %q", sender.items, want)
+	}
+	for i := range want {
+		if sender.items[i] != want[i] {
+			t.Fatalf("sent[%d] = %q, want %q (all=%q)", i, sender.items[i], want[i], sender.items)
+		}
+	}
+}

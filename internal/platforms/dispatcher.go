@@ -2,6 +2,7 @@ package platforms
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,9 +37,15 @@ type Dispatcher struct {
 	homeChannel func(ctx context.Context, platform, configID string, update *string) (string, error)
 	stopWork    func(string)
 	mu          sync.Mutex
-	running     map[string]context.CancelFunc
+	running     map[string]*platformRunningTurn
 	choices     map[string]commandChoice
 	secrets     secretBroker
+}
+
+type platformRunningTurn struct {
+	cancel    context.CancelFunc
+	sessionID string
+	steerable bool
 }
 
 type platformChatService interface {
@@ -71,9 +78,22 @@ func NewDispatcher(chat platformChatService, approvals legacyApprovalBroker) *Di
 func NewSessionDispatcher(chat platformSessionChat, approvals ApprovalBroker, sessions domain.PlatformSessionStore, models platformModelCatalog, skills platformSkillCatalog) *Dispatcher {
 	d := NewDispatcher(chat, approvals)
 	d.sessions, d.models, d.skills, d.stopWork = sessions, models, skills, chat.StopPlatformWork
-	d.running = make(map[string]context.CancelFunc)
+	d.running = make(map[string]*platformRunningTurn)
 	d.choices = make(map[string]commandChoice)
 	return d
+}
+
+// HasRunningTurn reports whether the message's conversation already has an active turn.
+func (d *Dispatcher) HasRunningTurn(message InboundMessage) bool {
+	if d == nil {
+		return false
+	}
+	if spec, _ := findPlatformSpec(message.Platform); spec.ID != "" {
+		message.Platform = spec.ID
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.running != nil && d.running[message.conversationKey()] != nil
 }
 
 func (d *Dispatcher) SetUsageReader(usage platformUsageReader) {
@@ -193,9 +213,46 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		return sendText(fmt.Sprintf("Platform: %s\nSession: %s\nModel: %s\nThinking level: %s\nApproval mode: %s",
 			message.Platform, constants.MessagePlatformSessionIDFor(message.Platform), modelID, thinkingLevel, approvalMode))
 	}
-	turnCtx, current, end, err := d.beginPlatformTurn(ctx, message)
+	steerBusyTurn := func(sessionID string, steerable, hasAttachments bool) (bool, error) {
+		if !steerable {
+			return false, nil
+		}
+		if hasAttachments {
+			if content != "" {
+				return true, sendText("A reply is already running in this chat. Send text only to guide it, or wait or use /stop.")
+			}
+			return true, sendText("A reply is already running in this chat. Wait or use /stop.")
+		}
+		if content == "" || sessionID == "" {
+			return false, nil
+		}
+		steerer, ok := d.chat.(platformTurnSteerer)
+		if !ok {
+			return false, nil
+		}
+		if _, steerErr := steerer.SteerSession(ctx, sessionID, steeringSubmissionID(message), content); steerErr != nil {
+			if errors.Is(steerErr, chatsvc.ErrStaleTurn) {
+				return false, nil
+			}
+			return true, steerErr
+		}
+		if err := d.touchActivePlatformSession(ctx, message); err != nil {
+			return true, err
+		}
+		return true, sendText("Guidance added to the running turn.")
+	}
+
+	turnCtx, current, end, steerable, err := d.beginPlatformTurn(ctx, message)
 	if errors.Is(err, chatsvc.ErrTurnBusy) {
-		return sendText("A reply is already running in this chat. Wait or use /stop.")
+		hasAttachments := len(message.AttachmentIDs) > 0 || prepare != nil
+		if handled, steerErr := steerBusyTurn(current.SessionID, steerable, hasAttachments); handled || steerErr != nil {
+			return steerErr
+		}
+		// Retry once in case the previous turn finished just as steering returned ErrStaleTurn.
+		turnCtx, current, end, _, err = d.beginPlatformTurn(ctx, message)
+		if errors.Is(err, chatsvc.ErrTurnBusy) {
+			return sendText("A reply is already running in this chat. Wait or use /stop.")
+		}
 	}
 	if errors.Is(err, chatsvc.ErrStaleTurn) {
 		return sendText("The current session changed. Run the command again.")
@@ -320,6 +377,12 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			}
 			return nil
 		},
+		OnSteeringApplied: func(chatsvc.SteeringMessage) error {
+			stepMu.Lock()
+			stepText.Reset()
+			stepMu.Unlock()
+			return nil
+		},
 		OnToolCallStart: func(req chatsvc.ApprovalRequest) error {
 			if req.ParentToolCallID == "" && req.SubagentRunID == "" {
 				flushIntermediate(req.ToolCallID)
@@ -423,6 +486,12 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	if turnCtx.Err() != nil {
 		return nil
 	}
+	if errors.Is(err, chatsvc.ErrTurnBusy) {
+		if handled, steerErr := steerBusyTurn(current.SessionID, true, len(attachmentIDs) > 0); handled || steerErr != nil {
+			return steerErr
+		}
+		return sendText("A reply is already running in this chat. Wait or use /stop.")
+	}
 	if err != nil {
 		return err
 	}
@@ -461,6 +530,14 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		}
 	}
 	return nil
+}
+
+func steeringSubmissionID(message InboundMessage) string {
+	if id := strings.TrimSpace(message.MessageID); id != "" {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%q/%q", message.Platform, message.ConfigID, strings.TrimSpace(message.ChatID), strings.TrimSpace(message.ThreadID), id)))
+		return fmt.Sprintf("platform:%x", sum)
+	}
+	return uuid.NewString()
 }
 
 func (d *Dispatcher) HandleApprovalCallback(platform, chatID, callbackData string) (bool, error) {

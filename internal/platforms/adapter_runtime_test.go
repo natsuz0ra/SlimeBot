@@ -62,3 +62,46 @@ func TestAdapterRuntimeDispatchUsesLifecycleContext(t *testing.T) {
 		t.Fatal("adapter stopped before the turn observed cancellation")
 	}
 }
+
+func TestAdapterRuntimeRoutesMidTurnSteeringWhenTurnSlotsFull(t *testing.T) {
+	d, chat, _ := testCommandDispatcher(t)
+	adapter, err := NewAdapterRuntime("telegram", `{}`, &struct{}{}, AdapterDeps{ConfigID: "bot", Dispatcher: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Shrink turn slots to 1 so an active turn fills all turn slots.
+	adapter.turns = make(chan struct{}, 1)
+	if err := adapter.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stopCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	defer adapter.Stop(stopCtx)
+
+	replies := make(chan string, 4)
+	sender := AdapterSender{Send: func(_ context.Context, _, text string, _ map[string]string) error {
+		replies <- text
+		return nil
+	}}
+	adapter.Dispatch(InboundMessage{ChatID: "room", SenderID: "user", MessageID: "m1", Text: "hold"}, sender, nil)
+	first := <-chat.started
+
+	// With turn slots full, a plain text follow-up in the same chat should still steer via control slots.
+	adapter.Dispatch(InboundMessage{ChatID: "room", SenderID: "user", MessageID: "m2", Text: "Use JSON output"}, sender, nil)
+	select {
+	case got := <-chat.steered:
+		if got != [2]string{first.SessionID, "Use JSON output"} {
+			t.Fatalf("steered = %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("mid-turn steering was blocked by full turn slots")
+	}
+	select {
+	case reply := <-replies:
+		if reply != "Guidance added to the running turn." {
+			t.Fatalf("reply = %q", reply)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing steering acknowledgement")
+	}
+}

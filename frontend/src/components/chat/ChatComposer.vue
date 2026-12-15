@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
 import { mdiCheck, mdiClose, mdiMicrophoneOff, mdiMicrophoneOutline, mdiPaperclip } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
-import { ArrowUp, Copy, CornerUpLeft, ClipboardPaste, Eye, Pencil, Quote, Scissors, TextSelect, X } from 'lucide-vue-next'
+import { ArrowUp, Copy, CornerUpLeft, ClipboardPaste, Quote, Scissors, TextSelect, X } from 'lucide-vue-next'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
@@ -32,7 +32,7 @@ import {
   serializeComposerNodes,
   setSerializedSelection,
 } from '@/utils/composerRichInput'
-import { hasMarkdownSyntax, markdownIndent, toggleMarkdownWrap, type ComposerMarkdownEdit } from '@/utils/composerMarkdown'
+import { markdownIndent, toggleMarkdownWrap, type ComposerMarkdownEdit } from '@/utils/composerMarkdown'
 import { useToast } from '@/composables/useToast'
 import type { BackgroundTaskData, ContextUsageData } from '@/api/chatSocket'
 import type { ApprovalMode } from '@/types/settings'
@@ -42,7 +42,6 @@ import ContextUsagePopover from '@/components/chat/ContextUsagePopover.vue'
 import ComposerModelMenu from '@/components/chat/ComposerModelMenu.vue'
 import SlashCommandMenu from '@/components/chat/SlashCommandMenu.vue'
 import FileMentionMenu from '@/components/chat/FileMentionMenu.vue'
-import UserMarkdown from '@/components/chat/UserMarkdown.vue'
 import { workspaceAPI } from '@/api/workspace'
 import { findFileMention } from '../../../../shared/chat-protocol/fileMentions.js'
 import { resolveWorkspaceFilePreviewPath } from '@/utils/workspaceInspector'
@@ -113,9 +112,6 @@ const emit = defineEmits<{
 
 const editorRef = ref<HTMLDivElement | null>(null)
 const composing = ref(false)
-const markdownPreview = ref(false)
-const canPreviewMarkdown = computed(() => !props.planConfirmationVisible && hasMarkdownSyntax(props.modelValue))
-const markdownPreviewLabel = computed(() => t(markdownPreview.value ? 'composerMarkdownEdit' : 'composerMarkdownPreview'))
 const editMenu = ref<{ x: number; y: number; sessionId: string; value: string; start: number; end: number } | null>(null)
 const lastEmittedValue = ref(props.modelValue)
 const fileInputRef = ref<HTMLInputElement | null>(null)
@@ -191,10 +187,6 @@ function setEditorPlainText(value: string) {
 }
 
 function insertVoiceTranscript(text: string) {
-  editMarkdown(() => insertVoiceTranscriptInEditor(text))
-}
-
-function insertVoiceTranscriptInEditor(text: string) {
   const editor = editorRef.value
   if (!editor || props.planConfirmationVisible) return
   const selection = editor.ownerDocument.defaultView?.getSelection() ?? null
@@ -236,17 +228,12 @@ function requestSend() {
     sendAfterDictation.value = true
     return
   }
-  sendDraft()
-}
-function sendDraft() {
-  markdownPreview.value = false
   emit('send')
 }
-
 watch(() => voiceInput.completionRevision, () => {
   if (!sendAfterDictation.value) return
   sendAfterDictation.value = false
-  void nextTick(() => { if (!props.sendDisabled) sendDraft() })
+  void nextTick(() => { if (!props.sendDisabled) emit('send') })
 })
 watch(() => voiceInput.failureRevision, () => {
   sendAfterDictation.value = false
@@ -364,7 +351,6 @@ watch(() => props.modelValue, value => {
   slashDismissed.value = false
   mentionDismissed.value = false
   slashIndex.value = 0
-  if (!canPreviewMarkdown.value) markdownPreview.value = false
   if (composing.value || value === lastEmittedValue.value) return
   restoreEditorValue(value)
 })
@@ -737,39 +723,14 @@ const editorMenuItems = computed<AppContextMenuItem[]>(() => {
   ]
 })
 
-function editMarkdown(action: () => void) {
-  if (!markdownPreview.value) {
-    action()
-    return
-  }
-  const sessionId = props.sessionId
-  markdownPreview.value = false
-  void nextTick(() => {
-    if (props.sessionId === sessionId && !props.planConfirmationVisible) action()
-  })
-}
-
-function toggleMarkdownPreview() {
-  if (!canPreviewMarkdown.value || composing.value) return
-  if (markdownPreview.value) {
-    focus()
-  } else {
-    onEditorBlur()
-    editMenu.value = null
-    markdownPreview.value = true
-  }
-}
-
 function focus() {
-  editMarkdown(() => {
-    const editor = editorRef.value
-    if (!editor) return
-    editor.focus()
-    if (lastEditorSelection?.value === serializeComposerNodes(editor)) {
-      setSerializedSelection(editor, lastEditorSelection.start, lastEditorSelection.end)
-    }
-    syncCaret()
-  })
+  const editor = editorRef.value
+  if (!editor) return
+  editor.focus()
+  if (lastEditorSelection?.value === serializeComposerNodes(editor)) {
+    setSerializedSelection(editor, lastEditorSelection.start, lastEditorSelection.end)
+  }
+  syncCaret()
 }
 
 function insertReferences(references: DroppedFileReference[]) {
@@ -778,26 +739,22 @@ function insertReferences(references: DroppedFileReference[]) {
     toast.warning(t('uploadBlockedStreaming'))
     return
   }
-  editMarkdown(() => {
-    const editor = editorRef.value
-    if (!editor) return
-    editor.focus()
-    if (lastEditorSelection?.value === serializeComposerNodes(editor)) {
-      setSerializedSelection(editor, lastEditorSelection.start, lastEditorSelection.end)
-    }
-    insertFileTokensAtSelection(editor, references)
-    emitEditorValue()
-  })
+  const editor = editorRef.value
+  if (!editor) return
+  editor.focus()
+  if (lastEditorSelection?.value === serializeComposerNodes(editor)) {
+    setSerializedSelection(editor, lastEditorSelection.start, lastEditorSelection.end)
+  }
+  insertFileTokensAtSelection(editor, references)
+  emitEditorValue()
 }
 
 function focusAtEnd() {
-  editMarkdown(() => {
-    const editor = editorRef.value
-    if (!editor) return
-    editor.focus()
-    placeComposerCaretAtEnd(editor)
-    syncCaret()
-  })
+  const editor = editorRef.value
+  if (!editor) return
+  editor.focus()
+  placeComposerCaretAtEnd(editor)
+  syncCaret()
 }
 
 
@@ -829,7 +786,6 @@ const triggerLabels = computed(() => composerModelTriggerLabels({
 const modelTriggerTitle = computed(() => [triggerLabels.value.model, triggerLabels.value.thinking].filter(Boolean).join(' · '))
 
 watch([() => props.sessionId, () => props.workingDirectory, () => props.planConfirmationVisible], () => {
-  markdownPreview.value = false
   if (composing.value) {
     composing.value = false
     void nextTick(() => restoreEditorValue())
@@ -936,7 +892,6 @@ onUnmounted(() => {
     >
     <div class="composer-textarea-wrap relative">
       <div
-        v-show="!markdownPreview"
         ref="editorRef"
         data-chat-composer-input="true"
         role="textbox"
@@ -959,9 +914,6 @@ onUnmounted(() => {
         @paste="onEditorPaste"
         @contextmenu="openEditorContextMenu"
       />
-      <div v-if="markdownPreview" class="composer-markdown-preview scroll-area px-4 pt-3.5 pb-1 text-sm">
-        <UserMarkdown :content="modelValue" :session-id="sessionId" />
-      </div>
       <Transition name="prompt-suggestion-fade">
         <div
           v-if="showPromptSuggestion"
@@ -993,18 +945,6 @@ onUnmounted(() => {
           @click="openFilePicker"
         >
           <MdiIcon :path="mdiPaperclip" :size="15" />
-        </button>
-        <button
-          v-if="canPreviewMarkdown"
-          type="button"
-          class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0 attach-btn"
-          :aria-label="markdownPreviewLabel"
-          :aria-pressed="markdownPreview"
-          v-tooltip="markdownPreviewLabel"
-          @click="toggleMarkdownPreview"
-        >
-          <Pencil v-if="markdownPreview" :size="15" aria-hidden="true" />
-          <Eye v-else :size="15" aria-hidden="true" />
         </button>
         <button
           v-if="planMode"
@@ -1374,15 +1314,12 @@ onUnmounted(() => {
   position: relative;
 }
 
-.composer-rich-input, .composer-markdown-preview {
+.composer-rich-input {
   min-height: 76px;
   max-height: 220px;
-  overflow: auto;
-  overflow-wrap: break-word;
-}
-
-.composer-rich-input {
+  overflow-y: auto;
   white-space: pre-wrap;
+  overflow-wrap: break-word;
   cursor: text;
 }
 
@@ -1396,15 +1333,23 @@ onUnmounted(() => {
 .composer-rich-input :deep(.composer-md-code),
 .composer-rich-input :deep(.composer-md-codeblock) {
   font-family: 'JetBrains Mono Variable', ui-monospace, monospace;
+  font-size: 0.92em;
   background: var(--primary-alpha-06);
-  border-radius: 3px;
+  border-radius: 4px;
 }
+.composer-rich-input :deep(.composer-md-code) { padding: 0 3px; }
 .composer-rich-input :deep(.composer-md-quote) { color: var(--text-secondary); }
 .composer-rich-input :deep(.composer-md-quote-marker) { box-shadow: -2px 0 var(--primary-alpha-40); }
 .composer-rich-input :deep(.composer-md-list-marker),
 .composer-rich-input :deep(.composer-md-link) { color: var(--color-primary); }
-.composer-rich-input :deep(.composer-md-link) { text-decoration: underline; }
-.composer-rich-input :deep(.composer-md-syntax) { color: var(--text-muted); }
+.composer-rich-input :deep(.composer-md-link) { text-decoration: underline; text-underline-offset: 2px; }
+.composer-rich-input :deep(.composer-md-syntax) {
+  color: var(--text-muted);
+  opacity: 0.45;
+  font-weight: 400;
+  font-style: normal;
+  text-decoration: none;
+}
 
 .composer-rich-input[data-empty='true']::before {
   content: attr(data-placeholder);

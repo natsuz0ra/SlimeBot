@@ -284,10 +284,9 @@ test('composer source keeps rich tokens, atomic deletion and shared picked-file 
   const i18n = readFileSync(new URL('../src/i18n.ts', import.meta.url), 'utf8')
 
   assert.match(composer, /contenteditable="true"/)
-  assert.match(composer, /markdownPreview/)
-  assert.match(composer, /<UserMarkdown :content="modelValue" :session-id="sessionId" \/>/)
-  assert.match(i18n, /composerMarkdownPreview:/)
-  assert.match(i18n, /composerMarkdownEdit:/)
+  assert.match(composer, /decorateComposerMarkdown\(editor, value\)/)
+  assert.doesNotMatch(composer, /markdownPreview|hasDraftMarkdown|UserMarkdown|markdownNewline/)
+  assert.doesNotMatch(i18n, /composerMarkdown(?:Preview|Edit)/)
   assert.match(composer, /if \(e\.key === 'Enter'\) \{\s*e\.preventDefault\(\)\s*if \(e\.shiftKey\)[^]*?insertTextAtSelection\(editor, '\\n'\)[^]*?else \{\s*requestSend\(\)/)
   assert.doesNotMatch(composer, /<textarea\b/)
   assert.match(composer, /findAdjacentFileToken/)

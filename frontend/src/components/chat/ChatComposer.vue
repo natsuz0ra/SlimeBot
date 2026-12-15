@@ -4,7 +4,7 @@ import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import { mdiCheck, mdiClose, mdiMicrophoneOff, mdiMicrophoneOutline, mdiPaperclip } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
-import { ArrowUp, Copy, CornerUpLeft, ClipboardPaste, Quote, Scissors, TextSelect, X } from 'lucide-vue-next'
+import { ArrowUp, Copy, CornerUpLeft, ClipboardPaste, Play, Quote, Scissors, TextSelect, X } from 'lucide-vue-next'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
@@ -61,6 +61,7 @@ const props = defineProps<{
   modelOptionsCount: number
   sendDisabled: boolean
   sendBlocked: boolean
+  canContinue?: boolean
   stopDisabled: boolean
   isStreaming: boolean
   backgroundTasks?: BackgroundTaskData[]
@@ -86,6 +87,7 @@ const emit = defineEmits<{
   'update:modelValue': [value: string]
   clearReplyReference: []
   send: []
+  continue: []
   stop: []
   filesChange: [files: File[]]
   removeFile: [index: number]
@@ -283,10 +285,14 @@ function onVoiceCancelClick() {
 
 const showStopAction = computed(() => props.isStreaming &&
   (props.sendBlocked || (voiceInput.state === 'idle' && props.sendDisabled)))
+const showContinueAction = computed(() => !props.isStreaming && Boolean(props.canContinue) &&
+  !props.sendBlocked && voiceInput.state === 'idle' && props.sendDisabled)
 const primaryActionDisabled = computed(() => showStopAction.value ? props.stopDisabled :
+  showContinueAction.value ? false :
   props.sendBlocked || (voiceInput.state === 'idle' && props.sendDisabled))
 const primaryActionLabel = computed(() => {
   if (showStopAction.value) return t('shortcutStopStream')
+  if (showContinueAction.value) return t('continueInterruptedReply')
   return props.isStreaming ? t('steerSend') : t('send')
 })
 function requestSend() {
@@ -349,6 +355,10 @@ function onWindowBlur() {
 function onPrimaryAction() {
   if (showStopAction.value) {
     emit('stop')
+    return
+  }
+  if (showContinueAction.value) {
+    emit('continue')
     return
   }
   requestSend()
@@ -1055,7 +1065,7 @@ onUnmounted(() => {
         </div>
         <button
           type="button"
-          v-tooltip="showStopAction || isStreaming ? primaryActionLabel : undefined"
+          v-tooltip="showStopAction || showContinueAction || isStreaming ? primaryActionLabel : undefined"
           :aria-label="primaryActionLabel"
           class="composer-primary-action flex size-8 shrink-0 items-center justify-center rounded-full cursor-pointer"
           :class="showStopAction ? 'stop-btn' : 'send-btn'"
@@ -1063,6 +1073,7 @@ onUnmounted(() => {
           @click="onPrimaryAction"
         >
           <span v-if="showStopAction" class="composer-stop-icon" aria-hidden="true" />
+          <Play v-else-if="showContinueAction" class="composer-continue-icon" :size="14" :stroke-width="2.2" fill="currentColor" aria-hidden="true" />
           <ArrowUp v-else class="composer-send-icon" :size="16" :stroke-width="2.2" aria-hidden="true" />
         </button>
       </div>

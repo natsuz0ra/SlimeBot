@@ -26,6 +26,7 @@ import MessageImagePreviews from '@/components/chat/MessageImagePreviews.vue'
 import { formatSize } from '@/utils/format'
 import { formatMessageTime } from '@/utils/messageTime'
 import { getUserMessageImages } from '@/utils/messageFileReferences'
+import { resolveMarkdownImageSrc } from '@/utils/markdown'
 import { hasMarkdownSyntax } from '@/utils/composerMarkdown'
 import { parseUserMessageReplyReference } from '@/utils/composerReply'
 import { useChatContext } from '@/composables/chat/useChatContext'
@@ -67,9 +68,25 @@ function markPreviewFailed(file: MessageAttachmentItem): void {
   failedPreviewUrls.value = new Set(failedPreviewUrls.value).add(file.previewUrl)
 }
 
+function attachmentTooltip(file: MessageAttachmentItem): string {
+  return file.path ? `${file.name}\n${file.path}` : file.name
+}
+
 const canEdit = computed(() => ctx.canEditUserMessage(props.item))
+function handleReferencedFileClick(path: string) {
+  const image = resolveMarkdownImageSrc(path, props.item.sessionId)
+  if (image?.isLocal) {
+    const fileName = path.split(/[\\/]/).pop() || path
+    const probe = new Image()
+    probe.onload = () => openImageLightbox({ src: image.src, alt: fileName, originalSrc: image.originalSrc })
+    probe.onerror = () => toast.warning(t('messageImageUnavailable', { name: fileName }))
+    probe.src = image.src
+    return
+  }
+  ctx.openWorkspaceFile?.(path)
+}
 const openReferencedFile = computed(() =>
-  typeof props.item.seq === 'number' && !ctx.isFailedUserMessage(props.item.id) ? ctx.openWorkspaceFile : undefined,
+  typeof props.item.seq === 'number' && !ctx.isFailedUserMessage(props.item.id) ? handleReferencedFileClick : undefined,
 )
 const userMessage = computed(() => props.item.role === 'user'
   ? parseUserMessageReplyReference(props.item.content) : { reference: null, body: props.item.content })
@@ -237,7 +254,11 @@ function onEditMessage() {
                   v-if="hasPreview(file)"
                   type="button"
                   class="user-attachment-image-btn"
-                  v-tooltip="file.name"
+                  data-file-menu="true"
+                  :data-file-path="file.path"
+                  :data-file-name="file.name"
+                  :data-file-preview-url="file.previewUrl"
+                  v-tooltip="attachmentTooltip(file)"
                   :aria-label="file.name"
                   @click="openImageLightbox({ src: file.previewUrl!, alt: file.name })"
                 >
@@ -246,6 +267,10 @@ function onEditMessage() {
                 <div
                   v-else
                   class="user-attachment-card"
+                  data-file-menu="true"
+                  :data-file-path="file.path"
+                  :data-file-name="file.name"
+                  v-tooltip="attachmentTooltip(file)"
                 >
                   <div class="group/tip flex min-w-0 items-center gap-2 mb-1">
                     <MdiIcon class="flex-shrink-0" :path="attachmentIcon(file.iconType, file.category)" :size="16" />

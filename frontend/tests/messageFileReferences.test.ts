@@ -70,7 +70,8 @@ test('sent and composer references open the same workspace file inspector', () =
   const composer = readFileSync(new URL('../src/components/chat/ChatComposer.vue', import.meta.url), 'utf8')
   const home = readFileSync(new URL('../src/pages/HomePage.vue', import.meta.url), 'utf8')
 
-  assert.match(item, /typeof props\.item\.seq === 'number' && !ctx\.isFailedUserMessage\(props\.item\.id\) \? ctx\.openWorkspaceFile : undefined/)
+  assert.match(item, /ctx\.openWorkspaceFile\?\.\(path\)/)
+  assert.match(item, /typeof props\.item\.seq === 'number' && !ctx\.isFailedUserMessage\(props\.item\.id\) \? handleReferencedFileClick : undefined/)
   assert.match(renderer, /:is="openFile \? 'button' : 'span'"/)
   assert.match(renderer, /@click="openFile\?\.\(segment\.path\)"/)
   assert.match(composer, /onEditorClick\(event\)/)

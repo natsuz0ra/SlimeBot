@@ -67,6 +67,8 @@ export interface MessageAttachmentItem {
   previewUrl?: string
   /** sha256 of the retained bytes; identifies the file independently of its name. */
   contentHash?: string
+  /** Local filesystem path hydrated by the backend for desktop inspection and context actions. */
+  path?: string
 }
 
 export interface UploadedAttachmentItem extends MessageAttachmentItem {

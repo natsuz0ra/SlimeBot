@@ -13,6 +13,7 @@ interface Window {
     isEditorAvailable: () => Promise<boolean>
     openInEditor: (directory: string) => Promise<void>
     openFileInEditor: (filePath: string, line?: number) => Promise<void>
+    openFile?: (filePath: string) => Promise<void>
     revealFile: (filePath: string) => Promise<void>
     updateCheck: (force?: boolean) => Promise<import('@/types/update').UpdateCheckResult>
     updateJob: () => Promise<import('@/types/update').UpdateJobStatus>

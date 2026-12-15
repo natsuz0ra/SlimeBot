@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { Check, Copy, Loader2, Puzzle, Quote, TextSelect } from 'lucide-vue-next'
+import { Check, Copy, ExternalLink, FolderOpen, Loader2, Puzzle, Quote, TextSelect } from 'lucide-vue-next'
 import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
@@ -10,10 +10,11 @@ import AppContextMenu, { type AppContextMenuItem } from '@/components/ui/AppCont
 import { provideChatContext, useChatContext } from '@/composables/chat/useChatContext'
 import { useToast } from '@/composables/useToast'
 import { useChatStore } from '@/stores/chat'
+import { openImageLightbox } from '@/composables/useImageLightbox'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { OLDER_HISTORY_SPINNER_GRACE_MS, shouldShowOlderHistorySpinner } from '@/utils/historyPagination'
 import { getAssistantSelection, getMessageSelection, getMessageSelectionTarget, isTextEditingTarget, selectElementContents } from '@/utils/messageSelection'
-import { detectMacPlatform } from '@/utils/shortcuts'
+import { detectMacPlatform, resolveShortcutPlatform } from '@/utils/platform'
 
 const props = defineProps<{
   messages: MessageItem[]
@@ -49,10 +50,106 @@ function quoteMessage(messageId: string, text: string) {
   ctx.quoteMessageSelection?.(messageId, text)
 }
 
+function resolveLocalFilePath(rawPath: string, workingDirectory?: string): string {
+  const trimmed = rawPath.trim()
+  if (!trimmed) return ''
+  if (/^(?:[a-zA-Z]:[\\/]|\\\\|\/)/.test(trimmed)) return trimmed
+  const dir = (workingDirectory || '').trim()
+  if (!dir) return trimmed
+  const isWin = /^[a-zA-Z]:[\\/]|^\\\\/.test(dir)
+  const sep = isWin ? '\\' : '/'
+  const normalizedDir = dir.replace(/[\\/]+$/, '')
+  const normalizedRel = isWin ? trimmed.replace(/\//g, '\\') : trimmed
+  return `${normalizedDir}${sep}${normalizedRel}`
+}
+
+function fileManagerRevealLabel(): string {
+  if (detectMacPlatform()) return t('fileContextMenuRevealMac')
+  const platform = resolveShortcutPlatform()
+  if (platform === 'win32' || /win/i.test(platform)) return t('fileContextMenuRevealWindows')
+  return t('fileContextMenuRevealLinux')
+}
+
+function extractFileMenuTarget(target: HTMLElement) {
+  const rawPath = target.dataset.filePath
+    || target.dataset.messageFilePath
+    || target.dataset.localFilePath
+    || (target.dataset.imageOriginal && !/^(?:https?:|data:)/i.test(target.dataset.imageOriginal)
+      ? target.dataset.imageOriginal
+      : '')
+  const previewUrl = target.dataset.filePreviewUrl || target.dataset.imageSrc || ''
+  if (!rawPath && !previewUrl) return null
+  const fileName = target.dataset.fileName || target.dataset.imageAlt || rawPath.split(/[\\/]/).pop() || ''
+  return { rawPath, fileName, previewUrl }
+}
+
+function openFileContextMenu(event: MouseEvent, target: HTMLElement): boolean {
+  const info = extractFileMenuTarget(target)
+  if (!info) return false
+  const { rawPath, fileName, previewUrl } = info
+  const workingDirectory = store.sessions.find(s => s.id === store.currentSessionId)?.workingDirectory
+  const fullPath = resolveLocalFilePath(rawPath, workingDirectory)
+  const desktop = window.slimebotDesktop
+  const canOpenNative = Boolean(desktop?.openFile && fullPath)
+  const canOpen = canOpenNative || Boolean(previewUrl)
+  const canReveal = Boolean(desktop?.revealFile && fullPath)
+
+  const items: AppContextMenuItem[] = [
+    {
+      id: 'open-file',
+      label: t('fileContextMenuOpen'),
+      icon: ExternalLink,
+      disabled: !canOpen,
+      action: async () => {
+        if (canOpenNative && desktop?.openFile) {
+          try {
+            await desktop.openFile(fullPath)
+          } catch {
+            toast.error(t('fileContextMenuOpenFailed'))
+          }
+          return
+        }
+        if (previewUrl) openImageLightbox({ src: previewUrl, alt: fileName })
+      },
+    },
+    {
+      id: 'copy-file-path',
+      label: t('fileContextMenuCopyPath'),
+      icon: Copy,
+      disabled: !fullPath,
+      action: async () => {
+        if (!fullPath) return
+        if (await copyTextToClipboard(fullPath)) toast.success(t('fileContextMenuCopyPathSuccess'))
+        else toast.error(t('fileContextMenuCopyPathFailed'))
+      },
+    },
+    {
+      id: 'reveal-file',
+      label: fileManagerRevealLabel(),
+      icon: FolderOpen,
+      disabled: !canReveal,
+      action: async () => {
+        if (!desktop?.revealFile || !fullPath) return
+        try {
+          await desktop.revealFile(fullPath)
+        } catch {
+          toast.error(t('workspaceRevealFileFailed'))
+        }
+      },
+    },
+  ]
+  contextMenu.value = { x: event.clientX, y: event.clientY, items }
+  return true
+}
+
 function openMessageContextMenu(event: MouseEvent) {
   const root = scroller.value
   if (!root || isTextEditingTarget(event.target)) return
   event.preventDefault()
+  const fileTarget = event.target instanceof Element
+    ? event.target.closest<HTMLElement>('[data-file-menu], [data-message-file-path], [data-local-file-path], [data-image-original]')
+    : null
+  if (fileTarget && openFileContextMenu(event, fileTarget)) return
   const selection = document.getSelection()
   const selected = getMessageSelection(root, selection)
   const quote = canQuote.value ? getAssistantSelection(root, selection) : null

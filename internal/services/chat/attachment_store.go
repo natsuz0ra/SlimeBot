@@ -121,6 +121,15 @@ func firstErrOr(current, next error) error {
 	return next
 }
 
+// PersistedPath returns the retained filesystem path for an attachment without checking disk state.
+func (s *ChatUploadService) PersistedPath(sessionID, hash, name string) string {
+	path, err := s.persistedPath(sessionID, hash, name)
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
 // ReadPersisted returns the retained bytes after verifying they still match their hash.
 func (s *ChatUploadService) ReadPersisted(sessionID, hash, name string) ([]byte, error) {
 	path, err := s.persistedPath(sessionID, hash, name)

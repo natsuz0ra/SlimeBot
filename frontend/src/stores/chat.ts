@@ -596,6 +596,8 @@ export const useChatStore = defineStore('chat', () => {
         mimeType: item.mimeType,
         category: item.category,
         iconType: item.iconType,
+        ...(item.contentHash ? { contentHash: item.contentHash } : {}),
+        ...(item.path ? { path: item.path } : {}),
         ...(previewUrl ? { previewUrl } : {}),
       }
     })

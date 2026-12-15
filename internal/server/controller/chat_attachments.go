@@ -14,13 +14,15 @@ type uploadSessionAttachmentsResponse struct {
 }
 
 type attachmentUploadItem struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Ext       string `json:"ext"`
-	SizeBytes int64  `json:"sizeBytes"`
-	MimeType  string `json:"mimeType"`
-	Category  string `json:"category,omitempty"`
-	IconType  string `json:"iconType"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Ext         string `json:"ext"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	MimeType    string `json:"mimeType"`
+	Category    string `json:"category,omitempty"`
+	IconType    string `json:"iconType"`
+	ContentHash string `json:"contentHash,omitempty"`
+	Path        string `json:"path,omitempty"`
 }
 
 // UploadSessionAttachments stages chat files and returns temporary attachment IDs for the session.
@@ -55,13 +57,15 @@ func (h *HTTPController) UploadSessionAttachments(c WebContext) {
 	}
 	for _, item := range items {
 		resp.Items = append(resp.Items, attachmentUploadItem{
-			ID:        item.ID,
-			Name:      item.Name,
-			Ext:       item.Ext,
-			SizeBytes: item.SizeBytes,
-			MimeType:  item.MimeType,
-			Category:  item.Category,
-			IconType:  item.IconType,
+			ID:          item.ID,
+			Name:        item.Name,
+			Ext:         item.Ext,
+			SizeBytes:   item.SizeBytes,
+			MimeType:    item.MimeType,
+			Category:    item.Category,
+			IconType:    item.IconType,
+			ContentHash: item.ContentHash,
+			Path:        h.chatUploads.PersistedPath(sessionID, item.ContentHash, item.Name),
 		})
 	}
 	// Response is metadata plus temp IDs; chat requests consume them via attachmentIds.

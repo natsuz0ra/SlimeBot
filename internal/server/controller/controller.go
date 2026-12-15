@@ -101,6 +101,7 @@ type skillRuntimeService interface {
 
 type chatUploadService interface {
 	SaveFiles(sessionID string, files []*multipart.FileHeader) ([]chatsvc.UploadedAttachment, error)
+	PersistedPath(sessionID, contentHash, name string) string
 	ReadPersisted(sessionID, contentHash, name string) ([]byte, error)
 	CopyRetainedAttachments(ctx context.Context, sourceID, forkID string, attachments []domain.MessageAttachment) error
 	PurgeSession(sessionID string) error

@@ -24,6 +24,11 @@ function imageLabel(originalSrc: string): string {
         v-if="!failed.has(image.src)"
         type="button"
         class="message-image-preview"
+        :data-file-menu="image.isLocal ? 'true' : undefined"
+        :data-file-path="image.isLocal ? image.originalSrc : undefined"
+        :data-file-name="imageLabel(image.originalSrc)"
+        :data-file-preview-url="image.src"
+        v-tooltip="image.isLocal ? image.originalSrc : undefined"
         :aria-label="imageLabel(image.originalSrc)"
         @click="openImageLightbox({ ...image, alt: image.originalSrc })"
       >

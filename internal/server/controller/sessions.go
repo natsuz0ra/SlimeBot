@@ -400,6 +400,16 @@ func (h *HTTPController) listSessionMessages(c WebContext, sessionID string, def
 		jsonInternalError(c, err)
 		return
 	}
+	if h.chatUploads != nil {
+		for i := range history.Messages {
+			for j := range history.Messages[i].Attachments {
+				att := &history.Messages[i].Attachments[j]
+				if att.Path == "" && att.ContentHash != "" {
+					att.Path = h.chatUploads.PersistedPath(sessionID, att.ContentHash, att.Name)
+				}
+			}
+		}
+	}
 	c.JSON(http.StatusOK, sessionMessagesResponse{
 		Messages:                        history.Messages,
 		ToolCallsByAssistantMessageID:   history.ToolCallsByAssistantMessageID,

@@ -28,6 +28,10 @@ func (s *chatUploadStub) SaveFiles(string, []*multipart.FileHeader) ([]chatsvc.U
 	return nil, nil
 }
 
+func (s *chatUploadStub) PersistedPath(_, _, _ string) string {
+	return ""
+}
+
 func (s *chatUploadStub) ReadPersisted(_, contentHash, _ string) ([]byte, error) {
 	data, ok := s.bytesByHash[contentHash]
 	if !ok {

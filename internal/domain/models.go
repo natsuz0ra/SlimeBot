@@ -83,6 +83,8 @@ type MessageAttachment struct {
 	IconType  string `json:"iconType"`
 	// ContentHash is the sha256 of the retained bytes; it identifies the file independently of its name.
 	ContentHash string `json:"contentHash,omitempty"`
+	// Path is the retained local filesystem path hydrated for desktop inspection; not persisted in AttachmentsJSON.
+	Path string `json:"path,omitempty"`
 }
 
 // ToolCallRecord persists one tool call lifecycle for history replay.

@@ -592,6 +592,11 @@ function registerSecurity() {
     if (line !== undefined && (!Number.isInteger(line) || line <= 0)) throw new Error('Expected a positive line number')
     await openFileInEditor(await checkedFile(value), line)
   })
+  ipcMain.handle('desktop:open-file', async (event, value) => {
+    verifySender(event)
+    const error = await shell.openPath(await checkedFile(value))
+    if (error) throw new Error(error)
+  })
   ipcMain.handle('desktop:reveal-file', async (event, value) => {
     verifySender(event)
     shell.showItemInFolder(await checkedFile(value))

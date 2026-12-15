@@ -14,7 +14,10 @@ let pointerDown = false
 
 function dismiss() {
   selected.value = null
-  position.value = null
+}
+
+function onAfterLeave() {
+  if (!selected.value) position.value = null
 }
 
 async function updateSelection() {
@@ -95,24 +98,49 @@ onUnmounted(() => {
 
 <template>
   <Teleport to="body">
-    <button
-      v-if="selected" ref="popover" type="button" class="message-selection-popover fixed z-[84] inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm"
-      :style="position ? { left: `${position.x}px`, top: `${position.y}px` } : { visibility: 'hidden' }"
-      @mousedown.prevent @click="quote"
-    >
-      <Quote :size="14" aria-hidden="true" />
-      {{ t('quoteSelection') }}
-    </button>
+    <Transition name="selection-popover" @after-leave="onAfterLeave">
+      <button
+        v-if="selected" ref="popover" type="button" class="message-selection-popover fixed z-[84] inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm"
+        :style="position ? { left: `${position.x}px`, top: `${position.y}px` } : { visibility: 'hidden' }"
+        @mousedown.prevent @click="quote"
+      >
+        <Quote :size="14" aria-hidden="true" />
+        {{ t('quoteSelection') }}
+      </button>
+    </Transition>
   </Teleport>
 </template>
 
 <style scoped>
 .message-selection-popover {
   border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  background-color: var(--bg-elevated);
   color: var(--text-primary);
   box-shadow: var(--floating-elevation-shadow);
   cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
-.message-selection-popover:is(:hover, :focus-visible) { background: var(--bg-hover); }
+.message-selection-popover:is(:hover, :focus-visible) {
+  background-color: var(--bg-elevated);
+  background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
+  border-color: var(--input-border, var(--border-subtle));
+}
+.selection-popover-enter-active {
+  transition: opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.selection-popover-leave-active {
+  transition: opacity 110ms ease-in, transform 110ms ease-in;
+}
+.selection-popover-enter-from,
+.selection-popover-leave-to {
+  opacity: 0;
+  transform: translateY(4px) scale(0.96);
+}
+@media (prefers-reduced-motion: reduce) {
+  .message-selection-popover,
+  .selection-popover-enter-active,
+  .selection-popover-leave-active {
+    transition: none;
+  }
+}
 </style>

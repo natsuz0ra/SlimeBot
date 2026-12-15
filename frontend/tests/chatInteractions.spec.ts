@@ -318,12 +318,16 @@ it('quotes a text selection and dismisses the popover on scroll, Escape or read-
   const onQuote = vi.fn()
   const disabled = ref(false)
   mount({ render: () => h(MessageSelectionPopover, { root, disabled: disabled.value, onQuote }) })
+  const activePopover = () => {
+    const el = document.querySelector<HTMLButtonElement>('.message-selection-popover')
+    return el && !el.classList.contains('selection-popover-leave-active') ? el : null
+  }
   async function showSelection() {
     select(first, 0, first, 5)
     document.dispatchEvent(new Event('selectionchange'))
     await nextTick()
     await nextTick()
-    return document.querySelector<HTMLButtonElement>('.message-selection-popover')
+    return activePopover()
   }
   const quote = (await showSelection())!
   expect(quote.textContent).toContain('Quote')
@@ -334,11 +338,11 @@ it('quotes a text selection and dismisses the popover on scroll, Escape or read-
   expect(await showSelection()).not.toBeNull()
   root.dispatchEvent(new Event('scroll'))
   await nextTick()
-  expect(document.querySelector('.message-selection-popover')).toBeNull()
+  expect(activePopover()).toBeNull()
   expect(await showSelection()).not.toBeNull()
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
   await nextTick()
-  expect(document.querySelector('.message-selection-popover')).toBeNull()
+  expect(activePopover()).toBeNull()
   disabled.value = true
   await nextTick()
   expect(await showSelection()).toBeNull()

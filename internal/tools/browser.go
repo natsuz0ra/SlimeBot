@@ -28,8 +28,9 @@ func (browserTool) Commands() []Command {
 	ref := CommandParam{Name: "ref", Description: "Element ref from the latest snapshot. Take a new snapshot after navigation."}
 	selector := CommandParam{Name: "selector", Description: "CSS selector as an alternative to ref.", Schema: browserSchema("string", "maxLength", 512)}
 	return withToolReasons([]Command{
-		{Name: "open", Description: "Open this conversation's page and show it in the Desktop inspector by default.", Params: []CommandParam{
-			url, {Name: "show", Description: "Show the page in the inspector. Defaults to true.", Schema: browserSchema("boolean")},
+		{Name: "open", Description: "Browse in the background by default for research and checks. Set show=true when the user asks to see the page or needs to review or interact with it. Omit url to reveal the existing page without reloading.", Params: []CommandParam{
+			url, {Name: "show", Description: "Open the right sidebar. Defaults to false and leaves the current layout unchanged.", Schema: browserSchema("boolean")},
+			{Name: "size", Description: "When show=true, use standard for simple pages (default) or wide for dashboards, tables and detailed previews.", Schema: browserSchema("string", "enum", []string{"standard", "wide"})},
 		}},
 		{Name: "status", Description: "Read the current page URL, title, loading, visibility and navigation state."},
 		{Name: "navigate", Description: "Navigate the shared page. Provide url or an action, and use wait_for to wait for dynamic content.", Params: []CommandParam{

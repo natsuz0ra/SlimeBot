@@ -41,6 +41,22 @@ func TestBrowserUsesOnlyTheTurnSession(t *testing.T) {
 	}
 }
 
+func TestBrowserRevealExistingPage(t *testing.T) {
+	ctx := WithTurnToolRuntime(t.Context(), TurnToolRuntime{
+		SessionID: "current",
+		Browser: browserTestService(func(_ context.Context, id, command string, args map[string]any) (*ExecuteResult, error) {
+			if id != "current" || command != "open" || args["show"] != true || args["size"] != "wide" || len(args) != 2 {
+				t.Fatalf("unexpected reveal: %s %s %v", id, command, args)
+			}
+			return &ExecuteResult{Output: "shown"}, nil
+		}),
+	})
+	result, err := (browserTool{}).Execute(ctx, "open", map[string]any{"show": true, "size": "wide"})
+	if err != nil || result == nil || result.Output != "shown" {
+		t.Fatalf("reveal: %+v, %v", result, err)
+	}
+}
+
 func TestBrowserToolSchemas(t *testing.T) {
 	defs := make(map[string]bool)
 	for _, def := range BuildRegistryToolDefs() {

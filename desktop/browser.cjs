@@ -111,6 +111,12 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
       return
     }
     page.view.setBounds({ x, y, width: right - x, height: bottom - y })
+    // Fit the page to the clipped view without shrinking the toolbar or making text too small.
+    const factor = Math.max(0.6, Math.min(1, (right - x) / 600, (bottom - y) / 440))
+    const contents = pageContents(page)
+    if (contents && Math.abs(contents.getZoomFactor() - factor) > 0.001) {
+      contents.setZoomFactor(factor)
+    }
     page.view.setVisible(true)
     page.visible = true
   }
@@ -304,7 +310,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     if (page?.pending) return { error: 'The browser is busy in this session. Retry after the current operation completes.' }
     if (command === 'open') {
       page ??= createPage(id)
-      if (params.show !== false) window.webContents.send('desktop:browser-reveal', id)
+      if (params.show === true) window.webContents.send('desktop:browser-reveal', id, params.size ?? 'standard')
       if (params.url) action(id, 'navigate', params.url)
       return output()
     }

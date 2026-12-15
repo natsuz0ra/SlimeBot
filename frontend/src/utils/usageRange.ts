@@ -1,15 +1,16 @@
 import type { UsageGroup, UsageSummary } from '../api/usage'
 import { isMessagePlatformSessionId, platformSessionName } from './messagePlatformSessions'
 
-export type UsageTimeRange = 'all' | 'today' | '7d' | '30d'
+export const usageTimeRanges = ['today', '7d', '30d'] as const
+export type UsageTimeRange = typeof usageTimeRanges[number]
+export const defaultUsageTimeRange: UsageTimeRange = 'today'
 
 export interface UsageTimeWindow {
-  since?: string
+  since: string
   until?: string
 }
 
 export function resolveUsageTimeRange(range: UsageTimeRange, now: Date = new Date()): UsageTimeWindow {
-  if (range === 'all') return {}
   const year = now.getFullYear()
   const month = now.getMonth()
   const day = now.getDate()

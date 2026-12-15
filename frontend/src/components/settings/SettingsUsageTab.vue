@@ -10,8 +10,10 @@ import { isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import { formatCacheHitRate } from '../../../../shared/chat-protocol/usage.js'
 import {
   canJumpToUsageSession,
+  defaultUsageTimeRange,
   formatUsageRowLabel,
   resolveUsageTimeRange,
+  usageTimeRanges,
   type UsageTimeRange,
 } from '@/utils/usageRange'
 
@@ -23,11 +25,9 @@ const { t, locale } = useI18n()
 const toast = useToast()
 const loading = ref(false)
 const group = ref<UsageGroup>('session')
-const range = ref<UsageTimeRange>('all')
+const range = ref<UsageTimeRange>(defaultUsageTimeRange)
 const rows = ref<UsageSummary[]>([])
 let activeController: AbortController | null = null
-
-const timeRanges: UsageTimeRange[] = ['all', 'today', '7d', '30d']
 
 const totals = computed(() => rows.value.reduce(
   (acc, row) => ({
@@ -124,7 +124,7 @@ onUnmounted(() => {
       </div>
       <div class="usage-btn-group" role="group" :aria-label="t('usageRangeLabel')">
         <button
-          v-for="item in timeRanges"
+          v-for="item in usageTimeRanges"
           :key="item"
           type="button"
           :class="{ active: range === item }"
@@ -207,6 +207,7 @@ button:hover:not(:disabled) { border-color: var(--border-strong); background: va
 button.active { color: var(--sb-brand); border-color: var(--sb-brand); background: var(--primary-alpha-10); }
 .usage-toolbar { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; }
 .usage-btn-group { display: flex; gap: 6px; flex-wrap: wrap; }
+.usage-btn-group button { display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding-block: 0; line-height: 1.25; }
 .usage-summary-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .usage-stat { padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-subtle); display: flex; flex-direction: column; gap: 4px; font-variant-numeric: tabular-nums; }
 .usage-stat span { font-size: 11px; color: var(--text-muted); }

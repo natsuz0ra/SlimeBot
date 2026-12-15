@@ -47,6 +47,9 @@ function fixture({ debuggerFactory } = {}) {
         },
         reload() { this.reloaded = true },
         getTitle: () => 'Fixture',
+        zoom: 1,
+        getZoomFactor() { return this.zoom },
+        setZoomFactor(factor) { this.zoom = factor },
         stop() { this.emit('did-stop-loading') },
         isDestroyed: () => false,
         close() { this.closed = true },
@@ -64,9 +67,14 @@ test('automation opens and observes the same page as manual actions and respects
   const run = (id, command, params = {}) => host.automate(id, command, params, new AbortController().signal)
   assert.deepEqual((await run('a', 'status')).output.tabId, null)
   assert.equal((await run('a', 'open', { url: 'localhost:5173/first' })).output.title, 'Fixture')
-  assert.deepEqual(messages.find(x => x[0] === 'desktop:browser-reveal'), ['desktop:browser-reveal', 'a'])
+  assert.equal(messages.some(x => x[0] === 'desktop:browser-reveal'), false)
+  const before = (await run('a', 'status')).output
+  assert.deepEqual((await run('a', 'open', { show: true, size: 'wide' })).output, before)
+  assert.deepEqual(messages.at(-1), ['desktop:browser-reveal', 'a', 'wide'])
   await run('b', 'open', { url: 'example.test/other', show: false })
   assert.equal(messages.filter(x => x[0] === 'desktop:browser-reveal').length, 1)
+  await run('a', 'open', { show: true })
+  assert.deepEqual(messages.at(-1), ['desktop:browser-reveal', 'a', 'standard'])
   host.action('a', 'navigate', 'localhost:5173/second')
   assert.equal((await run('a', 'status')).output.url, 'http://localhost:5173/second')
   assert.equal((await run('b', 'status')).output.url, 'https://example.test/other')
@@ -96,6 +104,7 @@ test('browser bridge authenticates and validates desktop requests before dispatc
     [body, { authorization: 'Bearer wrong' }, 403],
     [body, { 'content-type': 'text/plain' }, 400],
     [{ ...body, sessionId: '../not-a-session' }, {}, 400],
+    [{ ...body, command: 'open', params: { show: true, size: 'fullscreen' } }, {}, 400],
     [{ ...body, command: 'evaluate', params: { expression: '0', sessionId: 'another' } }, {}, 400],
     [{ ...body, command: 'wait_for', params: { loaded: 'false' } }, {}, 400],
     [{ ...body, command: 'wait_for', params: { timeoutMs: 5 } }, {}, 400],
@@ -106,6 +115,9 @@ test('browser bridge authenticates and validates desktop requests before dispatc
   assert.equal(calls.length, 0)
   assert.deepEqual(await (await request(body)).json(), { output: { available: true } })
   assert.deepEqual(calls[0].slice(0, 3), ['session-a', 'status', {}])
+  const reveal = { show: true, size: 'wide' }
+  assert.equal((await request({ ...body, command: 'open', params: reveal })).status, 200)
+  assert.deepEqual(calls.at(-1).slice(0, 3), ['session-a', 'open', reveal])
   for (const loaded of [true, false]) {
     const params = { loaded }
     assert.equal((await request({ ...body, command: 'wait_for', params })).status, 200)
@@ -123,6 +135,20 @@ test('the first message adopts a manually navigated draft page without replacing
   assert.equal(views.size, 2)
   assert.equal(host.state('new_chat').url, '')
   assert.equal((await host.automate('created', 'status', {}, AbortSignal.abort().constructor.timeout(500))).output.url, 'http://localhost:5173/draft')
+})
+
+test('browser fits the clipped view and restores natural zoom when expanded', () => {
+  const { host, views } = fixture()
+  host.action('a', 'navigate', 'example.test')
+  const [view] = views
+  assert.equal(view.webContents.getZoomFactor(), 1)
+  for (const [x, width, height, expected] of [
+    [440, 420, 640, 0.75], [0, 280, 640, 0.6], [0, 640, 264, 0.75], [0, 640, 640, 1],
+  ]) {
+    host.setBounds('a', { x, y: 0, width, height })
+    assert.equal(view.webContents.getZoomFactor(), expected)
+  }
+  host.dispose()
 })
 
 test('session views retain independent history, hide behind dialogs and release on close', () => {

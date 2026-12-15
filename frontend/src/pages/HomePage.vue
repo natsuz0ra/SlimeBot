@@ -179,18 +179,30 @@ const {
   edge: 'left',
 })
 const inspectorTab = ref<InspectorTab | null>(readLayoutInspectorTab())
-const inspectorWide = ref(inspectorTab.value !== null && readLayoutBoolean(INSPECTOR_WIDE_STORAGE_KEY, false))
+const preferredInspectorWide = ref(inspectorTab.value !== null && readLayoutBoolean(INSPECTOR_WIDE_STORAGE_KEY, false))
+const browserWide = ref<boolean>()
+const inspectorWide = computed({
+  get: () => browserWide.value ?? preferredInspectorWide.value,
+  set: (wide: boolean) => {
+    browserWide.value = undefined
+    preferredInspectorWide.value = wide
+  },
+})
 const browser = window.slimebotDesktop?.browser
 const inspectorRef = ref<InstanceType<typeof WorkspaceInspector> | null>(null)
 const browserSessionId = computed(() => store.currentSessionId || 'new_chat')
 let unsubscribeBrowserReveal: (() => void) | undefined
 onMounted(() => {
-  unsubscribeBrowserReveal = subscribeBrowserReveal(browser, () => isTasksWorkspace.value ? '' : store.currentSessionId ?? '', () => openInspector('browser'))
+  unsubscribeBrowserReveal = subscribeBrowserReveal(browser, () => isTasksWorkspace.value ? '' : store.currentSessionId ?? '', wide => {
+    openInspector('browser')
+    browserWide.value = wide
+  })
 })
 onUnmounted(() => unsubscribeBrowserReveal?.())
 watch(railVisible, (value) => writeLayoutItem(RAIL_VISIBLE_STORAGE_KEY, String(value)))
 watch(inspectorTab, (value) => writeLayoutItem(INSPECTOR_TAB_STORAGE_KEY, value === 'diff' || value === 'agents' || value === 'files' ? value : null))
-watch(inspectorWide, (value) => writeLayoutItem(INSPECTOR_WIDE_STORAGE_KEY, String(value)))
+watch([browserSessionId, inspectorTab], () => { browserWide.value = undefined }, { flush: 'sync' })
+watch(preferredInspectorWide, (value) => writeLayoutItem(INSPECTOR_WIDE_STORAGE_KEY, String(value)))
 const inspectorButton = ref<HTMLButtonElement>()
 const focusedAgent = ref<{ id: string }>()
 const selectedTool = ref<ToolCallLocation>()

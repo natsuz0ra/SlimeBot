@@ -11,7 +11,7 @@ const boolean = value => typeof value === 'boolean'
 const integer = (min, max) => value => Number.isInteger(value) && value >= min && value <= max
 const target = { ref: text(64), selector: text(512) }
 const commands = {
-  open: { url: text(2048), show: boolean },
+  open: { url: text(2048), show: boolean, size: value => ['standard', 'wide'].includes(value) },
   status: {},
   navigate: { url: text(2048), action: value => ['back', 'forward', 'reload', 'stop'].includes(value) },
   snapshot: { screenshot: boolean },

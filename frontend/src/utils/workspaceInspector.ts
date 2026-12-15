@@ -53,10 +53,10 @@ export function resolveLauncherShortcut(key: string, browserAvailable: boolean, 
 export function subscribeBrowserReveal(
   browser: Pick<DesktopBrowser, 'onReveal'> | undefined,
   currentId: () => string,
-  reveal: () => void,
+  reveal: (wide: boolean) => void,
 ) {
-  return browser?.onReveal(id => {
-    if (id === currentId()) reveal()
+  return browser?.onReveal((id, size) => {
+    if (id === currentId()) reveal(size === 'wide')
   })
 }
 

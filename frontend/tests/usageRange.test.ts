@@ -3,8 +3,10 @@ import assert from 'node:assert/strict'
 
 import {
   canJumpToUsageSession,
+  defaultUsageTimeRange,
   formatUsageRowLabel,
   resolveUsageTimeRange,
+  usageTimeRanges,
 } from '../src/utils/usageRange'
 import type { UsageSummary } from '../src/api/usage'
 
@@ -21,10 +23,19 @@ function makeSummary(overrides: Partial<UsageSummary> = {}): UsageSummary {
   }
 }
 
+test('usage filters default to today and handle a seven-day range across years', () => {
+  assert.deepEqual(usageTimeRanges, ['today', '7d', '30d'])
+  const now = new Date(2026, 0, 3, 14, 30)
+  assert.deepEqual(resolveUsageTimeRange(defaultUsageTimeRange, now), {
+    since: new Date(2026, 0, 3).toISOString(),
+  })
+  assert.deepEqual(resolveUsageTimeRange('7d', now), {
+    since: new Date(2025, 11, 28).toISOString(),
+  })
+})
+
 test('resolveUsageTimeRange computes local midnight boundaries for presets', () => {
   const now = new Date(2026, 10, 26, 14, 30, 0, 0)
-
-  assert.deepEqual(resolveUsageTimeRange('all', now), {})
 
   const today = resolveUsageTimeRange('today', now)
   assert.equal(today.since, new Date(2026, 10, 26, 0, 0, 0, 0).toISOString())

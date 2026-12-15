@@ -1,13 +1,14 @@
 import { createPinia, disposePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createApp, h, nextTick, type VNode } from 'vue'
+import { createApp, h, nextTick, onMounted, type VNode } from 'vue'
 import { updateAPI } from '../src/api/update'
+import { useUpdateNotice } from '../src/composables/useUpdateNotice'
 import UpdateInstallDialog from '../src/components/settings/UpdateInstallDialog.vue'
 import LoadingSpinner from '../src/components/ui/LoadingSpinner.vue'
 import { i18n } from '../src/i18n'
 import { useChatStore } from '../src/stores/chat'
 import type { UpdateJobStatus } from '../src/types/update'
-import { normalizeUpdateJob } from '../src/utils/updateStatus'
+import { normalizeUpdateCheck, normalizeUpdateJob } from '../src/utils/updateStatus'
 import '../src/styles/variables.css'
 
 let unmount: (() => void) | undefined
@@ -18,6 +19,8 @@ afterEach(() => {
   document.documentElement.classList.remove('dark')
   i18n.global.locale.value = 'zh-CN'
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 function mount(render: () => VNode) {
@@ -33,6 +36,56 @@ function mount(render: () => VNode) {
   }
   return { container, store: useChatStore(pinia) }
 }
+
+it('shares desktop checks with settings, retries after errors and stops on unmount', async () => {
+  vi.useFakeTimers()
+  const interval = 60 * 60 * 1000
+  const available = normalizeUpdateCheck({ latest: 'v3.0.0', updateAvailable: true })
+  const pending = Promise.withResolvers<typeof available>()
+  const updateCheck = vi.fn().mockReturnValueOnce(pending.promise)
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValue(available)
+  const updateJob = vi.fn().mockResolvedValue({ phase: 'idle' })
+  vi.stubGlobal('slimebotDesktop', { updateCheck, updateJob })
+  let notice!: ReturnType<typeof useUpdateNotice>
+  mount(() => h({
+    setup() {
+      notice = useUpdateNotice()
+      notice.setUpdateCheckResult(null)
+      onMounted(() => { void notice.checkForUpdate() })
+      return () => null
+    },
+  }))
+
+  await vi.advanceTimersByTimeAsync(interval)
+  const manual = updateAPI.check(true)
+  expect(updateCheck).toHaveBeenCalledExactlyOnceWith(false)
+  pending.resolve(available)
+  await manual
+  expect(notice.latestVersion.value).toBe(available.latest)
+  await vi.advanceTimersByTimeAsync(interval)
+  expect(updateCheck).toHaveBeenCalledTimes(2)
+  expect(notice.latestVersion.value).toBe(available.latest)
+
+  for (const phase of ['downloading', 'ready', 'installing', 'restarting']) {
+    updateJob.mockResolvedValueOnce({ phase })
+    await vi.advanceTimersByTimeAsync(interval)
+  }
+  expect(updateCheck).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(interval)
+  expect(updateCheck).toHaveBeenCalledTimes(3)
+
+  const late = Promise.withResolvers<typeof available>()
+  updateCheck.mockReturnValueOnce(late.promise)
+  await vi.advanceTimersByTimeAsync(interval)
+  unmount?.()
+  unmount = undefined
+  const jobs = updateJob.mock.calls.length
+  late.resolve(normalizeUpdateCheck(null))
+  await vi.advanceTimersByTimeAsync(interval)
+  expect(updateJob).toHaveBeenCalledTimes(jobs)
+  expect(notice.latestVersion.value).toBe(available.latest)
+  notice.setUpdateCheckResult(null)
+})
 
 it('uses the brand color token by default and inherits color with the current tone', () => {
   const { container } = mount(() =>

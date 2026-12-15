@@ -21,6 +21,6 @@ export interface DesktopBrowser {
   action: (id: string, action: BrowserAction, value?: string) => Promise<void>
   close: (id: string) => Promise<void>
   adoptDraft: (id: string) => Promise<void>
-  onReveal: (callback: (id: string) => void) => () => void
+  onReveal: (callback: (id: string, size: 'standard' | 'wide') => void) => () => void
   onState: (callback: (id: string, state: BrowserState) => void) => () => void
 }

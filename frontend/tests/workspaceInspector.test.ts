@@ -41,7 +41,7 @@ test('browser has a desktop-only launcher entry and shortcut, with a text tab', 
 })
 
 test('agent reveal opens only the selected browser session and removes its listener', () => {
-  let listener: ((id: string) => void) | undefined
+  let listener: ((id: string, size: 'standard' | 'wide') => void) | undefined
   let session = 'first'
   const revealed: string[] = []
   const stop = subscribeBrowserReveal({
@@ -49,15 +49,15 @@ test('agent reveal opens only the selected browser session and removes its liste
       listener = callback
       return () => { listener = undefined }
     },
-  }, () => session, () => revealed.push(session))
-  listener?.('second')
-  listener?.('first')
+  }, () => session, wide => revealed.push(session + (wide ? '-wide' : '')))
+  listener?.('second', 'wide')
+  listener?.('first', 'standard')
   session = 'second'
-  listener?.('first')
-  listener?.('second')
+  listener?.('first', 'standard')
+  listener?.('second', 'wide')
   stop?.()
-  listener?.('second')
-  assert.deepEqual(revealed, ['first', 'second'])
+  listener?.('second', 'wide')
+  assert.deepEqual(revealed, ['first', 'second-wide'])
   assert.equal(subscribeBrowserReveal(undefined, () => session, () => assert.fail()), undefined)
 })
 

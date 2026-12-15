@@ -34,7 +34,7 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
     close: id => ipcRenderer.invoke('desktop:browser-close', id),
     adoptDraft: id => ipcRenderer.invoke('desktop:browser-adopt-draft', id),
     onReveal: callback => {
-      const listener = (_event, id) => callback(id)
+      const listener = (_event, id, size) => callback(id, size)
       ipcRenderer.on('desktop:browser-reveal', listener)
       return () => ipcRenderer.removeListener('desktop:browser-reveal', listener)
     },

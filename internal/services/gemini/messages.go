@@ -85,10 +85,7 @@ func buildContents(messages []llm.ChatMessage) (system content, contents []conte
 				if n, err := strconv.Atoi(strings.TrimPrefix(call.ID, "call_")); err == nil {
 					lastCallNumber = max(lastCallNumber, n)
 				}
-				args := json.RawMessage(domain.CanonicalToolArguments(call.Arguments))
-				if len(args) == 0 {
-					args = json.RawMessage("{}")
-				}
+				args := json.RawMessage(domain.WireToolArguments(call.Arguments))
 				parts = append(parts, part{
 					FunctionCall:     &functionCall{ID: call.ProviderCallID, Name: call.Name, Args: args},
 					ThoughtSignature: call.ThoughtSignature,

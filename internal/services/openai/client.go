@@ -444,7 +444,7 @@ func buildAssistantMessageParam(msg llmsvc.ChatMessage, content string) *openai.
 					ID: tc.ID,
 					Function: openai.ChatCompletionMessageFunctionToolCallFunctionParam{
 						Name:      tc.Name,
-						Arguments: domain.CanonicalToolArguments(tc.Arguments),
+						Arguments: domain.WireToolArguments(tc.Arguments),
 					},
 				},
 			})

@@ -135,13 +135,7 @@ func buildAssistantBlocks(msg llmsvc.ChatMessage, deepSeek bool) []anthropic.Con
 	}
 
 	for _, tc := range msg.ToolCalls {
-		var input any
-		raw := domain.CanonicalToolArguments(tc.Arguments)
-		if raw != "" && json.Valid([]byte(raw)) {
-			input = json.RawMessage(raw)
-		} else {
-			input = map[string]any{}
-		}
+		input := json.RawMessage(domain.WireToolArguments(tc.Arguments))
 		blocks = append(blocks, anthropic.ContentBlockParamUnion{
 			OfToolUse: &anthropic.ToolUseBlockParam{
 				ID:    tc.ID,

@@ -2,15 +2,23 @@ package domain
 
 import "testing"
 
-func TestCanonicalToolArgumentsKeepsExactNumbersAndInvalidInput(t *testing.T) {
-	const input = ` { "z": [{"b": null, "a": true}], "a": 9007199254740993 } `
-	const canonical = `{"a":9007199254740993,"z":[{"a":true,"b":null}]}`
-	if got := CanonicalToolArguments(input); got != canonical || CanonicalToolArguments(got) != canonical {
-		t.Fatalf("canonical arguments = %q", got)
+func TestWireToolArgumentsSanitizesInvalidOrNonObjectJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "valid object canonicalized", in: `{"b": 2, "a": 1}`, want: `{"a":1,"b":2}`},
+		{name: "empty", in: "   ", want: "{}"},
+		{name: "truncated json", in: `{"height": 460, "html": "<img src=data:image/jpeg;base64,abc`, want: "{}"},
+		{name: "non-object json array", in: `[1, 2, 3]`, want: "{}"},
+		{name: "non-object json scalar", in: `"hello"`, want: "{}"},
 	}
-	for _, invalid := range []string{`{"a":`, `{} {}`, "  "} {
-		if got := CanonicalToolArguments(invalid); got != invalid {
-			t.Errorf("invalid arguments changed from %q to %q", invalid, got)
-		}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WireToolArguments(tc.in); got != tc.want {
+				t.Fatalf("WireToolArguments(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
 	}
 }

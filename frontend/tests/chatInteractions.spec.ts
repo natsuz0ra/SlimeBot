@@ -148,7 +148,7 @@ it('places copy, fork and reply immediately before the timestamp of a collapsed 
   expect(root.querySelector('.assistant-message-meta')).toBeNull()
 })
 
-function mountComposer(value = 'first second') {
+async function mountComposer(value = 'first second') {
   const model = ref(value)
   const sessionId = ref('chat')
   const replyReference = ref<ComposerReplyReference | null>(null)
@@ -165,7 +165,13 @@ function mountComposer(value = 'first second') {
       stopBackgroundTasks: () => false,
     }),
   })
+  await nextTick()
+  await nextTick()
   return { root, model, sessionId, replyReference, composer, editor: root.querySelector<HTMLElement>('[contenteditable]')! }
+}
+
+function firstTextNode(editor: HTMLElement): Node {
+  return editor.querySelector('p')?.firstChild ?? editor.firstChild!
 }
 
 async function openMenu(editor: HTMLElement, x = 40, y = 50) {
@@ -179,7 +185,7 @@ async function openMenu(editor: HTMLElement, x = 40, y = 50) {
 }
 
 it('shows reply and quote references directly above the composer and dismisses them', async () => {
-  const { root, replyReference, composer, editor } = mountComposer()
+  const { root, replyReference, composer, editor } = await mountComposer()
   replyReference.value = { kind: 'reply', messageId: 'm', preview: 'A previous reply', content: 'A previous reply' }
   await nextTick()
   const banner = root.querySelector('.composer-reply-reference')!
@@ -197,9 +203,9 @@ it('shows reply and quote references directly above the composer and dismisses t
 })
 
 it('cuts, copies, pastes and selects all using the captured composer range', async () => {
-  const { model, editor } = mountComposer()
+  const { model, editor } = await mountComposer()
   editor.focus()
-  select(editor.firstChild!, 0, editor.firstChild!, 5)
+  select(firstTextNode(editor), 0, firstTextNode(editor), 5)
   let menu = await openMenu(editor, window.innerWidth, window.innerHeight)
   expect(parseInt(menu.style.left, 10)).toBeLessThan(window.innerWidth)
   expect(parseInt(menu.style.top, 10)).toBeLessThan(window.innerHeight)
@@ -207,7 +213,7 @@ it('cuts, copies, pastes and selects all using the captured composer range', asy
   const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
   copy.dispatchEvent(press)
   expect(press.defaultPrevented).toBe(true)
-  select(editor.firstChild!, 6, editor.firstChild!, 12)
+  select(firstTextNode(editor), 6, firstTextNode(editor), 12)
   copy.click()
   await nextTick()
   expect(clipboard.writeText).toHaveBeenLastCalledWith('first')
@@ -234,8 +240,8 @@ it('cuts, copies, pastes and selects all using the captured composer range', asy
 })
 
 it('preserves the composer on clipboard errors, ignores stale paste and closes on Escape or outside clicks', async () => {
-  const { model, editor, sessionId } = mountComposer()
-  select(editor.firstChild!, 0, editor.firstChild!, 5)
+  const { model, editor, sessionId } = await mountComposer()
+  select(firstTextNode(editor), 0, firstTextNode(editor), 5)
   let menu = await openMenu(editor)
   clipboard.writeText.mockRejectedValueOnce(new Error('denied'))
   getButton(menu, 'Cut')!.click()

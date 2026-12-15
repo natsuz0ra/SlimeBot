@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
+import { EditorContent, useEditor } from '@tiptap/vue-3'
+import StarterKit from '@tiptap/starter-kit'
 import { mdiCheck, mdiClose, mdiMicrophoneOff, mdiMicrophoneOutline, mdiPaperclip } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
 import { ArrowUp, Copy, CornerUpLeft, ClipboardPaste, Quote, Scissors, TextSelect, X } from 'lucide-vue-next'
@@ -17,22 +19,13 @@ import {
   type DroppedFileReference,
 } from '@/utils/droppedFiles'
 import {
-  decorateComposerMarkdown,
-  findAdjacentFileToken,
-  getSerializedCaretOffset,
-  getSerializedSelectionOffsets,
-  insertFileTokensAtSelection,
-  insertTextAtSelection,
-  isComposerVisuallyEmpty,
-  placeComposerCaretAtEnd,
-  renderFileReferencesToComposer,
-  renderPlainTextToComposer,
-  replaceSerializedRangeWithFileTokens,
-  replaceSerializedRangeWithText,
-  serializeComposerNodes,
-  setSerializedSelection,
-} from '@/utils/composerRichInput'
-import { markdownIndent, toggleMarkdownWrap, type ComposerMarkdownEdit } from '@/utils/composerMarkdown'
+  FileMention,
+  getTiptapCaretContext,
+  insertFileMentionsInEditor,
+  markdownToTiptapDoc,
+  replaceBeforeCaretWithFileMention,
+  tiptapDocToMarkdown,
+} from '@/utils/composerTiptap'
 import { useToast } from '@/composables/useToast'
 import type { BackgroundTaskData, ContextUsageData } from '@/api/chatSocket'
 import type { ApprovalMode } from '@/types/settings'
@@ -53,7 +46,6 @@ import { detectMacPlatform } from '@/utils/shortcuts'
 import { formatRecordingDuration, formatVoiceShortcut, insertTranscriptAtCursor, matchesVoiceShortcut, voicePressThreshold, voiceShortcutReleased } from '@/utils/voiceInput'
 import type { ComposerReplyReference } from '@/utils/composerReply'
 import { copyTextToClipboard } from '@/utils/clipboard'
-import { selectElementContents } from '@/utils/messageSelection'
 
 const props = defineProps<{
   modelValue: string
@@ -110,28 +102,93 @@ const emit = defineEmits<{
   openFile: [path: string]
 }>()
 
-const editorRef = ref<HTMLDivElement | null>(null)
 const composing = ref(false)
-const editMenu = ref<{ x: number; y: number; sessionId: string; value: string; start: number; end: number } | null>(null)
+const editMenu = ref<{ x: number; y: number; sessionId: string; value: string; from: number; to: number; selectedText: string } | null>(null)
 const lastEmittedValue = ref(props.modelValue)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const { t } = useI18n()
 const toast = useToast()
 const voiceButtonRef = ref<HTMLButtonElement | null>(null)
-let lastEditorSelection: { value: string; start: number; end: number } | undefined
+let lastEditorSelection: { value: string; from: number; to: number } | undefined
 let draftAtVoiceStart: string | undefined
 const sendAfterDictation = ref(false)
+
+const caretText = ref('')
+const caretOffset = ref(-1)
+const caretIsFirstBlock = ref(true)
+const caretInCodeBlock = ref(false)
+
+const canMountTiptap = typeof document !== 'undefined' && typeof document.createRange === 'function'
+
+const editor = canMountTiptap ? useEditor({
+  extensions: [
+    StarterKit.configure({
+      heading: { levels: [1, 2, 3] },
+    }),
+    FileMention,
+  ],
+  content: markdownToTiptapDoc(props.modelValue),
+  editorProps: {
+    attributes: {
+      'data-chat-composer-input': 'true',
+      role: 'textbox',
+      'aria-multiline': 'true',
+      class: 'composer-rich-input textarea-primary block w-full border-0 outline-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed',
+    },
+    handleKeyDown: (_view, event) => onEditorKeydown(event),
+    handlePaste: (_view, event) => onEditorPaste(event),
+    handleClick: (_view, _pos, event) => {
+      onEditorClick(event)
+      return false
+    },
+    handleDOMEvents: {
+      compositionstart: () => {
+        composing.value = true
+        syncEditorEmpty()
+        return false
+      },
+      compositionend: () => {
+        if (!composing.value) return false
+        composing.value = false
+        emitEditorValue()
+        return false
+      },
+      contextmenu: (_view, event) => {
+        openEditorContextMenu(event)
+        return true
+      },
+    },
+  },
+  onUpdate: () => {
+    if (!composing.value) emitEditorValue()
+  },
+  onSelectionUpdate: () => {
+    syncCaret()
+  },
+  onFocus: () => {
+    inputFocused.value = true
+    mentionDismissed.value = false
+    syncCaret()
+  },
+  onBlur: () => {
+    onEditorBlur()
+  },
+}) : ref(undefined)
+
+function currentEditorMarkdown(): string {
+  const ed = editor.value
+  return ed ? tiptapDocToMarkdown(ed.state.doc) : props.modelValue
+}
+
 const voiceInput = proxyRefs(useVoiceInput(() => props.sessionId, insertVoiceTranscript, () => {
-  const editor = editorRef.value
-  if (!editor) return ''
-  const value = serializeComposerNodes(editor)
-  const selection = editor.ownerDocument.defaultView?.getSelection() ?? null
-  const offset = getSerializedSelectionOffsets(editor, selection)?.start
-  return value.slice(0, offset ?? value.length)
+  const ed = editor.value
+  if (!ed) return ''
+  const { from } = ed.state.selection
+  return ed.state.doc.textBetween(0, from, '\n')
 }, { project: () => props.workingDirectory, feedback: 'tooltip' }))
 watch(() => voiceInput.state, (state) => {
   if (state !== 'recording') return
-  draftAtVoiceStart = editorRef.value ? serializeComposerNodes(editorRef.value) : props.modelValue
+  draftAtVoiceStart = currentEditorMarkdown()
 }, { flush: 'sync' })
 const voiceUnavailable = computed(() => voiceInput.state === 'idle' &&
   Boolean(voiceInput.blockedReason || voiceInput.feedback?.level === 'error'))
@@ -153,24 +210,36 @@ const voiceButtonHint = computed(() => {
 })
 
 function syncEditorEmpty() {
-  const editor = editorRef.value
-  if (!editor) return
-  if (isComposerVisuallyEmpty(editor)) editor.setAttribute('data-empty', 'true')
-  else editor.removeAttribute('data-empty')
+  const ed = editor.value
+  const dom = ed?.view?.dom
+  if (!ed || !dom) return
+  const empty = !composing.value && tiptapDocToMarkdown(ed.state.doc) === '' && ed.isEmpty
+  if (empty) dom.setAttribute('data-empty', 'true')
+  else dom.removeAttribute('data-empty')
+  const placeholderText = showPromptSuggestion.value ? '' : (props.isStreaming ? t('steerPlaceholder') : props.placeholder)
+  dom.setAttribute('data-placeholder', placeholderText)
 }
 
 function syncCaret() {
-  const editor = editorRef.value
-  const selection = editor?.ownerDocument.defaultView?.getSelection() ?? null
-  caret.value = editor ? getSerializedCaretOffset(editor, selection) : -1
-  caretAfterFileToken.value = !!editor && !!findAdjacentFileToken(editor, selection, 'backward')
+  const ed = editor.value
+  if (!ed) {
+    caretText.value = ''
+    caretOffset.value = -1
+    caretIsFirstBlock.value = false
+    caretInCodeBlock.value = false
+    return
+  }
+  const ctx = getTiptapCaretContext(ed)
+  caretText.value = ctx.text
+  caretOffset.value = ctx.caret
+  caretIsFirstBlock.value = ctx.isFirstBlock
+  caretInCodeBlock.value = ctx.inCodeBlock
 }
 
 function emitEditorValue() {
-  const editor = editorRef.value
-  if (!editor || composing.value) return
-  const value = serializeComposerNodes(editor)
-  decorateComposerMarkdown(editor, value)
+  const ed = editor.value
+  if (!ed || composing.value) return
+  const value = tiptapDocToMarkdown(ed.state.doc)
   lastEmittedValue.value = value
   emit('update:modelValue', value)
   syncCaret()
@@ -178,27 +247,29 @@ function emitEditorValue() {
 }
 
 function setEditorPlainText(value: string) {
-  const editor = editorRef.value
-  if (!editor) return
-  renderPlainTextToComposer(editor, value)
+  const ed = editor.value
+  if (!ed) return
+  ed.commands.setContent(markdownToTiptapDoc(value), { emitUpdate: false })
   lastEmittedValue.value = value
   emit('update:modelValue', value)
+  syncCaret()
   syncEditorEmpty()
 }
 
 function insertVoiceTranscript(text: string) {
-  const editor = editorRef.value
-  if (!editor || props.planConfirmationVisible) return
-  const selection = editor.ownerDocument.defaultView?.getSelection() ?? null
-  const value = serializeComposerNodes(editor)
-  const offsets = getSerializedSelectionOffsets(editor, selection)
-    ?? (lastEditorSelection?.value === value ? lastEditorSelection : undefined)
-  const end = offsets?.end ?? value.length
-  const start = value === draftAtVoiceStart ? offsets?.start ?? end : end
-  const result = insertTranscriptAtCursor(value, start, end, text)
-  const replacement = result.value.slice(start, result.value.length - (value.length - end))
-  editor.focus()
-  replaceSerializedRangeWithText(editor, start, end, replacement, result.caret - start)
+  const ed = editor.value
+  if (!ed || props.planConfirmationVisible) return
+  const value = currentEditorMarkdown()
+  const { from, to } = ed.state.selection
+  const docSize = ed.state.doc.content.size
+  const atSaved = lastEditorSelection?.value === value ? lastEditorSelection : undefined
+  const targetFrom = value === draftAtVoiceStart ? (atSaved?.from ?? from) : docSize
+  const targetTo = value === draftAtVoiceStart ? (atSaved?.to ?? to) : docSize
+  const prefix = ed.state.doc.textBetween(0, Math.min(targetFrom, docSize), '\n')
+  const suffix = ed.state.doc.textBetween(Math.min(targetTo, docSize), docSize, '\n')
+  const result = insertTranscriptAtCursor(prefix + suffix, prefix.length, prefix.length, text)
+  const inserted = result.value.slice(prefix.length, result.value.length - suffix.length)
+  ed.chain().focus().insertContentAt({ from: Math.min(targetFrom, docSize), to: Math.min(targetTo, docSize) }, inserted).run()
   emitEditorValue()
 }
 
@@ -285,13 +356,11 @@ const imagePreviewMap = new Map<File, string>()
 const previewUrls = ref<Map<File, string>>(new Map())
 const slashMenuId = useId()
 const inputFocused = ref(false)
-const caret = ref(0)
-const caretAfterFileToken = ref(false)
 const slashDismissed = ref(false)
 const slashIndex = ref(0)
 const slashMatches = computed(() => {
-  if (!inputFocused.value || composing.value || slashDismissed.value || props.planConfirmationVisible) return []
-  const query = slashQuery(props.modelValue, caret.value)
+  if (!inputFocused.value || composing.value || slashDismissed.value || props.planConfirmationVisible || !caretIsFirstBlock.value || caretInCodeBlock.value) return []
+  const query = slashQuery(caretText.value, caretOffset.value)
   return query === undefined ? [] : filterSlashCommands(props.slashCommands ?? [], query)
 })
 const mentionMenuId = useId()
@@ -299,8 +368,8 @@ const mentionDismissed = ref(false)
 const mentionIndex = ref(0)
 const mentionFiles = ref<string[]>([])
 const mentionStatus = ref('')
-const mention = computed(() => inputFocused.value && !composing.value && !mentionDismissed.value && !caretAfterFileToken.value && !props.planConfirmationVisible
-  ? findFileMention(props.modelValue, caret.value)
+const mention = computed(() => inputFocused.value && !composing.value && !mentionDismissed.value && !caretInCodeBlock.value && !props.planConfirmationVisible
+  ? findFileMention(caretText.value, caretOffset.value)
   : undefined)
 const normalizedPromptSuggestion = computed(() => normalizePromptSuggestion(props.promptSuggestion))
 const showPromptSuggestion = computed(() => shouldShowPromptSuggestion({
@@ -358,24 +427,23 @@ watch(() => props.modelValue, value => {
 function restoreEditorValue(value = props.modelValue) {
   if (composing.value) return
   lastEmittedValue.value = value
-  const editor = editorRef.value
-  if (!editor) return
-  const selection = getSerializedSelectionOffsets(editor, editor.ownerDocument.getSelection())
-  renderFileReferencesToComposer(editor, value)
-  if (selection) setSerializedSelection(editor, Math.min(selection.start, value.length), Math.min(selection.end, value.length))
+  const ed = editor.value
+  if (!ed) return
+  if (tiptapDocToMarkdown(ed.state.doc) !== value) {
+    ed.commands.setContent(markdownToTiptapDoc(value), { emitUpdate: false })
+  }
   syncEditorEmpty()
   syncCaret()
 }
 
-watch(editorRef, editor => {
-  if (editor) restoreEditorValue()
+watch([editor, () => props.placeholder, () => props.isStreaming, showPromptSuggestion], () => {
+  syncEditorEmpty()
 }, { flush: 'post' })
 
 async function selectMention(path: string) {
   const activeMention = mention.value
-  if (!activeMention) return
-  const editor = editorRef.value
-  if (!editor) return
+  const ed = editor.value
+  if (!activeMention || !ed) return
   const parts = path.split('/').filter(Boolean)
   const reference: DroppedFileReference = {
     path,
@@ -387,8 +455,7 @@ async function selectMention(path: string) {
     name: parts[parts.length - 1] || path,
     isDirectory: false,
   }
-  editor.focus()
-  replaceSerializedRangeWithFileTokens(editor, activeMention.start, activeMention.end, [reference])
+  replaceBeforeCaretWithFileMention(ed, activeMention.end - activeMention.start, reference)
   emitEditorValue()
 }
 watch(slashMatches, matches => {
@@ -431,16 +498,11 @@ watch(() => props.pendingFiles, (files) => {
   syncImagePreviews(files)
 }, { immediate: true, deep: true })
 
-function onEditorInput(event: InputEvent) {
-  if (!event.isComposing) emitEditorValue()
-}
-
 function onEditorBlur() {
-  const editor = editorRef.value
-  if (editor) {
-    const selection = editor.ownerDocument.defaultView?.getSelection() ?? null
-    const offsets = getSerializedSelectionOffsets(editor, selection)
-    if (offsets) lastEditorSelection = { ...offsets, value: serializeComposerNodes(editor) }
+  const ed = editor.value
+  if (ed) {
+    const { from, to } = ed.state.selection
+    lastEditorSelection = { value: currentEditorMarkdown(), from, to }
   }
   inputFocused.value = false
 }
@@ -453,91 +515,11 @@ function onEditorClick(event: MouseEvent) {
   else syncCaret()
 }
 
-function onCompositionStart() {
-  composing.value = true
-  editorRef.value?.removeAttribute('data-empty')
-}
-
-function onCompositionEnd() {
-  if (!composing.value) return
-  composing.value = false
-  if (props.modelValue !== lastEmittedValue.value) restoreEditorValue()
-  else emitEditorValue()
-}
-
-function removeAdjacentFileToken(token: HTMLElement) {
-  const editor = editorRef.value
-  if (!editor) return
-  const document = editor.ownerDocument
-  const range = document.createRange()
-  range.setStartBefore(token)
-  range.collapse(true)
-  const trailingSpace = token.nextSibling
-  token.remove()
-  if (trailingSpace?.nodeType === Node.TEXT_NODE && trailingSpace.textContent === ' ') {
-    trailingSpace.parentNode?.removeChild(trailingSpace)
-  }
-  editor.focus()
-  const selection = document.defaultView?.getSelection()
-  selection?.removeAllRanges()
-  selection?.addRange(range)
-  emitEditorValue()
-}
-
-function deleteAdjacentFileToken(direction: 'backward' | 'forward'): boolean {
-  const editor = editorRef.value
-  const selection = editor?.ownerDocument.defaultView?.getSelection() ?? null
-  const token = editor ? findAdjacentFileToken(editor, selection, direction) : null
-  if (!token) return false
-  removeAdjacentFileToken(token)
-  return true
-}
-
-function onEditorBeforeInput(event: InputEvent) {
-  if (composing.value || event.isComposing) return
-  const direction = event.inputType === 'deleteContentBackward'
-    ? 'backward'
-    : event.inputType === 'deleteContentForward' ? 'forward' : undefined
-  if (!direction) return
-  if (deleteAdjacentFileToken(direction)) {
-    event.preventDefault()
-    event.stopPropagation()
-  }
-}
-
-function applyMarkdownKey(event: KeyboardEvent): boolean {
-  if (event.altKey) return false
-  const modified = event.ctrlKey || event.metaKey
-  const key = event.key.toLowerCase()
-  const marker = !modified ? undefined : event.shiftKey
-    ? ({ x: '~~', c: '\x60\x60\x60' } as Record<string, string>)[key]
-    : ({ b: '**', i: '*', e: '\x60' } as Record<string, string>)[key]
-  if (modified ? !marker : key !== 'tab') return false
-  const editor = editorRef.value
-  const selection = editor?.ownerDocument.defaultView?.getSelection() ?? null
-  const offsets = editor ? getSerializedSelectionOffsets(editor, selection) : null
-  if (!editor || !offsets) return false
-  const { start, end } = offsets
-  const text = serializeComposerNodes(editor)
-  let edit: ComposerMarkdownEdit | undefined
-  if (marker) {
-    edit = toggleMarkdownWrap(text, start, end, marker)
-  } else {
-    edit = markdownIndent(text, start, end, event.shiftKey)
-  }
-  if (!edit) return false
-  for (const replacement of [...edit.replacements].reverse()) {
-    if (replacement.start === replacement.end && replacement.value === '') continue
-    replaceSerializedRangeWithText(editor, replacement.start, replacement.end, replacement.value)
-  }
-  setSerializedSelection(editor, edit.selection.start, edit.selection.end)
-  emitEditorValue()
-  return true
-}
-
-function onEditorKeydown(e: KeyboardEvent) {
-  if (composing.value || e.isComposing || e.keyCode === 229) return
-  if (e.target instanceof Element && e.target.closest('.composer-file-token')) return
+function onEditorKeydown(e: KeyboardEvent): boolean {
+  if (composing.value || e.isComposing || e.keyCode === 229) return false
+  if (e.target instanceof Element && e.target.closest('.composer-file-token')) return false
+  const ed = editor.value
+  if (!ed) return false
   const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
   if (plainKey && mention.value) {
     const count = mentionFiles.value.length
@@ -553,7 +535,7 @@ function onEditorKeydown(e: KeyboardEvent) {
         const path = mentionFiles.value[mentionIndex.value]
         if (path) void selectMention(path)
       }
-      return
+      return true
     }
   }
   const commands = slashMatches.value
@@ -570,7 +552,7 @@ function onEditorKeydown(e: KeyboardEvent) {
         const command = commands[slashIndex.value]
         if (command) void selectSlashCommand(command)
       }
-      return
+      return true
     }
   }
   if (showPromptSuggestion.value && plainKey) {
@@ -578,39 +560,65 @@ function onEditorKeydown(e: KeyboardEvent) {
       e.preventDefault()
       e.stopPropagation()
       void acceptPromptSuggestion()
-      return
+      return true
     }
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
       emit('dismissPromptSuggestion')
-      return
+      return true
     }
   }
-  if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'Backspace' || e.key === 'Delete')) {
-    if (deleteAdjacentFileToken(e.key === 'Backspace' ? 'backward' : 'forward')) {
-      e.preventDefault()
-      e.stopPropagation()
-      return
-    }
-  }
-  if (!mention.value && !commands.length && applyMarkdownKey(e)) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') {
     e.preventDefault()
-    e.stopPropagation()
-    return
+    ed.chain().focus().toggleCode().run()
+    return true
+  }
+  if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (ed.isActive('listItem')) {
+      e.preventDefault()
+      if (e.shiftKey) ed.commands.liftListItem('listItem')
+      else ed.commands.sinkListItem('listItem')
+      return true
+    }
+    if (ed.isActive('codeBlock')) {
+      e.preventDefault()
+      ed.commands.insertContent('  ')
+      return true
+    }
   }
   if (e.key === 'Enter') {
-    e.preventDefault()
-    if (e.shiftKey) {
-      const editor = editorRef.value
-      if (editor) {
-        insertTextAtSelection(editor, '\n')
-        emitEditorValue()
-      }
-    } else {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault()
       requestSend()
+      return true
     }
+    if (e.shiftKey) {
+      e.preventDefault()
+      if (ed.isActive('codeBlock')) {
+        ed.commands.insertContent('\n')
+      } else {
+        ed.commands.setHardBreak()
+      }
+      return true
+    }
+    if (ed.isActive('codeBlock')) {
+      return false
+    }
+    if (ed.isActive('listItem')) {
+      e.preventDefault()
+      if (ed.state.selection.$from.parent.textContent === '') {
+        ed.commands.liftListItem('listItem')
+      } else {
+        ed.commands.splitListItem('listItem')
+      }
+      return true
+    }
+    e.preventDefault()
+    requestSend()
+    return true
   }
+  return false
 }
 
 function openFilePicker() {
@@ -649,47 +657,60 @@ function onFileChange(event: Event) {
   if (references.length > 0) insertReferences(references)
 }
 
-function onEditorPaste(event: ClipboardEvent) {
-  if (composing.value) return
+function onEditorPaste(event: ClipboardEvent): boolean {
+  if (composing.value) return false
   const files = extractPastedFiles(event.clipboardData)
   if (files.length > 0) {
     event.preventDefault()
     addFiles(files)
-    return
+    return true
   }
-  event.preventDefault()
-  const editor = editorRef.value
-  const text = event.clipboardData?.getData('text/plain') ?? ''
-  if (!editor || !text) return
-  insertTextAtSelection(editor, text)
-  emitEditorValue()
+  return false
 }
 
 function openEditorContextMenu(event: MouseEvent) {
-  const editor = editorRef.value
-  if (!editor) return
+  const ed = editor.value
+  if (!ed) return
   event.preventDefault()
-  const value = serializeComposerNodes(editor)
-  const offsets = getSerializedSelectionOffsets(editor, editor.ownerDocument.getSelection())
-    ?? (lastEditorSelection?.value === value ? lastEditorSelection : { start: value.length, end: value.length })
-  editMenu.value = { x: event.clientX, y: event.clientY, sessionId: props.sessionId, value, start: offsets.start, end: offsets.end }
+  const value = currentEditorMarkdown()
+  let { from, to } = ed.state.selection
+  if (from === to) {
+    const domSel = ed.view.dom.ownerDocument.getSelection()
+    if (domSel && !domSel.isCollapsed && domSel.anchorNode && domSel.focusNode
+      && ed.view.dom.contains(domSel.anchorNode) && ed.view.dom.contains(domSel.focusNode)) {
+      try {
+        const a = ed.view.posAtDOM(domSel.anchorNode, domSel.anchorOffset)
+        const b = ed.view.posAtDOM(domSel.focusNode, domSel.focusOffset)
+        from = Math.min(a, b)
+        to = Math.max(a, b)
+      } catch {
+        // Fall back to ProseMirror selection.
+      }
+    }
+  }
+  const selectedText = from === to ? '' : ed.state.doc.textBetween(from, to, '\n')
+  editMenu.value = { x: event.clientX, y: event.clientY, sessionId: props.sessionId, value, from, to, selectedText }
 }
 
 const editorMenuItems = computed<AppContextMenuItem[]>(() => {
   const menu = editMenu.value
-  const editor = editorRef.value
-  if (!menu || !editor) return []
-  const { start, end, value, sessionId } = menu
-  const hasSelection = start !== end
+  const ed = editor.value
+  if (!menu || !ed) return []
+  const { from, to, value, selectedText, sessionId } = menu
+  const hasSelection = from !== to
   const replaceSelection = (text: string) => {
     // A pending clipboard permission prompt can outlive the draft it was opened from.
-    if (props.sessionId !== sessionId || editorRef.value !== editor || serializeComposerNodes(editor) !== value) return
-    editor.focus()
-    replaceSerializedRangeWithText(editor, start, end, text, text.length)
+    if (props.sessionId !== sessionId || editor.value !== ed || currentEditorMarkdown() !== value) return
+    ed.view.dom.focus()
+    if (text === '') {
+      ed.chain().deleteRange({ from, to }).setTextSelection(from).run()
+    } else {
+      ed.chain().insertContentAt({ from, to }, text).run()
+    }
     emitEditorValue()
   }
   const copy = async () => {
-    const copied = await copyTextToClipboard(value.slice(start, end))
+    const copied = await copyTextToClipboard(selectedText)
     if (!copied) toast.error(t('messageCopyFailed'))
     return copied
   }
@@ -715,8 +736,8 @@ const editorMenuItems = computed<AppContextMenuItem[]>(() => {
     {
       id: 'select-all', label: t('contextMenuSelectAll'), icon: TextSelect, shortcut: shortcutPrefix + 'A', disabled: !value,
       action: () => {
-        editor.focus()
-        selectElementContents(editor)
+        ed.view.dom.focus()
+        ed.commands.selectAll()
         syncCaret()
       },
     },
@@ -724,11 +745,15 @@ const editorMenuItems = computed<AppContextMenuItem[]>(() => {
 })
 
 function focus() {
-  const editor = editorRef.value
-  if (!editor) return
-  editor.focus()
-  if (lastEditorSelection?.value === serializeComposerNodes(editor)) {
-    setSerializedSelection(editor, lastEditorSelection.start, lastEditorSelection.end)
+  const ed = editor.value
+  if (!ed) return
+  ed.view.dom.focus()
+  if (lastEditorSelection?.value === currentEditorMarkdown()) {
+    const maxPos = ed.state.doc.content.size
+    ed.commands.setTextSelection({
+      from: Math.min(lastEditorSelection.from, maxPos),
+      to: Math.min(lastEditorSelection.to, maxPos),
+    })
   }
   syncCaret()
 }
@@ -739,21 +764,18 @@ function insertReferences(references: DroppedFileReference[]) {
     toast.warning(t('uploadBlockedStreaming'))
     return
   }
-  const editor = editorRef.value
-  if (!editor) return
-  editor.focus()
-  if (lastEditorSelection?.value === serializeComposerNodes(editor)) {
-    setSerializedSelection(editor, lastEditorSelection.start, lastEditorSelection.end)
-  }
-  insertFileTokensAtSelection(editor, references)
+  const ed = editor.value
+  if (!ed) return
+  ed.view.dom.focus()
+  insertFileMentionsInEditor(ed, references)
   emitEditorValue()
 }
 
 function focusAtEnd() {
-  const editor = editorRef.value
-  if (!editor) return
-  editor.focus()
-  placeComposerCaretAtEnd(editor)
+  const ed = editor.value
+  if (!ed) return
+  ed.view.dom.focus()
+  ed.commands.setTextSelection(ed.state.doc.content.size)
   syncCaret()
 }
 
@@ -891,28 +913,9 @@ onUnmounted(() => {
       @change="onFileChange"
     >
     <div class="composer-textarea-wrap relative">
-      <div
-        ref="editorRef"
-        data-chat-composer-input="true"
-        role="textbox"
-        aria-multiline="true"
-        contenteditable="true"
-        class="composer-rich-input textarea-primary block w-full border-0 outline-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed"
-        :data-placeholder="showPromptSuggestion ? '' : (isStreaming ? t('steerPlaceholder') : placeholder)"
-        @keydown="onEditorKeydown"
-        @beforeinput="onEditorBeforeInput"
-        @input="onEditorInput"
-        @focus="inputFocused = true; mentionDismissed = false; syncCaret()"
-        @blur="onEditorBlur"
-        @compositionstart="onCompositionStart"
-        @compositionend="onCompositionEnd"
-        @keyup="syncCaret"
-        @click="onEditorClick"
-        @mouseup="syncCaret"
-        :aria-controls="mentionFiles.length ? mentionMenuId : slashMatches.length ? slashMenuId : undefined"
-        :aria-activedescendant="mentionFiles.length ? `${mentionMenuId}-${mentionIndex}` : slashMatches.length ? `${slashMenuId}-${slashIndex}` : undefined"
-        @paste="onEditorPaste"
-        @contextmenu="openEditorContextMenu"
+      <EditorContent
+        :editor="editor"
+        class="composer-tiptap-host"
       />
       <Transition name="prompt-suggestion-fade">
         <div
@@ -1314,44 +1317,85 @@ onUnmounted(() => {
   position: relative;
 }
 
-.composer-rich-input {
+.composer-tiptap-host :deep(.composer-rich-input) {
   min-height: 76px;
   max-height: 220px;
   overflow-y: auto;
-  white-space: pre-wrap;
   overflow-wrap: break-word;
   cursor: text;
+  color: var(--text-primary);
 }
 
-.composer-rich-input :deep(.composer-md-heading),
-.composer-rich-input :deep(.composer-md-bold) { font-weight: 650; }
-.composer-rich-input :deep(.composer-md-h1) { font-size: 1.25em; }
-.composer-rich-input :deep(.composer-md-h2) { font-size: 1.15em; }
-.composer-rich-input :deep(.composer-md-h3) { font-size: 1.07em; }
-.composer-rich-input :deep(.composer-md-italic) { font-style: italic; }
-.composer-rich-input :deep(.composer-md-strike) { text-decoration: line-through; }
-.composer-rich-input :deep(.composer-md-code),
-.composer-rich-input :deep(.composer-md-codeblock) {
+.composer-tiptap-host :deep(.composer-rich-input > :first-child) {
+  margin-top: 0;
+}
+
+.composer-tiptap-host :deep(.composer-rich-input > :last-child) {
+  margin-bottom: 0;
+}
+
+.composer-tiptap-host :deep(.composer-rich-input p) {
+  margin: 0.25em 0;
+}
+
+.composer-tiptap-host :deep(.composer-rich-input h1),
+.composer-tiptap-host :deep(.composer-rich-input h2),
+.composer-tiptap-host :deep(.composer-rich-input h3) {
+  margin: 0.35em 0 0.2em;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.composer-tiptap-host :deep(.composer-rich-input h1) { font-size: 1.25em; }
+.composer-tiptap-host :deep(.composer-rich-input h2) { font-size: 1.14em; }
+.composer-tiptap-host :deep(.composer-rich-input h3) { font-size: 1.05em; }
+
+.composer-tiptap-host :deep(.composer-rich-input ul),
+.composer-tiptap-host :deep(.composer-rich-input ol) {
+  margin: 0.25em 0;
+  padding-left: 1.35em;
+}
+.composer-tiptap-host :deep(.composer-rich-input ul) { list-style-type: disc; }
+.composer-tiptap-host :deep(.composer-rich-input ul ul) { list-style-type: circle; }
+.composer-tiptap-host :deep(.composer-rich-input ol) { list-style-type: decimal; }
+.composer-tiptap-host :deep(.composer-rich-input li) { margin: 0.1em 0; }
+.composer-tiptap-host :deep(.composer-rich-input li > p) { margin: 0; }
+
+.composer-tiptap-host :deep(.composer-rich-input blockquote) {
+  margin: 0.3em 0;
+  padding-left: 0.75em;
+  border-left: 2.5px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.composer-tiptap-host :deep(.composer-rich-input code) {
   font-family: 'JetBrains Mono Variable', ui-monospace, monospace;
-  font-size: 0.92em;
-  background: var(--primary-alpha-06);
+  font-size: 0.9em;
+  padding: 0.08em 0.32em;
   border-radius: 4px;
-}
-.composer-rich-input :deep(.composer-md-code) { padding: 0 3px; }
-.composer-rich-input :deep(.composer-md-quote) { color: var(--text-secondary); }
-.composer-rich-input :deep(.composer-md-quote-marker) { box-shadow: -2px 0 var(--primary-alpha-40); }
-.composer-rich-input :deep(.composer-md-list-marker),
-.composer-rich-input :deep(.composer-md-link) { color: var(--color-primary); }
-.composer-rich-input :deep(.composer-md-link) { text-decoration: underline; text-underline-offset: 2px; }
-.composer-rich-input :deep(.composer-md-syntax) {
-  color: var(--text-muted);
-  opacity: 0.45;
-  font-weight: 400;
-  font-style: normal;
-  text-decoration: none;
+  background: var(--primary-alpha-06);
 }
 
-.composer-rich-input[data-empty='true']::before {
+.composer-tiptap-host :deep(.composer-rich-input pre) {
+  margin: 0.35em 0;
+  padding: 0.55em 0.75em;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+}
+.composer-tiptap-host :deep(.composer-rich-input pre code) {
+  padding: 0;
+  background: transparent;
+  font-size: 0.88em;
+}
+
+.composer-tiptap-host :deep(.composer-rich-input hr) {
+  margin: 0.5em 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.composer-tiptap-host :deep(.composer-rich-input[data-empty='true']::before) {
   content: attr(data-placeholder);
   position: absolute;
   top: 0.875rem;
@@ -1363,59 +1407,38 @@ onUnmounted(() => {
   opacity: 0.72;
 }
 
-.composer-rich-input :deep(.composer-file-token) {
+.composer-tiptap-host :deep(.composer-file-token) {
   display: inline-flex;
   align-items: baseline;
   gap: 3px;
   max-width: 100%;
   margin: 0 1px;
-  padding: 0 2px;
+  padding: 0 4px;
   border-radius: 4px;
   vertical-align: baseline;
   user-select: none;
   cursor: pointer;
-  transition: background-color 140ms ease;
-}
-
-.composer-rich-input :deep(.composer-file-token:hover) {
-  background: var(--primary-alpha-06);
-}
-
-.composer-rich-input :deep(.composer-file-token:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
-
-.composer-rich-input :deep(.composer-file-token-icon) {
-  width: 13px;
-  height: 13px;
-  flex: 0 0 13px;
-  align-self: center;
-  color: var(--text-secondary);
-}
-
-.composer-rich-input :deep(.composer-file-token-link) {
-  display: inline-flex;
-  align-items: baseline;
-  min-width: 0;
   color: var(--sb-brand);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
+  transition: background-color 140ms ease;
 }
 
-.composer-rich-input :deep(.composer-file-token-name) {
+.composer-tiptap-host :deep(.composer-file-token:hover) {
+  background: var(--primary-alpha-06);
+}
+
+.composer-tiptap-host :deep(.composer-file-token:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.composer-tiptap-host :deep(.composer-file-token-label) {
   max-width: min(260px, 55vw);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.composer-rich-input :deep(.composer-file-token-size) {
-  margin-left: 4px;
-  flex-shrink: 0;
-  font-size: 0.85em;
-  opacity: 0.82;
 }
 
 .prompt-suggestion-overlay {

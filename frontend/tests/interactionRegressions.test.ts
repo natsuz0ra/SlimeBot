@@ -38,7 +38,10 @@ function rendererFixture(t: TestContext, windowProperties = {}, documentProperti
     setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
   }, windowProperties)
-  const browserDocument = Object.assign(new EventTarget(), { querySelector: () => null }, documentProperties)
+  const browserDocument = Object.assign(new EventTarget(), {
+    querySelector: () => null,
+    documentElement: { style: {} },
+  }, documentProperties)
   const cleanup: Array<() => void> = []
   for (const [key, value] of Object.entries({
     window: browserWindow, document: browserDocument, HTMLElement: TestElement,

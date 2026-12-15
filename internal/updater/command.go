@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -34,16 +35,18 @@ func RunCommandWithIO(ctx context.Context, args []string, stdin io.Reader, stdou
 	statusPath := fs.String("status-file", "", "status file")
 	parentPID := fs.Int("parent-pid", 0, "parent pid")
 	current := fs.String("current", "", "current version")
+	executable := fs.String("executable", "", "original executable path for the update helper")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *helper {
 		return RunHelper(ctx, HelperOptions{
-			Repo:          *repo,
-			TargetVersion: *version,
-			StatusPath:    *statusPath,
-			ParentPID:     *parentPID,
-			Current:       *current,
+			ExecutablePath: *executable,
+			Repo:           *repo,
+			TargetVersion:  *version,
+			StatusPath:     *statusPath,
+			ParentPID:      *parentPID,
+			Current:        *current,
 		})
 	}
 	if service == nil {
@@ -92,6 +95,12 @@ func printCheckResult(w io.Writer, result CheckResult) {
 	} else {
 		_, _ = fmt.Fprintf(w, "SlimeBot is up to date: %s\n", result.Current)
 	}
+	switch result.InstallKind {
+	case InstallKindDesktop:
+		_, _ = fmt.Fprintf(w, "Target: Desktop App (%s)\n", result.InstallPath)
+	case InstallKindCLI:
+		_, _ = fmt.Fprintln(w, "Target: CLI")
+	}
 	if result.ReleaseURL != "" {
 		_, _ = fmt.Fprintf(w, "Release: %s\n", result.ReleaseURL)
 	}
@@ -132,6 +141,11 @@ func waitForCommandUpdate(ctx context.Context, printer *commandStatusPrinter, se
 				return err
 			}
 			printer.Print(status)
+			// NSIS needs to replace this executable. Release it after download.
+			if runtime.GOOS == "windows" && status.InstallKind == InstallKindDesktop && status.Phase == PhaseInstalling {
+				_, _ = fmt.Fprintln(printer.stdout, "Desktop installation will continue in the background. Close other SlimeBot windows.")
+				return nil
+			}
 			if status.Phase == PhaseSucceeded {
 				return nil
 			}

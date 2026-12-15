@@ -17,6 +17,7 @@ import (
 )
 
 type ServiceOptions struct {
+	ExecutablePath string
 	CurrentVersion string
 	Repo           string
 	APIBaseURL     string
@@ -31,6 +32,8 @@ type ServiceOptions struct {
 }
 
 type Service struct {
+	executablePath string
+	install        InstallTarget
 	currentVersion string
 	repo           string
 	apiBaseURL     string
@@ -81,8 +84,14 @@ func NewService(opts ServiceOptions) *Service {
 	if helperStarter == nil {
 		helperStarter = StartHelperProcess
 	}
-	cacheKey := releaseCacheKey(repo, apiBaseURL, webBaseURL, goos, goarch, token)
+	if opts.ExecutablePath == "" {
+		opts.ExecutablePath, _ = os.Executable()
+	}
+	install := DetectInstallTarget(opts.ExecutablePath, goos)
+	cacheKey := releaseCacheKey(repo, apiBaseURL, webBaseURL, goos, goarch, token, install.Kind)
 	return &Service{
+		executablePath: opts.ExecutablePath,
+		install:        install,
 		currentVersion: strings.TrimSpace(opts.CurrentVersion),
 		repo:           repo,
 		apiBaseURL:     apiBaseURL,
@@ -109,6 +118,10 @@ func ManualUpdateHint(version string) string {
 	return fmt.Sprintf("slimebot update --version %s", trimmed)
 }
 
+func (s *Service) assetName(version string) string {
+	return AssetNameForTarget(version, s.goos, s.goarch, s.install.Kind)
+}
+
 func (s *Service) Check(ctx context.Context, force bool) (CheckResult, error) {
 	if fakeUpdateEnabled() {
 		return s.fakeCheck(), nil
@@ -121,7 +134,7 @@ func (s *Service) Check(ctx context.Context, force bool) (CheckResult, error) {
 	if current == "" {
 		current = "dev"
 	}
-	assetName := AssetNameForPlatform(release.TagName, s.goos, s.goarch)
+	assetName := s.assetName(release.TagName)
 	_, hasAsset := FindAsset(release, assetName)
 	cmp := CompareVersions(release.TagName, current)
 	_, currentKnown := parseSemver(current)
@@ -130,6 +143,8 @@ func (s *Service) Check(ctx context.Context, force bool) (CheckResult, error) {
 		updateAvailable = true
 	}
 	result := CheckResult{
+		InstallKind:     s.install.Kind,
+		InstallPath:     s.install.AppPath,
 		Current:         current,
 		Latest:          release.TagName,
 		UpdateAvailable: updateAvailable,
@@ -140,6 +155,12 @@ func (s *Service) Check(ctx context.Context, force bool) (CheckResult, error) {
 		PublishedAt:     release.PublishedAt,
 		AssetName:       assetName,
 		ManualHint:      ManualUpdateHint(release.TagName),
+	}
+	if s.install.RelocateRequired {
+		result.CanApply = false
+		result.Reason = s.install.Reason
+		result.ManualHint = ""
+		return result, nil
 	}
 	if !updateAvailable {
 		result.Reason = "already latest"
@@ -161,6 +182,9 @@ func (s *Service) Status(ctx context.Context) (JobStatus, error) {
 }
 
 func (s *Service) Apply(ctx context.Context, req ApplyRequest) (JobStatus, error) {
+	if s.install.RelocateRequired {
+		return JobStatus{}, errors.New(s.install.Reason)
+	}
 	if fakeUpdateEnabled() {
 		return s.fakeApply(ctx, req)
 	}
@@ -187,23 +211,26 @@ func (s *Service) Apply(ctx context.Context, req ApplyRequest) (JobStatus, error
 	}
 
 	status := JobStatus{
-		Phase:      PhaseChecking,
-		Current:    current,
-		Target:     target,
-		Message:    "Update helper started",
-		ManualHint: ManualUpdateHint(target),
-		UpdatedAt:  time.Now().UTC(),
+		InstallKind: s.install.Kind,
+		InstallPath: s.install.AppPath,
+		Phase:       PhaseChecking,
+		Current:     current,
+		Target:      target,
+		Message:     "Update helper started",
+		ManualHint:  ManualUpdateHint(target),
+		UpdatedAt:   time.Now().UTC(),
 	}
 	if err := s.status.Write(ctx, status); err != nil {
 		return JobStatus{}, err
 	}
 	if err := s.helperStarter(ctx, HelperOptions{
-		Repo:          s.repo,
-		TargetVersion: target,
-		StatusPath:    s.status.Path(),
-		ParentPID:     os.Getpid(),
-		Current:       current,
-		GitHubToken:   s.githubToken,
+		ExecutablePath: s.executablePath,
+		Repo:           s.repo,
+		TargetVersion:  target,
+		StatusPath:     s.status.Path(),
+		ParentPID:      os.Getpid(),
+		Current:        current,
+		GitHubToken:    s.githubToken,
 	}); err != nil {
 		failed := status
 		failed.Phase = PhaseFailed
@@ -221,9 +248,13 @@ func StartHelperProcess(_ context.Context, opts HelperOptions) error {
 	if err != nil {
 		return err
 	}
+	if opts.ExecutablePath == "" {
+		opts.ExecutablePath = exe
+	}
 	args := []string{
 		"update",
 		"--helper",
+		"--executable", opts.ExecutablePath,
 		"--version", strings.TrimSpace(opts.TargetVersion),
 		"--repo", strings.TrimSpace(opts.Repo),
 		"--status-file", strings.TrimSpace(opts.StatusPath),
@@ -235,8 +266,7 @@ func StartHelperProcess(_ context.Context, opts HelperOptions) error {
 	if opts.GitHubToken != "" {
 		cmd.Env = append(cmd.Env, githubTokenEnv+"="+opts.GitHubToken)
 	}
-	detachProcess(cmd)
-	return cmd.Start()
+	return startDetachedHelper(cmd)
 }
 
 func fakeUpdateEnabled() bool {
@@ -251,15 +281,18 @@ func (s *Service) fakeCheck() CheckResult {
 	}
 	latest := "v9.99.9"
 	return CheckResult{
+		InstallKind:     s.install.Kind,
+		InstallPath:     s.install.AppPath,
 		Current:         current,
 		Latest:          latest,
 		UpdateAvailable: true,
-		CanApply:        true,
+		CanApply:        !s.install.RelocateRequired,
+		Reason:          s.install.Reason,
 		ReleaseName:     "SlimeBot " + latest,
 		ReleaseNotes:    "## What's New\n- Improved the update confirmation flow.\n- Added download progress indicators.\n- Added clearer status prompts during installation.",
 		ReleaseURL:      "https://github.com/natsuz0ra/SlimeBot/releases/tag/" + latest,
 		PublishedAt:     time.Now().UTC(),
-		AssetName:       AssetNameForPlatform(latest, s.goos, s.goarch),
+		AssetName:       s.assetName(latest),
 		ManualHint:      ManualUpdateHint(latest),
 	}
 }
@@ -274,12 +307,14 @@ func (s *Service) fakeApply(ctx context.Context, req ApplyRequest) (JobStatus, e
 		target = "v9.99.9"
 	}
 	status := JobStatus{
-		Phase:      PhaseChecking,
-		Current:    current,
-		Target:     target,
-		Message:    "Update started",
-		ManualHint: ManualUpdateHint(target),
-		UpdatedAt:  time.Now().UTC(),
+		InstallKind: s.install.Kind,
+		InstallPath: s.install.AppPath,
+		Phase:       PhaseChecking,
+		Current:     current,
+		Target:      target,
+		Message:     "Update started",
+		ManualHint:  ManualUpdateHint(target),
+		UpdatedAt:   time.Now().UTC(),
 	}
 	if err := s.status.Write(ctx, status); err != nil {
 		return JobStatus{}, err
@@ -291,6 +326,8 @@ func (s *Service) fakeApply(ctx context.Context, req ApplyRequest) (JobStatus, e
 func (s *Service) runFakeUpdate(current string, target string) {
 	total := int64(32 * 1024 * 1024)
 	write := func(status JobStatus) {
+		status.InstallKind = s.install.Kind
+		status.InstallPath = s.install.AppPath
 		status.Current = current
 		status.Target = target
 		status.ManualHint = ManualUpdateHint(target)

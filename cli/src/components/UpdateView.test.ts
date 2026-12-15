@@ -35,6 +35,16 @@ test("formatUpdateSummaryLines shows compact update status and release url", () 
 	assert.ok(lines.some((line) => line.includes("Release   https://example.test/release")));
 });
 
+test("update target identifies the desktop bundle or standalone CLI", () => {
+	const desktop = { installKind: "desktop", installPath: "/Applications/SlimeBot.app" };
+	const cli = { installKind: "cli" };
+	assert.ok(formatUpdateSummaryLines({ check: desktop, job: null }).includes("Target    Desktop App (/Applications/SlimeBot.app)"));
+	assert.ok(formatUpdateSummaryLines({ check: { ...desktop, canApply: true }, job: null }).some(line => line.includes("Quit SlimeBot Desktop")));
+	assert.ok(formatUpdateSummaryLines({ check: cli, job: null }).includes("Target    CLI"));
+	assert.ok(formatUpdateSummaryLines({ check: cli, job: { ...desktop, phase: "installing" } }).includes("Target    Desktop App (/Applications/SlimeBot.app)"));
+	assert.ok(!formatUpdateSummaryLines({ check: {}, job: null }).some(line => line.startsWith("Target")));
+});
+
 test("formatUpdateHint switches update shortcut by availability", () => {
 	assert.equal(formatUpdateHint(true, false, false), "C recheck · U update · Esc close");
 	assert.equal(formatUpdateHint(true, false, true), "Y confirm · N cancel · Esc close");

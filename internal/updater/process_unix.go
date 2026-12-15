@@ -3,10 +3,17 @@
 package updater
 
 import (
+	"context"
+	"errors"
 	"os/exec"
 	"syscall"
 )
 
-func detachProcess(cmd *exec.Cmd) {
+func startDetachedHelper(cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.Start()
+}
+
+func installWindowsApp(context.Context, string, string, int) error {
+	return errors.New("Windows installer unavailable on this platform")
 }

@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	sbruntime "slimebot/internal/runtime"
@@ -36,19 +35,22 @@ func RunHelper(ctx context.Context, opts HelperOptions) error {
 	store := NewStatusStore(statusPath)
 	current := strings.TrimSpace(opts.Current)
 	target := strings.TrimSpace(opts.TargetVersion)
-	repo := strings.TrimSpace(opts.Repo)
-	if repo == "" {
-		repo = strings.TrimSpace(os.Getenv("SLIMEBOT_REPO"))
-	}
-	if repo == "" {
-		repo = DefaultRepo
-	}
+	service := NewService(ServiceOptions{
+		CurrentVersion: current,
+		Repo:           opts.Repo,
+		StatusPath:     statusPath,
+		GitHubToken:    opts.GitHubToken,
+		ExecutablePath: opts.ExecutablePath,
+	})
+	install := service.install
 	writeStatus := func(phase Phase, message string, errText string, progress ...downloadProgress) {
 		var p downloadProgress
 		if len(progress) > 0 {
 			p = progress[0]
 		}
 		_ = store.Write(context.Background(), JobStatus{
+			InstallKind:     install.Kind,
+			InstallPath:     install.AppPath,
 			Phase:           phase,
 			Current:         current,
 			Target:          target,
@@ -76,20 +78,22 @@ func RunHelper(ctx context.Context, opts HelperOptions) error {
 	if target == "" {
 		return fail("Target version is required", nil)
 	}
-	waitForParentExit(opts.ParentPID, 12*time.Second)
+	if install.RelocateRequired {
+		return fail(install.Reason, nil)
+	}
+	if install.Kind == InstallKindCLI {
+		waitForParentExit(opts.ParentPID, 12*time.Second)
+	}
 
 	writeStatus(PhaseChecking, "Checking release assets", "")
-	service := NewService(ServiceOptions{
-		CurrentVersion: current,
-		Repo:           repo,
-		StatusPath:     statusPath,
-		GitHubToken:    opts.GitHubToken,
-	})
 	release, err := service.fetchReleaseByTag(ctx, target)
 	if err != nil {
 		return fail("Failed to check target release", err)
 	}
-	assetName := AssetNameForPlatform(target, runtime.GOOS, runtime.GOARCH)
+	assetName := service.assetName(target)
+	if strings.ContainsAny(assetName, "/\\") {
+		return fail("Invalid release asset name", nil)
+	}
 	asset, ok := FindAsset(release, assetName)
 	if !ok {
 		return fail(fmt.Sprintf("Release asset %q was not found", assetName), nil)
@@ -105,7 +109,10 @@ func RunHelper(ctx context.Context, opts HelperOptions) error {
 	archivePath := filepath.Join(tmpDir, asset.Name)
 	lastWrite := time.Time{}
 	lastProgress := downloadProgress{}
-	if err := downloadToFile(ctx, service.httpClient, asset.DownloadURL, archivePath, func(progress downloadProgress) {
+	// Desktop archives may take substantially longer than a release metadata request.
+	downloadClient := *service.httpClient
+	downloadClient.Timeout = 30 * time.Minute
+	if err := downloadToFile(ctx, &downloadClient, asset.DownloadURL, archivePath, func(progress downloadProgress) {
 		lastProgress = progress
 		now := time.Now()
 		if now.Sub(lastWrite) < 200*time.Millisecond && progress.ProgressPercent < 100 {
@@ -122,17 +129,34 @@ func RunHelper(ctx context.Context, opts HelperOptions) error {
 	}
 
 	writeStatus(PhaseInstalling, "Installing update package", "")
-	packageDir, err := extractArchive(archivePath, tmpDir)
-	if err != nil {
-		return fail("Failed to extract update package", err)
+	var apply func() error
+	switch {
+	case install.Kind == InstallKindDesktop && runtime.GOOS == "darwin":
+		staged, err := extractMacApp(ctx, archivePath, tmpDir, target)
+		if err != nil {
+			return fail("Failed to prepare the macOS app", err)
+		}
+		apply = func() error { return installMacApp(ctx, staged, install.AppPath) }
+	case install.Kind == InstallKindDesktop && runtime.GOOS == "windows" && runtime.GOARCH == "amd64":
+		apply = func() error { return installWindowsApp(ctx, archivePath, install.AppPath, opts.ParentPID) }
+	default:
+		packageDir, err := extractArchive(archivePath, tmpDir)
+		if err != nil {
+			return fail("Failed to extract update package", err)
+		}
+		apply = func() error { return runInstallScript(ctx, packageDir) }
 	}
-	_ = runServiceAction("stop")
-	if err := runInstallScript(ctx, packageDir); err != nil {
-		return fail("Failed to run install script", err)
+	stopped := runServiceAction("stop") == nil
+	installErr := apply()
+	var restartErr error
+	if stopped || install.Kind == InstallKindCLI && installErr == nil {
+		writeStatus(PhaseRestarting, "Restarting SlimeBot service", "")
+		restartErr = runServiceAction("start")
 	}
-
-	writeStatus(PhaseRestarting, "Restarting SlimeBot service", "")
-	if err := runServiceAction("start"); err != nil {
+	if installErr != nil {
+		return fail("Failed to install update package", errors.Join(installErr, restartErr))
+	}
+	if restartErr != nil {
 		writeStatus(PhaseSucceeded, "Update installed. Restart SlimeBot manually if the service is not running.", "")
 		return nil
 	}
@@ -146,22 +170,29 @@ func waitForParentExit(pid int, timeout time.Duration) {
 	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if !processExists(pid) {
+		if !sbruntime.IsPIDAlive(pid) {
 			return
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 }
 
-func processExists(pid int) bool {
-	process, err := os.FindProcess(pid)
+func copyHelperExecutable(path string) (string, error) {
+	src, err := os.Open(path)
 	if err != nil {
-		return false
+		return "", err
 	}
-	if runtime.GOOS == "windows" {
-		return true
+	defer src.Close()
+	dst, err := os.CreateTemp("", "slimebot-update-helper-*.exe")
+	if err != nil {
+		return "", err
 	}
-	return process.Signal(syscall.Signal(0)) == nil
+	_, err = io.Copy(dst, src)
+	if err = errors.Join(err, dst.Close()); err != nil {
+		_ = os.Remove(dst.Name())
+		return "", err
+	}
+	return dst.Name(), nil
 }
 
 func downloadToFile(ctx context.Context, client *http.Client, url string, path string, onProgress func(downloadProgress)) error {

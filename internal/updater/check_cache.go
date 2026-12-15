@@ -55,9 +55,9 @@ type releaseCache struct {
 	check *releaseCheck
 }
 
-func releaseCacheKey(repo, apiURL, webURL, goos, goarch, token string) string {
+func releaseCacheKey(repo, apiURL, webURL, goos, goarch, token string, kind InstallKind) string {
 	// A token change invalidates cached responses and backoff for the old credentials.
-	digest := sha256.Sum256([]byte(strings.Join([]string{repo, apiURL, webURL, goos, goarch, token}, "\x00")))
+	digest := sha256.Sum256([]byte(strings.Join([]string{repo, apiURL, webURL, goos, goarch, token, string(kind)}, "\x00")))
 	return hex.EncodeToString(digest[:])
 }
 

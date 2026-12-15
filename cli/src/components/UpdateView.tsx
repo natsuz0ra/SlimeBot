@@ -46,17 +46,27 @@ export function formatUpdateSummaryLines({ check, job, loading = false, confirmi
 		lines.push(formatSummaryLine("Status", "checking for updates"));
 		return lines;
 	}
+	lines.push(formatSummaryLine("Status", check ? formatUpdateStatusText(check, job, confirming) : "no update check loaded"));
+	const target = job?.installKind && job.phase !== "idle" ? job : check;
+	if (target?.installKind === "desktop") {
+		lines.push(formatSummaryLine("Target", target.installPath ? `Desktop App (${target.installPath})` : "Desktop App"));
+		if (check?.canApply && (!job?.phase || job.phase === "idle")) {
+			lines.push(formatSummaryLine("Action", "Quit SlimeBot Desktop before starting the update."));
+		}
+	} else if (target?.installKind === "cli") {
+		lines.push(formatSummaryLine("Target", "CLI"));
+	}
 	if (check) {
-		lines.push(formatSummaryLine("Status", formatUpdateStatusText(check, job, confirming)));
 		if (check.releaseUrl) lines.push(formatSummaryLine("Release", check.releaseUrl));
 		if (check.reason) lines.push(formatSummaryLine("Reason", check.reason));
 		if (check.manualHint && !check.canApply) lines.push(formatSummaryLine("Manual", check.manualHint));
-	} else {
-		lines.push(formatSummaryLine("Status", "no update check loaded"));
 	}
 	if (job && job.phase && job.phase !== "idle") {
 		const progress = formatUpdateProgressLine(job);
 		if (progress) lines.push(progress);
+		if (job.phase === "installing" && target?.installKind === "desktop" && process.platform === "win32") {
+			lines.push(formatSummaryLine("Action", "Exit this CLI and close SlimeBot windows to finish installing."));
+		}
 		if (job.manualHint) lines.push(formatSummaryLine("Manual", job.manualHint));
 		if (job.error) lines.push(formatSummaryLine("Error", job.error));
 	}

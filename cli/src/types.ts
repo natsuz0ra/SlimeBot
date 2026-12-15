@@ -179,6 +179,8 @@ export type UpdatePhase =
   | "failed";
 
 export interface UpdateCheckResult {
+  installKind?: string;
+  installPath?: string;
   current: string;
   latest: string;
   updateAvailable: boolean;
@@ -193,6 +195,8 @@ export interface UpdateCheckResult {
 }
 
 export interface UpdateJobStatus {
+  installKind?: string;
+  installPath?: string;
   phase: UpdatePhase;
   current?: string;
   target?: string;

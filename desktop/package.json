@@ -1,6 +1,6 @@
 {
   "name": "slimebot-desktop",
-  "version": "2.3.4",
+  "version": "2.3.5",
   "private": true,
   "main": "main.cjs",
   "scripts": {

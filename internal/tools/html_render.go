@@ -284,8 +284,7 @@ func resolveLocalImagePath(raw string) (string, bool) {
 
 func inlineLocalImageAsDataURI(path string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(path))
-	mimeType, ok := htmlRenderImageMIMEs[ext]
-	if !ok {
+	if _, ok := htmlRenderImageMIMEs[ext]; !ok {
 		return "", fmt.Errorf("html_render cannot inline unsupported local image type %q (%s)", ext, filepath.Base(path))
 	}
 	info, err := os.Stat(path)
@@ -302,11 +301,61 @@ func inlineLocalImageAsDataURI(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("html_render could not read local image %q: %w", path, err)
 	}
-	if ext != ".svg" {
-		detected := http.DetectContentType(data)
-		if strings.HasPrefix(detected, "image/") {
-			mimeType = detected
+	detectedMIME, valid := detectValidImageMIME(data, ext)
+	if !valid {
+		return "", fmt.Errorf("html_render local image %q does not contain valid image data", filepath.Base(path))
+	}
+	return "data:" + detectedMIME + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+// detectValidImageMIME validates real file bytes rather than trusting the filename extension,
+// preventing non-image files (e.g., renamed text/secrets) from being inlined into HTML renders.
+func detectValidImageMIME(data []byte, ext string) (string, bool) {
+	if len(data) == 0 {
+		return "", false
+	}
+	if ext == ".svg" {
+		head := strings.TrimSpace(string(data[:min(len(data), 4096)]))
+		// Strip optional UTF-8 BOM, XML declaration, comments, or DOCTYPE before <svg.
+		head = strings.TrimPrefix(head, "\xef\xbb\xbf")
+		for {
+			head = strings.TrimSpace(head)
+			switch {
+			case strings.HasPrefix(head, "<?"):
+				if end := strings.Index(head, "?>"); end >= 0 {
+					head = head[end+2:]
+					continue
+				}
+				return "", false
+			case strings.HasPrefix(head, "<!--"):
+				if end := strings.Index(head, "-->"); end >= 0 {
+					head = head[end+3:]
+					continue
+				}
+				return "", false
+			case len(head) >= 9 && strings.EqualFold(head[:9], "<!doctype"):
+				if end := strings.IndexByte(head, '>'); end >= 0 {
+					head = head[end+1:]
+					continue
+				}
+				return "", false
+			}
+			break
+		}
+		if strings.HasPrefix(head, "<svg") && (len(head) == 4 || head[4] == ' ' || head[4] == '\t' || head[4] == '\r' || head[4] == '\n' || head[4] == '>' || head[4] == '/') {
+			return "image/svg+xml", true
+		}
+		return "", false
+	}
+	if len(data) >= 12 && string(data[4:8]) == "ftyp" {
+		brand := string(data[8:12])
+		if brand == "avif" || brand == "avis" || brand == "mif1" {
+			return "image/avif", true
 		}
 	}
-	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+	detected := http.DetectContentType(data)
+	if strings.HasPrefix(detected, "image/") {
+		return detected, true
+	}
+	return "", false
 }

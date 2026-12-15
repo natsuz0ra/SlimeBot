@@ -178,4 +178,17 @@ func TestHTMLRenderInlinesLocalImagesAndRejectsBlockedURLs(t *testing.T) {
 	if err != nil || missingRes.Error == "" || missingRes.Metadata != nil {
 		t.Fatalf("expected missing image rejection, got %#v, %v", missingRes, err)
 	}
+
+	// Reject non-image files disguised with an image extension.
+	fakePath := filepath.Join(t.TempDir(), "secret.png")
+	if err := os.WriteFile(fakePath, []byte("API_KEY=super-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeRes, err := (htmlRenderTool{}).Execute(ctx, "render", map[string]any{
+		"title": "Disguised file",
+		"html":  `<img src="` + fakePath + `">`,
+	})
+	if err != nil || fakeRes.Error == "" || fakeRes.Metadata != nil {
+		t.Fatalf("expected disguised non-image file rejection, got %#v, %v", fakeRes, err)
+	}
 }

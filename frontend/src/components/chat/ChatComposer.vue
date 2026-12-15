@@ -588,29 +588,18 @@ function onEditorKeydown(e: KeyboardEvent): boolean {
     }
   }
   if (e.key === 'Enter') {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault()
-      requestSend()
-      return true
-    }
     if (e.shiftKey) {
       e.preventDefault()
       if (ed.isActive('codeBlock')) {
         ed.commands.insertContent('\n')
+      } else if (ed.isActive('listItem')) {
+        if (ed.state.selection.$from.parent.textContent === '') {
+          ed.commands.liftListItem('listItem')
+        } else {
+          ed.commands.splitListItem('listItem')
+        }
       } else {
         ed.commands.setHardBreak()
-      }
-      return true
-    }
-    if (ed.isActive('codeBlock')) {
-      return false
-    }
-    if (ed.isActive('listItem')) {
-      e.preventDefault()
-      if (ed.state.selection.$from.parent.textContent === '') {
-        ed.commands.liftListItem('listItem')
-      } else {
-        ed.commands.splitListItem('listItem')
       }
       return true
     }

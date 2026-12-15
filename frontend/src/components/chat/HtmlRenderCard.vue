@@ -20,6 +20,7 @@ const { t } = useI18n()
 const { isDark } = useTheme()
 const toast = useToast()
 
+const cardRef = ref<HTMLElement | null>(null)
 const inlineFrame = ref<HTMLIFrameElement | null>(null)
 const expandedFrame = ref<HTMLIFrameElement | null>(null)
 const inlineHeight = ref(rememberedHtmlRenderHeight(props.render))
@@ -80,7 +81,27 @@ function onFrameMessage(event: MessageEvent) {
   if (event.source && event.source === inlineFrame.value?.contentWindow) {
     const height = readHtmlRenderHeight(event.data, inlineToken)
     if (height === undefined) return
-    inlineHeight.value = height
+    const previousHeight = inlineHeight.value
+    const delta = height - previousHeight
+    if (delta !== 0) {
+      const card = cardRef.value
+      const scroller = card?.closest<HTMLElement>('.messages-section, .coop-agent-conversation')
+      const compensateScroll = Boolean(
+        scroller
+        && !scroller.classList.contains('is-following-bottom')
+        && card
+        && card.getBoundingClientRect().top < scroller.getBoundingClientRect().top + 48,
+      )
+      if (compensateScroll && inlineFrame.value && scroller) {
+        inlineFrame.value.style.transition = 'none'
+        inlineFrame.value.style.height = `${height}px`
+        scroller.scrollTop = Math.max(0, scroller.scrollTop + delta)
+        requestAnimationFrame(() => {
+          if (inlineFrame.value) inlineFrame.value.style.transition = ''
+        })
+      }
+      inlineHeight.value = height
+    }
     rememberHtmlRenderHeight(props.render.id, height)
   } else if (expanded.value && event.source && event.source === expandedFrame.value?.contentWindow) {
     if (event.data?.type === 'sb-html-render-escape' && event.data.token === expandedToken) {
@@ -119,7 +140,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="html-render-card relative max-w-full overflow-hidden rounded-xl">
+  <div ref="cardRef" class="html-render-card relative max-w-full overflow-hidden rounded-xl">
     <div class="html-render-header">
       <div class="html-render-title-wrap min-w-0">
         <AppWindow :size="14" class="html-render-title-icon shrink-0" aria-hidden="true" />

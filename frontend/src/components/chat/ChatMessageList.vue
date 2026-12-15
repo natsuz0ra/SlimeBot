@@ -405,9 +405,18 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 .skill-activity-button { cursor: pointer; }
 .skill-activity-button svg, .context-compaction-label svg { flex-shrink: 0; }
 .skill-activity-button:hover, .skill-activity-button:focus-visible { color: var(--sb-brand); }
-.message-anchor { scroll-margin-block: 24px; border-radius: 14px; }
+.message-anchor { scroll-margin-block: 24px; border-radius: 14px; transition: box-shadow 200ms ease, background-color 200ms ease; }
 .steering-message { padding-block: 4px 18px; padding-inline: 4px; }
-.search-message-focus { outline: 1.5px solid var(--primary-alpha-40); outline-offset: 4px; background: var(--primary-alpha-04); }
+.search-message-focus {
+  padding: 10px 14px;
+  margin: -10px -14px;
+  border-radius: 16px;
+  background: var(--primary-alpha-04);
+  box-shadow: 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-12);
+}
+:global(.dark) .search-message-focus {
+  box-shadow: 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-18);
+}
 .search-latest-link { align-self: center; color: var(--sb-brand); font-size: 13px; padding: 8px 16px; border-radius: 999px; background: var(--primary-alpha-10); cursor: pointer; }
 .search-latest-link:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
 .has-history-nav { padding-inline-start: 46px; }

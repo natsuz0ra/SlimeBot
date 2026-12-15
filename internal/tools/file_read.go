@@ -2,8 +2,10 @@ package tools
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -26,13 +28,13 @@ func init() {
 func (f *fileReadTool) Name() string { return "file_read" }
 
 func (f *fileReadTool) Description() string {
-	return "Read UTF-8 text files from the local filesystem with line numbers and optional ranges."
+	return "Read UTF-8 text files (with line numbers and optional ranges) or local image files (PNG, JPEG, WebP, GIF, BMP) from the local filesystem."
 }
 
 func (f *fileReadTool) Commands() []Command {
 	return []Command{{
 		Name:        "read",
-		Description: fmt.Sprintf("Read UTF-8 text files. Prefer batch mode via requests[].ranges[] when reading multiple non-contiguous lines or ranges in one file; use single-file mode (file_path/offset/limit) for simple one-range reads. Default max %d lines per range.", fileReadDefaultMaxLines),
+		Description: fmt.Sprintf("Read UTF-8 text files or inspect local image files (PNG/JPEG/WebP/GIF/BMP) directly. Prefer batch mode via requests[].ranges[] when reading multiple non-contiguous lines or ranges in one file; use single-file mode (file_path/offset/limit) for simple one-range reads or image inspection. Default max %d lines per range.", fileReadDefaultMaxLines),
 		Params: []CommandParam{
 			{Name: "file_path", Required: false, Description: "Single-file mode path.", Example: "/path/to/file.go"},
 			{Name: "offset", Required: false, Description: "Single-file mode 1-based start line.", Example: "120"},
@@ -64,13 +66,14 @@ func (f *fileReadTool) read(ctx context.Context, params map[string]any) (*Execut
 	}
 
 	var out strings.Builder
+	var imageURL string
 	success := 0
 	failed := 0
 	for i, req := range requests {
 		if i > 0 {
 			out.WriteString("\n\n")
 		}
-		block, blockErr := f.readOne(ctx, req)
+		block, img, blockErr := f.readOne(ctx, req)
 		if blockErr != nil {
 			if len(requests) == 1 {
 				return nil, blockErr
@@ -79,12 +82,15 @@ func (f *fileReadTool) read(ctx context.Context, params map[string]any) (*Execut
 			out.WriteString(fmt.Sprintf("Request %d failed: %v", i+1, blockErr))
 			continue
 		}
+		if img != "" && imageURL == "" {
+			imageURL = img
+		}
 		success++
 		out.WriteString(block)
 	}
 
 	out.WriteString(fmt.Sprintf("\n\nSummary: succeeded=%d failed=%d total=%d", success, failed, len(requests)))
-	return &ExecuteResult{Output: strings.TrimSpace(out.String())}, nil
+	return &ExecuteResult{Output: strings.TrimSpace(out.String()), ImageURL: imageURL}, nil
 }
 
 func parseFileReadRequests(params map[string]any) ([]fileReadRequest, error) {
@@ -122,39 +128,52 @@ func parseFileReadRequests(params map[string]any) ([]fileReadRequest, error) {
 	}}, nil
 }
 
-func (f *fileReadTool) readOne(ctx context.Context, req fileReadRequest) (string, error) {
+func (f *fileReadTool) readOne(ctx context.Context, req fileReadRequest) (string, string, error) {
 	path, err := resolveFilePath(req.FilePath, ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := checkSandboxRead(ctx, path); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if isBlockedDevicePath(path) {
-		return "", fmt.Errorf("cannot read %q: this device file would block or produce infinite output", path)
+		return "", "", fmt.Errorf("cannot read %q: this device file would block or produce infinite output", path)
 	}
 
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", fmt.Errorf("file does not exist: %s", path)
+			return "", "", fmt.Errorf("file does not exist: %s", path)
 		}
-		return "", fmt.Errorf("failed to stat file: %w", err)
+		return "", "", fmt.Errorf("failed to stat file: %w", err)
 	}
 	if info.IsDir() {
-		return "", fmt.Errorf("file_path is a directory, not a file: %s", path)
+		return "", "", fmt.Errorf("file_path is a directory, not a file: %s", path)
 	}
-	if info.Size() > fileReadMaxSizeBytes {
-		return "", fmt.Errorf("file is too large to read (%d bytes, max %d)", info.Size(), fileReadMaxSizeBytes)
+
+	ext := strings.ToLower(filepath.Ext(path))
+	isRasterImageExt := ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif" || ext == ".bmp"
+	maxBytes := int64(fileReadMaxSizeBytes)
+	if isRasterImageExt && maxBytes < htmlRenderMaxImageBytes {
+		maxBytes = htmlRenderMaxImageBytes
+	}
+	if info.Size() > maxBytes {
+		return "", "", fmt.Errorf("file is too large to read (%d bytes, max %d)", info.Size(), maxBytes)
 	}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("failed to read file: %w", err)
+		return "", "", fmt.Errorf("failed to read file: %w", err)
+	}
+	if isRasterImageExt {
+		if mimeType, ok := detectValidImageMIME(data, ext); ok {
+			dataURI := "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data)
+			return fmt.Sprintf("Image file: %s\nMIME type: %s\nSize: %d bytes\n(Image attached for visual inspection.)", path, mimeType, len(data)), dataURI, nil
+		}
 	}
 	content, err := validateTextBytes(data)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	lines := splitTextLines(content)
 	totalLines := len(lines)
@@ -217,5 +236,5 @@ func (f *fileReadTool) readOne(ctx context.Context, req fileReadRequest) (string
 			Partial:   partial,
 		})
 	}
-	return strings.TrimRight(out.String(), "\n"), nil
+	return strings.TrimRight(out.String(), "\n"), "", nil
 }

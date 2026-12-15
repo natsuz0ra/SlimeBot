@@ -436,7 +436,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 .message-anchor::after {
   content: '';
   position: absolute;
-  inset: -10px -12px;
+  inset: -6px -12px;
   border-radius: 16px;
   pointer-events: none;
   background: var(--primary-alpha-04);

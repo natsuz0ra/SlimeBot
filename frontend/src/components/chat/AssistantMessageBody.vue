@@ -92,15 +92,15 @@ const renderedRows = computed(() => {
     let spacing = 0
     if (row.visible) {
       if (!previous) {
-        spacing = showCollapseBar.value ? 8 : 0
+        spacing = showCollapseBar.value ? 6 : 0
       } else if (previous.kind === 'html_render' || kind === 'html_render') {
-        spacing = 8
+        spacing = 6
       } else if ((previous.activity && kind === 'plan') || (row.activity && previous.kind === 'plan')) {
-        spacing = 8
+        spacing = 6
       } else if (previous.activity && row.activity) {
-        spacing = previous.kind === 'text' || kind === 'text' ? 8 : 6
+        spacing = previous.kind === 'text' || kind === 'text' ? 6 : 4
       } else {
-        spacing = 8
+        spacing = 6
       }
       previous = { kind, activity: row.activity }
     }

@@ -7,7 +7,7 @@ import { workbenchMessages } from './workbenchMessages'
 
 const messages = {
   'zh-CN': {
-    sessionFork: '派生会话',
+    sessionFork: '派生',
     sessionForkDefaultName: '{name}（派生）',
     sessionForkSuccess: '已派生会话',
     sessionForkFailed: '派生会话失败',
@@ -1177,7 +1177,7 @@ const messages = {
     qaNotSelected: '未选择',
   },
   'en-US': {
-    sessionFork: 'Fork session',
+    sessionFork: 'Fork',
     sessionForkDefaultName: '{name} (Fork)',
     sessionForkSuccess: 'Session forked',
     sessionForkFailed: 'Could not fork the session',

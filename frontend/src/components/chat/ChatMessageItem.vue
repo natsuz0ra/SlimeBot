@@ -14,6 +14,7 @@ import {
   mdiPencilOutline,
 } from '@mdi/js'
 import { computed, nextTick, ref, unref, useId, watch } from 'vue'
+import { CornerUpLeft, Quote } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import type { MessageAttachmentItem, MessageItem } from '@/api/chat'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
@@ -26,6 +27,7 @@ import { formatSize } from '@/utils/format'
 import { formatMessageTime } from '@/utils/messageTime'
 import { getUserMessageImages } from '@/utils/messageFileReferences'
 import { hasMarkdownSyntax } from '@/utils/composerMarkdown'
+import { parseUserMessageReplyReference } from '@/utils/composerReply'
 import { useChatContext } from '@/composables/chat/useChatContext'
 import { useToast } from '@/composables/useToast'
 import { openImageLightbox } from '@/composables/useImageLightbox'
@@ -69,11 +71,13 @@ const canEdit = computed(() => ctx.canEditUserMessage(props.item))
 const openReferencedFile = computed(() =>
   typeof props.item.seq === 'number' && !ctx.isFailedUserMessage(props.item.id) ? ctx.openWorkspaceFile : undefined,
 )
-const userMarkdown = computed(() => props.item.role === 'user' && hasMarkdownSyntax(props.item.content))
-const userImages = computed(() => getUserMessageImages(props.item.content, props.item.sessionId, userMarkdown.value))
+const userMessage = computed(() => props.item.role === 'user'
+  ? parseUserMessageReplyReference(props.item.content) : { reference: null, body: props.item.content })
+const userMarkdown = computed(() => props.item.role === 'user' && hasMarkdownSyntax(userMessage.value.body))
+const userImages = computed(() => getUserMessageImages(userMessage.value.body, props.item.sessionId, userMarkdown.value))
 const isCollapsible = computed(() =>
-  props.item.role === 'user' && props.item.content !== ''
-  && (measuredCollapsible.value ?? isLikelyLongUserMessage(props.item.content)),
+  props.item.role === 'user' && userMessage.value.body !== ''
+  && (measuredCollapsible.value ?? isLikelyLongUserMessage(userMessage.value.body)),
 )
 const isCollapsed = computed(() => isCollapsible.value && !isExpanded.value)
 const messageTime = computed(() => formatMessageTime(props.item.createdAt))
@@ -148,7 +152,7 @@ function attachmentIcon(iconType?: string, category?: string) {
 }
 
 async function copyMessage() {
-  const copied = await copyTextToClipboard(props.item.content)
+  const copied = await copyTextToClipboard(userMessage.value.body)
   if (copied) {
     toast.success(t('messageCopySuccess'))
   } else {
@@ -209,10 +213,21 @@ function onEditMessage() {
         </AssistantMessageBody>
         <template v-else>
           <div class="user-bubble-content">
+            <button
+              v-if="userMessage.reference"
+              type="button"
+              class="user-reply-card"
+              v-tooltip="t('jumpToReferencedMessage')"
+              @click="ctx.jumpToMessageById?.(userMessage.reference.messageId)"
+            >
+              <component :is="userMessage.reference.kind === 'reply' ? CornerUpLeft : Quote" :size="14" class="shrink-0" aria-hidden="true" />
+              <strong class="shrink-0">{{ t(userMessage.reference.kind === 'reply' ? 'userMessageRepliedTo' : 'userMessageQuoted') }}</strong>
+              <span class="min-w-0 truncate">{{ userMessage.reference.preview }}</span>
+            </button>
             <div
               v-if="item.attachments && item.attachments.length > 0"
               class="user-attachments-row"
-              :class="item.content === '' ? 'user-attachments-row--solo' : ''"
+              :class="userMessage.body === '' ? 'user-attachments-row--solo' : ''"
             >
               <template
                 v-for="(file, idx) in item.attachments"
@@ -247,7 +262,7 @@ function onEditMessage() {
                 </div>
               </template>
             </div>
-            <template v-if="item.content !== ''">
+            <template v-if="userMessage.body !== ''">
               <div
                 :id="userMessageContentId"
                 class="user-message-body"
@@ -257,11 +272,11 @@ function onEditMessage() {
                 <div ref="userMessageContentRef" class="user-message-content">
                   <UserMarkdown
                     v-if="userMarkdown"
-                    :content="item.content"
+                    :content="userMessage.body"
                     :session-id="item.sessionId"
                     :open-file="openReferencedFile"
                   />
-                  <FileReferenceText v-else :content="item.content" :open-file="openReferencedFile" />
+                  <FileReferenceText v-else :content="userMessage.body" :open-file="openReferencedFile" />
                 </div>
               </div>
               <button
@@ -323,6 +338,34 @@ function onEditMessage() {
 
 .user-bubble :deep(.bubble-markdown) {
   white-space: normal;
+}
+
+.user-reply-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--user-bubble-border);
+  border-inline-start: 2px solid var(--primary-alpha-40);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-main) 45%, transparent);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.user-reply-card:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.user-reply-card:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .user-message-body--collapsed {

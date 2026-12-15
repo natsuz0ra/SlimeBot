@@ -335,7 +335,7 @@ type HistoryNavItem struct {
 }
 
 func summarizeHistoryNavContent(raw string) string {
-	collapsed := strings.Join(strings.Fields(raw), " ")
+	collapsed := strings.Join(strings.Fields(domain.StripContentMarkers(raw)), " ")
 	runes := []rune(collapsed)
 	if len(runes) > 240 {
 		return string(runes[:240])

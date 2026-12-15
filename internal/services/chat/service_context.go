@@ -535,8 +535,12 @@ func historyToChatMessages(history []domain.Message, toolRecords []domain.ToolCa
 	msgs := make([]llmsvc.ChatMessage, 0, len(history)+len(toolRecords))
 	for _, item := range history {
 		messageContent := item.Content
-		if item.Role == "user" && len(item.Attachments) > 0 {
-			messageContent = buildHistoryMessageWithAttachments(item.Content, item.Attachments)
+		if item.Role == "user" {
+			ref, body := domain.ParseReplyReference(messageContent)
+			if len(item.Attachments) > 0 {
+				body = buildHistoryMessageWithAttachments(body, item.Attachments)
+			}
+			messageContent = appendReplyContext(body, ref)
 		}
 		if item.Role == "assistant" {
 			messageContent = StripContentMarkers(messageContent)

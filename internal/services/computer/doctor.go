@@ -18,7 +18,7 @@ func (s *Service) Doctor(ctx context.Context) DoctorReport {
 	}
 	b := s.manager.resolve()
 	if stat, err := os.Stat(b.Path); err != nil || !stat.Mode().IsRegular() {
-		hint := "Install cua-driver in SlimeBot settings or run slimebot computer install."
+		hint := "Install cua-driver in SlimeBot settings or run slimebot cua install."
 		if b.Source == "env_override" {
 			hint = "Point SLIMEBOT_CUA_DRIVER_CMD to an existing cua-driver executable."
 		}

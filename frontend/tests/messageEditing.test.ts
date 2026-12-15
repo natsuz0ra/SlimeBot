@@ -114,7 +114,8 @@ test('message edit action rolls back into the chat composer', () => {
   assert.match(messageItemSource, /:disabled="unref\(ctx\.rollingBackMessage\)"/)
   assert.doesNotMatch(messageItemSource, /<textarea\b|message-edit-box|draftContent/)
   assert.match(homeSource, /await store\.rollbackMessageForEdit\(messageId\)/)
-  assert.match(homeSource, /composer\.inputValue = result\.content[\s\S]*?await nextTick\(\)[\s\S]*?composerRef\.value\?\.focusAtEnd\(\)/)
+  assert.match(homeSource, /const \{ reference, body \} = parseUserMessageReplyReference\(result\.content\)/)
+  assert.match(homeSource, /composer\.inputValue = body[\s\S]*?composer\.setReplyReference\(reference\)[\s\S]*?await nextTick\(\)[\s\S]*?composerRef\.value\?\.focusAtEnd\(\)/)
   assert.match(homeSource, /ui\.isEmptySession && store\.currentSessionId !== rollbackComposerSessionId/)
 })
 

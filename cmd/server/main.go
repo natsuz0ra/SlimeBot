@@ -31,7 +31,7 @@ func main() {
 		Service:      runService,
 		RunACP:       runACP,
 		Update:       runUpdate,
-		Computer:     runComputer,
+		CUA:          runCUA,
 		Version: command.VersionInfo{
 			Version: info.Version,
 			Commit:  info.Commit,
@@ -64,7 +64,7 @@ func runUpdate(args []string, stdout io.Writer) error {
 	return updater.RunCommand(context.Background(), args, stdout, service)
 }
 
-func runComputer(args []string, stdout io.Writer) error {
+func runCUA(args []string, stdout io.Writer) error {
 	if err := runtime.EnsureAndLoadEnv(); err != nil {
 		return err
 	}

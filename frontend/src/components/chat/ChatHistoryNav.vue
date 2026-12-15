@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { HistoryNavItem, MessageItem } from '@/api/chat'
+import { parseUserMessageReplyReference } from '@/utils/composerReply'
 
 type HistoryNavEntry = Pick<MessageItem, 'id' | 'content' | 'attachments'> | HistoryNavItem
 
@@ -55,7 +56,7 @@ const previewMarker = computed(() => hoveredMarker.value ?? focusedMarker.value)
 const preview = computed(() => props.messages.find(message => message.id === previewMarker.value?.id))
 
 function summary(message: HistoryNavEntry) {
-  const text = message.content.trim().replace(/\s+/g, ' ')
+  const text = parseUserMessageReplyReference(message.content).body.trim().replace(/\s+/g, ' ')
   return text.slice(0, 180) || message.attachments?.map(file => file.name).join(', ').slice(0, 180) || t('chatHistoryMessage')
 }
 

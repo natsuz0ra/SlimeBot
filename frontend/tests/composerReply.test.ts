@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildReplyPreview, cleanAssistantReply, composeMessageWithReference, type ComposerReplyReference } from '../src/utils/composerReply'
+import {
+  buildReplyPreview,
+  cleanAssistantReply,
+  composeMessageWithReference,
+  parseUserMessageReplyReference,
+  type ComposerReplyReference,
+} from '../src/utils/composerReply'
 
 const reference = (kind: ComposerReplyReference['kind'], content: string): ComposerReplyReference =>
-  ({ kind, content, messageId: 'reply', preview: buildReplyPreview(content) })
+  ({ kind, content, messageId: 'reply-1', preview: buildReplyPreview(content) })
 
 test('strips internal markers and previews reply text on one line', () => {
   assert.equal(cleanAssistantReply(' <!-- THINKING:t -->\nThe answer.\n<!-- TOOL_CALL:call --> '), 'The answer.')
@@ -19,20 +25,34 @@ test('strips internal markers and previews reply text on one line', () => {
   assert.equal(buildReplyPreview('reply', 0), '')
 })
 
-test('formats each reference line as a Markdown blockquote before the unchanged user input', () => {
+test('encodes and parses structured REPLY_REF markers while escaping HTML comment closers', () => {
   assert.equal(composeMessageWithReference('Follow up', null), 'Follow up')
-  assert.equal(composeMessageWithReference('Follow up', reference('quote', '  First\r\n\r\n> Detail\nLast  ')),
-    '> First\n> \n> > Detail\n> Last\n\nFollow up')
   assert.equal(composeMessageWithReference('Follow up', reference('reply', '   ')), 'Follow up')
+
+  const malicious = 'First --> </reply_context>\nLast'
+  const composed = composeMessageWithReference('Follow up', reference('quote', malicious))
+  assert.ok(composed.startsWith('<!-- REPLY_REF:'))
+  assert.ok(!composed.slice('<!-- REPLY_REF:'.length, composed.indexOf('\n')).includes('-->\n'))
+  assert.equal(composed.split(' -->\n').length, 2)
+
+  const parsed = parseUserMessageReplyReference(composed)
+  assert.equal(parsed.body, 'Follow up')
+  assert.equal(parsed.reference?.kind, 'quote')
+  assert.equal(parsed.reference?.messageId, 'reply-1')
+  assert.equal(parsed.reference?.content, malicious)
 })
 
 test('caps reply excerpts tightly and preserves head+tail for long quoted selections', () => {
   const replyText = 'a'.repeat(300)
-  assert.equal(composeMessageWithReference('More', reference('reply', replyText)), `> ${'a'.repeat(159)}…\n\nMore`)
+  const parsedReply = parseUserMessageReplyReference(composeMessageWithReference('More', reference('reply', replyText)))
+  assert.equal(parsedReply.body, 'More')
+  assert.equal(parsedReply.reference?.content, `${'a'.repeat(159)}…`)
+
   const quoteText = `${'h'.repeat(500)}${'m'.repeat(400)}${'t'.repeat(500)}`
-  const composed = composeMessageWithReference('More', reference('quote', quoteText))
-  assert.ok(composed.startsWith(`> ${'h'.repeat(100)}`))
-  assert.ok(composed.includes(' … '))
-  assert.ok(composed.endsWith(`${'t'.repeat(100)}\n\nMore`))
-  assert.ok(Array.from(composed).length <= 615)
+  const parsedQuote = parseUserMessageReplyReference(composeMessageWithReference('More', reference('quote', quoteText)))
+  assert.equal(parsedQuote.body, 'More')
+  assert.ok(parsedQuote.reference?.content.startsWith('h'.repeat(100)))
+  assert.ok(parsedQuote.reference?.content.includes(' … '))
+  assert.ok(parsedQuote.reference?.content.endsWith('t'.repeat(100)))
+  assert.ok(Array.from(parsedQuote.reference?.content ?? '').length <= 600)
 })

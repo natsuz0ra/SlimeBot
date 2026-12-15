@@ -14,7 +14,7 @@ import (
 	sbruntime "slimebot/internal/runtime"
 )
 
-const commandUsage = "Usage: slimebot computer status [--refresh] | install [--version X.Y.Z] | update | uninstall | doctor"
+const commandUsage = "Usage: slimebot cua status [--refresh] | install [--version X.Y.Z] | update | uninstall | doctor"
 
 func RunCommand(ctx context.Context, args []string, stdout io.Writer, service *Service) error {
 	command := "status"
@@ -36,7 +36,7 @@ func RunCommand(ctx context.Context, args []string, stdout io.Writer, service *S
 		flags.StringVar(&version, "version", "", "install a specific version")
 	case "update", "uninstall", "doctor":
 	default:
-		return fmt.Errorf("unknown computer command %q\n%s", command, commandUsage)
+		return fmt.Errorf("unknown cua command %q\n%s", command, commandUsage)
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

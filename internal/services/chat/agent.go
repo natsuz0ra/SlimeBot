@@ -574,7 +574,8 @@ func (a *AgentService) RunAgentLoop(
 	}
 	appendChanges := func(changes []SteeringMessage) error {
 		for _, change := range changes {
-			if err := contextRun.AppendSteering(ctx, change.MessageID, change.messageSeq, change.Content); err != nil {
+			ref, body := domain.ParseReplyReference(change.Content)
+			if err := contextRun.AppendSteering(ctx, change.MessageID, change.messageSeq, appendReplyContext(body, ref)); err != nil {
 				return err
 			}
 			if change.MessageID != "" && callbacks.OnSteeringApplied != nil {

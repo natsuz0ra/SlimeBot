@@ -225,6 +225,7 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 		if strings.TrimSpace(opener) == "" {
 			opener = req.Content
 		}
+		_, opener = domain.ParseReplyReference(opener)
 		titleCtx, cancel := context.WithTimeout(llmsvc.WithPrivacyScope(ctx, sessionID, "", "title"), provisionalTitleTimeout)
 		protectedOpener := s.titleGen.protectTitleOpener(titleCtx, sessionID, state.modelConfig, opener)
 		instantTitle := applyTitlePrefix(events.TitlePrefix, deriveInstantTitle(protectedOpener))

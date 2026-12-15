@@ -53,7 +53,7 @@ import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/s
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
 import { workspaceAPI, type WorkspaceGitStatus } from '@/api/workspace'
 import type { RailAgentSummary } from '@/utils/cooperative'
-import { buildReplyPreview, cleanAssistantReply, type ComposerReplyReference } from '@/utils/composerReply'
+import { buildReplyPreview, cleanAssistantReply, parseUserMessageReplyReference, type ComposerReplyReference } from '@/utils/composerReply'
 
 const props = defineProps<{ desktopCloseDialogVisible?: boolean }>()
 const {
@@ -535,8 +535,10 @@ async function rollbackMessageForEdit(messageId: string) {
     if (!result || store.currentSessionId !== sessionId || isTasksWorkspace.value) return
     // Keep editing in the footer even after rolling back the entire history.
     if (store.messages.length === 0) rollbackComposerSessionId.value = sessionId
-    const sameValue = composer.inputValue === result.content
-    composer.inputValue = result.content
+    const { reference, body } = parseUserMessageReplyReference(result.content)
+    const sameValue = composer.inputValue === body
+    composer.inputValue = body
+    composer.setReplyReference(reference)
     await nextTick()
     if (store.currentSessionId !== sessionId || isTasksWorkspace.value) return
     if (sameValue) composerRef.value?.restoreEditorValue()

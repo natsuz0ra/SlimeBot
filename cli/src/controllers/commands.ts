@@ -53,7 +53,7 @@ export interface CliCommandHandlers {
   showContext?: () => Promise<void>;
   usage?: () => Promise<void>;
   privacy?: (input: string) => Promise<void>;
-  computer?: (input: string) => Promise<void>;
+  cua?: (input: string) => Promise<void>;
   resetMemory: (target: string) => Promise<void>;
   loadUpdate: () => Promise<void>;
   loadSkills: () => Promise<void>;
@@ -142,8 +142,8 @@ export async function runCliCommand(raw: string, handlers: CliCommandHandlers): 
     else handlers.unknownCommand(cmd);
     return;
   }
-  if (cmd === "/computer" || cmd.startsWith("/computer ")) {
-    if (handlers.computer) await handlers.computer(cmd.slice(9).trim());
+  if (cmd === "/cua" || cmd.startsWith("/cua ")) {
+    if (handlers.cua) await handlers.cua(cmd.slice("/cua".length).trim());
     else handlers.unknownCommand(cmd);
     return;
   }

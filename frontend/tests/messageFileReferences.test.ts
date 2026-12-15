@@ -51,8 +51,8 @@ test('message parser leaves email addresses, bare at signs and ordinary text unt
 test('sent user messages reuse the rich file-reference presentation without changing copy content', () => {
   const item = readFileSync(new URL('../src/components/chat/ChatMessageItem.vue', import.meta.url), 'utf8')
   const renderer = readFileSync(new URL('../src/components/chat/FileReferenceText.vue', import.meta.url), 'utf8')
-  assert.match(item, /<FileReferenceText v-else :content="item\.content" :open-file="openReferencedFile" \/>/)
-  assert.match(item, /copyTextToClipboard\(props\.item\.content\)/)
+  assert.match(item, /<FileReferenceText v-else :content="userMessage\.body" :open-file="openReferencedFile" \/>/)
+  assert.match(item, /copyTextToClipboard\(userMessage\.value\.body\)/)
   assert.match(renderer, /message-file-token/)
   assert.match(renderer, /data-sb-tooltip/)
   assert.match(renderer, /mdiFileOutline/)

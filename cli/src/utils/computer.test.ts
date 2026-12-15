@@ -3,7 +3,7 @@ import test from "node:test";
 import { runCliCommand, type CliCommandHandlers } from "../controllers/commands.js";
 import { runComputerCommand, type ComputerInstallState } from "./computer.js";
 
-test("routes /computer subcommands through the status, install, update, and Doctor APIs", async () => {
+test("routes /cua subcommands through the status, install, update, and Doctor APIs", async () => {
   const calls: string[] = [];
   const state: ComputerInstallState = {
     active: true, stage: "downloading", operation: "install", version: "0.73.0",
@@ -23,17 +23,17 @@ test("routes /computer subcommands through the status, install, update, and Doct
   };
   const output: string[] = [];
   const handlers = {
-    computer: async (command: string) => { output.push(await runComputerCommand(client, command)); },
+    cua: async (command: string) => { output.push(await runComputerCommand(client, command)); },
     unknownCommand: (command: string) => assert.fail(command),
   } as unknown as CliCommandHandlers;
 
   for (const command of ["", " status --refresh", " install", " update", " doctor", " invalid"]) {
-    await runCliCommand(`/computer${command}`, handlers);
+    await runCliCommand(`/cua${command}`, handlers);
   }
   assert.deepEqual(calls, ["status:false", "status:true", "install", "update", "doctor"]);
   assert.match(output[0], /1.0 MiB \/ 2.0 MiB/);
-  assert.match(output[2], /v0.73.0 installation in progress/);
+  assert.match(output[2], /v0.73.0 installation in progress\. Use \/cua status to check progress\./);
   assert.match(output[3], /v0.73.0 update in progress/);
   assert.match(output[4], /\[WARN\] screen capture\n  Grant access\./);
-  assert.match(output[5], /Usage:/);
+  assert.equal(output[5], "Usage: /cua [status [--refresh] | install | update | doctor]");
 });

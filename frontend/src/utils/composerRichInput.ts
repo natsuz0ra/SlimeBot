@@ -2,6 +2,7 @@ import { formatFileMention } from '../../../shared/chat-protocol/fileMentions.js
 import { formatSize } from './format'
 import { formatFileReferenceTooltip, type DroppedFileReference } from './droppedFiles'
 import { splitMessageFileReferences } from './messageFileReferences'
+import { highlightComposerMarkdown } from './composerMarkdownHighlight'
 
 const ELEMENT_NODE = 1
 const TEXT_NODE = 3
@@ -15,6 +16,42 @@ function isElement(node: Node): node is HTMLElement {
 
 function isFileToken(node: Node): node is HTMLElement {
   return isElement(node) && node.hasAttribute('data-file-ref-path')
+}
+
+function isMarkdownSpan(node: Node): node is HTMLElement {
+  return isElement(node) && (node.hasAttribute?.('data-composer-markdown') || 'composerMarkdown' in (node.dataset ?? {}))
+}
+
+function collectFileTokens(root: Node, out: HTMLElement[] = []): HTMLElement[] {
+  for (const child of Array.from(root.childNodes)) {
+    if (isFileToken(child)) out.push(child)
+    else if (isElement(child)) collectFileTokens(child, out)
+  }
+  return out
+}
+
+function hasMarkdownSpans(root: Node): boolean {
+  for (const child of Array.from(root.childNodes)) {
+    if (isMarkdownSpan(child)) return true
+    if (isElement(child) && !isFileToken(child) && hasMarkdownSpans(child)) return true
+  }
+  return false
+}
+
+function nodesEqual(left: Node, right: Node | undefined): boolean {
+  if (!right) return false
+  if (left === right) return true
+  if (typeof left.isEqualNode === 'function') return left.isEqualNode(right)
+  if (left.nodeType !== right.nodeType) return false
+  if (left.nodeType === TEXT_NODE) return left.textContent === right.textContent
+  if (isElement(left) && isElement(right)) {
+    return left.tagName === right.tagName
+      && left.className === right.className
+      && left.textContent === right.textContent
+      && isFileToken(left) === isFileToken(right)
+      && isMarkdownSpan(left) === isMarkdownSpan(right)
+  }
+  return false
 }
 
 function isLineBreak(node: Node): boolean {
@@ -132,32 +169,18 @@ export function findAdjacentFileToken(
     ancestor = ancestor.parentNode
   }
 
-  let candidate: Node | undefined
-  if (container.nodeType === TEXT_NODE) {
-    const text = container.textContent ?? ''
+  const offset = serializedOffsetWithin(root, container, range.startOffset)
+  if (offset === null) return null
+  for (const token of collectFileTokens(root)) {
+    const start = serializedOffsetWithin(root, token, 0)
+    if (start === null) continue
+    if (direction === 'forward' && offset === start) return token
     if (direction === 'backward') {
-      if (range.startOffset === 0 || (range.startOffset === 1 && text === ' ')) {
-        candidate = container.previousSibling ?? undefined
-      } else return null
-    } else {
-      if (range.startOffset !== text.length) return null
-      candidate = container.nextSibling ?? undefined
-    }
-  } else if (isElement(container)) {
-    const index = direction === 'backward' ? range.startOffset - 1 : range.startOffset
-    candidate = container.childNodes[index]
-  }
-
-  while (candidate?.nodeType === TEXT_NODE && !candidate.textContent) {
-    candidate = direction === 'backward' ? candidate.previousSibling ?? undefined : candidate.nextSibling ?? undefined
-  }
-  if (direction === 'backward' && candidate?.nodeType === TEXT_NODE && candidate.textContent === ' ') {
-    candidate = candidate.previousSibling ?? undefined
-    while (candidate?.nodeType === TEXT_NODE && !candidate.textContent) {
-      candidate = candidate.previousSibling ?? undefined
+      const end: number = start + tokenMention(token).length
+      if (offset === end || (offset === end + 1 && serializeComposerNodes(root)[end] === ' ')) return token
     }
   }
-  return candidate && isFileToken(candidate) ? candidate : null
+  return null
 }
 
 function positionInNodes(parent: Node, nodes: Node[], offset: number): DomPosition | null {
@@ -212,15 +235,25 @@ export function setSerializedSelection(root: HTMLElement, start: number, end: nu
   selection.addRange(range)
 }
 
+function isAtEndOfRoot(root: HTMLElement, node: Node): boolean {
+  let current: Node | null = node
+  while (current && current !== root) {
+    if (current.nextSibling) return false
+    current = current.parentNode
+  }
+  return current === root
+}
+
 function placeInsertionCaret(root: HTMLElement, node: Text, offset: number) {
   // Range.insertNode splits a text node even at its end. The empty suffix
   // must not hide the final newline from the contenteditable filler check.
   while (node.nextSibling?.nodeType === TEXT_NODE && !node.nextSibling.textContent) node.nextSibling.remove()
-  if (node.parentNode === root && node.data.endsWith('\n') && !node.nextSibling) {
+  const atEnd = isAtEndOfRoot(root, node)
+  if (atEnd && node.data.endsWith('\n') && (!root.lastChild || !isLineBreak(root.lastChild))) {
     root.appendChild(root.ownerDocument.createElement('br'))
   }
-  if (offset === node.length && node.data.endsWith('\n') && node.nextSibling === root.lastChild
-    && root.lastChild && isLineBreak(root.lastChild)) {
+  if (offset === node.length && node.data.endsWith('\n') && root.lastChild && isLineBreak(root.lastChild)
+    && (node.nextSibling === root.lastChild || (node.parentNode !== root && !node.nextSibling && node.parentNode?.nextSibling === root.lastChild))) {
     applyCaret(root.ownerDocument, { node: root, offset: root.childNodes.length - 1 })
   } else {
     applyCaret(root.ownerDocument, { node, offset })
@@ -387,6 +420,56 @@ export function renderPlainTextToComposer(root: HTMLElement, value: string) {
   root.replaceChildren()
   if (value) root.appendChild(root.ownerDocument.createTextNode(value))
   if (!value || value.endsWith('\n')) root.appendChild(root.ownerDocument.createElement('br'))
+  decorateComposerMarkdown(root, value)
+}
+
+/** Style the current text while retaining the existing atomic file nodes and selection. */
+export function decorateComposerMarkdown(root: HTMLElement, value = serializeComposerNodes(root)) {
+  const spans = highlightComposerMarkdown(value)
+  if (!spans.length && !hasMarkdownSpans(root)) return
+  const document = root.ownerDocument
+  const nodes: Node[] = []
+  let offset = 0
+  let spanIndex = 0
+
+  function appendText(end: number) {
+    while (offset < end) {
+      const span = spans[spanIndex]
+      if (!span || offset < span.start) {
+        const next = Math.min(end, span?.start ?? end)
+        nodes.push(document.createTextNode(value.slice(offset, next)))
+        offset = next
+      } else if (offset >= span.end) {
+        spanIndex += 1
+      } else {
+        const next = Math.min(end, span.end)
+        const element = document.createElement('span')
+        element.className = span.className
+        element.dataset.composerMarkdown = ''
+        element.appendChild(document.createTextNode(value.slice(offset, next)))
+        nodes.push(element)
+        offset = next
+      }
+    }
+  }
+
+  for (const token of collectFileTokens(root)) {
+    const start = serializedOffsetWithin(root, token, 0)
+    if (start === null) continue
+    appendText(start)
+    nodes.push(token)
+    offset = start + tokenMention(token).length
+  }
+  appendText(value.length)
+  if (!value || value.endsWith('\n')) nodes.push(document.createElement('br'))
+
+  // The browser can edit an existing span in place. Keep it and its native edit
+  // history when its new text still has the same decoration.
+  if (root.childNodes.length === nodes.length && nodes.every((node, i) => nodesEqual(node, root.childNodes[i]))) return
+  const selection = getSerializedSelectionOffsets(root, document.defaultView?.getSelection?.() ?? null)
+  root.replaceChildren()
+  for (const node of nodes) root.appendChild(node)
+  if (selection) setSerializedSelection(root, selection.start, selection.end)
 }
 
 export function renderFileReferencesToComposer(root: HTMLElement, value: string) {
@@ -400,7 +483,7 @@ export function renderFileReferencesToComposer(root: HTMLElement, value: string)
     } else {
       // Formatting can put a closing Markdown delimiter directly after an atomic chip.
       // Keep that delimiter in a text node so restored drafts retain the original file path.
-      const marker = segment.raw.startsWith('@"') ? '' : /(?:\*{1,3}|~~|\x60+)$/.exec(segment.raw)?.[0] ?? ''
+      const marker = segment.raw.startsWith('@"') ? '' : /(?:\*{1,3}|_{1,3}|~~|\x60+)$/.exec(segment.raw)?.[0] ?? ''
       const opener = marker ? value.lastIndexOf(marker, offset - 1) : -1
       const wrapped = opener >= 0 && opener + marker.length <= offset
         && !/\s/.test(value[opener + marker.length] ?? '') && !value.slice(opener, offset).includes('\n')
@@ -423,6 +506,7 @@ export function renderFileReferencesToComposer(root: HTMLElement, value: string)
     }
   }
   if (!value || value.endsWith('\n')) root.appendChild(document.createElement('br'))
+  decorateComposerMarkdown(root, value)
 }
 
 export function placeComposerCaretAtEnd(root: HTMLElement) {

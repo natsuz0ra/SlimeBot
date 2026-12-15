@@ -222,7 +222,7 @@ Quick index (feature -> first place to inspect):
 - CLI collaboration: `cli/src/components/CooperativeView.tsx`, `/agents` routing in `cli/src/controllers/commands.ts` and `cli/src/app.tsx`
 - Legacy Agent Team compatibility: `internal/services/team/`, `internal/services/chat/team_runtime.go`
 - Tool implementations: `internal/tools/`
-- Computer Use and cua-driver lifecycle: `internal/services/computer/`, `internal/tools/computer.go`, `internal/server/controller/computer_use.go`, `frontend/src/components/settings/SettingsComputerUseTab.vue`, and `cli/src/utils/computer.ts` (`slimebot computer` and Ink `/computer`)
+- Computer Use and cua-driver lifecycle: `internal/services/computer/`, `internal/tools/computer.go`, `internal/server/controller/computer_use.go`, `frontend/src/components/settings/SettingsComputerUseTab.vue`, and `cli/src/utils/computer.ts` (`slimebot cua` and Ink `/cua`)
 - Update checking/apply flow: `internal/updater/`, `internal/server/controller/update.go`
 - Build/version metadata: `internal/version/`
 - Desktop settings page UI: `frontend/src/components/settings/`, `frontend/src/composables/settings/`, `frontend/src/pages/`

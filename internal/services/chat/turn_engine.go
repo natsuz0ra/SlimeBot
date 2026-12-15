@@ -68,14 +68,16 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 			return err
 		}
 		state.modelUser = historyToChatMessages([]domain.Message{*user}, nil)[0]
-		state.userContent = strings.TrimSpace(user.Content)
+		_, body := domain.ParseReplyReference(user.Content)
+		state.userContent = strings.TrimSpace(body)
 		state.userMessage = user
 	} else {
 		state.attachments, err = s.resolveTurnAttachments(req.SessionID, req.AttachmentIDs)
 		if err != nil {
 			return err
 		}
-		state.userContent = req.Content
+		ref, body := domain.ParseReplyReference(req.Content)
+		state.userContent = body
 		state.modelUser = llmsvc.ChatMessage{Role: "user"}
 		if len(state.attachments) > 0 {
 			parts, fallback := buildUserMessageContentParts(state.userContent, state.attachments, !model.VisionDisabled)
@@ -84,7 +86,10 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 				state.userContent = buildUserPromptWithAttachments(state.userContent, state.attachments)
 			}
 		}
-		state.modelUser.Content = state.userContent
+		state.modelUser.Content = appendReplyContext(state.userContent, ref)
+		if ref != nil && len(state.modelUser.ContentParts) > 0 {
+			state.modelUser.ContentParts = replaceUserTextContentPart(state.modelUser.ContentParts, state.modelUser.Content)
+		}
 		user, err = s.persistUserMessage(ctx, req.SessionID, req.Content, req.DisplayContent, req.ReceivedAt, state.attachments)
 		if err != nil {
 			return err
@@ -120,9 +125,9 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 
 	if req.EditMessageID == "" {
 		if len(state.modelUser.ContentParts) > 0 {
-			overrideLatestUserTurnWithParts(history.messages, state.userContent, state.modelUser.ContentParts)
+			overrideLatestUserTurnWithParts(history.messages, state.modelUser.Content, state.modelUser.ContentParts)
 		} else if len(state.attachments) > 0 || strings.TrimSpace(req.DisplayContent) != "" {
-			overrideLatestUserTurn(history.messages, state.userContent)
+			overrideLatestUserTurn(history.messages, state.modelUser.Content)
 		}
 	}
 	state.userMessageID = user.ID

@@ -13,6 +13,7 @@ export interface ChatMessageContext {
   forkFromMessage?: (messageId: string) => Promise<void>
   replyToMessage?: (message: MessageItem) => void
   quoteMessageSelection?: (messageId: string, text: string) => void
+  jumpToMessageById?: (messageId: string) => void
   openWorkspaceDiff?: (path: string) => void
   openWorkspaceFile?: (path: string, lineStart?: number, lineEnd?: number) => void
   openAgentDetails?: (id?: string, tool?: ToolCallLocation) => void

@@ -148,7 +148,9 @@ func (externalACPTurnEngine) prepare(ctx context.Context, s *ChatService, state 
 		state.userMessage = user
 	}
 	state.userMessageID = user.ID
-	state.userContent = req.Content
+	ref, body := domain.ParseReplyReference(req.Content)
+	state.userContent = body
+	state.modelUser.Content = appendReplyContext(body, ref)
 	return nil
 }
 
@@ -158,7 +160,7 @@ func (e externalACPTurnEngine) run(ctx context.Context, s *ChatService, turn *ch
 	stop, err := s.acp.Prompt(ctx, state.session, e.agentID, acpclient.Turn{
 		PlanMode: turn.request.PlanMode,
 		Content: func(capabilities sdk.PromptCapabilities) []sdk.ContentBlock {
-			return acpPromptBlocks(state.userContent, state.attachments, capabilities)
+			return acpPromptBlocks(state.modelUser.Content, state.attachments, capabilities)
 		},
 		Update: bridge.update, Permission: bridge.permission,
 	})

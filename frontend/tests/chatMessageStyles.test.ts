@@ -17,7 +17,7 @@ test('assistant failure details use the same inline alert for streamed and stand
 })
 
 test('history and search focus highlight user bubbles, including steering messages', () => {
-  assert.match(listSource, /'search-message-focus': item && item\.role !== 'user' && item\.id === focusedMessageId/)
+  assert.match(listSource, /'search-message-focus': item && item\.role !== 'user' && \(item\.id === focusedMessageId \|\| item\.id === highlightedMessageId\)/)
   assert.match(listSource, /:focused="item\.id === focusedMessageId \|\| item\.id === highlightedMessageId"/)
   assert.match(listSource, /:focused="messageId === focusedMessageId \|\| messageId === highlightedMessageId"/)
   assert.match(itemSource, /'user-bubble rounded-2xl rounded-tr-sm',\s*focused \? 'user-bubble--focused'/)
@@ -28,12 +28,14 @@ test('history and search focus highlight user bubbles, including steering messag
 
 test('loaded history jumps expire locally and unloaded jumps still request a fetch', () => {
   const jumpHandler = listSource.match(/function jumpToMessage\(id: string\) \{([\s\S]*?)\n\}/)?.[1] ?? ''
-  assert.match(jumpHandler, /clearMessageHighlight\(\)\s*if \(target\) \{\s*highlightedMessageId\.value = id/)
-  assert.match(jumpHandler, /window\.setTimeout\(clearMessageHighlight, 2200\)/)
-  assert.match(jumpHandler, /emit\('jumpToMessage', target\)\s*return/)
+  const highlightHandler = listSource.match(/function highlightMessage\(target: HTMLElement, smooth = false\) \{([\s\S]*?)\n\}/)?.[1] ?? ''
+  assert.match(jumpHandler, /if \(target\) \{\s*highlightMessage\(target\)\s*return\s*\}/)
+  assert.match(highlightHandler, /clearMessageHighlight\(\)\s*highlightedMessageId\.value = target\.dataset\.messageId \?\? null/)
+  assert.match(highlightHandler, /window\.setTimeout\(clearMessageHighlight, 2200\)/)
+  assert.match(highlightHandler, /emit\('jumpToMessage', target, smooth\)/)
   assert.match(jumpHandler, /if \(navItem\) emit\('jumpToHistoryItem', navItem\)/)
-  assert.match(listSource, /watch\(\(\) => store\.currentSessionId, clearMessageHighlight/)
-  assert.match(listSource, /onBeforeUnmount\(clearMessageHighlight\)/)
+  assert.match(listSource, /watch\(\(\) => store\.currentSessionId, resetMessageJump/)
+  assert.match(listSource, /onBeforeUnmount\(resetMessageJump\)/)
   assert.doesNotMatch(listSource, /store\.focusedMessageId\s*=/)
 })
 

@@ -224,13 +224,14 @@ export function useHomeScroll(options: {
     scrollMessagesToBottom(true)
   }
 
-  function jumpToMessage(target: HTMLElement) {
+  function jumpToMessage(target: HTMLElement, smooth = false) {
     const el = messagesRef.value
     if (!el?.contains(target)) return
     clearPrependAnchor()
     autoStickToBottom.value = false
     const offset = target.getBoundingClientRect().top - el.getBoundingClientRect().top
-    el.scrollTo({ top: el.scrollTop + offset - 24, behavior: 'instant' })
+    const behavior = smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant'
+    el.scrollTo({ top: el.scrollTop + offset - 24, behavior })
     previousGeometry = geometry(el)
   }
 

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { Check, Copy, Loader2, Puzzle, Quote, TextSelect } from 'lucide-vue-next'
 import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
 import MessageSelectionPopover from '@/components/chat/MessageSelectionPopover.vue'
 import AppContextMenu, { type AppContextMenuItem } from '@/components/ui/AppContextMenu.vue'
-import { useChatContext } from '@/composables/chat/useChatContext'
+import { provideChatContext, useChatContext } from '@/composables/chat/useChatContext'
 import { useToast } from '@/composables/useToast'
 import { useChatStore } from '@/stores/chat'
 import { copyTextToClipboard } from '@/utils/clipboard'
@@ -29,11 +29,12 @@ const props = defineProps<{
 const { t } = useI18n()
 const store = useChatStore()
 const ctx = useChatContext()
+provideChatContext({ ...ctx, jumpToMessageById })
 const toast = useToast()
 const emit = defineEmits<{
   scrollToBottom: []
   loadNewer: []
-  jumpToMessage: [target: HTMLElement]
+  jumpToMessage: [target: HTMLElement, smooth?: boolean]
   jumpToHistoryItem: [item: HistoryNavItem]
   openSkill: [skillId: string]
 }>()
@@ -163,6 +164,7 @@ const highlightedMessageId = ref<string | null>(null)
 const prependedMessageIds = new Set<string>()
 let anchors: HTMLElement[] = []
 let highlightTimeout: number | undefined
+let replyJump: symbol | undefined
 
 function clearMessageHighlight() {
   window.clearTimeout(highlightTimeout)
@@ -170,8 +172,13 @@ function clearMessageHighlight() {
   highlightedMessageId.value = null
 }
 
-watch(() => store.currentSessionId, clearMessageHighlight, { flush: 'sync' })
-onBeforeUnmount(clearMessageHighlight)
+function resetMessageJump() {
+  replyJump = undefined
+  clearMessageHighlight()
+}
+
+watch(() => store.currentSessionId, resetMessageJump, { flush: 'sync' })
+onBeforeUnmount(resetMessageJump)
 
 watch(() => props.messages, (next, prev) => {
   if (!prev || prev.length === 0 || next.length === 0 || next[0]?.sessionId !== prev[0]?.sessionId) {
@@ -215,16 +222,41 @@ function updateActiveMessage() {
 }
 
 function jumpToMessage(id: string) {
+  replyJump = undefined
   const target = anchors.find(anchor => anchor.dataset.historyMessage === id)
-  clearMessageHighlight()
   if (target) {
-    highlightedMessageId.value = id
-    highlightTimeout = window.setTimeout(clearMessageHighlight, 2200)
-    emit('jumpToMessage', target)
+    highlightMessage(target)
     return
   }
+  clearMessageHighlight()
   const navItem = props.historyNavItems?.find(item => item.id === id)
   if (navItem) emit('jumpToHistoryItem', navItem)
+}
+
+function highlightMessage(target: HTMLElement, smooth = false) {
+  clearMessageHighlight()
+  highlightedMessageId.value = target.dataset.messageId ?? null
+  highlightTimeout = window.setTimeout(clearMessageHighlight, 2200)
+  emit('jumpToMessage', target, smooth)
+}
+
+async function jumpToMessageById(id: string) {
+  const jump = Symbol()
+  replyJump = jump
+  try {
+    while (replyJump === jump) {
+      const target = Array.from(content.value?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])
+        .find(el => el.dataset.messageId === id || el.dataset.persistedMessageId === id)
+      if (target) {
+        highlightMessage(target, true)
+        return
+      }
+      if (!store.hasMoreHistory || !await store.loadOlderMessages(50)) return
+      await nextTick()
+    }
+  } catch {
+    if (replyJump === jump) toast.error(t('chatSearchOpenFailed'))
+  }
 }
 
 const historyAnchorKey = computed(() => {
@@ -270,8 +302,9 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
         v-for="{ item, activities } in messageRows"
         :key="item?.id ?? 'unanchored-compaction'"
         :data-message-id="item?.id"
+        :data-persisted-message-id="item?.persistedId"
         :data-history-message="item?.role === 'user' ? item.id : undefined"
-        :class="{ 'search-message-focus': item && item.role !== 'user' && item.id === focusedMessageId }"
+        :class="{ 'search-message-focus': item && item.role !== 'user' && (item.id === focusedMessageId || item.id === highlightedMessageId) }"
         class="message-anchor min-w-0"
       >
         <ChatMessageItem

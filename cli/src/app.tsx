@@ -541,7 +541,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     catch (error) { appendSystem(`Privacy: ${(error as Error).message}`); }
   }, [appendSystem]);
 
-  const computer = useCallback(async (input: string) => {
+  const cua = useCallback(async (input: string) => {
     try { appendSystem(await runComputerCommand(apiRef.current, input)); }
     catch (error) { appendSystem(`Computer Use: ${(error as Error).message}`); }
   }, [appendSystem]);
@@ -1365,7 +1365,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         appendSystem("Usage: /background [stop [taskId] | retry <taskId> | continue <taskId>]");
       },
       privacy,
-      computer,
+      cua,
       resetMemory,
       openTeamDetail: () => dispatch({ type: "OPEN_TEAM_DETAIL" } as AppAction),
       showHelp,
@@ -1388,7 +1388,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     loadProviders,
     loadMemory,
     privacy,
-    computer,
+    cua,
     loadSandboxSettings,
     loadSessions,
     loadSkills,

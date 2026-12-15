@@ -64,7 +64,7 @@ export async function runComputerCommand(client: ComputerClient, command: string
     case "update": {
       const state = command === "install" ? await client.installComputerDriver() : await client.updateComputerDriver();
       const target = state.version ? ` v${state.version}` : "";
-      return `cua-driver${target} ${state.operation === "update" ? "update" : "installation"} in progress. Use /computer status to check progress.`;
+      return `cua-driver${target} ${state.operation === "update" ? "update" : "installation"} in progress. Use /cua status to check progress.`;
     }
     case "doctor": {
       const report = await client.doctorComputerUse();
@@ -76,6 +76,6 @@ export async function runComputerCommand(client: ComputerClient, command: string
       return [title, ...checks].join("\n");
     }
     default:
-      return "Usage: /computer [status [--refresh] | install | update | doctor]";
+      return "Usage: /cua [status [--refresh] | install | update | doctor]";
   }
 }

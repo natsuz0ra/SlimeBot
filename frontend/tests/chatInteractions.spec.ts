@@ -470,7 +470,13 @@ it('forks from sidebar and reply through one action and clears sent composer ref
   await actions.sendMessage()
   expect(actions.replyReference.value?.messageId).toBe('assistant')
   await actions.sendMessage()
-  expect(store.sendMessage).toHaveBeenLastCalledWith('> Prior answer\n\nFollow up', 'model', [], 'off', '')
+  expect(store.sendMessage).toHaveBeenLastCalledWith(
+    '<!-- REPLY_REF:{"kind":"quote","messageId":"assistant","preview":"Prior answer","content":"Prior answer"} -->\nFollow up',
+    'model',
+    [],
+    'off',
+    '',
+  )
   expect(actions.replyReference.value).toBeNull()
   expect(inputValue.value).toBe('')
 })

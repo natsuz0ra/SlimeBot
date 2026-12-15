@@ -71,6 +71,22 @@ func (r *Repository) ForkSession(ctx context.Context, sourceSessionID, upToMessa
 			messageIDs[message.ID] = id
 			message.ID, message.SessionID = id, fork.ID
 		}
+		for i := range messages {
+			message := &messages[i]
+			if message.Role != "user" {
+				continue
+			}
+			ref, body := domain.ParseReplyReference(message.Content)
+			if ref == nil || messageIDs[ref.MessageID] == "" {
+				continue
+			}
+			ref.MessageID = messageIDs[ref.MessageID]
+			marker, err := domain.FormatReplyReferenceMarker(*ref)
+			if err != nil {
+				return err
+			}
+			message.Content = marker + "\n" + body
+		}
 		if len(messages) > 0 {
 			if err := tx.CreateInBatches(&messages, 100).Error; err != nil {
 				return err

@@ -444,30 +444,30 @@ function onEditMessage() {
   top: 100%;
   right: 0;
   width: min(100%, 180px);
-  height: 26px;
+  height: 30px;
   pointer-events: auto;
 }
 
 .user-message-actions {
   position: absolute;
-  top: calc(100% + 5px);
-  right: 2px;
+  top: calc(100% + 4px);
+  right: 0;
   z-index: 1;
   display: flex;
   align-items: center;
   gap: 8px;
   width: max-content;
-  height: 16px;
+  height: 26px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.22s ease;
+  transition: opacity 0.2s ease;
 }
 
 .user-message-action-buttons {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 16px;
+  gap: 2px;
+  height: 26px;
 }
 
 .message-timestamp {
@@ -483,7 +483,7 @@ function onEditMessage() {
 .user-message-actions .message-timestamp {
   display: inline-flex;
   align-items: center;
-  height: 16px;
+  height: 26px;
   line-height: 1;
 }
 
@@ -501,37 +501,32 @@ function onEditMessage() {
 }
 
 .message-action-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: color-mix(in srgb, var(--bg-main) 88%, transparent);
-  color: var(--text-secondary);
-  transition: all 0.15s ease;
-  cursor: pointer;
-}
-
-.message-action-icon {
-  width: 16px;
-  height: 16px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
   line-height: 0;
   padding: 0;
-  border-radius: 0;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
+  color: var(--text-muted);
+  transition: background-color 0.15s ease, color 0.15s ease;
+  cursor: pointer;
 }
 
 .message-action-icon :deep(svg) {
   display: block;
 }
 
-.message-action-icon:hover:not(:disabled) {
-  color: var(--color-primary);
-  background: transparent;
+.message-action-icon:not(:disabled):is(:hover, :focus-visible) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
 
 .message-action-icon:disabled {
   opacity: 0.45;
-  cursor: not-allowed;
+  cursor: default;
 }
 
 .user-bubble--focused {

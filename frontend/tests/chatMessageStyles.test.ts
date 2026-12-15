@@ -42,7 +42,7 @@ test('loaded history jumps expire locally and unloaded jumps still request a fet
 test('completed assistant message metadata belongs to the reply layout', () => {
   assert.match(itemSource, /class="user-message-actions"[^>]*>\s*<time v-if="messageTime" class="message-timestamp" :datetime="item\.createdAt" v-tooltip="messageTime\.full"/)
   assert.match(itemSource, /\.assistant-message-item\s*\{\s*margin-bottom:\s*8px;\s*\}/)
-  assert.match(itemSource, /\.user-message-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 5px\);/)
+  assert.match(itemSource, /\.user-message-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 4px\);/)
   assert.match(assistantBodySource, /class="reply-collapse-bar"[\s\S]*?<time[\s\S]*?class="reply-collapse-timestamp"[\s\S]*?:datetime="item\.createdAt"[\s\S]*?v-tooltip="messageTime\.full"/)
   assert.match(assistantBodySource, /\.reply-collapse-timestamp\s*\{[^}]*margin-left:\s*auto;[^}]*opacity:\s*0;/)
   assert.match(assistantBodySource, /v-if="timestampVisibility\.showCollapseBarTimestamp && messageTime"[\s\S]*?class="reply-collapse-timestamp"/)
@@ -50,10 +50,10 @@ test('completed assistant message metadata belongs to the reply layout', () => {
   assert.match(assistantBodySource, /\.assistant-message-meta\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;/)
 })
 
-test('user message timestamps and icon buttons share a centered 16px row', () => {
-  assert.match(itemSource, /\.user-message-actions\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*\bheight:\s*16px;/)
-  assert.match(itemSource, /\.user-message-action-buttons\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*height:\s*16px;/)
-  assert.match(itemSource, /\.user-message-actions \.message-timestamp\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*height:\s*16px;[^}]*line-height:\s*1;/)
-  assert.match(itemSource, /\.message-action-icon\s*\{[^}]*width:\s*16px;[^}]*height:\s*16px;[^}]*line-height:\s*0;/)
+test('user message timestamps and icon buttons share a centered 26px row', () => {
+  assert.match(itemSource, /\.user-message-actions\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*\bheight:\s*26px;/)
+  assert.match(itemSource, /\.user-message-action-buttons\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*height:\s*26px;/)
+  assert.match(itemSource, /\.user-message-actions \.message-timestamp\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*height:\s*26px;[^}]*line-height:\s*1;/)
+  assert.match(itemSource, /\.message-action-icon\s*\{[^}]*width:\s*26px;[^}]*height:\s*26px;[^}]*line-height:\s*0;/)
   assert.match(itemSource, /\.message-action-icon :deep\(svg\)\s*\{[^}]*display:\s*block;/)
 })

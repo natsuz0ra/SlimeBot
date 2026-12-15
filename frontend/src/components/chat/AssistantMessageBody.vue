@@ -519,12 +519,24 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 26px;
   margin-top: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.assistant-reply-body:hover .assistant-message-meta,
+.assistant-reply-body:focus-within .assistant-message-meta {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .assistant-message-actions {
   display: inline-flex;
+  align-items: center;
   gap: 2px;
+  height: 26px;
 }
 
 .assistant-message-action {
@@ -548,8 +560,11 @@ onUnmounted(() => {
 }
 
 .assistant-message-timestamp {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
   font-size: 11px;
-  line-height: 16px;
+  line-height: 1;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -558,8 +573,10 @@ onUnmounted(() => {
 }
 
 @media (hover: none), (pointer: coarse) {
-  .reply-collapse-timestamp {
+  .reply-collapse-timestamp,
+  .assistant-message-meta {
     opacity: 0.72;
+    pointer-events: auto;
   }
 }
 

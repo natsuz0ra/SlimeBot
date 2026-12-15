@@ -26,8 +26,13 @@ test('formats each reference line as a Markdown blockquote before the unchanged 
   assert.equal(composeMessageWithReference('Follow up', reference('reply', '   ')), 'Follow up')
 })
 
-test('caps reply excerpts and preserves longer quoted selections', () => {
-  const text = 'x'.repeat(2200)
-  assert.equal(composeMessageWithReference('More', reference('reply', text)), `> ${'x'.repeat(399)}…\n\nMore`)
-  assert.equal(composeMessageWithReference('More', reference('quote', text)), `> ${'x'.repeat(1999)}…\n\nMore`)
+test('caps reply excerpts tightly and preserves head+tail for long quoted selections', () => {
+  const replyText = 'a'.repeat(300)
+  assert.equal(composeMessageWithReference('More', reference('reply', replyText)), `> ${'a'.repeat(159)}…\n\nMore`)
+  const quoteText = `${'h'.repeat(500)}${'m'.repeat(400)}${'t'.repeat(500)}`
+  const composed = composeMessageWithReference('More', reference('quote', quoteText))
+  assert.ok(composed.startsWith(`> ${'h'.repeat(100)}`))
+  assert.ok(composed.includes(' … '))
+  assert.ok(composed.endsWith(`${'t'.repeat(100)}\n\nMore`))
+  assert.ok(Array.from(composed).length <= 615)
 })

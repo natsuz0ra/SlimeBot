@@ -215,10 +215,49 @@ func copyForkContext(tx, query *gorm.DB, sourceID, forkID string, messageIDs map
 	if err != nil {
 		return err
 	}
+	toolStubsJSON, err := remapForkToolStubs(sourceHead.ToolStubsJSON, entryIDs)
+	if err != nil {
+		return err
+	}
 	return tx.Create(&domain.ContextHead{
-		ScopeID: forkID, FrozenPrefixJSON: sourceHead.FrozenPrefixJSON, PrefixMetaJSON: sourceHead.PrefixMetaJSON,
-		HistoryRevision: 1, ProjectionRevision: 1,
+		ScopeID:            forkID,
+		FrozenPrefixJSON:   sourceHead.FrozenPrefixJSON,
+		PrefixMetaJSON:     sourceHead.PrefixMetaJSON,
+		PinnedToolsJSON:    sourceHead.PinnedToolsJSON,
+		ToolStubsJSON:      toolStubsJSON,
+		LastToolsJSON:      sourceHead.LastToolsJSON,
+		LastConfigID:       sourceHead.LastConfigID,
+		LastModel:          sourceHead.LastModel,
+		LastWindow:         sourceHead.LastWindow,
+		LastOutputReserve:  sourceHead.LastOutputReserve,
+		HistoryRevision:    1,
+		ProjectionRevision: 1,
 	}).Error
+}
+
+func remapForkToolStubs(raw string, entryIDs map[int64]int64) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	var sourceStubs map[int64]string
+	if err := json.Unmarshal([]byte(trimmed), &sourceStubs); err != nil {
+		return "", nil
+	}
+	remapped := make(map[int64]string, len(sourceStubs))
+	for oldID, stub := range sourceStubs {
+		if newID, ok := entryIDs[oldID]; ok && stub != "" {
+			remapped[newID] = stub
+		}
+	}
+	if len(remapped) == 0 {
+		return "", nil
+	}
+	encoded, err := json.Marshal(remapped)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
 }
 
 func (r *Repository) ListSessions(ctx context.Context, limit int, offset int, query string) ([]domain.Session, error) {

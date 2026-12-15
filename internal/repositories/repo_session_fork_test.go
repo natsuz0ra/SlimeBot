@@ -36,8 +36,12 @@ func TestForkSessionCopiesHistoryAndContext(t *testing.T) {
 	thinking := domain.ThinkingRecord{ID: "thinking", SessionID: source.ID, AssistantMessageID: &messages[1].ID, RequestID: "request",
 		ThinkingID: "block", Status: "completed", Content: "reasoning", StartedAt: createdAt, FinishedAt: &createdAt,
 		CreatedAt: createdAt, UpdatedAt: createdAt, DurationMs: 42}
-	head := domain.ContextHead{ScopeID: source.ID, FrozenPrefixJSON: `[{"role":"system","content":"prompt"}]`, PrefixMetaJSON: `{"Surface":"desktop"}`,
-		HistoryRevision: 9, ProjectionRevision: 4, CacheStateJSON: `{"usage":23}`}
+	head := domain.ContextHead{
+		ScopeID: source.ID, FrozenPrefixJSON: `[{"role":"system","content":"prompt"}]`, PrefixMetaJSON: `{"Surface":"desktop"}`,
+		PinnedToolsJSON: `[{"name":"exec"}]`, ToolStubsJSON: `{"11":"stubbed-reply","13":"stubbed-second"}`,
+		LastToolsJSON: `[{"name":"exec"}]`, LastConfigID: "cfg-1", LastModel: "claude-sonnet", LastWindow: 200000, LastOutputReserve: 8192,
+		HistoryRevision: 9, ProjectionRevision: 4, CacheStateJSON: `{"usage":23}`,
+	}
 	entries := []domain.ContextEntry{
 		{ID: 10, ScopeID: source.ID, MessageSeq: 1, SourceMessageID: "question", SourceKind: "direct_user", Payload: `{"role":"user","content":"Question"}`, Fidelity: "exact"},
 		{ID: 11, ScopeID: source.ID, MessageSeq: 1, SourceMessageID: "reply", SourceKind: "assistant", Payload: `{"role":"assistant","content":"Reply"}`, Fidelity: "exact"},
@@ -121,8 +125,31 @@ func TestForkSessionCopiesHistoryAndContext(t *testing.T) {
 				t.Fatalf("snapshot = %+v, %v", snapshot, err)
 			}
 			if snapshot.Head.HistoryRevision != 1 || snapshot.Head.ProjectionRevision != 1 || snapshot.Head.CacheStateJSON != "" ||
-				snapshot.Head.FrozenPrefixJSON != head.FrozenPrefixJSON || snapshot.Head.PrefixMetaJSON != head.PrefixMetaJSON {
+				snapshot.Head.FrozenPrefixJSON != head.FrozenPrefixJSON || snapshot.Head.PrefixMetaJSON != head.PrefixMetaJSON ||
+				snapshot.Head.PinnedToolsJSON != head.PinnedToolsJSON || snapshot.Head.LastToolsJSON != head.LastToolsJSON ||
+				snapshot.Head.LastConfigID != head.LastConfigID || snapshot.Head.LastModel != head.LastModel ||
+				snapshot.Head.LastWindow != head.LastWindow || snapshot.Head.LastOutputReserve != head.LastOutputReserve {
 				t.Fatalf("context head = %+v", snapshot.Head)
+			}
+			var gotStubs map[int64]string
+			if snapshot.Head.ToolStubsJSON != "" {
+				if err := json.Unmarshal([]byte(snapshot.Head.ToolStubsJSON), &gotStubs); err != nil {
+					t.Fatalf("unmarshal tool stubs: %v", err)
+				}
+			}
+			wantStubs := map[int64]string{}
+			if tc.entries >= 2 {
+				wantStubs[snapshot.Entries[1].ID] = "stubbed-reply"
+			}
+			if tc.entries >= 4 {
+				wantStubs[snapshot.Entries[3].ID] = "stubbed-second"
+			}
+			if len(wantStubs) == 0 {
+				if snapshot.Head.ToolStubsJSON != "" {
+					t.Fatalf("expected empty tool stubs, got %q", snapshot.Head.ToolStubsJSON)
+				}
+			} else if !reflect.DeepEqual(gotStubs, wantStubs) {
+				t.Fatalf("tool stubs = %+v, want %+v", gotStubs, wantStubs)
 			}
 			projected, compacted, _, err := contextsvc.SnapshotView(snapshot, nil)
 			if err != nil || compacted != (tc.checkpoints > 0) || len(projected) != tc.entries-tc.checkpoints ||

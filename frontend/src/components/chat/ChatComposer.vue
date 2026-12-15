@@ -27,6 +27,7 @@ import {
   tiptapDocToMarkdown,
 } from '@/utils/composerTiptap'
 import { useToast } from '@/composables/useToast'
+import { closeImageLightbox, imageLightboxState, openImageLightbox } from '@/composables/useImageLightbox'
 import type { BackgroundTaskData, ContextUsageData } from '@/api/chatSocket'
 import type { ApprovalMode } from '@/types/settings'
 import WorkspacePicker from '@/components/chat/WorkspacePicker.vue'
@@ -473,12 +474,25 @@ async function selectSlashCommand(command: SlashCommand) {
   focusAtEnd()
 }
 
+function openPendingImagePreview(file: File) {
+  const url = previewUrls.value.get(file)
+  if (!url) return
+  openImageLightbox({ src: url, alt: file.name })
+}
+
+function revokePreviewUrl(url: string) {
+  if (imageLightboxState.visible && imageLightboxState.src === url) {
+    closeImageLightbox()
+  }
+  URL.revokeObjectURL(url)
+}
+
 function syncImagePreviews(files: File[]) {
   const currentSet = new Set(files)
   let changed = false
   for (const [file, url] of imagePreviewMap.entries()) {
     if (!currentSet.has(file)) {
-      URL.revokeObjectURL(url)
+      revokePreviewUrl(url)
       imagePreviewMap.delete(file)
       changed = true
     }
@@ -821,7 +835,7 @@ onUnmounted(() => {
   window.removeEventListener('keyup', onDictationShortcutUp)
   window.removeEventListener('blur', onWindowBlur)
   for (const url of imagePreviewMap.values()) {
-    URL.revokeObjectURL(url)
+    revokePreviewUrl(url)
   }
   imagePreviewMap.clear()
 })
@@ -881,15 +895,26 @@ onUnmounted(() => {
         :key="`${file.name}-${idx}`"
         class="chat-upload-chip group/tip inline-flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 max-w-[260px]"
       >
-        <img
+        <button
           v-if="previewUrls.get(file)"
-          :src="previewUrls.get(file)"
-          :alt="file.name"
-          class="chat-upload-thumb"
-        />
-        <TruncationTooltip inherit-group :text="file.name" wrapper-class="min-w-0 flex-1" content-class="text-xs" />
-        <span class="text-[10px] opacity-70">{{ getFileExt(file.name) }} {{ formatSize(file.size) }}</span>
-        <button type="button" class="opacity-80 hover:opacity-100 cursor-pointer" @click="emit('removeFile', idx)">
+          type="button"
+          class="chat-upload-preview-trigger inline-flex min-w-0 flex-1 items-center gap-2 text-left"
+          :aria-label="file.name"
+          @click="openPendingImagePreview(file)"
+        >
+          <img
+            :src="previewUrls.get(file)"
+            :alt="file.name"
+            class="chat-upload-thumb"
+          />
+          <TruncationTooltip inherit-group :text="file.name" wrapper-class="min-w-0 flex-1" content-class="text-xs" />
+          <span class="text-[10px] opacity-70 shrink-0">{{ getFileExt(file.name) }} {{ formatSize(file.size) }}</span>
+        </button>
+        <template v-else>
+          <TruncationTooltip inherit-group :text="file.name" wrapper-class="min-w-0 flex-1" content-class="text-xs" />
+          <span class="text-[10px] opacity-70 shrink-0">{{ getFileExt(file.name) }} {{ formatSize(file.size) }}</span>
+        </template>
+        <button type="button" class="opacity-80 hover:opacity-100 cursor-pointer shrink-0" @click="emit('removeFile', idx)">
           <MdiIcon :path="mdiClose" :size="12" />
         </button>
       </div>
@@ -1314,6 +1339,20 @@ onUnmounted(() => {
 
 .composer-textarea-wrap {
   position: relative;
+}
+
+.chat-upload-preview-trigger {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: zoom-in;
+  border-radius: 6px;
+}
+
+.chat-upload-preview-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .composer-tiptap-host :deep(.composer-rich-input) {

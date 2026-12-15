@@ -92,13 +92,15 @@ const renderedRows = computed(() => {
     let spacing = 0
     if (row.visible) {
       if (!previous) {
-        spacing = showCollapseBar.value ? 6 : 0
+        spacing = showCollapseBar.value ? 8 : 0
+      } else if (previous.kind === 'html_render' || kind === 'html_render') {
+        spacing = 8
       } else if ((previous.activity && kind === 'plan') || (row.activity && previous.kind === 'plan')) {
-        spacing = 6
+        spacing = 8
       } else if (previous.activity && row.activity) {
-        spacing = previous.kind === 'text' || kind === 'text' ? 6 : 2
+        spacing = previous.kind === 'text' || kind === 'text' ? 8 : 6
       } else {
-        spacing = previous.kind === 'text' && kind === 'text' ? 8 : 10
+        spacing = 8
       }
       previous = { kind, activity: row.activity }
     }
@@ -117,12 +119,12 @@ const pendingApprovalIds = computed(() => fullTimeline.value
 const showBatchApprovalActions = computed(() => pendingApprovalIds.value.length > 1)
 const isEmptyPlaceholder = computed(() => ctx.isEmptyPlaceholder(props.item.id))
 const isTypingPlaceholder = computed(() => isEmptyPlaceholder.value && ctx.waiting.value)
-const showMessageActions = computed(() => !isStreaming.value && !isEmptyPlaceholder.value)
 const persistedMessageId = computed(() => {
   if (!props.item.sessionId) return undefined
   return props.item.persistedId ?? (typeof props.item.seq === 'number' ? props.item.id : undefined)
 })
 const replyText = computed(() => cleanAssistantReply(props.item.content, ctx.getReplyTimeline(props.item.id)))
+const showMessageActions = computed(() => !isStreaming.value && !isEmptyPlaceholder.value && Boolean(replyText.value))
 const copied = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -143,6 +145,7 @@ const timestampVisibility = computed(() => getReplyTimestampVisibility(renderedR
   hasMessageTime: Boolean(messageTime.value),
   isEmptyPlaceholder: isEmptyPlaceholder.value,
   isStreaming: isStreaming.value,
+  showBottomActions: showMessageActions.value,
 }))
 const currentSessionHasPendingPlanConfirmation = computed(() => (
   !!store.pendingPlanConfirmation &&

@@ -148,8 +148,8 @@ test('timestamps follow persistent reply rows when collapsed, expanded, or strea
       assert.deepEqual(getReplyTimestampVisibility(rows, {
         showCollapseBar: true, hasMessageTime: true, isEmptyPlaceholder: false,
       }), {
-        showCollapseBarTimestamp: false,
-        showBottomTimestamp: true,
+        showCollapseBarTimestamp: persistentIds.length === 0,
+        showBottomTimestamp: persistentIds.length > 0,
       }, state)
       assert.deepEqual(getReplyTimestampVisibility(rows, {
         showCollapseBar: true, hasMessageTime: true, isEmptyPlaceholder: false, isStreaming: true,

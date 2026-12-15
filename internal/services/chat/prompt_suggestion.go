@@ -138,7 +138,7 @@ func (g *promptSuggestionGenerator) generate(ctx context.Context, modelConfig ll
 	var buf strings.Builder
 	cfg := modelConfig
 	cfg.ThinkingLevel = llmsvc.ThinkingLevelOff
-	cfg.MaxOutputTokens = 160
+	cfg.SetOutputLimit(160)
 	cfg.Purpose = "prompt_suggestion"
 	budget, budgetErr := contextsvc.RequestBudget(cfg)
 	if budgetErr != nil {

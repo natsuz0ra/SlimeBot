@@ -50,7 +50,7 @@ func (a *AgentService) reviewToolApproval(
 		}
 	}
 	reviewModel.Purpose = "approval_review"
-	reviewModel.MaxOutputTokens = 256
+	reviewModel.SetOutputLimit(256)
 	budget, err := contextsvc.RequestBudget(reviewModel)
 	if err != nil {
 		return nil, err

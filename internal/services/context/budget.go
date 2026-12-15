@@ -14,10 +14,11 @@ func RequestBudget(c llm.ModelRuntimeConfig) (Budget, error) {
 	if err != nil {
 		return Budget{}, err
 	}
-	b := Budget{Window: c.ContextSize, Output: c.MaxOutputTokens, Safety: max(512, c.ContextSize*3/100)}
+	safety, gap := llm.ContextMargins(c.ContextSize)
+	b := Budget{Window: c.ContextSize, Output: c.MaxOutputTokens, Safety: safety}
 	b.HardInput = b.Window - b.Output - b.Safety
 	b.Pressure = min(b.Window*75/100, b.HardInput)
-	b.Target = min(b.Window*55/100, b.Pressure-max(128, b.Window*3/100))
+	b.Target = min(b.Window*55/100, b.Pressure-gap)
 	if b.HardInput <= 0 || b.Target <= 0 {
 		return b, fmt.Errorf("上下文窗口不足以预留输出与安全余量")
 	}

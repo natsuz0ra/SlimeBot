@@ -13,6 +13,27 @@ import (
 	"slimebot/internal/services/llm"
 )
 
+func TestDefaultOutputOmitsGeminiLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			GenerationConfig map[string]any `json:"generationConfig"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if _, ok := body.GenerationConfig["maxOutputTokens"]; ok || body.GenerationConfig["thinkingConfig"] == nil {
+			t.Errorf("unexpected config: %v", body.GenerationConfig)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeEvent(w, `{"candidates":[{"content":{"parts":[{"text":"done"}]},"finishReason":"STOP"}]}`)
+	}))
+	defer server.Close()
+	cfg := llm.ModelRuntimeConfig{BaseURL: server.URL, Model: "gemini-2.5-flash", APIKey: "test", ThinkingLevel: "low"}
+	if _, err := NewGeminiClient().StreamChatWithTools(t.Context(), cfg, []llm.ChatMessage{{Role: "user", Content: "hi"}}, nil, llm.StreamCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStreamGeminiTextThinkingAndTools(t *testing.T) {
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -60,6 +60,13 @@ func (c *AnthropicClient) StreamChatWithTools(
 	for retries := 0; ; {
 		plan := llmsvc.ResolveThinkingPlan(modelConfig, cache)
 		maxTokens := max(modelConfig.MaxOutputTokens, plan.BudgetTokens+1)
+		if modelConfig.UnboundedOutput {
+			maxTokens = llmsvc.DefaultOutputLimit(modelConfig)
+			if plan.BudgetTokens > 0 {
+				maxTokens = max(maxTokens, modelConfig.MaxOutputTokens, plan.BudgetTokens+8192)
+			}
+			maxTokens = min(maxTokens, modelConfig.ContextSize-1)
+		}
 		if maxTokens >= modelConfig.ContextSize {
 			return nil, fmt.Errorf("Anthropic output budget %d exceeds context window %d", maxTokens, modelConfig.ContextSize)
 		}

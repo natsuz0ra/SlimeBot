@@ -245,7 +245,7 @@ func (s *LearningService) requestLearning(ctx context.Context, model llmsvc.Mode
 	config := model
 	config.Purpose = "skill_learning"
 	config.ThinkingLevel = "off"
-	config.MaxOutputTokens = outputTokens
+	config.SetOutputLimit(outputTokens)
 	budget, err := contextsvc.RequestBudget(config)
 	if err != nil {
 		return "", err

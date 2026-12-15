@@ -24,12 +24,19 @@ type ModelRuntimeConfig struct {
 	Temperature float64
 	// ThinkingLevel is a canonical effort preference. Empty uses off.
 	ThinkingLevel string
-	// MaxOutputTokens is resolved once and shared with context budgeting.
+	// MaxOutputTokens is an explicit limit or, with UnboundedOutput, a context reserve.
 	MaxOutputTokens int
+	UnboundedOutput bool
 	// VisionDisabled turns image attachments into text metadata for models that cannot read images.
 	// The zero value keeps images inline, so configs without an explicit choice still send them.
 	VisionDisabled bool
-	Purpose         string
+	Purpose        string
+}
+
+// SetOutputLimit replaces any default reserve inherited from a parent request.
+func (c *ModelRuntimeConfig) SetOutputLimit(tokens int) {
+	c.MaxOutputTokens = tokens
+	c.UnboundedOutput = false
 }
 
 // ThinkingCapability describes the reasoning controls available for a saved model.

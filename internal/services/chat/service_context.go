@@ -421,7 +421,7 @@ func (s *ChatService) applyContextCompression(snapshot domain.ContextSnapshot, m
 	if snapshot.Head.LastConfigID == modelConfig.ConfigID && snapshot.Head.LastModel == modelConfig.Model && snapshot.Head.LastWindow == modelConfig.ContextSize && snapshot.Head.LastToolsJSON != "" {
 		if json.Unmarshal([]byte(snapshot.Head.LastToolsJSON), &result.meterTools) == nil {
 			cfg := modelConfig
-			cfg.MaxOutputTokens = snapshot.Head.LastOutputReserve
+			cfg.SetOutputLimit(snapshot.Head.LastOutputReserve)
 			result.meterConfig = &cfg
 		}
 	}

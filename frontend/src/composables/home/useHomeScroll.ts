@@ -37,6 +37,9 @@ export function useHomeScroll(options: {
   let lastScrollWasDown = false
   let scrollQueued = false
   let scrollQueuedForce = false
+  let programmaticJumpTarget: HTMLElement | null = null
+  let programmaticJumpUntil = 0
+  let programmaticJumpCleanup: (() => void) | null = null
 
   const showScrollToBottom = computed(() => !isEmptySession.value && (!autoStickToBottom.value || store.hasNewerHistory))
 
@@ -86,6 +89,13 @@ export function useHomeScroll(options: {
       prependSettleFrame = null
     }
     prependAnchor = null
+  }
+
+  function clearProgrammaticJump() {
+    programmaticJumpTarget = null
+    programmaticJumpUntil = 0
+    programmaticJumpCleanup?.()
+    programmaticJumpCleanup = null
   }
 
   function findVisibleMessageAnchor(el: HTMLElement): { el: HTMLElement; topOffset: number } | null {
@@ -220,6 +230,7 @@ export function useHomeScroll(options: {
     if (store.hasNewerHistory && store.currentSessionId) await store.selectSession(store.currentSessionId)
     store.focusedMessageId = ''
     clearPrependAnchor()
+    clearProgrammaticJump()
     await nextTick()
     scrollMessagesToBottom(true)
   }
@@ -227,12 +238,68 @@ export function useHomeScroll(options: {
   function jumpToMessage(target: HTMLElement, smooth = false) {
     const el = messagesRef.value
     if (!el?.contains(target)) return
+    olderHistoryBurst = undefined
     clearPrependAnchor()
+    clearProgrammaticJump()
+    scrollQueued = false
+    scrollQueuedForce = false
     autoStickToBottom.value = false
-    const offset = target.getBoundingClientRect().top - el.getBoundingClientRect().top
-    const behavior = smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant'
-    el.scrollTo({ top: el.scrollTop + offset - 24, behavior })
+
+    const computeTargetTop = () => {
+      const offset = target.getBoundingClientRect().top - el.getBoundingClientRect().top
+      const maxTop = Math.max(0, el.scrollHeight - el.clientHeight)
+      return Math.min(maxTop, Math.max(0, el.scrollTop + offset - 24))
+    }
+
+    const reducedMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const useSmooth = smooth && !reducedMotion
+    programmaticJumpTarget = target
+    programmaticJumpUntil = performance.now() + (useSmooth ? 1200 : 160)
+
+    el.scrollTo({ top: computeTargetTop(), behavior: useSmooth ? 'smooth' : 'instant' })
     previousGeometry = geometry(el)
+
+    let settled = false
+    const settle = () => {
+      if (settled) return
+      settled = true
+      if (programmaticJumpTarget !== target || !el.contains(target)) {
+        clearProgrammaticJump()
+        return
+      }
+      const correctedTop = computeTargetTop()
+      const drift = Math.abs(correctedTop - el.scrollTop)
+      clearProgrammaticJump()
+      if (drift > 16) {
+        programmaticJumpUntil = performance.now() + (useSmooth ? 600 : 120)
+        el.scrollTo({ top: correctedTop, behavior: useSmooth ? 'smooth' : 'instant' })
+        previousGeometry = geometry(el)
+      }
+    }
+
+    if (useSmooth) {
+      let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(settle, 240)
+      const maxTimer = setTimeout(settle, 2500)
+      const onScroll = () => {
+        if (programmaticJumpTarget !== target) return
+        programmaticJumpUntil = Math.max(programmaticJumpUntil, performance.now() + 260)
+        if (idleTimer !== null) clearTimeout(idleTimer)
+        idleTimer = setTimeout(settle, 180)
+      }
+      const onScrollEnd = () => settle()
+      el.addEventListener('scroll', onScroll, { passive: true })
+      el.addEventListener('scrollend', onScrollEnd, { once: true })
+      programmaticJumpCleanup = () => {
+        if (idleTimer !== null) clearTimeout(idleTimer)
+        clearTimeout(maxTimer)
+        el.removeEventListener('scroll', onScroll)
+        el.removeEventListener('scrollend', onScrollEnd)
+      }
+    } else {
+      const frame = requestAnimationFrame(settle)
+      programmaticJumpCleanup = () => cancelAnimationFrame(frame)
+    }
   }
 
   function resetOlderHistoryScroll(el: HTMLElement | null) {
@@ -283,7 +350,7 @@ export function useHomeScroll(options: {
       prevScrollAt = now
       lastScrollWasDown = upwardDistance < 0
     }
-    if (prependAnchor) return
+    if (prependAnchor || now <= programmaticJumpUntil) return
     if (shouldPrefetchOlderHistory(el.scrollTop, el.clientHeight, upwardDistance)) {
       const pageSize = getOlderHistoryPageSize(upwardDistance, scrollInterval, now - lastOlderLoadAt)
       void loadOlderHistory(el, pageSize)
@@ -310,6 +377,7 @@ export function useHomeScroll(options: {
     const recordInput = (target: EventTarget | null, up: boolean) => {
       if (innerScrollerHandles(target, el, up)) return
       clearPrependAnchor()
+      clearProgrammaticJump()
       scrollInputUntil = Math.max(scrollInputUntil, performance.now() + 180)
       if (up && el.scrollTop > 1) autoStickToBottom.value = false
       if (!up && !store.hasNewerHistory && !isFollowingLatest() && isChatAtBottom(geometry(el))) {
@@ -337,6 +405,7 @@ export function useHomeScroll(options: {
     let scrollbarPointer: number | undefined
     const onPointerDown = (event: PointerEvent) => {
       if (prependAnchor) clearPrependAnchor()
+      clearProgrammaticJump()
       if (event.button !== 0 || event.target !== el || el.scrollHeight <= el.clientHeight) return
       const rect = el.getBoundingClientRect()
       const scrollbarWidth = Math.max(12, el.offsetWidth - el.clientWidth)
@@ -387,6 +456,7 @@ export function useHomeScroll(options: {
     messagesResizeObserver?.disconnect()
     messagesResizeObserver = null
     clearPrependAnchor()
+    clearProgrammaticJump()
     resetOlderHistoryScroll(el)
     if (el) {
       onCleanup(bindMessageScrollInput(el))
@@ -419,6 +489,7 @@ export function useHomeScroll(options: {
     () => store.currentSessionId,
     () => {
       clearPrependAnchor()
+      clearProgrammaticJump()
       autoStickToBottom.value = !store.focusedMessageId && !store.hasNewerHistory
       resetOlderHistoryScroll(messagesRef.value)
       queueScrollMessagesToBottom(true)
@@ -504,6 +575,7 @@ export function useHomeScroll(options: {
     window.removeEventListener('resize', onWindowResizeForSidebarPageSize)
     olderHistoryBurst = undefined
     clearPrependAnchor()
+    clearProgrammaticJump()
     messagesResizeObserver?.disconnect()
     messagesResizeObserver = null
     unbindScrollFade(messagesRef.value)

@@ -1300,6 +1300,16 @@ onUnmounted(() => {
   background: var(--glass-composer);
   backdrop-filter: blur(20px) saturate(125%);
   box-shadow: var(--glass-rim), 0 4px 14px rgb(0 0 0 / 6%);
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.input-container.glass-card:focus-within {
+  border-color: var(--sb-brand);
+  box-shadow: var(--glass-rim), 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-12), 0 4px 14px rgb(0 0 0 / 6%);
+}
+
+:global(.dark) .input-container.glass-card:focus-within {
+  box-shadow: var(--glass-rim), 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-18), 0 4px 14px rgb(0 0 0 / 6%);
 }
 
 .composer-textarea-wrap {

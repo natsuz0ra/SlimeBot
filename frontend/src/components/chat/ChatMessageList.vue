@@ -240,18 +240,42 @@ function highlightMessage(target: HTMLElement, smooth = false) {
   emit('jumpToMessage', target, smooth)
 }
 
+function waitForOlderHistoryIdle() {
+  if (!store.loadingOlderHistory) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    const stop = watch(() => store.loadingOlderHistory, (loading) => {
+      if (!loading) {
+        stop()
+        resolve()
+      }
+    }, { flush: 'sync' })
+  })
+}
+
 async function jumpToMessageById(id: string) {
   const jump = Symbol()
   replyJump = jump
+  let loadedOlder = false
   try {
     while (replyJump === jump) {
       const target = Array.from(content.value?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])
         .find(el => el.dataset.messageId === id || el.dataset.persistedMessageId === id)
       if (target) {
+        if (loadedOlder) {
+          await nextTick()
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+          if (replyJump !== jump) return
+        }
         highlightMessage(target, true)
         return
       }
+      if (store.loadingOlderHistory) {
+        await waitForOlderHistoryIdle()
+        await nextTick()
+        continue
+      }
       if (!store.hasMoreHistory || !await store.loadOlderMessages(50)) return
+      loadedOlder = true
       await nextTick()
     }
   } catch {
@@ -405,16 +429,26 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 .skill-activity-button { cursor: pointer; }
 .skill-activity-button svg, .context-compaction-label svg { flex-shrink: 0; }
 .skill-activity-button:hover, .skill-activity-button:focus-visible { color: var(--sb-brand); }
-.message-anchor { scroll-margin-block: 24px; border-radius: 14px; transition: box-shadow 200ms ease, background-color 200ms ease; }
-.steering-message { padding-block: 4px 18px; padding-inline: 4px; }
-.search-message-focus {
-  padding: 10px 14px;
-  margin: -10px -14px;
+.message-anchor {
+  position: relative;
+  scroll-margin-block: 24px;
+}
+.message-anchor::after {
+  content: '';
+  position: absolute;
+  inset: -10px -12px;
   border-radius: 16px;
+  pointer-events: none;
   background: var(--primary-alpha-04);
   box-shadow: 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-12);
+  opacity: 0;
+  transition: opacity 260ms ease;
 }
-:global(.dark) .search-message-focus {
+.message-anchor.search-message-focus::after {
+  opacity: 1;
+}
+.steering-message { padding-block: 4px 18px; padding-inline: 4px; }
+:global(.dark) .message-anchor::after {
   box-shadow: 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-18);
 }
 .search-latest-link { align-self: center; color: var(--sb-brand); font-size: 13px; padding: 8px 16px; border-radius: 999px; background: var(--primary-alpha-10); cursor: pointer; }

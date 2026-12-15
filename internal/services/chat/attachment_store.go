@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -135,6 +136,36 @@ func (s *ChatUploadService) ReadPersisted(sessionID, hash, name string) ([]byte,
 		return nil, ErrAttachmentUnavailable
 	}
 	return data, nil
+}
+
+// CopyRetainedAttachments copies only the bytes referenced by the fork's history.
+func (s *ChatUploadService) CopyRetainedAttachments(ctx context.Context, sourceID, forkID string, attachments []domain.MessageAttachment) error {
+	copied := make(map[string]bool, len(attachments))
+	for _, attachment := range attachments {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		target, err := s.persistedPath(forkID, attachment.ContentHash, attachment.Name)
+		if err != nil || copied[target] {
+			continue
+		}
+		data, err := s.ReadPersisted(sourceID, attachment.ContentHash, attachment.Name)
+		if errors.Is(err, ErrAttachmentUnavailable) {
+			// Older messages may already point to unavailable files.
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, data, 0o600); err != nil {
+			return err
+		}
+		copied[target] = true
+	}
+	return nil
 }
 
 // RemovePersisted deletes one retained file and prunes its now-empty hash directory.

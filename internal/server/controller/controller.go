@@ -31,6 +31,7 @@ type sessionService interface {
 	Search(ctx context.Context, query, scope string, limit, offset int) (sessionsvc.SearchResult, error)
 	List(ctx context.Context, limit int, offset int, query string) (sessionsvc.ListResult, error)
 	Create(ctx context.Context, name string, workingDirectory ...string) (*domain.Session, error)
+	Fork(ctx context.Context, sourceSessionID, upToMessageID, name string) (*domain.Session, error)
 	RenameByUser(ctx context.Context, id, name string) error
 	Delete(ctx context.Context, id string) error
 	RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*domain.Message, error)
@@ -101,6 +102,7 @@ type skillRuntimeService interface {
 type chatUploadService interface {
 	SaveFiles(sessionID string, files []*multipart.FileHeader) ([]chatsvc.UploadedAttachment, error)
 	ReadPersisted(sessionID, contentHash, name string) ([]byte, error)
+	CopyRetainedAttachments(ctx context.Context, sourceID, forkID string, attachments []domain.MessageAttachment) error
 	PurgeSession(sessionID string) error
 	SweepSession(sessionID string, referenced []domain.MessageAttachment) error
 }

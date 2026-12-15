@@ -122,6 +122,10 @@ func (s sessionServiceStub) Create(ctx context.Context, name string, workingDire
 	return nil, nil
 }
 
+func (s sessionServiceStub) Fork(context.Context, string, string, string) (*domain.Session, error) {
+	return nil, apperrors.ErrNotFound
+}
+
 func (s sessionServiceStub) RenameByUser(ctx context.Context, id, name string) error {
 	return nil
 }

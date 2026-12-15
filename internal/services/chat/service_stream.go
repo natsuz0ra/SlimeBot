@@ -529,9 +529,10 @@ func (s *ChatService) finalizeChatTurn(ctx context.Context, turn *chatTurn, resu
 
 	assistant := completed.AssistantMessage
 	streamResult := &ChatStreamResult{
-		Answer:            assistant.Content,
-		IsInterrupted:     assistant.IsInterrupted,
-		IsStopPlaceholder: assistant.IsStopPlaceholder,
+		AssistantMessageID: assistant.ID,
+		Answer:             assistant.Content,
+		IsInterrupted:      assistant.IsInterrupted,
+		IsStopPlaceholder:  assistant.IsStopPlaceholder,
 	}
 	defer func() {
 		if pushErr := turn.sink.failure(); pushErr != nil {

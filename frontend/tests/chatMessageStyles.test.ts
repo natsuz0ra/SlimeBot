@@ -37,19 +37,15 @@ test('loaded history jumps expire locally and unloaded jumps still request a fet
   assert.doesNotMatch(listSource, /store\.focusedMessageId\s*=/)
 })
 
-test('message timestamps place collapse-bar times on the bar and keep bottom timestamps outside layout flow', () => {
+test('completed assistant message metadata belongs to the reply layout', () => {
   assert.match(itemSource, /class="user-message-actions"[^>]*>\s*<time v-if="messageTime" class="message-timestamp" :datetime="item\.createdAt" v-tooltip="messageTime\.full"/)
   assert.match(itemSource, /\.assistant-message-item\s*\{\s*margin-bottom:\s*8px;\s*\}/)
   assert.match(itemSource, /\.user-message-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 5px\);/)
   assert.match(assistantBodySource, /class="reply-collapse-bar"[\s\S]*?<time[\s\S]*?class="reply-collapse-timestamp"[\s\S]*?:datetime="item\.createdAt"[\s\S]*?v-tooltip="messageTime\.full"/)
   assert.match(assistantBodySource, /\.reply-collapse-timestamp\s*\{[^}]*margin-left:\s*auto;[^}]*opacity:\s*0;/)
-  assert.match(assistantBodySource, /const timestampVisibility = computed\(\(\) => getReplyTimestampVisibility\(renderedRows\.value, \{\s*showCollapseBar: showCollapseBar\.value,\s*hasMessageTime: Boolean\(messageTime\.value\),\s*isEmptyPlaceholder: ctx\.isEmptyPlaceholder\(props\.item\.id\),\s*\}\)\)/)
   assert.match(assistantBodySource, /v-if="timestampVisibility\.showCollapseBarTimestamp && messageTime"[\s\S]*?class="reply-collapse-timestamp"/)
-  assert.match(assistantBodySource, /v-if="timestampVisibility\.showBottomTimestamp && messageTime" class="assistant-message-meta"/)
-  assert.match(assistantBodySource, /\.assistant-message-meta\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 6px\);[^}]*opacity:\s*0;/)
-  assert.match(assistantBodySource, /\.assistant-reply-body:hover \.reply-collapse-timestamp,\s*\.assistant-reply-body:focus-within \.reply-collapse-timestamp\s*\{\s*opacity:\s*1;/)
-  assert.match(assistantBodySource, /\.assistant-reply-body:hover \.assistant-message-meta,\s*\.assistant-reply-body:focus-within \.assistant-message-meta\s*\{\s*opacity:\s*1;/)
-  assert.match(assistantBodySource, /@media \(hover: none\), \(pointer: coarse\)\s*\{[\s\S]*?\.reply-collapse-timestamp,\s*\.assistant-message-meta\s*\{\s*opacity:\s*0\.72;/)
+  assert.match(assistantBodySource, /class="assistant-message-meta"[\s\S]*?class="assistant-message-actions"[\s\S]*?class="assistant-message-timestamp"/)
+  assert.match(assistantBodySource, /\.assistant-message-meta\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;/)
 })
 
 test('user message timestamps and icon buttons share a centered 16px row', () => {

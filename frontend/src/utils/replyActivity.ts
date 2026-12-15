@@ -118,14 +118,15 @@ export function getReplyRows(
 
 export function getReplyTimestampVisibility(
   rows: readonly { alwaysVisible: boolean }[],
-  { showCollapseBar, hasMessageTime, isEmptyPlaceholder }: {
+  { showCollapseBar, hasMessageTime, isEmptyPlaceholder, isStreaming = false }: {
     showCollapseBar: boolean
     hasMessageTime: boolean
     isEmptyPlaceholder: boolean
+    isStreaming?: boolean
   },
 ) {
   const hasPersistentRows = rows.some(row => row.alwaysVisible)
-  const showCollapseBarTimestamp = showCollapseBar && !hasPersistentRows && hasMessageTime
+  const showCollapseBarTimestamp = isStreaming && showCollapseBar && !hasPersistentRows && hasMessageTime
   const showBottomTimestamp = !showCollapseBarTimestamp && hasMessageTime && !isEmptyPlaceholder
   return { showCollapseBarTimestamp, showBottomTimestamp }
 }

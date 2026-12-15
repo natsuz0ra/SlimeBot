@@ -234,7 +234,12 @@ test('steering anchors an existing user bubble when applied and survives the fin
   const expected = ['text', 'steering', 'text']
   assert.deepEqual(state.replyBatches[0]!.timeline.map(entry => entry.kind), expected)
   const finalTextId = state.replyBatches[0]!.timeline.at(-1)?.id
-  reduce({ type: 'done', sessionId, answer: 'Earlier progress.\n<!-- STEERING:steered-1 -->\nThe tests passed.' })
+  const liveAssistantId = state.replyBatches[0]!.assistantMessageId
+  reduce({
+    type: 'done', sessionId, answer: 'Earlier progress.\n<!-- STEERING:steered-1 -->\nThe tests passed.',
+    meta: { assistantMessageId: 'saved-assistant' },
+  })
+  assert.equal(state.messages.find(message => message.id === liveAssistantId)?.persistedId, 'saved-assistant')
   assert.deepEqual(state.replyBatches[0]!.timeline.map(entry => entry.kind), expected)
   assert.equal(state.replyBatches[0]!.timeline.at(-1)?.id, finalTextId)
   assert.equal(state.messages.filter(message => message.id === 'steered-1').length, 1)

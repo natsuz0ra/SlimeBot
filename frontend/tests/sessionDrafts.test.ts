@@ -99,6 +99,27 @@ test('drafts persist their text, prune deleted sessions and never expose the new
   assert.deepEqual(JSON.parse(storage.getItem(SESSION_DRAFTS_STORAGE_KEY) || '{}'), { [NEW_SESSION_DRAFT_ID]: 'new chat text' })
 })
 
+test('reply and quote references follow their session and stay out of local storage', () => {
+  const { storage, drafts } = setup()
+  const reply = { kind: 'reply', messageId: 'first', content: 'Full answer', preview: 'Full answer' } as const
+  const quote = { kind: 'quote', messageId: 'second', content: 'Selected words', preview: 'Selected words' } as const
+  drafts.switchTo('a')
+  drafts.setReplyReference(reply)
+  drafts.switchTo('b')
+  assert.equal(drafts.replyReference.value, null)
+  assert.deepEqual(drafts.draftSessionIds.value, ['a'])
+  drafts.setReplyReference(quote)
+  drafts.switchTo('a')
+  assert.deepEqual(drafts.replyReference.value, reply)
+  assert.deepEqual(drafts.draftSessionIds.value, ['b'])
+  assert.equal(storage.getItem(SESSION_DRAFTS_STORAGE_KEY), '{}')
+  drafts.clear('a')
+  assert.equal(drafts.replyReference.value, null)
+  drafts.prune(['a'])
+  drafts.switchTo('b')
+  assert.equal(drafts.replyReference.value, null)
+})
+
 test('stored text drafts are restored on the next page load without a marker until the session is left', () => {
   const storage = memoryStorage()
   storage.setItem(SESSION_DRAFTS_STORAGE_KEY, JSON.stringify({ a: 'from last time', b: '   ', c: 7 }))

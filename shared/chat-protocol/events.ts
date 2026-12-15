@@ -98,6 +98,7 @@ const eventShapes = {
     resetStream: optional(boolean), discardTextUtf16: optional(positiveInteger), discardThinking: optional(boolean),
   },
   done: {
+    assistantMessageId: optional(id),
     answer: optional(string), isInterrupted: optional(boolean), isStopPlaceholder: optional(boolean),
     planId: optional(string), planBody: optional(string), narration: optional(string),
     finishedAt: optional(string), durationMs: optional(number), skillLearning: optional(skillLearning),

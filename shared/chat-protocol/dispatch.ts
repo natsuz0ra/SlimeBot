@@ -4,6 +4,7 @@ export type { BackgroundTaskData, RuntimeTodoItem, RuntimeTodoStatus, SkillLearn
 
 export type ChatStartData = { startedAt?: string; turnId?: string; background?: boolean }
 export type ChatDoneData = {
+  assistantMessageId?: string
   isInterrupted?: boolean
   isStopPlaceholder?: boolean
   planId?: string
@@ -411,6 +412,7 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
       break
     case 'done':
       handlers.onDone?.(sid, data.answer, {
+        ...(data.assistantMessageId ? { assistantMessageId: data.assistantMessageId } : {}),
         isInterrupted: data.isInterrupted, isStopPlaceholder: data.isStopPlaceholder,
         planId: data.planId, planBody: data.planBody, narration: data.narration,
         finishedAt: data.finishedAt, durationMs: data.durationMs, skillLearning: data.skillLearning,

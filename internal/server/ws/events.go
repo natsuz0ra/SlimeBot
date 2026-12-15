@@ -62,15 +62,16 @@ type wsModelRetry struct {
 
 type wsDone struct {
 	wsSessionEvent
-	FinishedAt        string                       `json:"finishedAt"`
-	DurationMs        int64                        `json:"durationMs"`
-	Answer            *string                      `json:"answer,omitempty"`
-	IsInterrupted     *bool                        `json:"isInterrupted,omitempty"`
-	IsStopPlaceholder *bool                        `json:"isStopPlaceholder,omitempty"`
-	PlanID            string                       `json:"planId,omitempty"`
-	PlanBody          *string                      `json:"planBody,omitempty"`
-	Narration         *string                      `json:"narration,omitempty"`
-	SkillLearning     *chatsvc.SkillLearningNotice `json:"skillLearning,omitempty"`
+	AssistantMessageID string                       `json:"assistantMessageId,omitempty"`
+	FinishedAt         string                       `json:"finishedAt"`
+	DurationMs         int64                        `json:"durationMs"`
+	Answer             *string                      `json:"answer,omitempty"`
+	IsInterrupted      *bool                        `json:"isInterrupted,omitempty"`
+	IsStopPlaceholder  *bool                        `json:"isStopPlaceholder,omitempty"`
+	PlanID             string                       `json:"planId,omitempty"`
+	PlanBody           *string                      `json:"planBody,omitempty"`
+	Narration          *string                      `json:"narration,omitempty"`
+	SkillLearning      *chatsvc.SkillLearningNotice `json:"skillLearning,omitempty"`
 }
 
 type wsMessageEdited struct {
@@ -317,6 +318,7 @@ func buildChatDonePayload(sessionID string, result *chatsvc.ChatStreamResult, re
 	if result == nil {
 		return event
 	}
+	event.AssistantMessageID = result.AssistantMessageID
 	event.Answer = new(result.Answer)
 	event.IsInterrupted = new(result.IsInterrupted)
 	event.IsStopPlaceholder = new(result.IsStopPlaceholder)

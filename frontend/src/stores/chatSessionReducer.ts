@@ -307,6 +307,7 @@ function reduceDone(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { 
     finalizeOpenReplyRuntimeState(batch, 'Execution cancelled.', finishedAt)
     const assistant = cloneMessage(next, batch.assistantMessageId)
     if (assistant) {
+      if (event.meta?.assistantMessageId) assistant.persistedId = event.meta.assistantMessageId
       assistant.isInterrupted = !!event.meta?.isInterrupted
       assistant.isStopPlaceholder = !!event.meta?.isStopPlaceholder
     }

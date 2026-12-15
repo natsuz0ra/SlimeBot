@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"slimebot/internal/apperrors"
 	"slimebot/internal/domain"
 )
 
@@ -94,6 +95,40 @@ func TestCreateStoresValidatedWorkingDirectory(t *testing.T) {
 	}
 	if _, err := service.Create(context.Background(), "invalid", "relative/path"); !errors.Is(err, ErrInvalidWorkingDirectory) {
 		t.Fatalf("expected invalid working directory, got %v", err)
+	}
+}
+
+type forkStoreStub struct {
+	domain.SessionStore
+	fork func(context.Context, string, string, string) (*domain.Session, error)
+}
+
+func (s forkStoreStub) ForkSession(ctx context.Context, id, messageID, name string) (*domain.Session, error) {
+	return s.fork(ctx, id, messageID, name)
+}
+
+func (*storeStub) ForkSession(context.Context, string, string, string) (*domain.Session, error) {
+	return nil, apperrors.ErrNotFound
+}
+
+func TestForkPassesRequestAndResultThroughStore(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	created := &domain.Session{ID: "fork"}
+	service := NewSessionService(forkStoreStub{fork: func(got context.Context, id, messageID, name string) (*domain.Session, error) {
+		if got != ctx || id != "source" || name != "My fork" {
+			t.Fatalf("unexpected fork request: %v %q %q %q", got, id, messageID, name)
+		}
+		if messageID != "cutoff" {
+			return nil, apperrors.ErrNotFound
+		}
+		return created, nil
+	}})
+	if got, err := service.Fork(ctx, "source", "cutoff", "My fork"); got != created || err != nil {
+		t.Fatalf("fork = %+v, %v", got, err)
+	}
+	if got, err := service.Fork(ctx, "source", "missing", "My fork"); got != nil || !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("missing cutoff = %+v, %v", got, err)
 	}
 }
 

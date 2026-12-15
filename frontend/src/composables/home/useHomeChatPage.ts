@@ -164,6 +164,8 @@ export function useHomeChatPage() {
     removeSession: sessionActions.removeSession,
     confirmDeleteSession: sessionActions.confirmDeleteSession,
     pickSession: sessionActions.pickSession,
+    forkSession: sessionActions.forkSession,
+    forkingSession: sessionActions.forkingSession,
     pickSearchResult: sessionActions.pickSearchResult,
     createSession: sessionActions.createSession,
     renameFromFloatingMenu: sessionActions.renameFromFloatingMenu,
@@ -172,6 +174,8 @@ export function useHomeChatPage() {
 
   const composer = reactive({
     inputValue: uiState.inputValue,
+    replyReference: sessionActions.replyReference,
+    setReplyReference: sessionActions.setReplyReference,
     pendingFiles: uiState.pendingFiles,
     promptSuggestion: computed(() => store.promptSuggestion),
     clearPromptSuggestion: store.clearPromptSuggestion,

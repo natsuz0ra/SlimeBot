@@ -2,11 +2,12 @@
 import { computed, nextTick, onMounted, onUnmounted, proxyRefs, ref, useId, watch } from 'vue'
 import { mdiCheck, mdiClose, mdiMicrophoneOff, mdiMicrophoneOutline, mdiPaperclip } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
-import { ArrowUp } from 'lucide-vue-next'
+import { ArrowUp, Copy, CornerUpLeft, ClipboardPaste, Quote, Scissors, TextSelect, X } from 'lucide-vue-next'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
+import AppContextMenu, { type AppContextMenuItem } from '@/components/ui/AppContextMenu.vue'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import { formatSize } from '@/utils/format'
 import { extractPastedFiles, isImageFile, mergePendingFiles } from '@/utils/chatAttachments'
@@ -49,9 +50,13 @@ import { normalizePromptSuggestion, shouldShowPromptSuggestion } from '@/utils/p
 import { useVoiceInput } from '@/composables/chat/useVoiceInput'
 import { detectMacPlatform } from '@/utils/shortcuts'
 import { formatRecordingDuration, formatVoiceShortcut, insertTranscriptAtCursor, matchesVoiceShortcut, voicePressThreshold, voiceShortcutReleased } from '@/utils/voiceInput'
+import type { ComposerReplyReference } from '@/utils/composerReply'
+import { copyTextToClipboard } from '@/utils/clipboard'
+import { selectElementContents } from '@/utils/messageSelection'
 
 const props = defineProps<{
   modelValue: string
+  replyReference?: ComposerReplyReference | null
   selectedModelId: string
   modelSelectOptions: SelectOption[]
   selectedThinkingLevel: string
@@ -85,6 +90,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
+  clearReplyReference: []
   send: []
   stop: []
   filesChange: [files: File[]]
@@ -104,6 +110,7 @@ const emit = defineEmits<{
 }>()
 
 const editorRef = ref<HTMLDivElement | null>(null)
+const editMenu = ref<{ x: number; y: number; sessionId: string; value: string; start: number; end: number } | null>(null)
 const lastEmittedValue = ref(props.modelValue)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const { t } = useI18n()
@@ -130,6 +137,7 @@ const voiceButtonLabel = computed(() => t(voiceInput.state === 'recording'
   ? 'voiceFinishRecording'
   : voiceUnavailable.value ? 'voiceUnavailable' : 'voiceStartRecording'))
 const isMac = detectMacPlatform()
+const shortcutPrefix = isMac ? '⌘' : 'Ctrl+'
 const voiceShortcut = computed(() => voiceInput.voiceStatus?.enabled === false || !window.slimebotDesktop?.speech
   ? ''
   : voiceInput.voiceStatus?.options?.shortcut ?? 'mod+shift+d')
@@ -645,6 +653,64 @@ function onEditorPaste(event: ClipboardEvent) {
   emitEditorValue()
 }
 
+function openEditorContextMenu(event: MouseEvent) {
+  const editor = editorRef.value
+  if (!editor) return
+  event.preventDefault()
+  const value = serializeComposerNodes(editor)
+  const offsets = getSerializedSelectionOffsets(editor, editor.ownerDocument.getSelection())
+    ?? (lastEditorSelection?.value === value ? lastEditorSelection : { start: value.length, end: value.length })
+  editMenu.value = { x: event.clientX, y: event.clientY, sessionId: props.sessionId, value, start: offsets.start, end: offsets.end }
+}
+
+const editorMenuItems = computed<AppContextMenuItem[]>(() => {
+  const menu = editMenu.value
+  const editor = editorRef.value
+  if (!menu || !editor) return []
+  const { start, end, value, sessionId } = menu
+  const hasSelection = start !== end
+  const replaceSelection = (text: string) => {
+    // A pending clipboard permission prompt can outlive the draft it was opened from.
+    if (props.sessionId !== sessionId || editorRef.value !== editor || serializeComposerNodes(editor) !== value) return
+    editor.focus()
+    replaceSerializedRangeWithText(editor, start, end, text, text.length)
+    emitEditorValue()
+  }
+  const copy = async () => {
+    const copied = await copyTextToClipboard(value.slice(start, end))
+    if (!copied) toast.error(t('messageCopyFailed'))
+    return copied
+  }
+  return [
+    {
+      id: 'cut', label: t('contextMenuCut'), icon: Scissors, shortcut: shortcutPrefix + 'X', disabled: !hasSelection,
+      action: async () => { if (await copy()) replaceSelection('') },
+    },
+    {
+      id: 'copy', label: t('contextMenuCopy'), icon: Copy, shortcut: shortcutPrefix + 'C', disabled: !hasSelection, action: copy,
+    },
+    {
+      id: 'paste', label: t('contextMenuPaste'), icon: ClipboardPaste, shortcut: shortcutPrefix + 'V',
+      action: async () => {
+        try {
+          const text = await navigator.clipboard.readText()
+          if (text) replaceSelection(text)
+        } catch {
+          toast.error(t('contextMenuPasteFailed'))
+        }
+      },
+    },
+    {
+      id: 'select-all', label: t('contextMenuSelectAll'), icon: TextSelect, shortcut: shortcutPrefix + 'A', disabled: !value,
+      action: () => {
+        editor.focus()
+        selectElementContents(editor)
+        syncCaret()
+      },
+    },
+  ]
+})
+
 function focus() {
   editorRef.value?.focus()
   syncCaret()
@@ -679,7 +745,7 @@ function getFileExt(name: string) {
 }
 
 const menuOpen = ref(false)
-defineExpose({ focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences, menuOpen, voiceShortcut })
+defineExpose({ focus, focusInput: focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences, menuOpen, voiceShortcut })
 const menuTriggerRef = ref<HTMLButtonElement | null>(null)
 const modelMenuId = useId()
 const currentModel = computed(() => props.modelSelectOptions.find(option => option.value === props.selectedModelId))
@@ -701,6 +767,7 @@ const modelTriggerTitle = computed(() => [triggerLabels.value.model, triggerLabe
 
 watch([() => props.sessionId, () => props.workingDirectory, () => props.planConfirmationVisible], () => {
   menuOpen.value = false
+  editMenu.value = null
   lastEditorSelection = undefined
   sendAfterDictation.value = false
   shortcutPress = undefined
@@ -733,6 +800,17 @@ onUnmounted(() => {
     :stop-task="stopBackgroundTask"
     :stop-all="stopBackgroundTasks"
   />
+  <div v-if="replyReference" class="composer-reply-reference mb-1.5 flex min-w-0 items-center gap-2 rounded-xl px-3 py-1.5 text-xs">
+    <component :is="replyReference.kind === 'reply' ? CornerUpLeft : Quote" :size="15" class="shrink-0" aria-hidden="true" />
+    <strong class="shrink-0">{{ t(replyReference.kind === 'reply' ? 'composerReplyingTo' : 'composerQuoting') }}</strong>
+    <span class="min-w-0 flex-1 truncate sb-text-muted">{{ replyReference.preview }}</span>
+    <button type="button" class="composer-reply-dismiss grid h-6 w-6 shrink-0 place-items-center rounded-md"
+      :aria-label="t('composerClearReply')" v-tooltip="t('composerClearReply')" @click="emit('clearReplyReference')">
+      <X :size="14" aria-hidden="true" />
+    </button>
+  </div>
+  <AppContextMenu v-if="editMenu" :position="editMenu" :items="editorMenuItems"
+    :label="t('composerEditActions')" @close="editMenu = null" />
   <div class="input-container glass-card focus-ring rounded-xl">
     <FileMentionMenu
       v-if="mention" :id="mentionMenuId" :files="mentionFiles" :active="mentionIndex" :status="t(mentionStatus)"
@@ -810,6 +888,7 @@ onUnmounted(() => {
         :aria-controls="mentionFiles.length ? mentionMenuId : slashMatches.length ? slashMenuId : undefined"
         :aria-activedescendant="mentionFiles.length ? `${mentionMenuId}-${mentionIndex}` : slashMatches.length ? `${slashMenuId}-${slashIndex}` : undefined"
         @paste="onEditorPaste"
+        @contextmenu="openEditorContextMenu"
       />
       <Transition name="prompt-suggestion-fade">
         <div
@@ -1183,6 +1262,22 @@ onUnmounted(() => {
   padding: 3px 7px;
   font-size: 11px;
   white-space: nowrap;
+}
+
+.composer-reply-reference {
+  border: 1px solid var(--input-border);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.composer-reply-dismiss {
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.composer-reply-dismiss:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .input-container.glass-card {

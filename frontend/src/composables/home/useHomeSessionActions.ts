@@ -6,6 +6,7 @@ import { isACPEngine } from '@/utils/acp'
 import { useToast } from '@/composables/useToast'
 import { useChatStore } from '@/stores/chat'
 import { NEW_SESSION_DRAFT_ID, useSessionDrafts } from '@/composables/home/useSessionDrafts'
+import { composeMessageWithReference } from '@/utils/composerReply'
 
 type UiState = {
   drawerOpen: Ref<boolean>
@@ -52,6 +53,7 @@ export function useHomeSessionActions(options: {
   const MESSAGE_PLATFORM_POLLING_INTERVAL_MS = 5000
 
   const drafts = useSessionDrafts({ inputValue: uiState.inputValue, pendingFiles: uiState.pendingFiles })
+  const forkingSession = ref(false)
   const isMessagePlatformSession = computed(() => isMessagePlatformSessionId(store.currentSessionId))
   const currentSession = computed(() => {
     const id = store.currentSessionId
@@ -170,6 +172,27 @@ export function useHomeSessionActions(options: {
     scrollState.scrollMessagesToBottom(true)
   }
 
+  async function forkSession(sessionId: string, upToMessageId?: string) {
+    if (!sessionId || forkingSession.value) return
+    forkingSession.value = true
+    uiState.activeSessionMenu.value = null
+    try {
+      const source = store.sessions.find(item => item.id === sessionId)
+        ?? (currentSession.value?.id === sessionId ? currentSession.value : await sessionAPI.get(sessionId))
+      const forked = await sessionAPI.fork(sessionId, {
+        ...(upToMessageId ? { upToMessageId } : {}),
+        name: t('sessionForkDefaultName', { name: source.name }),
+      })
+      await store.loadSessions(true)
+      await pickSession(forked.id)
+      toast.success(t('sessionForkSuccess'))
+    } catch {
+      toast.error(t('sessionForkFailed'))
+    } finally {
+      forkingSession.value = false
+    }
+  }
+
   async function pickSearchResult(hit: ChatSearchHit) {
     await store.selectSession(hit.sessionId, hit)
     await nextTick()
@@ -187,6 +210,8 @@ export function useHomeSessionActions(options: {
 
   async function sendMessage() {
     if (sendDisabled.value) return
+    const owner = drafts.ownerId.value
+    const content = composeMessageWithReference(uiState.inputValue.value.trim(), drafts.replyReference.value)
     const wasWaiting = store.waiting
     if (!wasWaiting) {
       store.focusedMessageId = ''
@@ -194,7 +219,7 @@ export function useHomeSessionActions(options: {
     }
     let sent = false
     try {
-      sent = await store.sendMessage(uiState.inputValue.value.trim(), modelState.selectedModelId.value, uiState.pendingFiles.value, modelState.thinkingLevel.value, modelState.subagentModelId.value)
+      sent = await store.sendMessage(content, modelState.selectedModelId.value, uiState.pendingFiles.value, modelState.thinkingLevel.value, modelState.subagentModelId.value)
     } catch (error) {
       showError(error instanceof Error ? error.message : t('workspaceInvalid'))
       return
@@ -204,9 +229,12 @@ export function useHomeSessionActions(options: {
       return
     }
     if (!wasWaiting) scrollState.queueScrollMessagesToBottom(true)
-    uiState.inputValue.value = ''
-    uiState.pendingFiles.value = []
-    drafts.clear(drafts.ownerId.value)
+    if (drafts.ownerId.value === owner || owner === NEW_SESSION_DRAFT_ID) {
+      uiState.inputValue.value = ''
+      uiState.pendingFiles.value = []
+      drafts.clear(drafts.ownerId.value)
+    }
+    drafts.clear(owner)
     void store.loadSessions()
   }
 
@@ -246,8 +274,8 @@ export function useHomeSessionActions(options: {
   // The composer always belongs to the session the store is showing; drafts follow that switch.
   watch(() => store.currentSessionId, (id) => drafts.switchTo(id || NEW_SESSION_DRAFT_ID), { immediate: true })
   watch(() => store.sessions.map(session => session.id), (ids) => {
-    drafts.prune(ids)
-  }, { deep: true })
+    if (!store.hasMoreSessions) drafts.prune([...ids, drafts.ownerId.value])
+  }, { flush: 'post' })
 
   onMounted(() => {
     document.addEventListener('visibilitychange', onVisibilityChange)
@@ -305,9 +333,13 @@ export function useHomeSessionActions(options: {
     removeSession,
     confirmDeleteSession,
     pickSession,
+    forkSession,
+    forkingSession,
     pickSearchResult,
     createSession,
     sendMessage,
+    replyReference: drafts.replyReference,
+    setReplyReference: drafts.setReplyReference,
     stopMessage,
     onSelectFiles,
     removePendingFile,

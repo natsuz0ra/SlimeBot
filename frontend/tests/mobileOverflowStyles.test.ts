@@ -33,7 +33,7 @@ test('assistant waiting placeholder centers typing dots with the avatar', () => 
   const itemSource = readFileSync(resolve(projectRoot, 'src/components/chat/ChatMessageItem.vue'), 'utf8')
   const assistantBodySource = readFileSync(resolve(projectRoot, 'src/components/chat/AssistantMessageBody.vue'), 'utf8')
 
-  assert.match(assistantBodySource, /const isTypingPlaceholder = computed\(\(\) => ctx\.isEmptyPlaceholder\(props\.item\.id\) && ctx\.waiting\)/)
+  assert.match(assistantBodySource, /const isTypingPlaceholder = computed\(\(\) => isEmptyPlaceholder\.value && ctx\.waiting\.value\)/)
   assert.match(assistantBodySource, /<div v-if="renderedRows\.length > 0" class="assistant-reply-timeline">/)
   assert.match(assistantBodySource, /<div v-if="modelRetry"[^>]*>[\s\S]*?<\/div>\s*<div v-else-if="isTypingPlaceholder" class="assistant-typing-placeholder">\s*<TypingDots \/>\s*<\/div>/)
   assert.match(assistantBodySource, /\.assistant-typing-placeholder\s*\{[\s\S]*min-height:\s*40px;[\s\S]*display:\s*flex;[\s\S]*align-items:\s*center;/)

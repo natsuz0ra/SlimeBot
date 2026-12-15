@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slimebot/internal/apperrors"
@@ -16,6 +17,208 @@ import (
 func escapeSQLiteLikePattern(s string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return replacer.Replace(s)
+}
+
+func (r *Repository) ForkSession(ctx context.Context, sourceSessionID, upToMessageID, customName string) (*domain.Session, error) {
+	cutoff := strings.TrimSpace(upToMessageID)
+	var fork domain.Session
+	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var source domain.Session
+		if err := tx.Where("id = ? AND kind = ? AND deleted_at IS NULL", sourceSessionID, domain.SessionKindChat).Take(&source).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return apperrors.ErrNotFound
+			}
+			return err
+		}
+		history := tx.Model(&domain.Message{}).Where("session_id = ?", source.ID)
+		contextEntries := tx.Where("scope_id = ?", source.ID)
+		if cutoff != "" {
+			var target domain.Message
+			if err := tx.Select("seq").Where("session_id = ? AND id = ?", source.ID, cutoff).Take(&target).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return apperrors.ErrNotFound
+				}
+				return err
+			}
+			// Raw model steps use the user input's sequence until the reply is saved.
+			// Exclude steps attached to a later reply and those of an unfinished turn.
+			laterMessages := tx.Model(&domain.Message{}).Select("id").Where("session_id = ? AND seq > ?", source.ID, target.Seq)
+			contextEntries = contextEntries.Where("message_seq <= ? AND COALESCE(source_message_id, '') NOT IN (?)", target.Seq, laterMessages).
+				Where("(COALESCE(source_message_id, '') <> '' OR COALESCE(request_id, '') = '')")
+			history = history.Where("seq <= ?", target.Seq)
+		}
+
+		name := strings.TrimSpace(customName)
+		if name == "" {
+			name = source.Name + " (Fork)"
+		}
+		fork = domain.Session{
+			ID: uuid.NewString(), Kind: domain.SessionKindChat, Name: name, IsTitleLocked: true,
+			WorkingDirectory: source.WorkingDirectory, ACPAgentID: source.ACPAgentID,
+		}
+		if err := tx.Create(&fork).Error; err != nil {
+			return err
+		}
+
+		var messages []domain.Message
+		if err := history.Session(&gorm.Session{}).Order("seq asc, id asc").Find(&messages).Error; err != nil {
+			return err
+		}
+		messageIDs := make(map[string]string, len(messages))
+		for i := range messages {
+			message := &messages[i]
+			id := uuid.NewString()
+			messageIDs[message.ID] = id
+			message.ID, message.SessionID = id, fork.ID
+		}
+		if len(messages) > 0 {
+			if err := tx.CreateInBatches(&messages, 100).Error; err != nil {
+				return err
+			}
+			// A subquery keeps long histories within SQLite's bound parameter limit.
+			records := tx.Where("session_id = ? AND assistant_message_id IN (?)", source.ID, history.Select("id"))
+			if err := copyForkReplyRecords(tx, records, fork.ID, messageIDs); err != nil {
+				return err
+			}
+		}
+		if err := copyForkContext(tx, contextEntries, source.ID, fork.ID, messageIDs, cutoff != ""); err != nil {
+			return err
+		}
+
+		if cutoff == "" {
+			var summaries []domain.SessionContextSummary
+			if err := tx.Where("session_id = ?", source.ID).Find(&summaries).Error; err != nil {
+				return err
+			}
+			for i := range summaries {
+				summaries[i].ID, summaries[i].SessionID = uuid.NewString(), fork.ID
+			}
+			if len(summaries) > 0 {
+				return tx.CreateInBatches(&summaries, 100).Error
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &fork, nil
+}
+
+func copyForkReplyRecords(tx, records *gorm.DB, forkID string, messageIDs map[string]string) error {
+	var tools []domain.ToolCallRecord
+	if err := records.Session(&gorm.Session{}).Find(&tools).Error; err != nil {
+		return err
+	}
+	for i := range tools {
+		record := &tools[i]
+		id := messageIDs[*record.AssistantMessageID]
+		record.ID, record.SessionID, record.AssistantMessageID = uuid.NewString(), forkID, &id
+	}
+	if len(tools) > 0 {
+		if err := tx.CreateInBatches(&tools, 100).Error; err != nil {
+			return err
+		}
+	}
+	var thinking []domain.ThinkingRecord
+	if err := records.Find(&thinking).Error; err != nil {
+		return err
+	}
+	for i := range thinking {
+		record := &thinking[i]
+		id := messageIDs[*record.AssistantMessageID]
+		record.ID, record.SessionID, record.AssistantMessageID = uuid.NewString(), forkID, &id
+	}
+	if len(thinking) > 0 {
+		return tx.CreateInBatches(&thinking, 100).Error
+	}
+	return nil
+}
+
+func copyForkContext(tx, query *gorm.DB, sourceID, forkID string, messageIDs map[string]string, partial bool) error {
+	var entries []domain.ContextEntry
+	if err := query.Order("message_seq asc, id asc").Find(&entries).Error; err != nil {
+		return err
+	}
+	sourceIDs := make([]int64, len(entries))
+	var latestUserID int64
+	for i := range entries {
+		entry := &entries[i]
+		if partial {
+			switch entry.SourceKind {
+			case "direct_user", "delegated_task", "human_input":
+				latestUserID = entry.ID
+			case "":
+				if message, err := entry.Message(); err == nil && message.Role == "user" {
+					latestUserID = entry.ID
+				}
+			}
+		}
+		sourceIDs[i], entry.ID, entry.ScopeID = entry.ID, 0, forkID
+		if id, ok := messageIDs[entry.SourceMessageID]; ok {
+			entry.SourceMessageID = id
+		}
+	}
+	if len(entries) > 0 {
+		if err := tx.CreateInBatches(&entries, 100).Error; err != nil {
+			return err
+		}
+	}
+	entryIDs := make(map[int64]int64, len(entries))
+	for i, entry := range entries {
+		entryIDs[sourceIDs[i]] = entry.ID
+	}
+
+	var checkpoints []domain.ContextCheckpoint
+	if err := tx.Where("scope_id = ? AND active = ? AND status = ?", sourceID, true, "committed").Find(&checkpoints).Error; err != nil {
+		return err
+	}
+	copied := checkpoints[:0]
+	for _, checkpoint := range checkpoints {
+		var ids []int64
+		if err := json.Unmarshal([]byte(checkpoint.SourceIDs), &ids); err != nil {
+			return err
+		}
+		// The checkpoint's coverage is stored as entry IDs, so a partial fork
+		// can reuse its summary only when all covered entries were copied.
+		// Keep the fork's newest input verbatim, as required by context projection.
+		fits := len(ids) > 0
+		for i, id := range ids {
+			newID, ok := entryIDs[id]
+			fits = fits && ok && id != latestUserID
+			ids[i] = newID
+		}
+		if !fits {
+			continue
+		}
+		encoded, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		checkpoint.ID, checkpoint.ScopeID = uuid.NewString(), forkID
+		checkpoint.SourceIDs = string(encoded)
+		checkpoint.ParentIDs = "[]" // Superseded parent checkpoints belong to the original scope.
+		checkpoint.HistoryRevision, checkpoint.ProjectionRevision = 1, 1
+		copied = append(copied, checkpoint)
+	}
+	if len(copied) > 0 {
+		if err := tx.CreateInBatches(&copied, 100).Error; err != nil {
+			return err
+		}
+	}
+
+	var sourceHead domain.ContextHead
+	err := tx.Where("scope_id = ?", sourceID).Take(&sourceHead).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Create(&domain.ContextHead{
+		ScopeID: forkID, FrozenPrefixJSON: sourceHead.FrozenPrefixJSON, PrefixMetaJSON: sourceHead.PrefixMetaJSON,
+		HistoryRevision: 1, ProjectionRevision: 1,
+	}).Error
 }
 
 func (r *Repository) ListSessions(ctx context.Context, limit int, offset int, query string) ([]domain.Session, error) {

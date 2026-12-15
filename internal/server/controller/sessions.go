@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 	"slimebot/internal/logging"
@@ -95,6 +96,45 @@ func (h *HTTPController) CreateSession(c WebContext) {
 		}
 		jsonInternalError(c, err)
 		return
+	}
+	c.JSON(http.StatusOK, session)
+}
+
+func (h *HTTPController) ForkSession(c WebContext) {
+	var req struct {
+		UpToMessageID string `json:"upToMessageId"`
+		Name          string `json:"name"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		jsonError(c, http.StatusBadRequest, "Invalid request payload format.")
+		return
+	}
+	ctx, sourceID := c.Request().Context(), c.Param("id")
+	session, err := h.sessions.Fork(ctx, sourceID, req.UpToMessageID, req.Name)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		jsonError(c, http.StatusNotFound, "Session or message not found.")
+		return
+	}
+	if err != nil {
+		jsonInternalError(c, err)
+		return
+	}
+	if h.chatUploads != nil {
+		attachments, err := h.sessions.ListSessionAttachments(ctx, session.ID)
+		if err == nil {
+			err = h.chatUploads.CopyRetainedAttachments(ctx, sourceID, session.ID, attachments)
+		}
+		if err != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if cleanupErr := h.sessions.Delete(cleanup, session.ID); cleanupErr != nil {
+				logging.Warn("fork_session_cleanup_failed", "session", session.ID, "err", cleanupErr)
+			} else if cleanupErr := h.chatUploads.PurgeSession(session.ID); cleanupErr != nil {
+				logging.Warn("fork_attachment_cleanup_failed", "session", session.ID, "err", cleanupErr)
+			}
+			jsonInternalError(c, err)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, session)
 }

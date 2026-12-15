@@ -90,6 +90,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Get("/working-directory/tree", adapt(httpController.WorkspaceTree))
 			api.Get("/working-directory/file", adapt(httpController.WorkspaceFile))
 			api.Get("/sessions/{id}", adapt(httpController.GetSession))
+			api.Post("/sessions/{id}/fork", adapt(httpController.ForkSession))
 			api.Patch("/sessions/{id}/name", adapt(httpController.RenameSession))
 			api.Patch("/sessions/{id}/pin", adapt(httpController.PinSession))
 			api.Get("/sessions/{id}/export", adapt(httpController.ExportSession))

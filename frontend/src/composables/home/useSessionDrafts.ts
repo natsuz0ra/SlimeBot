@@ -1,4 +1,5 @@
 import { computed, reactive, ref, watch, type Ref } from 'vue'
+import type { ComposerReplyReference } from '@/utils/composerReply'
 
 /** Draft bucket for the composer before a session exists. */
 export const NEW_SESSION_DRAFT_ID = '__new__'
@@ -54,6 +55,8 @@ export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFile
     Object.fromEntries(Object.entries(readStoredDrafts()).map(([id, text]) => [id, { text, files: [] }])),
   )
   const ownerId = ref(NEW_SESSION_DRAFT_ID)
+  const references = reactive(new Map<string, ComposerReplyReference>())
+  const replyReference = computed(() => references.get(ownerId.value) ?? null)
   // A draft is only flagged in the sidebar once the user leaves its session, not while they are still typing in it.
   const markedIds = reactive(new Set<string>())
 
@@ -80,6 +83,7 @@ export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFile
   }
 
   function clear(id: string): void {
+    references.delete(id)
     markedIds.delete(id)
     if (!(id in drafts)) return
     delete drafts[id]
@@ -88,16 +92,22 @@ export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFile
 
   function hasDraft(id: string): boolean {
     const draft = drafts[id]
-    return !!draft && isDraftContent(draft.text, draft.files)
+    return references.has(id) || (!!draft && isDraftContent(draft.text, draft.files))
+  }
+
+  function setReplyReference(reference: ComposerReplyReference | null): void {
+    if (reference) references.set(ownerId.value, reference)
+    else references.delete(ownerId.value)
   }
 
   /** Drops drafts of sessions that no longer exist. */
   function prune(validIds: Iterable<string>): void {
     const valid = new Set(validIds)
     let changed = false
-    for (const id of Object.keys(drafts)) {
+    for (const id of new Set([...Object.keys(drafts), ...references.keys()])) {
       if (id === NEW_SESSION_DRAFT_ID || valid.has(id)) continue
       delete drafts[id]
+      references.delete(id)
       markedIds.delete(id)
       changed = true
     }
@@ -109,5 +119,5 @@ export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFile
 
   watch([inputValue, pendingFiles], () => save(ownerId.value), { deep: true })
 
-  return { drafts, ownerId, draftSessionIds, hasDraft, switchTo, clear, prune }
+  return { drafts, ownerId, draftSessionIds, replyReference, setReplyReference, hasDraft, switchTo, clear, prune }
 }

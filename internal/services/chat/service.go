@@ -96,17 +96,18 @@ type chatStreamAccumulator struct {
 
 // ChatStreamResult is the outcome of one chat stream after persistence.
 type ChatStreamResult struct {
-	Answer            string
-	IsInterrupted     bool
-	IsStopPlaceholder bool
-	SummaryUpdated    bool
-	PushFailed        bool
-	PushError         string
-	ExecutionError    string // External ACP failure after partial output was saved.
-	PlanID            string
-	Narration         string // text before the first heading in plan mode
-	PlanBody          string // text from the first heading onwards in plan mode
-	SkillLearning     *SkillLearningNotice
+	AssistantMessageID string
+	Answer             string
+	IsInterrupted      bool
+	IsStopPlaceholder  bool
+	SummaryUpdated     bool
+	PushFailed         bool
+	PushError          string
+	ExecutionError     string // External ACP failure after partial output was saved.
+	PlanID             string
+	Narration          string // text before the first heading in plan mode
+	PlanBody           string // text from the first heading onwards in plan mode
+	SkillLearning      *SkillLearningNotice
 }
 
 // ChatServiceDeps declares the complete chat composition. Store and

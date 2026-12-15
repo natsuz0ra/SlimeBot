@@ -262,6 +262,10 @@ func (s *SessionService) Create(ctx context.Context, name string, workingDirecto
 	return s.store.CreateSession(ctx, trimmed, path)
 }
 
+func (s *SessionService) Fork(ctx context.Context, sourceSessionID, upToMessageID, name string) (*domain.Session, error) {
+	return s.store.ForkSession(ctx, sourceSessionID, upToMessageID, name)
+}
+
 func (s *SessionService) RenameByUser(ctx context.Context, id string, name string) error {
 	return s.store.RenameSessionByUser(ctx, id, strings.TrimSpace(name))
 }

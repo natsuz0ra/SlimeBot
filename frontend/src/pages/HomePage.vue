@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, toRef, watch } from 'v
 import { useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { apiClient } from '@/api/client'
-import { CalendarClock, Download, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2, TriangleAlert, X } from 'lucide-vue-next'
+import { CalendarClock, Download, GitFork, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2, TriangleAlert, X } from 'lucide-vue-next'
 
 import QuestionAnswerDrawer from '@/components/chat/QuestionAnswerDrawer.vue'
 import SecretRequestDrawer from '@/components/chat/SecretRequestDrawer.vue'
@@ -53,6 +53,7 @@ import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/s
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
 import { workspaceAPI, type WorkspaceGitStatus } from '@/api/workspace'
 import type { RailAgentSummary } from '@/utils/cooperative'
+import { buildReplyPreview, cleanAssistantReply, type ComposerReplyReference } from '@/utils/composerReply'
 
 const props = defineProps<{ desktopCloseDialogVisible?: boolean }>()
 const {
@@ -720,7 +721,29 @@ const {
   isEmptySession: toRef(ui, 'isEmptySession'),
 })
 
+function referenceMessage(kind: ComposerReplyReference['kind'], messageId: string, text: string) {
+  const preview = buildReplyPreview(text)
+  if (!store.currentSessionId || sessions.isMessagePlatformSession || !preview) return
+  composer.setReplyReference({ kind, messageId, preview, content: text })
+  void nextTick(() => composerRef.value?.focusInput())
+}
+
 provideChatContext({
+  isMessagePlatformSession: computed(() => sessions.isMessagePlatformSession),
+  forkingSession: computed(() => sessions.forkingSession),
+  forkFromMessage: async (id) => {
+    if (store.currentSessionId) await sessions.forkSession(store.currentSessionId, id)
+  },
+  replyToMessage: message => {
+    if (message.sessionId === store.currentSessionId) {
+      const text = cleanAssistantReply(message.content, tools.getReplyTimeline(message.id))
+      referenceMessage('reply', message.persistedId ?? message.id, text)
+    }
+  },
+  quoteMessageSelection: (id, text) => {
+    const message = store.messages.find(item => item.id === id && item.role === 'assistant')
+    if (message && message.sessionId === store.currentSessionId) referenceMessage('quote', message.persistedId ?? id, text)
+  },
   sendToTerminal,
   openWorkspaceFile,
   openWorkspaceDiff: path => openInspector('diff', path),
@@ -1040,6 +1063,8 @@ onUnmounted(() => {
                 <ChatComposer
                   ref="composerRef"
                   v-model="composer.inputValue"
+                  :reply-reference="composer.replyReference"
+                  @clear-reply-reference="composer.setReplyReference(null)"
                   :selected-model-id="models.selectedModelId"
                   :model-select-options="models.engineSelectOptions"
                   :selected-thinking-level="models.thinkingLevel"
@@ -1136,6 +1161,8 @@ onUnmounted(() => {
               <ChatComposer
                 ref="composerRef"
                 v-model="composer.inputValue"
+                :reply-reference="composer.replyReference"
+                @clear-reply-reference="composer.setReplyReference(null)"
                 :selected-model-id="models.selectedModelId"
                 :model-select-options="models.engineSelectOptions"
                 :selected-thinking-level="models.thinkingLevel"
@@ -1274,6 +1301,14 @@ onUnmounted(() => {
         >
           <Pencil :size="14" :stroke-width="1.75" aria-hidden="true" />
           <span>{{ t('rename') }}</span>
+        </button>
+        <button
+          type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
+          :disabled="sessions.forkingSession"
+          @click="sessions.forkSession(floatingSession.id)"
+        >
+          <GitFork :size="14" :stroke-width="1.75" aria-hidden="true" />
+          {{ t('sessionFork') }}
         </button>
         <button
           type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"

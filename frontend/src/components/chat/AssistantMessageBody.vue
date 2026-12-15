@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Transition, computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertCircle, Loader2 } from 'lucide-vue-next'
+import { AlertCircle, Check, Copy, CornerUpLeft, GitFork, Loader2 } from 'lucide-vue-next'
 import ReplyToolSegment from '@/components/chat/ReplyToolSegment.vue'
 import HtmlRenderCard from '@/components/chat/HtmlRenderCard.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
@@ -20,6 +20,9 @@ import { shouldAutoExpandToolCall } from '@/utils/toolApprovalExpansion'
 import { useChatStore } from '@/stores/chat'
 import { useMarkdownCodeCopy } from '@/composables/chat/useMarkdownCodeCopy'
 import { collectHtmlRenders } from '@/utils/htmlRender'
+import { useToast } from '@/composables/useToast'
+import { copyTextToClipboard } from '@/utils/clipboard'
+import { cleanAssistantReply } from '@/utils/composerReply'
 
 const props = defineProps<{
   item: MessageItem
@@ -28,6 +31,7 @@ const props = defineProps<{
 const ctx = useChatContext()
 const store = useChatStore()
 const { t } = useI18n()
+const toast = useToast()
 const { handleMarkdownClick, handleMarkdownError, sendToTerminal } = useMarkdownCodeCopy()
 const elapsedTick = ref(0)
 let elapsedTimer: ReturnType<typeof setInterval> | undefined
@@ -111,12 +115,34 @@ const pendingApprovalIds = computed(() => fullTimeline.value
   .filter((tool) => tool && tool.status === 'pending' && tool.toolName !== 'ask_questions' && tool.toolName !== 'request_secret')
   .map((tool) => tool!.toolCallId))
 const showBatchApprovalActions = computed(() => pendingApprovalIds.value.length > 1)
-const isTypingPlaceholder = computed(() => ctx.isEmptyPlaceholder(props.item.id) && ctx.waiting)
+const isEmptyPlaceholder = computed(() => ctx.isEmptyPlaceholder(props.item.id))
+const isTypingPlaceholder = computed(() => isEmptyPlaceholder.value && ctx.waiting.value)
+const showMessageActions = computed(() => !isStreaming.value && !isEmptyPlaceholder.value)
+const persistedMessageId = computed(() => {
+  if (!props.item.sessionId) return undefined
+  return props.item.persistedId ?? (typeof props.item.seq === 'number' ? props.item.id : undefined)
+})
+const replyText = computed(() => cleanAssistantReply(props.item.content, ctx.getReplyTimeline(props.item.id)))
+const copied = ref(false)
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+
+async function copyReply() {
+  if (!await copyTextToClipboard(replyText.value)) {
+    toast.error(t('messageCopyFailed'))
+    return
+  }
+  toast.success(t('messageCopySuccess'))
+  copied.value = true
+  clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => { copied.value = false }, 1500)
+}
+
 const messageTime = computed(() => formatMessageTime(props.item.createdAt))
 const timestampVisibility = computed(() => getReplyTimestampVisibility(renderedRows.value, {
   showCollapseBar: showCollapseBar.value,
   hasMessageTime: Boolean(messageTime.value),
-  isEmptyPlaceholder: ctx.isEmptyPlaceholder(props.item.id),
+  isEmptyPlaceholder: isEmptyPlaceholder.value,
+  isStreaming: isStreaming.value,
 }))
 const currentSessionHasPendingPlanConfirmation = computed(() => (
   !!store.pendingPlanConfirmation &&
@@ -173,6 +199,7 @@ watch(
 
 onUnmounted(() => {
   stopElapsedTimer()
+  clearTimeout(copyTimer)
 })
 </script>
 
@@ -301,8 +328,27 @@ onUnmounted(() => {
       <TypingDots />
     </div>
 
-    <div v-if="timestampVisibility.showBottomTimestamp && messageTime" class="assistant-message-meta">
-      <time class="assistant-message-timestamp" :datetime="item.createdAt" v-tooltip="messageTime.full">{{ messageTime.label }}</time>
+    <div v-if="showMessageActions || (timestampVisibility.showBottomTimestamp && messageTime)" class="assistant-message-meta">
+      <div v-if="showMessageActions" class="assistant-message-actions" role="group" :aria-label="t('messageActions')">
+        <button type="button" class="assistant-message-action" :disabled="!replyText"
+          :aria-label="t('copyMessage')" v-tooltip="t('copyMessage')" @click="copyReply">
+          <component :is="copied ? Check : Copy" :size="14" aria-hidden="true" />
+        </button>
+        <button v-if="persistedMessageId && ctx.forkFromMessage && !ctx.forkingSession?.value"
+          type="button" class="assistant-message-action"
+          :aria-label="t('messageForkFromHere')" v-tooltip="t('messageForkFromHere')"
+          @click="ctx.forkFromMessage(persistedMessageId)">
+          <GitFork :size="14" aria-hidden="true" />
+        </button>
+        <button v-if="ctx.replyToMessage && !ctx.isMessagePlatformSession?.value"
+          type="button" class="assistant-message-action" :disabled="!replyText"
+          :aria-label="t('messageReplyAction')" v-tooltip="t('messageReplyAction')"
+          @click="ctx.replyToMessage(item)">
+          <CornerUpLeft :size="14" aria-hidden="true" />
+        </button>
+      </div>
+      <time v-if="timestampVisibility.showBottomTimestamp && messageTime" class="assistant-message-timestamp"
+        :datetime="item.createdAt" v-tooltip="messageTime.full">{{ messageTime.label }}</time>
     </div>
   </div>
 </template>
@@ -467,23 +513,38 @@ onUnmounted(() => {
 }
 
 .assistant-message-meta {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
 }
 
-.assistant-reply-body:hover .assistant-message-meta,
-.assistant-reply-body:focus-within .assistant-message-meta {
-  opacity: 1;
+.assistant-message-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.assistant-message-action {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.assistant-message-action:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.assistant-message-action:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .assistant-message-timestamp {
-  display: block;
-  margin-top: -6px;
-  padding-top: 6px;
   font-size: 11px;
   line-height: 16px;
   color: var(--text-muted);
@@ -493,14 +554,8 @@ onUnmounted(() => {
   letter-spacing: 0.01em;
 }
 
-.assistant-reply-body:hover .assistant-message-timestamp,
-.assistant-reply-body:focus-within .assistant-message-timestamp {
-  pointer-events: auto;
-}
-
 @media (hover: none), (pointer: coarse) {
-  .reply-collapse-timestamp,
-  .assistant-message-meta {
+  .reply-collapse-timestamp {
     opacity: 0.72;
   }
 }

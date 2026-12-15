@@ -31,6 +31,7 @@
   "done": {
     "type": "done",
     "sessionId": "session-1",
+    "assistantMessageId": "assistant-1",
     "answer": "result",
     "isInterrupted": false,
     "isStopPlaceholder": false,

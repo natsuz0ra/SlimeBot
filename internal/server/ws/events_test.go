@@ -52,7 +52,7 @@ func TestChatWSEventsMatchGolden(t *testing.T) {
 	events["stopping"] = wsStopping{wsSessionEvent{"stopping", sid}}
 	capture("chunk", callbacks.OnChunk("hello <world>"))
 	events["done"] = buildChatDonePayload(sid, &chatsvc.ChatStreamResult{
-		Answer: "result", PlanID: "plan-1", PlanBody: "# Plan",
+		AssistantMessageID: "assistant-1", Answer: "result", PlanID: "plan-1", PlanBody: "# Plan",
 		SkillLearning: &chatsvc.SkillLearningNotice{SkillID: "inspect", Status: "completed", Message: "Saved"},
 	}, started, finished)
 	events["done_without_plan"] = buildChatDonePayload(sid, &chatsvc.ChatStreamResult{

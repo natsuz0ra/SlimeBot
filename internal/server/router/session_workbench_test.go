@@ -13,6 +13,7 @@ import (
 	"slimebot/internal/repositories"
 	"slimebot/internal/server/controller"
 	"slimebot/internal/server/ws"
+	chatsvc "slimebot/internal/services/chat"
 	sessionsvc "slimebot/internal/services/session"
 )
 
@@ -90,4 +91,68 @@ func TestSessionWorkbenchRoutes(t *testing.T) {
 		t.Fatalf("filename header: %v, %v", params, err)
 	}
 	request(http.MethodGet, path+"/export?format=xml", "", http.StatusBadRequest)
+}
+
+func TestForkSessionRoute(t *testing.T) {
+	ctx := t.Context()
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "fork_route"))
+	t.Cleanup(func() { _ = repo.Close() })
+	sessions := sessionsvc.NewSessionService(repo)
+	source, err := sessions.Create(ctx, "Source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploads := chatsvc.NewChatUploadService(t.TempDir())
+	staged, err := uploads.RegisterLocalFiles(source.ID, []chatsvc.LocalAttachmentFile{{Name: "note.txt", Data: []byte("notes")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := uploads.Commit(staged); err != nil {
+		t.Fatal(err)
+	}
+	note := staged[0]
+	user, err := repo.AddMessageWithInput(ctx, domain.AddMessageInput{SessionID: source.ID, Role: "user", Content: "Question",
+		Attachments: []domain.MessageAttachment{{ID: note.ID, Name: note.Name, ContentHash: note.ContentHash}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AddMessageWithInput(ctx, domain.AddMessageInput{SessionID: source.ID, Role: "assistant", Content: "Reply"}); err != nil {
+		t.Fatal(err)
+	}
+	h := controller.NewHTTPController(sessions, nil, nil, nil, nil, nil, nil, nil, uploads)
+	handler := New(h, ws.NewController(nil, nil), nil, RouterConfig{Headless: true, CLIToken: "fork-test"})
+	for _, tc := range []struct {
+		name, id, body, forkName string
+		status, messageCount     int
+	}{
+		{"empty body", source.ID, "", "Source (Fork)", http.StatusOK, 2},
+		{"partial", source.ID, `{"upToMessageId":"` + user.ID + `","name":" Branch "}`, "Branch", http.StatusOK, 1},
+		{"missing source", "missing", "", "", http.StatusNotFound, 0},
+		{"missing message", source.ID, `{"upToMessageId":"missing"}`, "", http.StatusNotFound, 0},
+		{"malformed", source.ID, `{"name":`, "", http.StatusBadRequest, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := localRequest(http.MethodPost, "/api/sessions/"+tc.id+"/fork", strings.NewReader(tc.body))
+			req.Header.Set("X-CLI-Token", "fork-test")
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, req)
+			if res.Code != tc.status {
+				t.Fatalf("status = %d, want %d: %s", res.Code, tc.status, res.Body)
+			}
+			if tc.status != http.StatusOK {
+				return
+			}
+			var fork domain.Session
+			if err := json.Unmarshal(res.Body.Bytes(), &fork); err != nil || fork.ID == source.ID || fork.Name != tc.forkName || !fork.IsTitleLocked {
+				t.Fatalf("fork = %+v, %v", fork, err)
+			}
+			history, err := sessions.GetMessageHistory(ctx, fork.ID, 10, nil, nil, nil, nil)
+			if err != nil || len(history.Messages) != tc.messageCount {
+				t.Fatalf("fork messages = %+v, %v", history.Messages, err)
+			}
+			if data, err := uploads.ReadPersisted(fork.ID, note.ContentHash, note.Name); err != nil || string(data) != "notes" {
+				t.Fatalf("fork attachment = %q, %v", data, err)
+			}
+		})
+	}
 }

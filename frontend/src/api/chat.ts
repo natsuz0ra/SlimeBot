@@ -33,6 +33,7 @@ export interface ChatSearchResponse { hits: ChatSearchHit[]; hasMore: boolean }
 
 export interface MessageItem {
   clientSubmissionId?: string
+  persistedId?: string
   id: string
   sessionId: string
   role: 'user' | 'assistant' | 'system'
@@ -250,6 +251,8 @@ export interface SubagentThinkingItem {
 }
 
 export const sessionAPI = {
+  fork: async (id: string, payload?: { upToMessageId?: string; name?: string }): Promise<SessionItem> =>
+    (await apiClient.post<SessionItem>(`/api/sessions/${encodeURIComponent(id)}/fork`, payload)).data,
   getHtmlRender: async (sessionId: string, renderId: string): Promise<string> =>
     (await apiClient.get<string>(`/api/sessions/${encodeURIComponent(sessionId)}/html-renders/${encodeURIComponent(renderId)}`, { responseType: 'text' })).data,
   pin: async (id: string, pinned: boolean) => (await apiClient.patch<SessionItem>(`/api/sessions/${encodeURIComponent(id)}/pin`, { pinned })).data,

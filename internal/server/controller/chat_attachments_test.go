@@ -36,6 +36,10 @@ func (s *chatUploadStub) ReadPersisted(_, contentHash, _ string) ([]byte, error)
 	return data, nil
 }
 
+func (s *chatUploadStub) CopyRetainedAttachments(context.Context, string, string, []domain.MessageAttachment) error {
+	return nil
+}
+
 func (s *chatUploadStub) PurgeSession(sessionID string) error {
 	s.purged = append(s.purged, sessionID)
 	return nil

@@ -1,12 +1,19 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Check, Loader2, Puzzle } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { Check, Copy, Loader2, Puzzle, Quote, TextSelect } from 'lucide-vue-next'
 import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
+import MessageSelectionPopover from '@/components/chat/MessageSelectionPopover.vue'
+import AppContextMenu, { type AppContextMenuItem } from '@/components/ui/AppContextMenu.vue'
+import { useChatContext } from '@/composables/chat/useChatContext'
+import { useToast } from '@/composables/useToast'
 import { useChatStore } from '@/stores/chat'
+import { copyTextToClipboard } from '@/utils/clipboard'
 import { OLDER_HISTORY_SPINNER_GRACE_MS, shouldShowOlderHistorySpinner } from '@/utils/historyPagination'
+import { getAssistantSelection, getMessageSelection, getMessageSelectionTarget, isTextEditingTarget, selectElementContents } from '@/utils/messageSelection'
+import { detectMacPlatform } from '@/utils/shortcuts'
 
 const props = defineProps<{
   messages: MessageItem[]
@@ -21,6 +28,8 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const store = useChatStore()
+const ctx = useChatContext()
+const toast = useToast()
 const emit = defineEmits<{
   scrollToBottom: []
   loadNewer: []
@@ -31,6 +40,46 @@ const emit = defineEmits<{
 
 const scroller = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
+const contextMenu = shallowRef<{ x: number; y: number; items: AppContextMenuItem[] } | null>(null)
+const shortcutPrefix = detectMacPlatform() ? '⌘' : 'Ctrl+'
+const canQuote = computed(() => Boolean(ctx.quoteMessageSelection && !ctx.isMessagePlatformSession?.value))
+
+function quoteMessage(messageId: string, text: string) {
+  ctx.quoteMessageSelection?.(messageId, text)
+}
+
+function openMessageContextMenu(event: MouseEvent) {
+  const root = scroller.value
+  if (!root || isTextEditingTarget(event.target)) return
+  event.preventDefault()
+  const selection = document.getSelection()
+  const selected = getMessageSelection(root, selection)
+  const quote = canQuote.value ? getAssistantSelection(root, selection) : null
+  const target = getMessageSelectionTarget(content.value ?? root, event.target)
+  const items: AppContextMenuItem[] = [{
+    id: 'copy', label: t('contextMenuCopy'), icon: Copy, shortcut: shortcutPrefix + 'C', disabled: !selected,
+    action: async () => {
+      if (selected && !await copyTextToClipboard(selected.text)) toast.error(t('messageCopyFailed'))
+    },
+  }]
+  if (quote) {
+    items.push({
+      id: 'quote', label: t('quoteSelection'), icon: Quote,
+      action: () => {
+        selection?.removeAllRanges()
+        quoteMessage(quote.messageId, quote.text)
+      },
+    })
+  }
+  items.push({
+    id: 'select-all', label: t('contextMenuSelectAll'), icon: TextSelect, shortcut: shortcutPrefix + 'A',
+    action: () => { if (root.contains(target)) selectElementContents(target) },
+  })
+  contextMenu.value = { x: event.clientX, y: event.clientY, items }
+}
+
+watch(() => store.currentSessionId, () => { contextMenu.value = null }, { flush: 'sync' })
+
 const olderHistoryScrollTop = ref(Infinity)
 const olderHistoryGraceElapsed = ref(false)
 const showOlderHistorySpinner = computed(() => shouldShowOlderHistorySpinner(
@@ -214,7 +263,8 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 </script>
 
 <template>
-  <section :ref="setScroller" class="messages-section scroll-area min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6" :class="{ 'has-history-nav': history.length > 1 }">
+  <section :ref="setScroller" class="messages-section scroll-area min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6"
+    :class="{ 'has-history-nav': history.length > 1 }" @contextmenu="openMessageContextMenu">
     <div ref="content" class="chat-messages-body flex min-w-0 flex-col gap-5 max-w-[760px] mx-auto">
       <div
         v-for="{ item, activities } in messageRows"
@@ -260,6 +310,11 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
       <button v-if="hasNewerHistory" type="button" class="search-latest-link" :disabled="loadingNewerMessages" @click="emit('scrollToBottom')">{{ t('chatSearchLatest') }} ↓</button>
     </div>
   </section>
+
+  <MessageSelectionPopover :root="scroller" :disabled="!canQuote || !!contextMenu"
+    :session-id="store.currentSessionId" @quote="quoteMessage" />
+  <AppContextMenu v-if="contextMenu" :position="contextMenu" :items="contextMenu.items"
+    :label="t('messageActions')" @close="contextMenu = null" />
 
   <div
     v-if="showOlderHistorySpinner"

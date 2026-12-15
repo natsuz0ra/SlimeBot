@@ -1063,7 +1063,7 @@ test('editing keeps local history until message_edited confirms the backend prun
   store.disconnectSocket()
 })
 
-test('rolling back an earlier message waits for HTTP and ignores stale history pages', async t => {
+test('rolling back the latest user message waits for HTTP and ignores stale history pages', async t => {
   const store = useChatStore()
   t.after(() => store.disconnectSocket())
   const messages = [
@@ -1071,7 +1071,6 @@ test('rolling back an earlier message waits for HTTP and ignores stale history p
     { id: 'a1', sessionId: 'a', role: 'assistant', content: 'first answer', seq: 2, createdAt: '2026-01-01T00:00:01Z' },
     { id: 'u2', sessionId: 'a', role: 'user', content: 'Review @docs/a.txt', seq: 3, createdAt: '2026-01-01T00:00:02Z' },
     { id: 'a2', sessionId: 'a', role: 'assistant', content: 'answer to prune', seq: 4, createdAt: '2026-01-01T00:00:03Z' },
-    { id: 'u3', sessionId: 'a', role: 'user', content: 'later', seq: 5, createdAt: '2026-01-01T00:00:04Z' },
   ] as const
   type History = import('../src/api/chat').SessionHistoryPayload
   let finishStaleHistory!: (history: History) => void
@@ -1081,17 +1080,17 @@ test('rolling back an earlier message waits for HTTP and ignores stale history p
   const historyNav = t.mock.method(sessionAPI, 'historyNav', async () => messages.filter(item => item.role === 'user'))
   const socket = await select(store, 'a')
   store.focusedMessageId = 'u2'
-  store.hasNewerHistory = true
   store.promptSuggestion = 'discarded suggestion'
   const paging = store.loadNewMessagesForSession('a')
   let finishRollback!: (value: { messageId: string; seq: number; content: string }) => void
   const rollback = t.mock.method(sessionAPI, 'rollbackMessage', () => new Promise(resolve => { finishRollback = resolve }))
 
+  assert.equal(store.isEditableUserMessage(messages[0]), false)
   assert.equal(store.isEditableUserMessage(messages[2]), true)
   const editing = store.rollbackMessageForEdit('u2')
   assert.equal(store.rollingBackMessage, true)
   assert.deepEqual(store.messages.map(item => item.id), messages.map(item => item.id))
-  assert.equal(await store.rollbackMessageForEdit('u3'), null)
+  assert.equal(await store.rollbackMessageForEdit('u1'), null)
   assert.equal(await store.sendMessage('concurrent message', 'model'), false)
   assert.equal(rollback.mock.callCount(), 1)
   assert.deepEqual(rollback.mock.calls[0]?.arguments, ['a', 'u2'])
@@ -1099,7 +1098,7 @@ test('rolling back an earlier message waits for HTTP and ignores stale history p
   historyNav.mock.mockImplementation(async () => [messages[0]])
   finishRollback({ messageId: 'u2', seq: 3, content: messages[2].content })
   assert.deepEqual(await editing, { content: messages[2].content })
-  finishStaleHistory({ messages: [messages[4]], hasMore: true, toolCallsByAssistantMessageId: {} })
+  finishStaleHistory({ messages: [messages[3]], hasMore: true, toolCallsByAssistantMessageId: {} })
   assert.equal(await paging, false)
   assert.deepEqual(store.messages.map(item => item.id), ['u1', 'a1'])
   assert.deepEqual(store.replyBatches.map(item => item.assistantMessageId), ['a1'])

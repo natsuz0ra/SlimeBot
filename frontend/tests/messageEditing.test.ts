@@ -45,6 +45,7 @@ test('the chat runtime checks the current session before selecting an editable m
   const source = readFileSync(resolve(import.meta.dirname, '../src/stores/chatSessionRuntime.ts'), 'utf8')
 
   assert.match(source, /const latestEditableUserMessageId = computed\(\(\) => \{\s*if \(isMessagePlatformSessionId\(currentSessionId\.value\)/)
+  assert.match(source, /function isEditableUserMessage\(message: MessageItem\)\s*\{\s*const sessionId = currentSessionId\.value\s*return !!sessionId && message\.id === latestEditableUserMessageId\.value/)
 })
 
 test('findLatestEditableUserMessageId blocks while waiting and failed local messages', () => {

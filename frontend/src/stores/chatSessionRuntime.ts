@@ -159,7 +159,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   function isEditableUserMessage(message: MessageItem) {
     const sessionId = currentSessionId.value
-    return !!sessionId && canEditUserMessage(message, {
+    return !!sessionId && message.id === latestEditableUserMessageId.value && canEditUserMessage(message, {
       sessionId,
       waiting: waiting.value,
       failedUserMessageIds: failedUserMessageIds.value,

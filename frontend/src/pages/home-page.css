@@ -153,8 +153,15 @@ textarea::placeholder {
 
 .composer-primary-action {
   position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  line-height: 0;
   box-shadow: none;
   transition: background-color 150ms ease, transform 150ms ease;
+}
+.composer-primary-action > svg {
+  display: block;
 }
 .composer-primary-action:focus-visible {
   outline: 2px solid var(--focus-ring);

@@ -48,6 +48,7 @@ type ChatTurnRequest struct {
 	SubagentModelID      string
 	ApprovalModeOverride string
 	EditMessageID        string
+	ContinueTurn         bool
 	PlatformOrigin       *domain.ScheduledTaskDeliveryOrigin
 }
 
@@ -149,7 +150,7 @@ func (s *ChatService) HandleEditedChatStream(
 
 // RunTurn prepares, executes and records a new or edited chat turn.
 func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callbacks AgentCallbacks) (*ChatStreamResult, error) {
-	if req.EditMessageID == "" && strings.TrimSpace(req.Content) == "" && len(req.AttachmentIDs) == 0 {
+	if !req.ContinueTurn && req.EditMessageID == "" && strings.TrimSpace(req.Content) == "" && len(req.AttachmentIDs) == 0 {
 		return nil, fmt.Errorf("Message cannot be empty.")
 	}
 	if req.ReceivedAt.IsZero() {
@@ -218,7 +219,7 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	if state.contextCompacted && events.OnContextCompacted != nil {
 		_ = events.OnContextCompacted(state.contextUsage)
 	}
-	if s.titleGen != nil && req.EditMessageID == "" && !session.IsTitleLocked && isInitialSessionName(session.Name) &&
+	if s.titleGen != nil && !req.ContinueTurn && req.EditMessageID == "" && !session.IsTitleLocked && isInitialSessionName(session.Name) &&
 		(!localContext || (!state.contextUsage.IsCompacted && isFirstTitleTurn(state.contextMessages))) {
 		// Use the same visible opener as the persisted message, before attachment expansion.
 		opener := req.DisplayContent

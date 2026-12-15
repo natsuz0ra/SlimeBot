@@ -689,6 +689,32 @@ export const useChatStore = defineStore('chat', () => {
     return true
   }
 
+  async function continueInterrupted(modelId: string, thinkingLevel: string = 'off', subagentModelId: string = '') {
+    const sessionId = currentSessionId.value
+    if (waiting.value || rollingBackMessage.value || isMessagePlatformSessionId(sessionId) || !sessionId) {
+      return false
+    }
+    if (!modelId) {
+      connectionError.value = 'modelId is required'
+      return false
+    }
+    if (!isSocketReady.value) {
+      connectionError.value = 'socket is not connected'
+      return false
+    }
+    const acpAgentId = acpAgentIdFromEngine(modelId)
+    const sent = activeRuntime.value.ws.sendContinue(sessionId, modelId, thinkingLevel, planMode.value, subagentModelId, acpAgentId)
+    if (!sent) {
+      connectionError.value = 'socket is not connected'
+      return false
+    }
+    setSessionACPBinding(sessionId, acpAgentId)
+    activeRuntime.value.clearPromptSuggestion()
+    waiting.value = true
+    streamingStarted.value = false
+    return true
+  }
+
   async function rollbackMessageForEdit(messageId: string) {
     const sessionId = currentSessionId.value
     if (!sessionId || !messageId || isMessagePlatformSessionId(sessionId)) return null
@@ -878,6 +904,7 @@ export const useChatStore = defineStore('chat', () => {
     stopBackgroundTask,
     sendMessage,
     sendEditedMessage,
+    continueInterrupted,
     rollbackMessageForEdit,
     stopCurrentResponse,
     approveToolCall,

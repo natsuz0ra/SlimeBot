@@ -124,6 +124,11 @@ func (externalACPTurnEngine) capabilities() turnEngineCapabilities { return turn
 func (externalACPTurnEngine) emptyAnswer() string { return "The ACP agent returned no content." }
 
 func (externalACPTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatTurnState, req ChatTurnRequest) error {
+	if req.ContinueTurn {
+		state.userContent = continueInterruptedPrompt
+		state.modelUser.Content = continueInterruptedPrompt
+		return nil
+	}
 	var user *domain.Message
 	var err error
 	if req.EditMessageID != "" {

@@ -244,10 +244,8 @@ export function useHomeSessionActions(options: {
     scrollState.queueScrollMessagesToBottom(true)
     let sent = false
     try {
-      sent = await store.sendMessage(
-        t('continueInterruptedPrompt'),
+      sent = await store.continueInterrupted(
         modelState.selectedModelId.value,
-        [],
         modelState.thinkingLevel.value,
         modelState.subagentModelId.value,
       )

@@ -35,6 +35,7 @@ function fixture({ debuggerFactory } = {}) {
           goForward: () => commit(history[++index]),
         },
         setWindowOpenHandler: handler => { this.openPopup = handler },
+        setWebRTCIPHandlingPolicy: policy => { this.webrtcPolicy = policy },
         async loadURL(url, options) {
           this.loadOptions = options
           this.emit('did-start-navigation', { url, isMainFrame: true })
@@ -139,38 +140,24 @@ test('the first message adopts a manually navigated draft page without replacing
   assert.equal((await host.automate('created', 'status', {}, AbortSignal.abort().constructor.timeout(500))).output.url, 'http://localhost:5173/draft')
 })
 
-test('browser fits the clipped view and restores natural zoom when expanded', () => {
+test('browser fits the clipped view at natural 100% zoom and disables non-proxied WebRTC UDP', () => {
   const { host, views } = fixture()
   host.action('a', 'navigate', 'example.test')
   const [view] = views
+  assert.equal(view.webrtcPolicy, 'disable_non_proxied_udp')
   assert.equal(view.webContents.getZoomFactor(), 1)
-  for (const [x, width, height, expected] of [
-    [320, 640, 640, 0.625], [0, 280, 640, 0.5], [0, 544, 264, 0.708], [0, 544, 640, 0.708],
-    [0, 768, 120, 1], [0, 820, 640, 1],
+  for (const [x, width, height, expectedWidth, expectedHeight] of [
+    [320, 640, 640, 600, 800],
+    [0, 280, 640, 350, 800],
+    [0, 544, 264, 680, 330],
+    [0, 820, 640, 1000, 800],
   ]) {
     host.setBounds('a', { x, y: 0, width, height })
-    assert.equal(view.webContents.getZoomFactor(), expected)
+    assert.equal(view.bounds.width, expectedWidth)
+    assert.equal(view.bounds.height, expectedHeight)
+    assert.equal(view.webContents.getZoomFactor(), 1)
   }
   host.dispose()
-})
-
-test('visible pages reassert frame zoom even if Chromium reports the previous factor', t => {
-  const { host, views } = fixture()
-  host.setBounds('a', { x: 0, y: 0, width: 576, height: 480 })
-  host.action('a', 'navigate', 'example.test')
-  const [view] = views
-  const contents = view.webContents
-  const zoom = t.mock.method(contents, 'setZoomFactor')
-  for (const event of ['dom-ready', 'did-finish-load']) {
-    contents.zoom = 1
-    contents.emit(event)
-    assert.equal(contents.zoom, 0.75)
-    contents.emit(event)
-  }
-  assert.equal(zoom.mock.callCount(), 4)
-  host.setBounds('a', null)
-  contents.emit('dom-ready')
-  assert.equal(zoom.mock.callCount(), 4)
 })
 
 test('window changes reclip the selected view until disposal', () => {
@@ -184,7 +171,7 @@ test('window changes reclip the selected view until disposal', () => {
     window.getContentBounds = () => ({ width, height: 800 })
     window.emit(event)
     assert.equal(view.bounds.width, width)
-    assert.equal(view.webContents.zoom, width / 960)
+    assert.equal(view.webContents.getZoomFactor(), 1)
   }
   host.dispose()
   for (const event of events) assert.equal(window.listenerCount(event), 0)

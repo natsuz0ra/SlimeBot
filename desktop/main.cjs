@@ -15,6 +15,7 @@ if (!app.isPackaged && process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR) {
   mkdirSync(process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR, { recursive: true })
   app.setPath('userData', process.env.SLIMEBOT_DESKTOP_USER_DATA_DIR)
 }
+app.commandLine?.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp')
 const desktopPackage = require('./package.json')
 const signedBuild = Boolean(desktopPackage.slimebotSigned)
 const autoUpdateBuild = Boolean(desktopPackage.slimebotAutoUpdate) || signedBuild

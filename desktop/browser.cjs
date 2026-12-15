@@ -43,10 +43,6 @@ function isProtectedUrl(value, getProtectedOrigins) {
   })
 }
 
-function computeZoomFactor(viewWidth) {
-  return Math.round(Math.max(0.5, Math.min(1, viewWidth / 960)) * 1000) / 1000
-}
-
 function createBrowserHost(window, { session, WebContentsView, getProtectedOrigins }) {
   const pages = new Map()
   const deleted = new Set()
@@ -97,16 +93,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     }
   }
 
-  function applyZoom(page, force = false) {
-    if (!page.visible) return
-    const contents = pageContents(page)
-    const factor = computeZoomFactor(page.view.getBounds().width)
-    if (contents && (force || Math.abs(contents.getZoomFactor() - factor) > 0.001)) {
-      contents.setZoomFactor(factor)
-    }
-  }
-
-  function layout(page, forceZoom = false) {
+  function layout(page) {
     if (!page?.view || window.isDestroyed() || window.webContents.isDestroyed()) return
     page.visible = false
     if (selectedId !== page.id || !viewport || !page.url || page.error) {
@@ -126,12 +113,11 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     page.view.setBounds({ x, y, width: right - x, height: bottom - y })
     page.view.setVisible(true)
     page.visible = true
-    applyZoom(page, forceZoom)
   }
 
-  function publish(page, forceZoom = false) {
+  function publish(page) {
     if (pages.get(page.id) !== page) return
-    layout(page, forceZoom)
+    layout(page)
     sendState(page.id, state(page))
   }
 
@@ -156,6 +142,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     view.setBounds({ x: 0, y: 0, width: 900, height: 650 })
     window.contentView.addChildView(view)
     const contents = view.webContents
+    contents.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
     contents.setWindowOpenHandler(details => {
       if (details && details.disposition !== 'save-to-disk') {
         const target = parseWebUrl(details.url)
@@ -199,11 +186,8 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
       if (!parseWebUrl(url)) return
       page.url = url
       page.error = ''
-      publish(page, true)
+      publish(page)
     }
-    // Chromium can reset frame zoom on commit even when getZoomFactor still reports the target.
-    contents.on('dom-ready', () => applyZoom(page, true))
-    contents.on('did-finish-load', () => applyZoom(page, true))
     contents.on('did-navigate', (_event, url) => commitNavigation(url))
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (isMainFrame) {
@@ -213,7 +197,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     })
     contents.on('did-stop-loading', () => {
       page.loading = false
-      publish(page, true)
+      publish(page)
     })
     contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
       if (!isMainFrame || code === -3 || (url && url !== page.url)) return

@@ -6,9 +6,10 @@ import { sessionAPI } from '@/api/chat'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
+import { openImageLightbox } from '@/composables/useImageLightbox'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import {
-  HTML_RENDER_SANDBOX, htmlRenderThemeCSS, readHtmlRenderHeight, rememberHtmlRenderHeight,
+  HTML_RENDER_SANDBOX, htmlRenderThemeCSS, readHtmlRenderHeight, readHtmlRenderImageClick, rememberHtmlRenderHeight,
   rememberedHtmlRenderHeight, rememberHtmlRenderSource, rememberedHtmlRenderSource, wrapHtmlRender, type HtmlRender,
 } from '@/utils/htmlRender'
 
@@ -79,6 +80,11 @@ watch([() => props.sessionId, () => props.render.id] as const, async ([sessionId
 
 function onFrameMessage(event: MessageEvent) {
   if (event.source && event.source === inlineFrame.value?.contentWindow) {
+    const clickedImage = readHtmlRenderImageClick(event.data, inlineToken)
+    if (clickedImage) {
+      openImageLightbox({ src: clickedImage.src, alt: clickedImage.alt || props.render.title })
+      return
+    }
     const height = readHtmlRenderHeight(event.data, inlineToken)
     if (height === undefined) return
     const previousHeight = inlineHeight.value
@@ -106,6 +112,11 @@ function onFrameMessage(event: MessageEvent) {
   } else if (expanded.value && event.source && event.source === expandedFrame.value?.contentWindow) {
     if (event.data?.type === 'sb-html-render-escape' && event.data.token === expandedToken) {
       expanded.value = false
+      return
+    }
+    const clickedImage = readHtmlRenderImageClick(event.data, expandedToken)
+    if (clickedImage) {
+      openImageLightbox({ src: clickedImage.src, alt: clickedImage.alt || props.render.title })
       return
     }
     const height = readHtmlRenderHeight(event.data, expandedToken, true)

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -106,6 +107,62 @@ func (s *HTMLRenderStore) Read(sessionID, renderID string) ([]byte, error) {
 		return nil, os.ErrNotExist
 	}
 	return data, err
+}
+
+func (s *HTMLRenderStore) CopySessionRenders(ctx context.Context, sourceID, forkID string, renderIDs []string) error {
+	if s == nil || len(renderIDs) == 0 {
+		return nil
+	}
+	if !validHTMLRenderID(sourceID) || !validHTMLRenderID(forkID) {
+		return fmt.Errorf("invalid HTML render session ID")
+	}
+	if err := os.MkdirAll(filepath.Join(s.storageDir, htmlRenderDir, forkID), 0o700); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(s.storageDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	copied := make(map[string]bool, len(renderIDs))
+	for _, renderID := range renderIDs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		renderID = strings.TrimSpace(renderID)
+		if !validHTMLRenderID(renderID) || copied[renderID] {
+			continue
+		}
+		copied[renderID] = true
+		data, err := s.Read(sourceID, renderID)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		targetPath := filepath.Join(htmlRenderDir, forkID, renderID+".html")
+		tempPath := targetPath + ".tmp"
+		file, err := root.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return err
+		}
+		_, writeErr := file.Write(data)
+		closeErr := file.Close()
+		if writeErr != nil {
+			_ = root.Remove(tempPath)
+			return writeErr
+		}
+		if closeErr != nil {
+			_ = root.Remove(tempPath)
+			return closeErr
+		}
+		if err := root.Rename(tempPath, targetPath); err != nil {
+			_ = root.Remove(tempPath)
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *HTMLRenderStore) PurgeSession(sessionID string) error {

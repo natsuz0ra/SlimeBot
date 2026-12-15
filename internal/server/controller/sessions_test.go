@@ -150,6 +150,10 @@ func (s sessionServiceStub) FindSessionAttachment(context.Context, string, strin
 	return nil, nil
 }
 
+func (s sessionServiceStub) ListSessionHTMLRenderIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
 func (s sessionServiceStub) GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (sessionsvc.MessageHistoryPage, error) {
 	messageIDSet := make(map[string]struct{}, len(s.messages))
 	interruptedAssistantIDs := make(map[string]struct{}, len(s.messages))

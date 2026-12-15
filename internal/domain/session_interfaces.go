@@ -12,6 +12,7 @@ type SessionStore interface {
 	ListSessions(ctx context.Context, limit int, offset int, query string) ([]Session, error)
 	CreateSession(ctx context.Context, name string, workingDirectory ...string) (*Session, error)
 	ForkSession(ctx context.Context, sourceSessionID, upToMessageID, customName string) (*Session, error)
+	ListSessionHTMLRenderIDs(ctx context.Context, sessionID string) ([]string, error)
 	RenameSessionByUser(ctx context.Context, id, name string) error
 	SetSessionPinned(ctx context.Context, id string, pinned bool) error
 	ReadSessionExport(ctx context.Context, id string, includeTools, includeThinking bool) (SessionExportSnapshot, error)

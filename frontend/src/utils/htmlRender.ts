@@ -78,6 +78,18 @@ export function readHtmlRenderHeight(data: unknown, token: string, expanded = fa
   return clampHtmlRenderHeight(message.height, expanded)
 }
 
+const safeHtmlRenderImageSrc = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,[a-z0-9+/=\s]+$/i
+
+export function readHtmlRenderImageClick(data: unknown, token: string): { src: string; alt: string } | undefined {
+  if (!data || typeof data !== 'object') return
+  const message = data as Record<string, unknown>
+  if (message.type !== 'sb-html-render-image' || message.token !== token || typeof message.src !== 'string') return
+  const src = message.src.trim()
+  if (!safeHtmlRenderImageSrc.test(src)) return
+  const alt = typeof message.alt === 'string' ? message.alt.trim().slice(0, 200) : ''
+  return { src, alt }
+}
+
 const themeTokens = [
   ['background', '--bg-main', 'Canvas'],
   ['foreground', '--text-primary', 'CanvasText'],
@@ -123,7 +135,7 @@ export function wrapHtmlRender(html: string, token: string, theme: string): stri
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
     + '<style>' + theme + '</style>'
     + '<style>html{background:var(--background);color:var(--foreground);font-family:var(--font-sans)}'
-    + 'body{display:flow-root}code,pre{font-family:var(--font-mono)}</style>'
+    + 'body{display:flow-root}code,pre{font-family:var(--font-mono)}img{cursor:zoom-in}</style>'
     + '<script>(() => {'
     + 'const token = ' + JSON.stringify(token).replace(/</g, '\\u003c') + ';'
     + `
@@ -136,6 +148,18 @@ export function wrapHtmlRender(html: string, token: string, theme: string): stri
       addEventListener("click", (event) => {
         const href = event.target?.closest?.("a[href]")?.getAttribute("href");
         if (href && !href.startsWith("#")) event.preventDefault();
+        const img = event.target?.closest?.("img");
+        if (img && img.complete && img.naturalWidth > 0) {
+          const src = img.currentSrc || img.getAttribute("src") || "";
+          if (/^data:image\\//i.test(src)) {
+            parent.postMessage({
+              type: "sb-html-render-image",
+              token,
+              src,
+              alt: img.getAttribute("alt") || img.getAttribute("title") || "",
+            }, "*");
+          }
+        }
       }, true);
       addEventListener("keydown", (event) => {
         if (event.key === "Escape" && !event.defaultPrevented)

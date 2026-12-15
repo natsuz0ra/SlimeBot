@@ -39,6 +39,7 @@ type sessionService interface {
 	GetHistoryNav(ctx context.Context, sessionID string) ([]sessionsvc.HistoryNavItem, error)
 	ListSessionAttachments(ctx context.Context, sessionID string) ([]domain.MessageAttachment, error)
 	FindSessionAttachment(ctx context.Context, sessionID, attachmentID string) (*domain.MessageAttachment, error)
+	ListSessionHTMLRenderIDs(ctx context.Context, sessionID string) ([]string, error)
 }
 
 type settingsService interface {

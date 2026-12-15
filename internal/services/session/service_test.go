@@ -111,6 +111,10 @@ func (*storeStub) ForkSession(context.Context, string, string, string) (*domain.
 	return nil, apperrors.ErrNotFound
 }
 
+func (*storeStub) ListSessionHTMLRenderIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
 func TestForkPassesRequestAndResultThroughStore(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

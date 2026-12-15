@@ -119,20 +119,42 @@ func (h *HTTPController) ForkSession(c WebContext) {
 		jsonInternalError(c, err)
 		return
 	}
+	cleanupFork := func(copyErr error) {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if cleanupErr := h.sessions.Delete(cleanup, session.ID); cleanupErr != nil {
+			logging.Warn("fork_session_cleanup_failed", "session", session.ID, "err", cleanupErr)
+		} else {
+			if h.chatUploads != nil {
+				if cleanupErr := h.chatUploads.PurgeSession(session.ID); cleanupErr != nil {
+					logging.Warn("fork_attachment_cleanup_failed", "session", session.ID, "err", cleanupErr)
+				}
+			}
+			if h.htmlRenders != nil {
+				if cleanupErr := h.htmlRenders.PurgeSession(session.ID); cleanupErr != nil {
+					logging.Warn("fork_html_render_cleanup_failed", "session", session.ID, "err", cleanupErr)
+				}
+			}
+		}
+		jsonInternalError(c, copyErr)
+	}
 	if h.chatUploads != nil {
 		attachments, err := h.sessions.ListSessionAttachments(ctx, session.ID)
 		if err == nil {
 			err = h.chatUploads.CopyRetainedAttachments(ctx, sourceID, session.ID, attachments)
 		}
 		if err != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if cleanupErr := h.sessions.Delete(cleanup, session.ID); cleanupErr != nil {
-				logging.Warn("fork_session_cleanup_failed", "session", session.ID, "err", cleanupErr)
-			} else if cleanupErr := h.chatUploads.PurgeSession(session.ID); cleanupErr != nil {
-				logging.Warn("fork_attachment_cleanup_failed", "session", session.ID, "err", cleanupErr)
-			}
-			jsonInternalError(c, err)
+			cleanupFork(err)
+			return
+		}
+	}
+	if h.htmlRenders != nil {
+		renderIDs, err := h.sessions.ListSessionHTMLRenderIDs(ctx, session.ID)
+		if err == nil {
+			err = h.htmlRenders.CopySessionRenders(ctx, sourceID, session.ID, renderIDs)
+		}
+		if err != nil {
+			cleanupFork(err)
 			return
 		}
 	}

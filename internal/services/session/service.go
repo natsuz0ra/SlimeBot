@@ -266,6 +266,10 @@ func (s *SessionService) Fork(ctx context.Context, sourceSessionID, upToMessageI
 	return s.store.ForkSession(ctx, sourceSessionID, upToMessageID, name)
 }
 
+func (s *SessionService) ListSessionHTMLRenderIDs(ctx context.Context, sessionID string) ([]string, error) {
+	return s.store.ListSessionHTMLRenderIDs(ctx, sessionID)
+}
+
 func (s *SessionService) RenameByUser(ctx context.Context, id string, name string) error {
 	return s.store.RenameSessionByUser(ctx, id, strings.TrimSpace(name))
 }

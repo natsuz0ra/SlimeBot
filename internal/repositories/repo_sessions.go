@@ -130,6 +130,9 @@ func copyForkReplyRecords(tx, records *gorm.DB, forkID string, messageIDs map[st
 		record := &tools[i]
 		id := messageIDs[*record.AssistantMessageID]
 		record.ID, record.SessionID, record.AssistantMessageID = uuid.NewString(), forkID, &id
+		if record.ToolName == "html_render" && strings.TrimSpace(record.MetadataJSON) != "" {
+			record.MetadataJSON = remapHTMLRenderSessionMetadata(record.MetadataJSON, forkID)
+		}
 	}
 	if len(tools) > 0 {
 		if err := tx.CreateInBatches(&tools, 100).Error; err != nil {
@@ -149,6 +152,61 @@ func copyForkReplyRecords(tx, records *gorm.DB, forkID string, messageIDs map[st
 		return tx.CreateInBatches(&thinking, 100).Error
 	}
 	return nil
+}
+
+func remapHTMLRenderSessionMetadata(raw, forkID string) string {
+	var metadata map[string]any
+	if err := json.Unmarshal([]byte(raw), &metadata); err != nil || metadata == nil {
+		return raw
+	}
+	render, ok := metadata["htmlRender"].(map[string]any)
+	if !ok || render == nil {
+		return raw
+	}
+	render["sessionId"] = forkID
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		return raw
+	}
+	return string(encoded)
+}
+
+func (r *Repository) ListSessionHTMLRenderIDs(ctx context.Context, sessionID string) ([]string, error) {
+	var rows []struct {
+		MetadataJSON string
+	}
+	if err := r.db.WithContext(ctx).
+		Model(&domain.ToolCallRecord{}).
+		Select("metadata_json").
+		Where("session_id = ? AND tool_name = ?", sessionID, "html_render").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{}, len(rows))
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if strings.TrimSpace(row.MetadataJSON) == "" {
+			continue
+		}
+		var metadata struct {
+			HTMLRender struct {
+				ID string `json:"id"`
+			} `json:"htmlRender"`
+		}
+		if err := json.Unmarshal([]byte(row.MetadataJSON), &metadata); err != nil {
+			continue
+		}
+		id := strings.TrimSpace(metadata.HTMLRender.ID)
+		if id == "" {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 func copyForkContext(tx, query *gorm.DB, sourceID, forkID string, messageIDs map[string]string, partial bool) error {

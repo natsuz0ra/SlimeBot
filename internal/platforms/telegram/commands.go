@@ -96,7 +96,7 @@ func (w *Worker) callbackMessage(query *callbackQuery) platforms.InboundMessage 
 
 func (w *Worker) handleCommandCallback(ctx context.Context, query *callbackQuery, adapter *Adapter) {
 	if query.Message == nil || query.From.IsBot || !w.policy.AllowsSender(strconv.FormatInt(query.From.ID, 10)) {
-		_ = adapter.answerCallbackQuery(ctx, query.ID, "This menu is unavailable.")
+		_ = adapter.answerCallbackQuery(ctx, query.ID, w.dispatcher.Translate(ctx, "菜单不可用。", "This menu is unavailable."))
 		return
 	}
 	message := w.callbackMessage(query)
@@ -105,14 +105,14 @@ func (w *Worker) handleCommandCallback(ctx context.Context, query *callbackQuery
 		_ = adapter.answerCallbackQuery(ctx, query.ID, "")
 		used, err := w.dispatcher.HandleCommandChoice(ctx, message, adapter, query.Data)
 		if !used {
-			_ = adapter.SendTextWithContext(ctx, message.ChatID, "This menu has expired or belongs to another user.", message.Metadata)
+			_ = adapter.SendTextWithContext(ctx, message.ChatID, w.dispatcher.Translate(ctx, "菜单已过期或属于其他用户。", "This menu has expired or belongs to another user."), message.Metadata)
 		} else if err != nil {
 			message.LogDispatchError(err)
 			if ctx.Err() == nil {
-				_ = adapter.SendTextWithContext(ctx, message.ChatID, "Could not apply this choice. Open the command again.", message.Metadata)
+				_ = adapter.SendTextWithContext(ctx, message.ChatID, w.dispatcher.Translate(ctx, "无法应用此选项，请重新发送指令。", "Could not apply this choice. Open the command again."), message.Metadata)
 			}
 		}
 	}) {
-		_ = adapter.answerCallbackQuery(ctx, query.ID, "System is busy. Try again.")
+		_ = adapter.answerCallbackQuery(ctx, query.ID, w.dispatcher.Translate(ctx, "系统繁忙，请重试。", "System is busy. Try again."))
 	}
 }

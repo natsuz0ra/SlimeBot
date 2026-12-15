@@ -239,7 +239,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     }
 
     assert.equal(activity([toolStep(tool('review', 'file_edit', 'edit', 'reviewing'))]).activeHint,
-      zh ? '审查中 · 编辑文件' : 'Reviewing · Edit File')
+      zh ? '自动审批中 · 编辑文件' : 'Auto-approval in progress · Edit File')
   })
 
   test(`the latest active tool takes priority over thinking in ${locale}`, () => {

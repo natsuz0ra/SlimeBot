@@ -181,10 +181,10 @@ func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject strin
 			return err
 		}
 	}
-	payload := map[string]any{"type": "template", "altText": "Tool execution approval",
-		"template": map[string]any{"type": "buttons", "text": "Allow tool execution?", "actions": []any{
-			map[string]string{"type": "postback", "label": "Approve", "data": approve},
-			map[string]string{"type": "postback", "label": "Reject", "data": reject},
+	payload := map[string]any{"type": "template", "altText": platforms.ApprovalText(ctx, "工具执行审批", "Tool execution approval"),
+		"template": map[string]any{"type": "buttons", "text": platforms.ApprovalText(ctx, "允许执行此工具吗？", "Allow tool execution?"), "actions": []any{
+			map[string]string{"type": "postback", "label": platforms.ApprovalText(ctx, "同意", "Approve"), "data": approve},
+			map[string]string{"type": "postback", "label": platforms.ApprovalText(ctx, "拒绝", "Reject"), "data": reject},
 		}}}
 	return a.deliver(ctx, chat, payload, meta)
 }

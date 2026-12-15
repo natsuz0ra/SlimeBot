@@ -8,6 +8,7 @@ import {
   formatCollapsedLines,
   formatToolTextValue,
   formatToolParamEntries,
+  extractToolReason,
   filterToolParamsForDetail,
   formatToolCallSummary,
   formatToolInvocation,
@@ -170,6 +171,14 @@ test("formatToolCallSummary uses core tool parameters", () => {
 test("formatToolInvocation includes command for MCP-style custom tools", () => {
   assert.equal(formatToolInvocation("github", "search_repositories"), "github | search_repositories()");
   assert.equal(formatToolInvocation("exec", "run"), "exec.run()");
+});
+
+test("tool summaries prefer the supplied explanation and keep raw parameters in details", () => {
+  assert.equal(extractToolReason({ description: "  ", reason: "  Run tests " }), "Run tests");
+  assert.equal(extractToolReason({ description: "Verify", reason: "Other" }), "Verify");
+  const params = { command: "npm test", reason: "Verify the change" };
+  assert.equal(formatToolCallSummary("exec", "run", params), "Verify the change");
+  assert.deepEqual(filterToolParamsForDetail("exec", "run", params), { command: "npm test" });
 });
 
 test("formatToolCallSummary falls back to compact exec command text", () => {

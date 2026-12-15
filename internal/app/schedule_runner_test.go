@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 	"slimebot/internal/platforms"
 	"slimebot/internal/repositories"
@@ -195,7 +196,7 @@ func TestScheduledRunPersistsDeliveryWithoutChangingExecutionStatus(t *testing.T
 		{"silent", "  <!-- PLAN_START -->\n[SILENT]\n<!-- PLAN_END -->  ", "origin", "skipped_silent", "", true},
 		{"delivery failed", "  <!-- PLAN_START -->\nReport\n<!-- PLAN_END -->  ", "origin", "failed", "**Reminder**\n\nReport", true},
 		{"local", "Report", "local", "", "", true},
-		{"execution failed", "", "qqbot:c2c:compound:id", "delivered", "**[Scheduled Task Failed] Reminder**\n", false},
+		{"execution failed", "", "qqbot:c2c:compound:id", "delivered", "**[定时任务失败] Reminder**\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			service := schedulesvc.NewService(repo, nil, schedulesvc.Options{
@@ -259,6 +260,36 @@ func TestScheduledRunPersistsDeliveryWithoutChangingExecutionStatus(t *testing.T
 				t.Fatalf("invalid delivery record = %+v", run)
 			}
 		})
+	}
+}
+
+func TestScheduledDeliveryUsesAppLanguage(t *testing.T) {
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "scheduled_language"))
+	defer repo.Close()
+	var text string
+	runner := scheduleChatRunner{core: &Core{Repo: repo}, deliverer: scheduledDeliverFunc(func(_ context.Context, req platforms.ProactiveSendRequest) (string, error) {
+		text = req.Text
+		return "", errors.New("unavailable")
+	})}
+	task := domain.ScheduledTask{Name: "Test", DeliveryTarget: "teams:chat"}
+	for _, tc := range []struct{ lang, empty, failed string }{
+		{"", "任务已完成，无输出。", "[定时任务失败]"},
+		{"en-US", "Task completed with no output.", "[Scheduled Task Failed]"},
+		{"zh-CN", "任务已完成，无输出。", "[定时任务失败]"},
+	} {
+		if tc.lang != "" {
+			if err := repo.SetSetting(t.Context(), constants.SettingLanguage, tc.lang); err != nil {
+				t.Fatal(err)
+			}
+		}
+		runner.deliverResult(t.Context(), task, &schedulesvc.RunResult{Success: true})
+		if !strings.Contains(text, tc.empty) {
+			t.Fatal(text)
+		}
+		runner.deliverResult(t.Context(), task, &schedulesvc.RunResult{Error: "message"})
+		if !strings.Contains(text, tc.failed) {
+			t.Fatal(text)
+		}
 	}
 }
 

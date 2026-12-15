@@ -222,12 +222,7 @@ export function useCliSocket({
         }
         dispatch({
           type: "ADD_PENDING_APPROVAL",
-          item: {
-            toolCallId: data.toolCallId,
-            toolName: data.toolName,
-            command: data.command,
-            params: data.params,
-          },
+          item: data,
         });
       },
       onToolCallReview: (data) => {
@@ -258,12 +253,7 @@ export function useCliSocket({
         });
         dispatch({
           type: "ADD_PENDING_APPROVAL",
-          item: {
-            toolCallId: data.toolCallId,
-            toolName: data.toolName,
-            command: data.command,
-            params: data.params,
-          },
+          item: data,
         });
       },
       onToolCallResult: (data: ToolCallResultData) => {

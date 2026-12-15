@@ -287,7 +287,7 @@ func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject strin
 	}
 	content := map[string]any{"elements": []any{
 		map[string]any{"tag": "div", "text": map[string]string{"tag": "plain_text", "content": text}},
-		map[string]any{"tag": "action", "actions": []any{button("Approve", "primary", approve), button("Reject", "danger", reject)}},
+		map[string]any{"tag": "action", "actions": []any{button(platforms.ApprovalText(ctx, "同意", "Approve"), "primary", approve), button(platforms.ApprovalText(ctx, "拒绝", "Reject"), "danger", reject)}},
 	}}
 	return a.deliver(ctx, chat, "interactive", content, meta)
 }

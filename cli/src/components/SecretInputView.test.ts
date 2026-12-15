@@ -27,7 +27,12 @@ test("secret entry masks sensitive fields and sends all values after navigating 
   const submissions: (SecretValues | null)[] = [];
   const view = renderSync(createElement(SecretInputView, {
     request, columns: 80, onSubmit: (values) => { submissions.push(values && { ...values }); return true; },
-  }), { stdin, stdout, stderr, debug: true, exitOnCtrlC: false, patchConsole: false });
+  }), {
+    stdin: stdin as unknown as NodeJS.ReadStream,
+    stdout: stdout as unknown as NodeJS.WriteStream,
+    stderr: stderr as unknown as NodeJS.WriteStream,
+    exitOnCtrlC: false, patchConsole: false,
+  });
   async function key(input: string) {
     stdin.write(input);
     await setTimeout(40);

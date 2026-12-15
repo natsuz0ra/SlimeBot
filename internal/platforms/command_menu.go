@@ -15,7 +15,9 @@ import (
 
 const commandChoicePrefix = "cmd:"
 
-var cancelCommandOption = commandOption{label: "✕ Cancel", name: "cancel"}
+func cancelCommandOption(zh bool) commandOption {
+	return commandOption{label: tr(zh, "✕ 取消", "✕ Cancel"), name: "cancel"}
+}
 
 type commandOption struct {
 	label, name, arg, provider string
@@ -59,10 +61,11 @@ func (d *Dispatcher) HandleCommandChoice(ctx context.Context, message InboundMes
 		if !d.secrets.declineButton(message, data) {
 			return false, nil
 		}
+		text := d.Translate(ctx, "已拒绝提供敏感信息。", "Secret request declined.")
 		if menu, ok := sender.(CommandMenuSender); ok {
-			return true, menu.SendCommandMenu(ctx, message.ChatID, "Secret request declined.", nil, message.Metadata)
+			return true, menu.SendCommandMenu(ctx, message.ChatID, text, nil, message.Metadata)
 		}
-		return true, sender.SendText(message.ChatID, "Secret request declined.")
+		return true, sender.SendText(message.ChatID, text)
 	}
 	d.mu.Lock()
 	choice, ok := d.choices[data]
@@ -96,14 +99,14 @@ func pagedCommandMenu(request commandRequest, title string, options []commandOpt
 	}
 	var navigation []commandOption
 	if page > 0 {
-		navigation = append(navigation, commandOption{label: "‹ Previous", name: request.name, provider: provider, page: page - 1})
+		navigation = append(navigation, commandOption{label: tr(request.zh, "‹ 上一页", "‹ Previous"), name: request.name, provider: provider, page: page - 1})
 	}
 	if page < last {
-		navigation = append(navigation, commandOption{label: "Next ›", name: request.name, provider: provider, page: page + 1})
+		navigation = append(navigation, commandOption{label: tr(request.zh, "下一页 ›", "Next ›"), name: request.name, provider: provider, page: page + 1})
 	}
 	if len(navigation) != 0 {
 		title += fmt.Sprintf(" (%d/%d)", page+1, last+1)
 	}
-	rows = append(rows, append(navigation, cancelCommandOption))
+	rows = append(rows, append(navigation, cancelCommandOption(request.zh)))
 	return commandResult{handled: true, text: title, menu: rows, snapshot: request.current}
 }

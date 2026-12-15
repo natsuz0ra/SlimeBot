@@ -602,7 +602,7 @@ func TestFormatToolStartSummary_WithoutCommand(t *testing.T) {
 		ToolName: "http_request",
 		Command:  "",
 		Params:   map[string]any{},
-	})
+	}, false)
 	if got != "Tool execution started: http_request" {
 		t.Fatalf("unexpected start summary without command, got=%s", got)
 	}
@@ -613,7 +613,7 @@ func TestFormatToolApprovalPrompt_ShowsExecCommandParam(t *testing.T) {
 		ToolName: "exec",
 		Command:  "run",
 		Params:   map[string]any{"command": "go test ./..."},
-	})
+	}, false)
 	want := "Tool execution requires approval: exec\nCommand: go test ./...\nPlease choose Approve or Reject."
 	if got != want {
 		t.Fatalf("unexpected approval prompt:\nwant=%q\n got=%q", want, got)
@@ -626,7 +626,7 @@ func TestFormatToolApprovalPrompt_TruncatesLongExecCommandByRunes(t *testing.T) 
 		ToolName: "exec",
 		Command:  "run",
 		Params:   map[string]any{"command": longCommand},
-	})
+	}, false)
 	commandLine := "Command: " + strings.Repeat("测", approvalCommandMaxRunes) + "..."
 	if !strings.Contains(got, commandLine) {
 		t.Fatalf("expected truncated rune-safe command line, got=%q", got)
@@ -638,7 +638,7 @@ func TestFormatToolApprovalPrompt_OmitsEmptyCommandLine(t *testing.T) {
 		ToolName: "exec",
 		Command:  "",
 		Params:   map[string]any{"command": "   "},
-	})
+	}, false)
 	if strings.Contains(got, "Command:") {
 		t.Fatalf("expected empty command line to be omitted, got=%q", got)
 	}

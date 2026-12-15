@@ -59,7 +59,7 @@ func (computerTool) Commands() []Command {
 	}
 	requiredElement := element
 	requiredElement.Required = true
-	return []Command{
+	return withToolReasons([]Command{
 		{Name: "setup", Description: "Check, install, update, or diagnose cua-driver.", Params: []CommandParam{
 			enum("action", "Driver lifecycle operation.", true, "status", "install", "update", "doctor"),
 			str("version", "Optional release version X.Y.Z for installation.", false),
@@ -96,7 +96,7 @@ func (computerTool) Commands() []Command {
 		{Name: "wait", Description: "Wait for the desktop to settle before observing again.", Params: []CommandParam{
 			typed("ms", "Milliseconds to wait, up to 10000.", "integer", true),
 		}},
-	}
+	})
 }
 
 func (t computerTool) Execute(ctx context.Context, command string, params map[string]any) (*ExecuteResult, error) {
@@ -156,7 +156,7 @@ func (t computerTool) Execute(ctx context.Context, command string, params map[st
 			return nil, errors.New("setup action must be status, install, update, or doctor")
 		}
 	}
-	result, err := runtime.Computer.Desktop(ctx, runtime.SessionID, command, params)
+	result, err := runtime.Computer.Desktop(ctx, runtime.SessionID, command, withoutToolReason(params))
 	if err != nil {
 		var driver *computer.DriverError
 		if errors.As(err, &driver) {

@@ -3,6 +3,7 @@ package platforms
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -14,10 +15,10 @@ import (
 func (d *Dispatcher) modelCommand(ctx context.Context, q commandRequest) (commandResult, error) {
 	if q.arg != "" {
 		if !q.allowed() {
-			return commandReply("You do not have permission to change /" + q.name + " in this chat."), nil
+			return commandReply(fmt.Sprintf(tr(q.zh, "你无权在此聊天中修改 /%s 设置。", "You do not have permission to change /%s in this chat."), q.name)), nil
 		}
 		if d.running[q.key] != nil {
-			return commandReply("A reply is already running in this chat. Wait or use /stop."), nil
+			return commandReply(tr(q.zh, "当前会话正在回复中，请稍候或使用 /stop 停止。", "A reply is already running in this chat. Wait or use /stop.")), nil
 		}
 	}
 	if q.name == "reasoning" {
@@ -30,28 +31,28 @@ func (d *Dispatcher) modelCommand(ctx context.Context, q commandRequest) (comman
 				return commandResult{}, err
 			}
 		}
-		return commandReply("This session uses the default model."), nil
+		return commandReply(tr(q.zh, "当前会话已恢复使用默认模型。", "This session uses the default model.")), nil
 	}
 	models, err := d.models.List(ctx)
 	if err != nil {
 		return commandResult{}, err
 	}
 	if len(models) == 0 {
-		return commandReply("No model is configured. Add a model in settings."), nil
+		return commandReply(tr(q.zh, "尚未配置模型，请在设置中添加模型。", "No model is configured. Add a model in settings.")), nil
 	}
 	if q.arg == "" {
 		return d.listCommandModels(ctx, q, models)
 	}
 	selected, matches := findCommandModel(q.arg, models)
 	if len(matches) > 1 {
-		lines := []string{"Multiple models match. Use /model <id>."}
+		lines := []string{tr(q.zh, "匹配到多个模型，请使用 /model <ID>。", "Multiple models match. Use /model <id>.")}
 		for _, model := range matches {
 			lines = append(lines, commandModelLabel(model)+" · "+model.ID)
 		}
 		return commandReply(strings.Join(lines, "\n")), nil
 	}
 	if selected.ID == "" {
-		return commandReply("Model not found. Use /model to list configured models."), nil
+		return commandReply(tr(q.zh, "未找到模型，使用 /model 查看已配置的模型。", "Model not found. Use /model to list configured models.")), nil
 	}
 	if q.current, err = d.ensureCommandSession(ctx, q); err != nil {
 		return commandResult{}, err
@@ -61,9 +62,9 @@ func (d *Dispatcher) modelCommand(ctx context.Context, q commandRequest) (comman
 		return commandResult{}, err
 	}
 	q.current.Revision++
-	text := "Current model: " + commandModelLabel(selected)
+	text := tr(q.zh, "当前模型：", "Current model: ") + commandModelLabel(selected)
 	if levels := commandThinkingLevels(selected.Thinking); q.buttons && q.message.choice != nil && len(levels) > 0 {
-		return reasoningMenu(q.current, text+"\nChoose a thinking level or keep the current setting.", levels), nil
+		return reasoningMenu(q, text+tr(q.zh, "\n请选择思考等级或保留当前设置。", "\nChoose a thinking level or keep the current setting."), levels), nil
 	}
 	return commandReply(text), nil
 }
@@ -73,10 +74,10 @@ func (d *Dispatcher) listCommandModels(ctx context.Context, q commandRequest, mo
 	if err != nil && !errors.Is(err, apperrors.ErrNotFound) {
 		return commandResult{}, err
 	}
-	text := "Current model: none"
+	text := tr(q.zh, "当前模型：无", "Current model: none")
 	for _, model := range models {
 		if model.ID == id {
-			text = "Current model: " + commandModelLabel(model)
+			text = tr(q.zh, "当前模型：", "Current model: ") + commandModelLabel(model)
 			break
 		}
 	}
@@ -84,7 +85,7 @@ func (d *Dispatcher) listCommandModels(ctx context.Context, q commandRequest, mo
 		return commandReply(text), nil
 	}
 	if !q.buttons {
-		lines := []string{text, "Use /model <name or id> to select."}
+		lines := []string{text, tr(q.zh, "使用 /model <名称或 ID> 选择模型。", "Use /model <name or id> to select.")}
 		for _, model := range models[:min(len(models), 30)] {
 			lines = append(lines, "• "+commandModelLabel(model))
 		}
@@ -111,10 +112,13 @@ func (d *Dispatcher) listCommandModels(ctx context.Context, q commandRequest, mo
 		}
 	}
 	if provider == "" {
-		return pagedCommandMenu(q, text+"\nChoose a provider.", options), nil
+		if q.current.ModelID != "" {
+			options = append(options, commandOption{label: tr(q.zh, "恢复默认", "Reset to default"), name: "model", arg: "reset"})
+		}
+		return pagedCommandMenu(q, text+tr(q.zh, "\n请选择服务商。", "\nChoose a provider."), options), nil
 	}
-	result := pagedCommandMenu(q, text+"\nChoose a model.", options)
-	result.menu = append(result.menu, []commandOption{{label: "‹ Providers", name: "model"}})
+	result := pagedCommandMenu(q, text+tr(q.zh, "\n请选择模型。", "\nChoose a model."), options)
+	result.menu = append(result.menu, []commandOption{{label: tr(q.zh, "‹ 服务商", "‹ Providers"), name: "model"}})
 	return result, nil
 }
 
@@ -159,11 +163,11 @@ func (d *Dispatcher) ensureCommandSession(ctx context.Context, q commandRequest)
 
 func (d *Dispatcher) reasoningCommand(ctx context.Context, q commandRequest) (commandResult, error) {
 	if q.message.choice != nil && q.arg == "keep" {
-		return commandReply("Current thinking setting kept."), nil
+		return commandReply(tr(q.zh, "已保留当前思考设置。", "Current thinking setting kept.")), nil
 	}
 	modelID, err := d.platformModel(ctx, q.current)
 	if errors.Is(err, apperrors.ErrNotFound) {
-		return commandReply("No model is configured. Add a model in settings."), nil
+		return commandReply(tr(q.zh, "尚未配置模型，请在设置中添加模型。", "No model is configured. Add a model in settings.")), nil
 	}
 	if err != nil {
 		return commandResult{}, err
@@ -182,26 +186,26 @@ func (d *Dispatcher) reasoningCommand(ctx context.Context, q commandRequest) (co
 			}
 		}
 		if len(levels) == 0 {
-			return commandReply("This model has no adjustable thinking level."), nil
+			return commandReply(tr(q.zh, "此模型不支持调整思考等级。", "This model has no adjustable thinking level.")), nil
 		}
-		text := "Current thinking level: " + thinking
+		text := tr(q.zh, "当前思考等级：", "Current thinking level: ") + thinking
 		if q.buttons && q.allowed() {
-			return reasoningMenu(q.current, text, levels), nil
+			return reasoningMenu(q, text, levels), nil
 		}
-		return commandReply(text + "\nAvailable: " + strings.Join(levels, ", ")), nil
+		return commandReply(text + tr(q.zh, "\n可选等级：", "\nAvailable: ") + strings.Join(levels, ", ")), nil
 	}
 	level := llm.NormalizeThinkingLevel(q.arg)
 	if !slices.Contains(levels, level) {
 		if len(levels) == 0 {
-			return commandReply("This model has no adjustable thinking level."), nil
+			return commandReply(tr(q.zh, "此模型不支持调整思考等级。", "This model has no adjustable thinking level.")), nil
 		}
-		return commandReply("Choose a thinking level: " + strings.Join(levels, ", ")), nil
+		return commandReply(tr(q.zh, "请选择思考等级：", "Choose a thinking level: ") + strings.Join(levels, ", ")), nil
 	}
 	if q.current, err = d.ensureCommandSession(ctx, q); err != nil {
 		return commandResult{}, err
 	}
 	q.current.ThinkingLevel = level
-	return commandReply("Thinking level: " + level), d.sessions.SetPlatformSessionPreferences(ctx, q.current)
+	return commandReply(tr(q.zh, "思考等级：", "Thinking level: ") + level), d.sessions.SetPlatformSessionPreferences(ctx, q.current)
 }
 
 func commandThinkingLevels(capability *domain.ThinkingCapability) []string {
@@ -217,7 +221,7 @@ func commandThinkingLevels(capability *domain.ThinkingCapability) []string {
 	return llm.EffortRank[1:]
 }
 
-func reasoningMenu(current domain.PlatformSession, text string, levels []string) commandResult {
+func reasoningMenu(q commandRequest, text string, levels []string) commandResult {
 	var rows [][]commandOption
 	for i, level := range levels {
 		if i%3 == 0 {
@@ -225,6 +229,6 @@ func reasoningMenu(current domain.PlatformSession, text string, levels []string)
 		}
 		rows[len(rows)-1] = append(rows[len(rows)-1], commandOption{label: level, name: "reasoning", arg: level})
 	}
-	rows = append(rows, []commandOption{{label: "Keep current", name: "reasoning", arg: "keep"}, cancelCommandOption})
-	return commandResult{handled: true, text: text, menu: rows, snapshot: current}
+	rows = append(rows, []commandOption{{label: tr(q.zh, "保留当前设置", "Keep current"), name: "reasoning", arg: "keep"}, cancelCommandOption(q.zh)})
+	return commandResult{handled: true, text: text, menu: rows, snapshot: q.current}
 }

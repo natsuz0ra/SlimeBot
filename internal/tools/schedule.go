@@ -39,7 +39,7 @@ func (s *scheduleTool) Commands() []Command {
 		Example:     "interval",
 		Schema:      map[string]any{"type": "string", "enum": []string{"once", "interval", "cron"}},
 	}
-	return []Command{
+	return withToolReasons([]Command{
 		{
 			Name:        "create",
 			Description: "Create a scheduled chat task in the current or specified session. Convert natural language times into explicit structured parameters before calling.",
@@ -88,7 +88,7 @@ func (s *scheduleTool) Commands() []Command {
 				workingDirectory, timezone, deliveryTarget, deliveryThread,
 			},
 		},
-	}
+	}, "create", "update", "pause", "resume", "delete", "trigger")
 }
 
 func (s *scheduleTool) Execute(ctx context.Context, command string, params map[string]any) (*ExecuteResult, error) {

@@ -30,6 +30,7 @@ func (f *fileWriteTool) Commands() []Command {
 		Name:        "write",
 		Description: "Create or overwrite files. Supports single write and batch writes via writes[].",
 		Params: []CommandParam{
+			toolReasonParam,
 			{Name: "file_path", Required: false, Description: "Single-write mode file path.", Example: "/path/to/file.go"},
 			{Name: "content", Required: false, Description: "Single-write mode full file content.", Example: "package main\n"},
 			{Name: "writes", Required: false, Description: "Batch mode: [{file_path,content}]", Schema: map[string]any{

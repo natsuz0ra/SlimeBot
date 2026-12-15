@@ -84,14 +84,14 @@ func (e *execTool) Commands() []Command {
 	return []Command{
 		{
 			Name:        "run",
-			Description: "Run exactly one command and return structured JSON output: stdout/stderr/exit_code/timed_out/truncated/shell/working_directory/duration_ms/sandbox_permissions. Subagent calls inherit the parent approval mode and must include a bounded description or reason. Keep command concise, quote paths with spaces, avoid unnecessary sleep/poll loops, and use safer git operations by default.",
+			Description: "Run exactly one command and return structured JSON output: stdout/stderr/exit_code/timed_out/truncated/shell/working_directory/duration_ms/sandbox_permissions. Always include a concise description or reason. Subagent calls inherit the parent approval mode. Keep command concise, quote paths with spaces, avoid unnecessary sleep/poll loops, and use safer git operations by default.",
 			Params: []CommandParam{
 				{Name: "command", Required: true, Description: "Single command string to execute.", Example: "go test ./..."},
 				{Name: "timeout_ms", Required: false, Description: "Optional timeout in milliseconds. Default 30000, max 600000. Automatic background execution uses 600000 when omitted.", Example: "120000"},
 				{Name: "shell", Required: false, Description: "Shell selection: auto|bash|sh|powershell|cmd. Default auto.", Example: "auto"},
 				{Name: "working_directory", Required: false, Description: "Optional working directory. Must exist and be a directory.", Example: "g:\\gitCode\\SlimeBot"},
-				{Name: "description", Required: false, Description: "Short human-readable intent for approval and audit. Required unless reason is provided.", Example: "Run unit tests for tools package"},
-				{Name: "reason", Required: false, Description: "Alternative short audit reason when description is not provided.", Example: "Verify the subagent's code change"},
+				{Name: "description", Required: false, Description: "Briefly explain in plain language what the command does and why, in the user's language. Must accurately match the command. Required unless reason is provided.", Example: "Run unit tests for tools package"},
+				{Name: "reason", Required: false, Description: "If description is omitted, explain what the command does and why in the user's language. Be concise and accurately match the command.", Example: "Verify the subagent's code change"},
 				{Name: "sandbox_permissions", Required: false, Description: "Permission intent for approval context: default or required_approval. Use default for normal commands; only set required_approval when a command explicitly needs to bypass OS sandbox restrictions.", Example: "default", Schema: map[string]any{"type": "string", "enum": []string{execSandboxPermissionsDefault, execSandboxPermissionsReqApproval}}},
 				{Name: "background", Required: false, Description: "Start in the background and return process_id immediately. When wake_on_completion is true, completion automatically resumes the conversation; you may end this turn while waiting. If false, automatic continuation is unavailable and the user must continue manually. Do not poll or sleep to wait for it.", Example: "false"},
 				{Name: "yield_time_ms", Required: false, Description: "Foreground wait before a long command continues in the background. Default 10000 ms when automatic wake-up is available; range 0..30000. The command is started only once.", Example: "1000"},

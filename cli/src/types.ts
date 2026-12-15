@@ -489,6 +489,9 @@ export interface TimelineEntry {
 }
 
 export interface PendingApprovalItem {
+  reviewStatus?: string;
+  reviewRisk?: string;
+  reviewReason?: string;
   toolCallId: string;
   toolName: string;
   command: string;

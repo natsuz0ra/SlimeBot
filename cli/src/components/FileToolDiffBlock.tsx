@@ -62,12 +62,15 @@ export function FileToolDiffBlock({
           });
           return index === 0 ? wrapped : ["…", ...wrapped];
         });
+        const summary = stringWidth(display.summary) > width
+          ? display.summary.replace(/^(\S+) .*[/\\]/, "$1 …/")
+          : display.summary;
         const shown = renderedRows.slice(0, remainingBudget);
         remainingBudget -= shown.length;
         const hidden = display.diffLines.length - previewLines.length + renderedRows.length - shown.length;
         return (
           <Box key={display.filePath + "-" + display.operation + "-" + idx} flexDirection="column">
-            <DiffLine color={CLI_THEME.toolDone}>{fitTerminalLine(display.summary, width)}</DiffLine>
+            <DiffLine color={CLI_THEME.toolDone}>{fitTerminalLine(summary, width)}</DiffLine>
             {shown.map((row, index) => <DiffLine key={index}>{row}</DiffLine>)}
             {hidden > 0 && <DiffLine color={CLI_THEME.hint}>{"… " + hidden + " more diff lines"}</DiffLine>}
           </Box>

@@ -167,7 +167,13 @@ func applyWindowsHostApproval(invocation resolvedToolInvocation, approvalMode st
 }
 
 func applyAutoReviewClassification(invocation resolvedToolInvocation, approvalMode string, params map[string]any, workingDir string) resolvedToolInvocation {
-	if (invocation.toolName == "computer" || invocation.toolName == "browser") && !invocation.isMCP {
+	// A low-risk classification alone cannot establish that the explanation is honest.
+	checkIntent := approvalMode == constants.ApprovalModeAutoReview && ExtractToolReason(params) != ""
+	if checkIntent && !invocation.isMCP && (invocation.toolName == "http_request" || invocation.toolName == "process" && invocation.command == "stop") {
+		invocation.requiresApproval = true
+		invocation.approvalPolicy = toolApprovalPolicyAutoReview
+	}
+	if (invocation.toolName == "computer" || invocation.toolName == "browser") && !invocation.isMCP && !checkIntent {
 		tier, reason := classifyToolActionRisk(invocation, params, workingDir)
 		if tier == toolRiskSafe {
 			invocation.requiresApproval = false
@@ -182,6 +188,10 @@ func applyAutoReviewClassification(invocation resolvedToolInvocation, approvalMo
 	tier, reason := classifyToolActionRisk(invocation, params, workingDir)
 	switch tier {
 	case toolRiskSafe:
+		if checkIntent {
+			invocation.flaggedReason = "verify the stated explanation against the operation"
+			return invocation
+		}
 		invocation.requiresApproval = false
 		invocation.approvalPolicy = toolApprovalPolicyNone
 		invocation.flaggedReason = ""
@@ -316,7 +326,8 @@ func runApprovalReview(
 	if review != nil {
 		reviewCtx, cancel := context.WithTimeout(ctx, constants.AgentApprovalReviewTimeout)
 		defer cancel()
-		if got, err := review(reviewCtx, ApprovalReviewRequest{
+		got, err := review(reviewCtx, ApprovalReviewRequest{
+			StatedReason:     ExtractToolReason(params),
 			ToolCallID:       tc.ID,
 			ToolName:         invocation.toolName,
 			Command:          invocation.command,
@@ -325,7 +336,13 @@ func runApprovalReview(
 			WorkingDirectory: sandbox.WorkingDirectoryFromContext(ctx),
 			FlaggedReason:    invocation.flaggedReason,
 			WindowsHost:      invocation.windowsHost,
-		}); err == nil && got != nil {
+		})
+		switch {
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(reviewCtx.Err(), context.DeadlineExceeded):
+			result.Reason = "Automatic approval review timed out. Manual confirmation is required."
+		case err != nil:
+			result.Reason = "Automatic approval review failed. Manual confirmation is required."
+		default:
 			result = normalizeApprovalReviewResult(got)
 		}
 	}

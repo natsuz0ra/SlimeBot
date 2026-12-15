@@ -34,6 +34,7 @@ func (h *httpRequestTool) Commands() []Command {
 			Name:        "request",
 			Description: "Send an HTTP request and return status code, headers, and body.",
 			Params: []CommandParam{
+				toolReasonParam,
 				{Name: "method", Required: true, Description: "HTTP method, such as GET, POST, PUT, DELETE, etc.", Example: "GET"},
 				{Name: "url", Required: true, Description: "Full request URL.", Example: "https://api.example.com/data"},
 				{Name: "headers", Required: false, Description: "Request headers as a JSON object where key is header name and value is header value.", Example: `{"Content-Type":"application/json","Authorization":"Bearer xxx"}`},

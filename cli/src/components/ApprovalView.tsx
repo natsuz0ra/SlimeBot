@@ -4,19 +4,12 @@
 
 import React from "react";
 import { Box, Text } from "ink";
-import { filterToolParamsForDetail, formatToolCallSummary, truncateText, wrapText } from "../utils/format.js";
+import { extractToolReason, getToolCommandParam, filterToolParamsForDetail, formatToolCallSummary, truncateText, wrapText } from "../utils/format.js";
 import { buildFileToolDisplay, isFileToolName } from "../utils/fileToolDisplay.js";
 import { CLI_ACCENT_COLOR } from "../utils/terminal.js";
 import { CLI_SYMBOLS, CLI_THEME } from "../utils/theme.js";
 import { renderColorDiffRows } from "../native/colorDiff.js";
-import type { ApprovalReviewItem, ApprovalReviewStatus } from "../types.js";
-
-interface ApprovalItem {
-  toolCallId: string;
-  toolName: string;
-  command: string;
-  params: Record<string, unknown>;
-}
+import type { ApprovalReviewItem, ApprovalReviewStatus, PendingApprovalItem as ApprovalItem } from "../types.js";
 
 interface ApprovalViewProps {
   toolName: string;
@@ -95,7 +88,7 @@ function compactSummary(item: ApprovalItem): string {
   const summary = formatToolCallSummary(item.toolName, item.command, item.params).trim();
   if (summary) return summary;
   if (item.toolName.trim().toLowerCase() === "exec" && item.command.trim().toLowerCase() === "run") {
-    const command = String(item.params.command ?? "").trim();
+    const command = getToolCommandParam(item.params);
     if (command) return command;
   }
   return "(no summary)";
@@ -176,7 +169,7 @@ export function buildApprovalDetailLines(item: ApprovalItem | undefined): string
     `${toolLabel(item)} · ${compactSummary(item)}`,
   ];
   if (item.toolName.trim().toLowerCase() === "exec" && item.command.trim().toLowerCase() === "run") {
-    const command = String(item.params.command ?? "").trim();
+    const command = getToolCommandParam(item.params);
     if (command) {
       lines.push("Command", command);
     }
@@ -229,7 +222,7 @@ type DetailLine =
 function keyValueLines(item: ApprovalItem, width: number): DetailLine[] {
   const lines: DetailLine[] = [];
   if (item.toolName.trim().toLowerCase() === "exec" && item.command.trim().toLowerCase() === "run") {
-    const command = String(item.params.command ?? "").trim();
+    const command = getToolCommandParam(item.params);
     if (command) {
       lines.push({ kind: "field", key: "command", value: command });
     }
@@ -271,7 +264,7 @@ function keyValueLines(item: ApprovalItem, width: number): DetailLine[] {
     const [key, ...rest] = param.split("=");
     lines.push({ kind: "field", key: key || "param", value: rest.join("=") || param });
   }
-  if (params.length === 0) {
+  if (params.length === 0 && !extractToolReason(item.params)) {
     const summary = compactSummary(item);
     if (summary && summary !== "(no summary)") {
       lines.push({ kind: "field", key: "summary", value: summary });
@@ -300,6 +293,9 @@ export function ApprovalView({
   const progressDots = buildApprovalProgressDots(reviewItems, reviewIndex);
   const contentWidth = Math.min(columns ?? 80, 86);
   const detailWidth = Math.max(24, contentWidth - 12);
+  const reason = extractToolReason(currentItem?.params);
+  const escalation = currentItem?.reviewStatus === "needs_user" && currentItem.reviewReason?.trim();
+  const risk = currentItem?.reviewRisk?.trim() || "unknown";
   const detailLines = currentItem ? keyValueLines(currentItem, detailWidth) : [];
   const currentRisk = currentItem ? riskForTool(currentItem) : { riskLabel: "TOOL" as const, riskColor: "gray" as const };
   const labelWidth = detailLines.reduce((max, line) => line.kind === "field" ? Math.max(max, line.key.length) : max, 0);
@@ -326,6 +322,12 @@ export function ApprovalView({
             <Text bold>{toolLabel(currentItem)}</Text>
           </Text>
           <Text color="gray">{riskDescription(currentItem)}</Text>
+          {reason && <Text bold color={CLI_ACCENT_COLOR}>Reason: {reason}</Text>}
+          {escalation && (
+            <Text bold color={risk === "high" || risk === "critical" ? "red" : "yellow"}>
+              Auto-approval escalated ({risk}): {escalation}
+            </Text>
+          )}
           <Text> </Text>
           {detailLines.map((line, index) => {
             if (line.kind === "diff") {
@@ -347,7 +349,7 @@ export function ApprovalView({
               </Text>
             );
           })}
-          {detailLines.length === 0 && (
+          {detailLines.length === 0 && !reason && (
             <Text color="gray">{compactSummary(currentItem)}</Text>
           )}
         </Box>

@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -19,6 +21,30 @@ type Command struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Params      []CommandParam `json:"params,omitempty"`
+}
+
+var toolReasonParam = CommandParam{
+	Name:        "reason",
+	Description: "Short user-facing explanation of why this tool call is needed and what it will do. Must accurately match the actual parameters.",
+}
+
+func withToolReasons(commands []Command, names ...string) []Command {
+	for i, cmd := range commands {
+		if len(names) == 0 || slices.Contains(names, cmd.Name) {
+			commands[i].Params = append(cmd.Params, toolReasonParam)
+		}
+	}
+	return commands
+}
+
+// Keep approval metadata out of browser and desktop driver requests.
+func withoutToolReason(params map[string]any) map[string]any {
+	if _, ok := params["reason"]; !ok {
+		return params
+	}
+	args := maps.Clone(params)
+	delete(args, "reason")
+	return args
 }
 
 // ExecuteResult is the outcome of a tool command.

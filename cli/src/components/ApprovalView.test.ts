@@ -173,3 +173,19 @@ test("approval view renders file edit preview with success-style diff gutter", (
 	assert.doesNotMatch(text, /^\+\s{8,}/m);
 	assert.doesNotMatch(text, /^-\s{8,}/m);
 });
+
+test("approval view separates stated intent from the reviewer warning and actual command", () => {
+  const view = ApprovalView({
+    toolName: "", command: "", params: {},
+    items: [{
+      toolCallId: "a", toolName: "exec", command: "run",
+      params: { reason: "Check files", command: "touch report" },
+      reviewStatus: "needs_user", reviewRisk: "high", reviewReason: "Creates a file",
+    }],
+  });
+  const text = stripAnsi(textContent(view));
+  assert.match(text, /Reason: Check files/);
+  assert.match(text, /Auto-approval escalated \(high\): Creates a file/);
+  assert.match(text, /command:\s+touch report/);
+  assert.ok(text.indexOf("Reason:") < text.indexOf("touch report"));
+});

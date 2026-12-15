@@ -43,11 +43,11 @@ const emit = defineEmits<{
       <div class="tool-status ml-auto">
         <span
           class="tool-status-dot"
-          :class="[statusDotClass, status === 'executing' ? 'status-dot-pulse' : '']"
+          :class="[statusDotClass, (status === 'executing' || status === 'reviewing') ? 'status-dot-pulse' : '']"
         />
         <span :class="statusTextClass">{{ statusLabel }}</span>
         <svg
-          v-if="status === 'executing'"
+          v-if="(status === 'executing' || status === 'reviewing')"
           class="animate-spin-icon w-3.5 h-3.5 flex-shrink-0 tool-status-spinner"
           fill="none"
           viewBox="0 0 24 24"

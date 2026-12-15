@@ -275,8 +275,8 @@ func (a *Adapter) SendApprovalWithContext(ctx context.Context, chatID, text, app
 	payload := telegramMessagePayload(chatID, text, meta)
 	payload["reply_markup"] = map[string]any{
 		"inline_keyboard": [][]map[string]string{{
-			{"text": "Approve", "callback_data": approveData},
-			{"text": "Reject", "callback_data": rejectData},
+			{"text": platforms.ApprovalText(ctx, "同意", "Approve"), "callback_data": approveData},
+			{"text": platforms.ApprovalText(ctx, "拒绝", "Reject"), "callback_data": rejectData},
 		}},
 	}
 	return a.postJSON(ctx, "sendMessage", payload)

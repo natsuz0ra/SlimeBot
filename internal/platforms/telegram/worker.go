@@ -305,7 +305,7 @@ func (w *Worker) dispatchInboundAsync(ctx context.Context, inbound platforms.Inb
 	case slots <- struct{}{}:
 	default:
 		logging.Warn("telegram_worker_dispatch_throttled", "chat_id", chatID)
-		if err := sendText(ctx, "System is busy. Please try again later."); err != nil {
+		if err := sendText(ctx, w.dispatcher.Translate(ctx, "系统繁忙，请稍后重试。", "System is busy. Please try again later.")); err != nil {
 			logging.Warn("telegram_send_text_failed", "chat_id", chatID, "err", err)
 		}
 		return
@@ -320,7 +320,7 @@ func (w *Worker) dispatchInboundAsync(ctx context.Context, inbound platforms.Inb
 		if err := w.dispatchInbound(taskCtx, inbound, sender, prepare); err != nil {
 			inbound.LogDispatchError(err)
 			if taskCtx.Err() == nil {
-				if sendErr := sendText(ctx, "Failed to process the message. Please try again later."); sendErr != nil {
+				if sendErr := sendText(ctx, w.dispatcher.Translate(ctx, "消息处理失败，请稍后重试。", "Failed to process the message. Please try again later.")); sendErr != nil {
 					logging.Warn("telegram_send_text_failed", "chat_id", chatID, "err", sendErr)
 				}
 			}
@@ -459,30 +459,30 @@ func (w *Worker) handleApprovalCallback(ctx context.Context, query *callbackQuer
 		}
 	}
 	if query.Message == nil {
-		answer("Approval message context is missing.")
+		answer(w.dispatcher.Translate(ctx, "缺少审批消息上下文。", "Approval message context is missing."))
 		return
 	}
 	chatID := strconv.FormatInt(query.Message.Chat.ID, 10)
 	senderID := strconv.FormatInt(query.From.ID, 10)
 	if query.From.IsBot || !w.policy.AllowsSender(senderID) {
 		logging.Info("telegram_worker_access_denied", "chat_id", chatID, "sender_id", senderID)
-		answer("You are not allowed to respond to this approval.")
+		answer(w.dispatcher.Translate(ctx, "你无权处理此审批。", "You are not allowed to respond to this approval."))
 		return
 	}
 	data := strings.TrimSpace(query.Data)
 	if data == "" {
-		answer("Approval command is empty.")
+		answer(w.dispatcher.Translate(ctx, "审批指令为空。", "Approval command is empty."))
 		return
 	}
 	message := w.callbackMessage(query)
 	approved, err := w.dispatcher.HandleMessageApproval(message, data)
 	if err != nil {
-		answer("Approval failed: request is invalid or has expired.")
+		answer(w.dispatcher.Translate(ctx, "审批失败，请求无效或已过期。", "Approval failed: request is invalid or has expired."))
 		return
 	}
 	if approved {
-		answer("Approved. Executing now.")
+		answer(w.dispatcher.Translate(ctx, "已同意，正在执行。", "Approved. Executing now."))
 		return
 	}
-	answer("Execution has been rejected.")
+	answer(w.dispatcher.Translate(ctx, "已拒绝执行。", "Execution has been rejected."))
 }

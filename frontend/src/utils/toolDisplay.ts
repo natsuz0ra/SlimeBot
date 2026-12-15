@@ -1,6 +1,9 @@
+import { extractToolReason, toolReasonKeys } from '../../../shared/chat-protocol/toolReason.js'
 import type { ToolCallItem } from '@/api/chat'
 import type { ToolCallStatus } from '@/types/chat'
 import { fileToolSummaryFromParams, isFileToolName } from './fileToolDisplay'
+
+export { extractToolReason }
 
 export interface ExecOutputPayload {
   stdout: string
@@ -343,7 +346,7 @@ function sanitizeWebExtractError(error: string): string {
 
 export function buildLightweightToolDisplay(item: Pick<ToolCallItem, 'toolCallId' | 'toolName' | 'command' | 'params' | 'status' | 'error'>): LightweightToolDisplay | null {
   const toolName = item.toolName.trim().toLowerCase()
-  if (!isLightweightToolName(toolName)) return null
+  if (!isLightweightToolName(toolName) || item.status === 'reviewing') return null
   const params = item.params || {}
   const kind = lightweightToolKind(toolName)
   let target = ''
@@ -396,7 +399,7 @@ export function buildLightweightToolDisplay(item: Pick<ToolCallItem, 'toolCallId
     command: item.command,
     kind,
     label,
-    target,
+    target: extractToolReason(params) || target,
     status: item.status,
     error: toolName === 'web_extract' ? sanitizeWebExtractError(item.error || '') : item.error || '',
     count,
@@ -446,7 +449,7 @@ export function buildLightweightToolTimelineRows<T extends { kind: string; id: s
   for (const entry of timeline) {
     if ((entry.kind === 'tool_start' || entry.kind === 'tool_result') && entry.toolCallId) {
       const tool = getTool(entry.toolCallId)
-      const display = tool ? buildLightweightToolDisplay(tool) : null
+      const display = tool && tool.status !== 'pending' ? buildLightweightToolDisplay(tool) : null
       if (display) {
         if (entry.kind === 'tool_start') pending.push(display)
         continue
@@ -496,6 +499,10 @@ export function getToolSummaryParamKeys(toolCall: ToolCallSummaryInput): string[
   const command = toolCall.command.trim().toLowerCase()
   const params = toolCall.params || {}
 
+  const reasonKeys = toolReasonKeys(params)
+  if (reasonKeys.length) return reasonKeys
+  if (toolName === 'exec' && command === 'run') return []
+
   if (isFileToolName(toolName)) {
     const keys: string[] = []
     if (normalizedParam(params, 'file_path') !== '') keys.push('file_path')
@@ -505,9 +512,6 @@ export function getToolSummaryParamKeys(toolCall: ToolCallSummaryInput): string[
     return keys
   }
 
-  if (toolName === 'exec' && command === 'run' && normalizedParam(params, 'description') !== '') {
-    return ['description']
-  }
   if (toolName === 'web_search' && normalizedParam(params, 'query') !== '') {
     return ['query']
   }
@@ -566,13 +570,15 @@ export function buildToolCallSummary(toolCall: ToolCallSummaryInput): string {
   const params = toolCall.params || {}
   if (toolName === 'html_render') return normalizedParam(params, 'title')
   if (toolName === 'request_secret') return normalizedParam(params, 'label')
+  const reason = extractToolReason(params)
+  if (reason) return reason
 
   if (isFileToolName(toolName)) {
     return fileToolSummaryFromParams(toolName, params)
   }
 
   if (toolName === 'exec' && command === 'run') {
-    return normalizedParam(params, 'description')
+    return normalizedParam(params, 'command') || normalizedParam(params, 'cmd')
   }
   if (toolName === 'web_search') {
     const query = normalizedParam(params, 'query')

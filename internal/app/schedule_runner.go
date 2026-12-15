@@ -119,10 +119,17 @@ func (r scheduleChatRunner) deliverResult(ctx context.Context, task domain.Sched
 		answer := result.Answer
 		if answer == "" {
 			answer = "Task completed with no output."
+			if strings.HasPrefix(strings.ToLower(r.core.platformLanguage(ctx)), "zh") {
+				answer = "任务已完成，无输出。"
+			}
 		}
 		req.Text = fmt.Sprintf("**%s**\n\n%s", task.Name, answer)
 	} else {
-		req.Text = fmt.Sprintf("**[Scheduled Task Failed] %s**\n%s", task.Name, result.Error)
+		label := "Scheduled Task Failed"
+		if strings.HasPrefix(strings.ToLower(r.core.platformLanguage(ctx)), "zh") {
+			label = "定时任务失败"
+		}
+		req.Text = fmt.Sprintf("**[%s] %s**\n%s", label, task.Name, result.Error)
 	}
 	resolved, err := r.deliverer.SendProactive(ctx, req)
 	var failure platforms.ProactiveSendError

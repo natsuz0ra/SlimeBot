@@ -296,7 +296,7 @@ func (p *processTool) Description() string {
 }
 
 func (p *processTool) Commands() []Command {
-	return []Command{
+	return withToolReasons([]Command{
 		{Name: "list", Description: "List managed background processes for this runtime."},
 		{
 			Name:        "status",
@@ -308,7 +308,7 @@ func (p *processTool) Commands() []Command {
 			Description: "Request cancellation for one running managed background process.",
 			Params:      []CommandParam{{Name: "process_id", Required: true, Description: "Managed process id.", Example: "proc-1"}},
 		},
-	}
+	}, "stop")
 }
 
 func (p *processTool) Execute(ctx context.Context, command string, params map[string]any) (*ExecuteResult, error) {

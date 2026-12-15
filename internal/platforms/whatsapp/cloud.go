@@ -204,11 +204,11 @@ func (a *cloud) buttons(ctx context.Context, chat, text, approve, reject string,
 		if err := a.send(ctx, chat, text, meta); err != nil {
 			return err
 		}
-		text = "Allow tool execution?"
+		text = platforms.ApprovalText(ctx, "允许执行此工具吗？", "Allow tool execution?")
 	}
 	button := func(id, title string) any {
 		return map[string]any{"type": "reply", "reply": map[string]string{"id": id, "title": title}}
 	}
 	return a.deliver(ctx, chat, "interactive", map[string]any{"type": "button", "body": map[string]string{"text": text},
-		"action": map[string]any{"buttons": []any{button(approve, "Approve"), button(reject, "Reject")}}})
+		"action": map[string]any{"buttons": []any{button(approve, platforms.ApprovalText(ctx, "同意", "Approve")), button(reject, platforms.ApprovalText(ctx, "拒绝", "Reject"))}}})
 }

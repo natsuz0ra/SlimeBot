@@ -358,8 +358,20 @@ func (a *App) startPlatforms(ctx context.Context) {
 	}
 }
 
+func (core *Core) platformLanguage(ctx context.Context) string {
+	if core == nil || core.Repo == nil {
+		return "en-US"
+	}
+	lang, err := core.Repo.GetSetting(ctx, constants.SettingLanguage)
+	if err != nil || strings.TrimSpace(lang) == "" {
+		return "zh-CN"
+	}
+	return strings.TrimSpace(lang)
+}
+
 func wirePlatformManager(core *Core) (*platforms.Manager, error) {
 	dispatcher := platforms.NewSessionDispatcher(core.ChatService, platforms.NewApprovalBroker(), core.Repo, core.LLMConfigService, core.SkillRuntime)
+	dispatcher.SetLanguageReader(core.platformLanguage)
 	if core.UsageService != nil {
 		dispatcher.SetUsageReader(core.UsageService)
 	}

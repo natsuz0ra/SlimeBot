@@ -107,28 +107,31 @@ func (e *platformSecretRequest) wait(ctx context.Context) (*chatsvc.ApprovalResp
 	}
 }
 
-func (e *platformSecretRequest) prompt() string {
+func (e *platformSecretRequest) prompt(zh bool) string {
 	var prompt strings.Builder
-	prompt.WriteString("Sensitive input requested: " + e.spec.Label + "\n" + e.spec.Reason + "\n")
+	prompt.WriteString(tr(zh, "需要提供敏感信息：", "Sensitive input requested: ") + e.spec.Label + "\n" + e.spec.Reason + "\n")
 	if e.spec.URL != "" {
 		prompt.WriteString(e.spec.URL + "\n")
 	}
 	if len(e.spec.Fields) == 0 {
-		prompt.WriteString("Reply with the value, or send /secret followed by the value.")
+		prompt.WriteString(tr(zh, "请直接回复内容，或发送 /secret 并在后面附上内容。", "Reply with the value, or send /secret followed by the value."))
 	} else {
-		prompt.WriteString("Reply with one name=value per line using these field names:")
+		prompt.WriteString(tr(zh, "请使用以下字段名，每行回复一个 name=value：", "Reply with one name=value per line using these field names:"))
 		for _, field := range e.spec.Fields {
 			prompt.WriteString("\n- " + field.Name + " (" + field.Label + ")")
 		}
-		prompt.WriteString("\nYou can also send /secret name=value name=value.")
+		prompt.WriteString(tr(zh, "\n也可发送 /secret name=value name=value。", "\nYou can also send /secret name=value name=value."))
 	}
-	prompt.WriteString("\nReply /deny or /cancel to decline. The value is stored locally in a temporary file and kept out of the model's conversation. Your messaging service can retain the reply. Delete or recall it after submitting.")
+	prompt.WriteString(tr(zh, "\n回复 /deny 或 /cancel 可拒绝。内容会存入本地临时文件，不会进入模型对话。消息平台可能保留你的回复，请在提交后删除或撤回。", "\nReply /deny or /cancel to decline. The value is stored locally in a temporary file and kept out of the model's conversation. Your messaging service can retain the reply. Delete or recall it after submitting."))
 	return prompt.String()
 }
 
-func (b *secretBroker) consume(message InboundMessage) (text string, saved <-chan bool, pending *platformSecretRequest, handled bool) {
+// Defer language lookup until the adapter sends a reply, outside the broker lock.
+type secretNotice struct{ zh, en string }
+
+func (b *secretBroker) consume(message InboundMessage) (notice secretNotice, saved <-chan bool, pending *platformSecretRequest, handled bool) {
 	if strings.TrimSpace(message.Text) == "" || message.choice != nil {
-		return "", nil, nil, false
+		return secretNotice{}, nil, nil, false
 	}
 	raw := strings.TrimLeftFunc(message.Text, unicode.IsSpace)
 	commandEnd := strings.IndexFunc(raw, unicode.IsSpace)
@@ -143,7 +146,7 @@ func (b *secretBroker) consume(message InboundMessage) (text string, saved <-cha
 	if message.MessageID != "" {
 		dedupKey = scope.platform + "\x00" + scope.chat + "\x00" + scope.thread + "\x00" + message.MessageID
 		if b.replies != nil && b.replies.contains(dedupKey) {
-			return "", nil, nil, true
+			return secretNotice{}, nil, nil, true
 		}
 	}
 	entry := b.pending[scope]
@@ -155,46 +158,46 @@ func (b *secretBroker) consume(message InboundMessage) (text string, saved <-cha
 	}
 	if entry == nil || entry.sender != message.SenderID {
 		if explicit {
-			return "There is no pending secret request for you in this conversation.", nil, nil, true
+			return secretNotice{"当前会话没有等待你提供敏感信息的请求。", "There is no pending secret request for you in this conversation."}, nil, nil, true
 		}
-		return "", nil, nil, false
+		return secretNotice{}, nil, nil, false
 	}
 	if !time.Now().Before(entry.expires) {
-		return "The secret request has expired.", nil, nil, true
+		return secretNotice{"敏感信息请求已过期。", "The secret request has expired."}, nil, nil, true
 	}
 	if entry.submitted {
-		return "A response to this secret request has already been submitted.", nil, nil, true
+		return secretNotice{"此敏感信息请求已收到回复。", "A response to this secret request has already been submitted."}, nil, nil, true
 	}
 	command := strings.TrimSpace(raw)
 	if strings.EqualFold(command, "/cancel") || strings.EqualFold(command, "/deny") || strings.EqualFold(command, "/reject") {
 		entry.submitted = true
 		entry.response <- chatsvc.ApprovalResponse{ToolCallID: entry.id}
-		return "Secret request declined.", nil, nil, true
+		return secretNotice{"已拒绝提供敏感信息。", "Secret request declined."}, nil, nil, true
 	}
 	value := message.Text
 	if explicit {
 		value = strings.TrimLeftFunc(raw[commandEnd:], unicode.IsSpace)
 	}
 	secrets, notice := parsePlatformSecret(entry.spec, value, explicit)
-	if notice != "" {
+	if notice.en != "" {
 		secrets.Clear()
 		return notice, nil, nil, true
 	}
 	entry.submitted = true
 	ack := make(chan bool, 1)
 	entry.response <- chatsvc.ApprovalResponse{ToolCallID: entry.id, Approved: true, Secrets: secrets, SecretDone: ack}
-	return "", ack, entry, true
+	return secretNotice{}, ack, entry, true
 }
 
-func parsePlatformSecret(spec tools.SecretRequest, value string, explicit bool) (tools.SecretPayload, string) {
+func parsePlatformSecret(spec tools.SecretRequest, value string, explicit bool) (tools.SecretPayload, secretNotice) {
 	if len(spec.Fields) == 0 {
 		if len(value) == 0 || len(value) > tools.MaxSecretBytes {
-			return nil, "Provide a non-empty value within the size limit."
+			return nil, secretNotice{"请提供非空且未超出大小限制的内容。", "Provide a non-empty value within the size limit."}
 		}
-		return tools.SecretPayload{tools.SecretValueField: []byte(value)}, ""
+		return tools.SecretPayload{tools.SecretValueField: []byte(value)}, secretNotice{}
 	}
 	if len(value) > 2*tools.MaxSecretFields*tools.MaxSecretBytes {
-		return nil, "The submission is too large."
+		return nil, secretNotice{"提交的内容过大。", "The submission is too large."}
 	}
 	allowed := make(map[string]bool, len(spec.Fields))
 	for _, field := range spec.Fields {
@@ -212,7 +215,7 @@ func parsePlatformSecret(spec tools.SecretRequest, value string, explicit bool) 
 		name, value, ok := strings.Cut(strings.TrimSuffix(line, "\r"), "=")
 		name = strings.TrimSpace(name)
 		if !ok || !allowed[name] || secrets[name] != nil || len(value) > tools.MaxSecretBytes {
-			return secrets, "Use one name=value per required field. Each field name must appear only once and values must fit the size limit."
+			return secrets, secretNotice{"请为每个必填字段提供一组 name=value，字段名不能重复，内容不能超出大小限制。", "Use one name=value per required field. Each field name must appear only once and values must fit the size limit."}
 		}
 		secrets[name] = []byte(value)
 	}
@@ -223,9 +226,10 @@ func parsePlatformSecret(spec tools.SecretRequest, value string, explicit bool) 
 		}
 	}
 	if len(missing) > 0 {
-		return secrets, "Missing required fields: " + strings.Join(missing, ", ") + ". Please send all fields together."
+		fields := strings.Join(missing, ", ")
+		return secrets, secretNotice{"缺少必填字段：" + fields + "。请一次发送所有字段。", "Missing required fields: " + fields + ". Please send all fields together."}
 	}
-	return secrets, ""
+	return secrets, secretNotice{}
 }
 
 // HandleSecretInbound consumes sensitive replies before queueing a regular turn
@@ -241,17 +245,18 @@ func (d *Dispatcher) HandleSecretInbound(ctx context.Context, message InboundMes
 // Claim input on the receive path, then let the adapter send the reply away
 // from its receive loop. Some socket providers acknowledge sends on that loop.
 func (d *Dispatcher) prepareSecretReply(message InboundMessage, sender OutboundSender) (func(context.Context) error, bool) {
-	text, saved, entry, handled := d.secrets.consume(message)
-	if text == "" && saved == nil {
+	notice, saved, entry, handled := d.secrets.consume(message)
+	if notice.en == "" && saved == nil {
 		return nil, handled
 	}
 	chatID, metadata := message.ChatID, message.Metadata
 	return func(ctx context.Context) error {
-		return sendSecretReply(ctx, sender, chatID, metadata, text, saved, entry)
+		zh := d.isChinese(ctx)
+		return sendSecretReply(ctx, sender, chatID, metadata, tr(zh, notice.zh, notice.en), saved, entry, zh)
 	}, true
 }
 
-func sendSecretReply(ctx context.Context, sender OutboundSender, chatID string, metadata map[string]string, text string, saved <-chan bool, entry *platformSecretRequest) error {
+func sendSecretReply(ctx context.Context, sender OutboundSender, chatID string, metadata map[string]string, text string, saved <-chan bool, entry *platformSecretRequest, zh bool) error {
 	if saved != nil {
 		waitCtx, cancel := context.WithDeadline(ctx, entry.expires)
 		defer cancel()
@@ -265,9 +270,9 @@ func sendSecretReply(ctx context.Context, sender OutboundSender, chatID string, 
 			}
 		case <-waitCtx.Done():
 		}
-		text = "Could not save the secret. Delete or recall your previous message."
+		text = tr(zh, "无法保存敏感信息，请删除或撤回上一条消息。", "Could not save the secret. Delete or recall your previous message.")
 		if ok {
-			text = "Secret received and stored securely in a local temporary file. You can delete your previous message for extra privacy."
+			text = tr(zh, "敏感信息已安全存入本地临时文件。为保护隐私，建议删除或撤回上一条消息。", "Secret received and stored securely in a local temporary file. You can delete your previous message for extra privacy.")
 		}
 	}
 	var err error

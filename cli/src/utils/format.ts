@@ -1,7 +1,10 @@
+import { extractToolReason, toolReasonKeys } from "../../../shared/chat-protocol/toolReason.js";
 import { cliShortcuts } from "./shortcuts.js";
 import wrapAnsi from "wrap-ansi";
 import { fileToolSummaryFromParams, isFileToolName } from "./fileToolDisplay.js";
 import type { TimelineEntry, ToolCallStatus } from "../types.js";
+
+export { extractToolReason };
 
 const BUILTIN_TOOL_NAMES = new Set([
   "ask_questions",
@@ -58,6 +61,8 @@ export function getToolSummaryParamKeys(
   if (tool === "") return [];
   if (tool === "html_render") return ["title", "html"];
   if (tool === "request_secret") return ["label"];
+  const reasonKeys = toolReasonKeys(params);
+  if (reasonKeys.length) return reasonKeys;
 
   if (isFileToolName(tool)) {
     const keys: string[] = [];
@@ -72,9 +77,6 @@ export function getToolSummaryParamKeys(
     return [];
   }
 
-  if (tool === "exec" && cmd === "run" && normalizedParam(params, "description") !== "") {
-    return ["description"];
-  }
   if (tool === "web_search" && normalizedParam(params, "query") !== "") {
     return ["query"];
   }
@@ -118,6 +120,8 @@ export function formatToolCallSummary(
 
   if (tool === "html_render") return normalizedParam(params, "title");
   if (tool === "request_secret") return normalizedParam(params, "label");
+  const reason = extractToolReason(params);
+  if (reason) return reason;
 
   if (isFileToolName(tool)) {
     return fileToolSummaryFromParams(tool, params);
@@ -128,9 +132,7 @@ export function formatToolCallSummary(
   }
 
   if (tool === "exec" && cmd === "run") {
-    const description = normalizedParam(params, "description");
-    if (description) return description;
-    const commandText = normalizedParam(params, "command");
+    const commandText = getToolCommandParam(params);
     if (!commandText) return "";
     return truncateText(commandText, 96);
   }
@@ -337,7 +339,7 @@ export function buildLightweightToolDisplay(entry: TimelineEntry): LightweightTo
   let count = 1;
 
   if (kind === "terminal") {
-    target = getToolCommandParam(outer) || normalizedParam(params, "description") || title;
+    target = extractToolReason(params) || getToolCommandParam(outer) || title;
   } else if (toolName === "web_search" || toolName === "search") {
     target = normalizedParam(params, "query") || normalizedParam(params, "pattern") || title || "web";
   } else if (toolName === "session_search") {

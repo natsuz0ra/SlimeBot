@@ -27,7 +27,7 @@ func (browserTool) Commands() []Command {
 	url := CommandParam{Name: "url", Description: "HTTP(S) address or bare hostname.", Schema: browserSchema("string", "maxLength", 2048)}
 	ref := CommandParam{Name: "ref", Description: "Element ref from the latest snapshot. Take a new snapshot after navigation."}
 	selector := CommandParam{Name: "selector", Description: "CSS selector as an alternative to ref.", Schema: browserSchema("string", "maxLength", 512)}
-	return []Command{
+	return withToolReasons([]Command{
 		{Name: "open", Description: "Open this conversation's page and show it in the Desktop inspector by default.", Params: []CommandParam{
 			url, {Name: "show", Description: "Show the page in the inspector. Defaults to true.", Schema: browserSchema("boolean")},
 		}},
@@ -60,7 +60,7 @@ func (browserTool) Commands() []Command {
 			{Name: "timeoutMs", Description: "Timeout in milliseconds. Defaults to 10000.", Schema: browserSchema("integer", "minimum", 1, "maximum", 20000)},
 		}},
 		{Name: "close", Description: "Close and release this conversation's browser page."},
-	}
+	})
 }
 
 func browserSchema(kind string, attributes ...any) map[string]any {
@@ -106,7 +106,7 @@ func (b browserTool) Execute(ctx context.Context, command string, params map[str
 				return &ExecuteResult{Error: fmt.Sprintf("Unknown browser parameter %q.", name)}, nil
 			}
 		}
-		return runtime.Browser.BrowserAction(ctx, runtime.SessionID, command, params)
+		return runtime.Browser.BrowserAction(ctx, runtime.SessionID, command, withoutToolReason(params))
 	}
 	return &ExecuteResult{Error: "Unknown browser command."}, nil
 }

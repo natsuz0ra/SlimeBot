@@ -10,6 +10,7 @@ import {
   buildLightweightToolTimelineRows,
   buildLightweightToolDisplay,
   buildToolCallSummary,
+  extractToolReason,
   filterToolParamsForDetail,
   isLightweightToolCall,
 } from '../src/utils/toolDisplay'
@@ -319,8 +320,20 @@ test('buildToolCallSummary uses run_subagent title before task', () => {
   )
 })
 
-test('buildToolCallSummary hides missing legacy exec description', () => {
-  assert.equal(buildToolCallSummary(tool({ params: { command: 'go test ./...' } })), '')
+test('tool explanations take precedence without hiding the raw operation', () => {
+  assert.equal(extractToolReason({ description: ' Check ', reason: 'Other' }), 'Check')
+  assert.equal(extractToolReason({ description: 4, reason: ' Verify ' }), 'Verify')
+  assert.equal(buildToolCallSummary(tool({ params: { command: 'go test ./...' } })), 'go test ./...')
+  const exec = tool({ params: { reason: 'Verify changes', command: 'go test ./...' } })
+  assert.equal(buildToolCallSummary(exec), 'Verify changes')
+  assert.deepEqual(filterToolParamsForDetail(exec), { command: 'go test ./...' })
+  assert.deepEqual(filterToolParamsForDetail(tool({ params: { description: 'Read', reason: 'Write', command: 'touch report' } })),
+    { reason: 'Write', command: 'touch report' })
+  const request = tool({ toolName: 'http_request', command: 'request', status: 'reviewing',
+    params: { method: 'POST', url: 'https://example.org', reason: 'Submit report' } })
+  assert.equal(buildToolCallSummary(request), 'Submit report')
+  assert.deepEqual(filterToolParamsForDetail(request), { method: 'POST', url: 'https://example.org' })
+  assert.equal(buildLightweightToolDisplay(request), null)
 })
 
 test('filterToolParamsForDetail removes params already shown in summary', () => {
@@ -350,7 +363,7 @@ test('filterToolParamsForDetail removes params already shown in summary', () => 
   )
   assert.deepEqual(
     filterToolParamsForDetail(tool({ toolName: 'process', command: 'stop', params: { process_id: 'proc-1', reason: 'cleanup' } })),
-    { reason: 'cleanup' },
+    { process_id: 'proc-1' },
   )
   assert.deepEqual(
     filterToolParamsForDetail(tool({

@@ -54,6 +54,7 @@ const (
 type ApprovalReviewStatus string
 
 type ApprovalReviewRequest struct {
+	StatedReason     string
 	ToolCallID       string
 	ToolName         string
 	Command          string

@@ -58,6 +58,7 @@ func (f *fileEditTool) Commands() []Command {
 		Name:        "edit",
 		Description: "Supports single operation and batch edits. Existing files must be fully read with file_read first.",
 		Params: []CommandParam{
+			toolReasonParam,
 			{Name: "file_path", Required: false, Description: "Single-edit mode file path.", Example: "/path/to/file.go"},
 			{Name: "old_string", Required: false, Description: "Single-edit mode old text.", Example: "old text"},
 			{Name: "new_string", Required: false, Description: "Single-edit mode new text.", Example: "new text"},

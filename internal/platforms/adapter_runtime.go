@@ -181,7 +181,7 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 		if err := a.Deps.Dispatcher.HandleInboundPrepared(ctx, message, sender, prepare); err != nil {
 			message.LogDispatchError(err)
 			if ctx.Err() == nil {
-				a.notice(ctx, message, sender, "Failed to process the message. Please try again later.")
+				a.notice(ctx, message, sender, a.Deps.Dispatcher.Translate(ctx, "消息处理失败，请稍后重试。", "Failed to process the message. Please try again later."))
 			}
 		}
 	}) {
@@ -189,7 +189,7 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 	}
 	if !retry {
 		a.launch(a.notices, func(ctx context.Context) {
-			a.notice(ctx, message, sender, "System is busy. Please try again later.")
+			a.notice(ctx, message, sender, a.Deps.Dispatcher.Translate(ctx, "系统繁忙，请稍后重试。", "System is busy. Please try again later."))
 		})
 	}
 	return false
@@ -270,7 +270,7 @@ func (s AdapterSender) SendApprovalWithContext(ctx context.Context, chat, text, 
 	if s.SendButtons != nil {
 		return s.SendButtons(ctx, chat, text, approve, reject, meta)
 	}
-	return s.SendTextWithContext(ctx, chat, text+"\nReply /approve to approve or /deny to reject.", meta)
+	return s.SendTextWithContext(ctx, chat, text+ApprovalText(ctx, "\n请回复 /approve 同意，或回复 /deny 拒绝。", "\nReply /approve to approve or /deny to reject."), meta)
 }
 
 func WebhookMethod(w http.ResponseWriter, r *http.Request, methods ...string) bool {

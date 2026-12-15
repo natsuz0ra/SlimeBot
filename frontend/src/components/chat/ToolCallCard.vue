@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import ToolCallHeader from '@/components/chat/ToolCallHeader.vue'
+import ToolApprovalWarning from '@/components/chat/ToolApprovalWarning.vue'
 import FileToolDisplay from '@/components/chat/FileToolDisplay.vue'
 import LightweightToolGroup from '@/components/chat/LightweightToolGroup.vue'
 import type { ToolCallItem } from '@/api/chat'
@@ -34,7 +35,7 @@ const { t } = useI18n()
 const isOutputExpanded = ref(false)
 const isCollapsed = ref(props.item.toolName === 'ask_questions')
 const subagentTimelineExpanded = ref(false)
-const { toolIcon, toolLabel, toolCommandLabel, toolSummary, statusLabel, statusDotClass, statusTextClass } = useToolCallDisplay(
+const { toolIcon, toolLabel, toolCommandLabel, toolReason, toolSummary, statusLabel, statusDotClass, statusTextClass } = useToolCallDisplay(
   () => props.item,
   (key) => t(key),
 )
@@ -115,7 +116,7 @@ function toggleSubagentTimeline() {
       :tool-icon="toolIcon"
       :tool-label="toolLabel"
       :tool-command-label="toolCommandLabel"
-      :tool-summary="toolSummary"
+      :tool-summary="toolReason ? '' : toolSummary"
       :status-label="statusLabel"
       :status-dot-class="statusDotClass"
       :status-text-class="statusTextClass"
@@ -144,6 +145,9 @@ function toggleSubagentTimeline() {
       </section>
     </template>
 
+    <p v-if="toolReason" class="mt-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
+      <strong class="me-1">{{ t('toolCallIntent') }}</strong>{{ toolReason }}
+    </p>
     <section v-if="showSubagentContext" class="tool-section mt-2.5">
       <p class="tool-section-title">{{ t('subagentContextLabel') }}</p>
       <pre class="tool-params sb-scrollbar">{{ subagentContextSummary }}</pre>
@@ -356,6 +360,7 @@ function toggleSubagentTimeline() {
       <div v-if="item.error" class="tool-error">{{ errorDisplay }}</div>
     </section>
 
+    <ToolApprovalWarning v-if="showActions" :item="item" />
     <section v-if="showActions" class="tool-actions">
       <button
         type="button"

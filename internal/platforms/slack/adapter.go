@@ -272,6 +272,6 @@ func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject strin
 	}
 	return a.deliver(ctx, map[string]any{"channel": chat, "text": text, "blocks": []any{
 		map[string]string{"type": "markdown", "text": text},
-		map[string]any{"type": "actions", "elements": []any{button("Approve", "primary", "slimebot_approve", approve), button("Reject", "danger", "slimebot_reject", reject)}},
+		map[string]any{"type": "actions", "elements": []any{button(platforms.ApprovalText(ctx, "同意", "Approve"), "primary", "slimebot_approve", approve), button(platforms.ApprovalText(ctx, "拒绝", "Reject"), "danger", "slimebot_reject", reject)}},
 	}}, meta)
 }

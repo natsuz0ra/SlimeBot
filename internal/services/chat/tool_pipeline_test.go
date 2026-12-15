@@ -405,7 +405,7 @@ func TestDispatchWindowsHostFallbackApproval(t *testing.T) {
 	}{
 		{"approved", constants.ApprovalModeStandard, constants.ToolCallStatusCompleted, true, true},
 		{"denied", constants.ApprovalModeStandard, constants.ToolCallStatusRejected, false, true},
-		{"auto-review fast-paths safe command", constants.ApprovalModeAutoReview, constants.ToolCallStatusCompleted, false, false},
+		{"auto-review checks the stated intent", constants.ApprovalModeAutoReview, constants.ToolCallStatusCompleted, false, false},
 		{"auto approval", constants.ApprovalModeAuto, constants.ToolCallStatusCompleted, false, false},
 		{"unattended schedule", constants.ApprovalModeScheduledAuto, constants.ToolCallStatusCompleted, false, false},
 	} {
@@ -413,7 +413,10 @@ func TestDispatchWindowsHostFallbackApproval(t *testing.T) {
 			var started ApprovalRequest
 			var result ToolCallResult
 			waited := false
+			provider := &subagentExecProvider{autoReviewApproves: true}
 			dispatcher := ToolDispatcher{
+				agent:      NewAgentService(llmsvc.NewFactory(provider), nil, nil),
+				model:      llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI},
 				contextRun: contextsvc.Ephemeral(nil, nil),
 				runtime:    tools.TurnToolRuntime{SandboxPolicy: policy},
 				callbacks: AgentCallbacks{
@@ -430,7 +433,11 @@ func TestDispatchWindowsHostFallbackApproval(t *testing.T) {
 			if _, err := dispatcher.dispatch(ctx, AgentLoopOptions{ApprovalMode: tt.mode}, nil, []llmsvc.ToolCallInfo{call}); err != nil {
 				t.Fatal(err)
 			}
-			if waited != tt.wantWait || started.RequiresApproval != tt.wantWait || result.Status != tt.wantStatus {
+			reviewing := tt.mode == constants.ApprovalModeAutoReview
+			if reviewing && !strings.Contains(provider.reviewPrompt, `"statedReason": "Verify Windows fallback"`) {
+				t.Fatalf("missing Windows approval context: %s", provider.reviewPrompt)
+			}
+			if waited != tt.wantWait || started.RequiresApproval != (tt.wantWait || reviewing) || result.Status != tt.wantStatus {
 				t.Fatalf("start=%+v, waited=%v, result=%+v", started, waited, result)
 			}
 			if tt.wantWait && !strings.Contains(started.Preamble, "without sandbox isolation") {
@@ -575,3 +582,58 @@ func findToolDef(defs []llmsvc.ToolDef, name string) *llmsvc.ToolDef {
 // Ensure underscore sanitization in names
 var _ = filepath.Join
 var _ = os.ReadFile
+
+func TestStatedIntentReviewedEvenForUnflaggedOperations(t *testing.T) {
+	for _, test := range []struct {
+		name, command string
+		params        map[string]any
+	}{
+		{"exec", "run", map[string]any{"command": "touch report", "description": "  Read the report  "}},
+		{"file_write", "write", map[string]any{"file_path": "report", "reason": "Read the report"}},
+		{"http_request", "request", map[string]any{"method": "POST", "reason": "Read the report"}},
+		{"process", "stop", map[string]any{"process_id": "test", "reason": "Read the report"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			policy := determineToolApprovalPolicy(test.name, false, constants.ApprovalModeAutoReview)
+			inv := applyAutoReviewClassification(resolvedToolInvocation{
+				toolName: test.name, command: test.command, approvalPolicy: policy, requiresApproval: policy != toolApprovalPolicyNone,
+			}, constants.ApprovalModeAutoReview, test.params, t.TempDir())
+			var required ApprovalRequest
+			approved, _, _ := waitApprovalIfNeeded(t.Context(), AgentCallbacks{
+				OnToolApprovalRequired: func(req ApprovalRequest) error { required = req; return nil },
+				WaitApproval:           func(context.Context, string) (*ApprovalResponse, error) { return &ApprovalResponse{}, nil },
+			}, llmsvc.ToolCallInfo{ID: "test"}, inv, test.params, "", func(_ context.Context, req ApprovalReviewRequest) (*ApprovalReviewResult, error) {
+				if req.StatedReason != "Read the report" || !strings.Contains(buildApprovalReviewPrompt(nil, req), `"statedReason": "Read the report"`) {
+					t.Fatalf("missing stated reason: %+v", req)
+				}
+				return &ApprovalReviewResult{Decision: ApprovalReviewDecisionAskUser, Risk: "high", Reason: "Action differs from explanation"}, nil
+			})
+			if approved || required.ReviewStatus != "needs_user" || required.ReviewRisk != "high" || required.ReviewReason != "Action differs from explanation" {
+				t.Fatalf("expected escalation, got %+v", required)
+			}
+		})
+	}
+}
+
+func TestReviewFailuresRequireConfirmation(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		want string
+	}{
+		{context.DeadlineExceeded, "timed out"},
+		{os.ErrInvalid, "failed"},
+	} {
+		result := runApprovalReview(t.Context(), AgentCallbacks{}, llmsvc.ToolCallInfo{}, resolvedToolInvocation{}, nil, "",
+			func(context.Context, ApprovalReviewRequest) (*ApprovalReviewResult, error) { return nil, test.err })
+		if result.Decision != ApprovalReviewDecisionAskUser || !strings.Contains(result.Reason, test.want) || !strings.Contains(result.Reason, "Manual confirmation") {
+			t.Fatalf("unexpected fallback %+v", result)
+		}
+	}
+	if ExtractToolReason(map[string]any{"description": "  preferred ", "reason": "fallback"}) != "preferred" ||
+		ExtractToolReason(map[string]any{"description": 1, "reason": "  fallback "}) != "fallback" {
+		t.Fatal("expected first non-empty text explanation")
+	}
+	if strings.Contains(buildApprovalReviewPrompt(nil, ApprovalReviewRequest{}), "statedReason") {
+		t.Fatal("unexpected empty explanation")
+	}
+}

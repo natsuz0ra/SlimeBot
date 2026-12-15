@@ -28,18 +28,19 @@ var finalMarkerRegex = regexp.MustCompile(`(?s)\n?<!-- (?:TOOL_CALL:.+?|THINKING
 
 // Dispatcher resolves the session and model for inbound platform turns.
 type Dispatcher struct {
-	chat        platformChatService
-	approvals   legacyApprovalBroker
-	sessions    domain.PlatformSessionStore
-	models      platformModelCatalog
-	skills      platformSkillCatalog
-	usage       platformUsageReader
-	homeChannel func(ctx context.Context, platform, configID string, update *string) (string, error)
-	stopWork    func(string)
-	mu          sync.Mutex
-	running     map[string]*platformRunningTurn
-	choices     map[string]commandChoice
-	secrets     secretBroker
+	languageReader func(context.Context) string
+	chat           platformChatService
+	approvals      legacyApprovalBroker
+	sessions       domain.PlatformSessionStore
+	models         platformModelCatalog
+	skills         platformSkillCatalog
+	usage          platformUsageReader
+	homeChannel    func(ctx context.Context, platform, configID string, update *string) (string, error)
+	stopWork       func(string)
+	mu             sync.Mutex
+	running        map[string]*platformRunningTurn
+	choices        map[string]commandChoice
+	secrets        secretBroker
 }
 
 type platformRunningTurn struct {
@@ -146,6 +147,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	if handled, err := d.HandleSecretInbound(ctx, message, sender); handled {
 		return err
 	}
+	zh := d.isChinese(ctx)
 	approval, isApproval := ApprovalCommand(content)
 	if isApproval {
 		if err := d.touchActivePlatformSession(ctx, message); err != nil {
@@ -153,31 +155,31 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		}
 		broker, ok := d.approvals.(ApprovalBroker)
 		if !ok {
-			return sendText("There is no pending approval in this chat.")
+			return sendText(tr(zh, "当前会话没有待审批的操作。", "There is no pending approval in this chat."))
 		}
 		approved, err := broker.ResolveLatestForChat(approvalPlatform, approvalChat, approval)
 		if errors.Is(err, ErrNoPendingApproval) {
-			return sendText("There is no pending approval in this chat.")
+			return sendText(tr(zh, "当前会话没有待审批的操作。", "There is no pending approval in this chat."))
 		}
 		if err != nil {
 			return err
 		}
 		if approved {
-			return sendText("Approved. Executing now.")
+			return sendText(tr(zh, "已同意，正在执行。", "Approved. Executing now."))
 		}
-		return sendText("Execution has been rejected.")
+		return sendText(tr(zh, "已拒绝执行。", "Execution has been rejected."))
 	}
 	if name, args := parseCommand(content); name != "" || message.choice != nil {
 		if d.sessions == nil {
 			switch name {
 			case "help":
-				return sendText(commandHelp(args))
+				return sendText(commandHelp(args, zh))
 			case "start":
-				return sendText(commandWelcome)
+				return sendText(commandWelcome(zh))
 			}
 		}
 		if d.sessions != nil {
-			result, err := d.handleCommand(ctx, message, sender, name, args, prepare != nil)
+			result, err := d.handleCommand(ctx, message, sender, name, args, prepare != nil, zh)
 			if err != nil {
 				return err
 			}
@@ -210,7 +212,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		if err != nil {
 			return err
 		}
-		return sendText(fmt.Sprintf("Platform: %s\nSession: %s\nModel: %s\nThinking level: %s\nApproval mode: %s",
+		return sendText(fmt.Sprintf(tr(zh, "平台：%s\n会话：%s\n模型：%s\n思考等级：%s\n审批模式：%s", "Platform: %s\nSession: %s\nModel: %s\nThinking level: %s\nApproval mode: %s"),
 			message.Platform, constants.MessagePlatformSessionIDFor(message.Platform), modelID, thinkingLevel, approvalMode))
 	}
 	steerBusyTurn := func(sessionID string, steerable, hasAttachments bool) (bool, error) {
@@ -219,9 +221,9 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		}
 		if hasAttachments {
 			if content != "" {
-				return true, sendText("A reply is already running in this chat. Send text only to guide it, or wait or use /stop.")
+				return true, sendText(tr(zh, "当前会话正在回复中。请仅发送文本追加补充指令，或稍候再试，也可使用 /stop 停止。", "A reply is already running in this chat. Send text only to guide it, or wait or use /stop."))
 			}
-			return true, sendText("A reply is already running in this chat. Wait or use /stop.")
+			return true, sendText(tr(zh, "当前会话正在回复中，请稍候或使用 /stop 停止。", "A reply is already running in this chat. Wait or use /stop."))
 		}
 		if content == "" || sessionID == "" {
 			return false, nil
@@ -239,7 +241,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		if err := d.touchActivePlatformSession(ctx, message); err != nil {
 			return true, err
 		}
-		return true, sendText("Guidance added to the running turn.")
+		return true, sendText(tr(zh, "已向正在运行的回复追加补充指令。", "Guidance added to the running turn."))
 	}
 
 	turnCtx, current, end, steerable, err := d.beginPlatformTurn(ctx, message)
@@ -251,11 +253,11 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		// Retry once in case the previous turn finished just as steering returned ErrStaleTurn.
 		turnCtx, current, end, _, err = d.beginPlatformTurn(ctx, message)
 		if errors.Is(err, chatsvc.ErrTurnBusy) {
-			return sendText("A reply is already running in this chat. Wait or use /stop.")
+			return sendText(tr(zh, "当前会话正在回复中，请稍候或使用 /stop 停止。", "A reply is already running in this chat. Wait or use /stop."))
 		}
 	}
 	if errors.Is(err, chatsvc.ErrStaleTurn) {
-		return sendText("The current session changed. Run the command again.")
+		return sendText(tr(zh, "当前会话已切换，请重新发送指令。", "The current session changed. Run the command again."))
 	}
 	if err != nil {
 		return err
@@ -281,14 +283,14 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	}()
 	modelID, thinkingLevel, approvalMode, err := d.turnSettings(turnCtx, current)
 	if errors.Is(err, apperrors.ErrNotFound) {
-		return sendText("No model is configured. Add a model in settings.")
+		return sendText(tr(zh, "尚未配置模型，请在设置中添加模型。", "No model is configured. Add a model in settings."))
 	}
 	if err != nil {
 		return err
 	}
 	if prepare != nil {
 		if err := prepare(turnCtx, &message); err != nil && turnCtx.Err() == nil {
-			_ = sendText("Some attachments could not be processed.")
+			_ = sendText(tr(zh, "部分附件无法处理。", "Some attachments could not be processed."))
 		}
 	}
 	if turnCtx.Err() != nil {
@@ -321,11 +323,11 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			return err
 		}
 		if !spec.SupportsButtons {
-			err = sendText(toolApprovalDetails(req) + "\nReply /approve to approve or /deny to reject.")
+			err = sendText(toolApprovalDetails(req, zh) + tr(zh, "\n请回复 /approve 同意，或回复 /deny 拒绝。", "\nReply /approve to approve or /deny to reject."))
 		} else if contextual != nil {
-			err = contextual.SendApprovalWithContext(ctx, chatID, formatToolApprovalPrompt(req), approveData, rejectData, message.Metadata)
+			err = contextual.SendApprovalWithContext(context.WithValue(ctx, approvalLanguageKey{}, zh), chatID, formatToolApprovalPrompt(req, zh), approveData, rejectData, message.Metadata)
 		} else {
-			err = sender.SendApprovalKeyboard(chatID, formatToolApprovalPrompt(req), approveData, rejectData)
+			err = sender.SendApprovalKeyboard(chatID, formatToolApprovalPrompt(req, zh), approveData, rejectData)
 		}
 		if err != nil {
 			if broker != nil {
@@ -397,11 +399,11 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 				if err != nil {
 					return err
 				}
-				prompt := entry.prompt()
+				prompt := entry.prompt(zh)
 				if menu, ok := sender.(CommandMenuSender); spec.SupportsButtons && ok {
 					chunks := outboundTextChunks(sender, spec, prompt)
 					if len(chunks) == 1 {
-						buttons := [][]CommandButton{{{Label: "Decline", Data: entry.decline}}}
+						buttons := [][]CommandButton{{{Label: tr(zh, "拒绝", "Decline"), Data: entry.decline}}}
 						return menu.SendCommandMenu(turnCtx, chatID, chunks[0], buttons, message.Metadata)
 					}
 				}
@@ -416,16 +418,16 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 				if quietToolProgress {
 					return nil
 				}
-				return sendText("Automatic approval review is checking this tool call: " + formatToolStartSummary(req))
+				return sendText(tr(zh, "正在自动审批评审：", "Automatic approval review is checking this tool call: ") + formatToolStartSummary(req, zh))
 			}
 			if req.RequiresApproval {
 				if autoAnswer {
-					return sendText("The assistant requested input. This platform will use the default answers.")
+					return sendText(tr(zh, "助手请求你回答问题，当前平台将使用默认答案。", "The assistant requested input. This platform will use the default answers."))
 				}
 				return sendApproval(req)
 			}
 			if !quietToolProgress && message.ShowToolProgress {
-				return sendText(formatToolStartSummary(req))
+				return sendText(formatToolStartSummary(req, zh))
 			}
 			return nil
 		},
@@ -433,9 +435,16 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			if quietToolProgress || event.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
 				return nil
 			}
-			text := fmt.Sprintf("Automatic approval review %s for %s.%s", event.ReviewStatus, event.ToolName, event.Command)
+			status := tr(zh, "自动审批未通过，需要人工确认：", "Auto-approval escalated. Manual confirmation required for ")
+			if event.ReviewStatus == string(chatsvc.ApprovalReviewStatusApproved) {
+				status = tr(zh, "自动审批已通过：", "Automatic approval review approved ")
+			}
+			text := status + event.ToolName
+			if event.Command != "" {
+				text += "." + event.Command
+			}
 			if strings.TrimSpace(event.ReviewReason) != "" {
-				text += "\nReason: " + strings.TrimSpace(event.ReviewReason)
+				text += tr(zh, "\n原因: ", "\nReason: ") + strings.TrimSpace(event.ReviewReason)
 			}
 			return sendText(text)
 		},
@@ -470,7 +479,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 				return nil
 			}
 			if toolResultFailed(result) || message.ShowToolProgress && strings.EqualFold(strings.TrimSpace(result.Status), constants.ToolCallStatusCompleted) {
-				return sendText(formatToolResultSummary(result))
+				return sendText(formatToolResultSummary(result, zh))
 			}
 			return nil
 		},
@@ -490,7 +499,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		if handled, steerErr := steerBusyTurn(current.SessionID, true, len(attachmentIDs) > 0); handled || steerErr != nil {
 			return steerErr
 		}
-		return sendText("A reply is already running in this chat. Wait or use /stop.")
+		return sendText(tr(zh, "当前会话正在回复中，请稍候或使用 /stop 停止。", "A reply is already running in this chat. Wait or use /stop."))
 	}
 	if err != nil {
 		return err
@@ -500,7 +509,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	}
 	answer := strings.TrimSpace(streamResult.Answer)
 	if answer == "" && len(sentProgress) == 0 {
-		answer = "The model returned no content."
+		answer = tr(zh, "模型未返回任何内容。", "The model returned no content.")
 	}
 	var blocks []string
 	for _, progress := range sentProgress {
@@ -574,7 +583,10 @@ func ApprovalCommand(text string) (approved, ok bool) {
 	}
 }
 
-func formatToolStartSummary(req chatsvc.ApprovalRequest) string {
+func formatToolStartSummary(req chatsvc.ApprovalRequest, zh bool) string {
+	if reason := chatsvc.ExtractToolReason(req.Params); reason != "" {
+		return fmt.Sprintf(tr(zh, "开始执行工具：%s（%s）", "Tool execution started: %s (%s)"), req.ToolName, reason)
+	}
 	details := make([]string, 0, len(req.Params)+1)
 	if command := strings.TrimSpace(req.Command); command != "" {
 		details = append(details, command)
@@ -595,9 +607,9 @@ func formatToolStartSummary(req chatsvc.ApprovalRequest) string {
 	}
 	details = append(details, params...)
 	if len(details) == 0 {
-		return fmt.Sprintf("Tool execution started: %s", req.ToolName)
+		return fmt.Sprintf(tr(zh, "开始执行工具：%s", "Tool execution started: %s"), req.ToolName)
 	}
-	return fmt.Sprintf("Tool execution started: %s (%s)", req.ToolName, strings.Join(details, ", "))
+	return fmt.Sprintf(tr(zh, "开始执行工具：%s（%s）", "Tool execution started: %s (%s)"), req.ToolName, strings.Join(details, ", "))
 }
 
 func toolResultFailed(result chatsvc.ToolCallResult) bool {
@@ -611,25 +623,35 @@ func toolResultFailed(result chatsvc.ToolCallResult) bool {
 	return false
 }
 
-func formatToolResultSummary(result chatsvc.ToolCallResult) string {
-	statusText := "failed"
+func formatToolResultSummary(result chatsvc.ToolCallResult, zh bool) string {
+	statusText := tr(zh, "失败", "failed")
 	if !toolResultFailed(result) && strings.EqualFold(strings.TrimSpace(result.Status), constants.ToolCallStatusCompleted) {
-		statusText = "succeeded"
+		statusText = tr(zh, "成功", "succeeded")
 	}
 	if strings.TrimSpace(result.Error) == "" {
-		return fmt.Sprintf("Tool execution %s: %s", statusText, result.ToolName)
+		return fmt.Sprintf(tr(zh, "工具执行%s：%s", "Tool execution %s: %s"), statusText, result.ToolName)
 	}
-	return fmt.Sprintf("Tool execution %s: %s (%s)", statusText, result.ToolName, strings.TrimSpace(result.Error))
+	return fmt.Sprintf(tr(zh, "工具执行%s：%s（%s）", "Tool execution %s: %s (%s)"), statusText, result.ToolName, strings.TrimSpace(result.Error))
 }
 
-func formatToolApprovalPrompt(req chatsvc.ApprovalRequest) string {
-	return toolApprovalDetails(req) + "\nPlease choose Approve or Reject."
+func formatToolApprovalPrompt(req chatsvc.ApprovalRequest, zh bool) string {
+	return toolApprovalDetails(req, zh) + tr(zh, "\n请选择同意或拒绝。", "\nPlease choose Approve or Reject.")
 }
 
-func toolApprovalDetails(req chatsvc.ApprovalRequest) string {
-	base := fmt.Sprintf("Tool execution requires approval: %s", req.ToolName)
+func toolApprovalDetails(req chatsvc.ApprovalRequest, zh bool) string {
+	base := fmt.Sprintf(tr(zh, "工具执行需要审批：%s", "Tool execution requires approval: %s"), req.ToolName)
+	if reason := chatsvc.ExtractToolReason(req.Params); reason != "" {
+		base += tr(zh, "\n说明: ", "\nReason: ") + reason
+	}
 	if command := formatToolCommandForApproval(req); command != "" {
-		base += "\nCommand: " + command
+		base += tr(zh, "\n命令: ", "\nCommand: ") + command
+	}
+	if reason := strings.TrimSpace(req.ReviewReason); req.ReviewStatus == string(chatsvc.ApprovalReviewStatusNeedsUser) && reason != "" {
+		risk := strings.TrimSpace(req.ReviewRisk)
+		if risk == "" {
+			risk = tr(zh, "未知", "unknown")
+		}
+		base += fmt.Sprintf(tr(zh, "\n自动审批未通过，需要人工确认（风险: %s）: %s", "\nAuto-approval escalated (risk: %s): %s"), risk, reason)
 	}
 	return base
 }

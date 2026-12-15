@@ -3,6 +3,7 @@ import { computed, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CHAT_CONTEXT_KEY } from '@/composables/chat/useChatContext'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
+import ToolApprovalWarning from '@/components/chat/ToolApprovalWarning.vue'
 import FileToolDisplay from '@/components/chat/FileToolDisplay.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import type { ToolCallItem } from '@/api/chat'
@@ -31,7 +32,7 @@ const { t } = useI18n()
 const openAgentDetails = inject(CHAT_CONTEXT_KEY, undefined)?.openAgentDetails
 const expanded = ref(false)
 const subagentTimelineExpanded = ref(false)
-const { toolIcon, toolLabel, toolCommandLabel, toolSummary } = useToolCallDisplay(() => props.item, (key) => t(key))
+const { toolIcon, toolLabel, toolCommandLabel, toolReason, toolSummary } = useToolCallDisplay(() => props.item, (key) => t(key))
 
 const statusIcon = computed(() => {
   switch (props.item.status) {
@@ -40,6 +41,7 @@ const statusIcon = computed(() => {
     case 'error':
     case 'rejected':
       return { symbol: '\u2717', class: 'inline-status--error' }
+    case 'reviewing':
     case 'executing':
       return { symbol: '', class: 'inline-status--executing' }
     case 'pending':
@@ -165,9 +167,12 @@ function toggleSubagentTimeline() {
 
         <span class="inline-tool-name">{{ toolLabel }}</span>
         <span v-if="toolCommandLabel" class="inline-tool-command-name" v-tooltip.truncate="toolCommandLabel">{{ toolCommandLabel }}</span>
-        <span v-if="toolSummary && !isAskQuestions" class="inline-tool-summary" v-tooltip.truncate="toolSummary">{{ toolSummary }}</span>
+        <span v-if="toolSummary && !isAskQuestions && !(expanded && toolReason)" class="inline-tool-summary" v-tooltip.truncate="toolSummary">{{ toolSummary }}</span>
 
-        <span v-if="showPendingLabel" class="inline-tool-pending-label">
+        <span v-if="item.status === 'reviewing'" class="inline-tool-pending-label" role="status">
+          {{ t('toolCallReviewing') }}
+        </span>
+        <span v-else-if="showPendingLabel" class="inline-tool-pending-label">
           {{ t(isSecret ? 'secretPending' : 'toolWaitingApproval') }}
         </span>
         <span v-else-if="isSecret && secretStatus" class="inline-tool-pending-label">
@@ -176,7 +181,7 @@ function toggleSubagentTimeline() {
 
         <span class="inline-tool-status" :class="statusIcon.class">
           <svg
-            v-if="item.status === 'executing'"
+            v-if="item.status === 'executing' || item.status === 'reviewing'"
             class="inline-spinner"
             fill="none"
             viewBox="0 0 16 16"
@@ -212,6 +217,9 @@ function toggleSubagentTimeline() {
       <div v-if="expanded" class="inline-expand-shell">
         <div class="inline-expand-inner">
           <div class="inline-tool-detail">
+        <p v-if="toolReason" class="mt-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
+          <strong class="me-1">{{ t('toolCallIntent') }}</strong>{{ toolReason }}
+        </p>
         <section v-if="showSubagentContext" class="inline-section">
           <p class="inline-section-title">{{ t('subagentContextLabel') }}</p>
           <pre class="inline-output-text">{{ subagentContextSummary }}</pre>
@@ -353,6 +361,7 @@ function toggleSubagentTimeline() {
           <div v-if="item.error && !isSecret" class="inline-error">{{ errorDisplay }}</div>
         </section>
 
+        <ToolApprovalWarning v-if="showActions" :item="item" />
         <div v-if="showActions" class="inline-actions">
           <button
             type="button"

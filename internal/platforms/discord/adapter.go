@@ -297,11 +297,11 @@ func (a *adapter) buttons(ctx context.Context, chat, text, approve, reject strin
 			return err
 		}
 	}
-	text = "Allow tool execution?"
+	text = platforms.ApprovalText(ctx, "允许执行此工具吗？", "Allow tool execution?")
 	if len(chunks) > 0 {
 		text = chunks[len(chunks)-1]
 	}
-	components := []any{map[string]any{"type": 1, "components": []any{discordButton("Approve", approve, 3), discordButton("Reject", reject, 4)}}}
+	components := []any{map[string]any{"type": 1, "components": []any{discordButton(platforms.ApprovalText(ctx, "同意", "Approve"), approve, 3), discordButton(platforms.ApprovalText(ctx, "拒绝", "Reject"), reject, 4)}}}
 	return a.deliver(ctx, chat, text, components)
 }
 

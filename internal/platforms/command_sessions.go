@@ -89,9 +89,9 @@ func platformSessionName(name string) string {
 	return strings.TrimSpace(string(runes[:min(len(runes), 128)]))
 }
 
-func platformSessionLabel(name string) string {
+func platformSessionLabel(name string, zh bool) string {
 	if name = strings.TrimSpace(name); name == "" || name == "New Chat" {
-		return "Untitled session"
+		return tr(zh, "未命名会话", "Untitled session")
 	}
 	return name
 }

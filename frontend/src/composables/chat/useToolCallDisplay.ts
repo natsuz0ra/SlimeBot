@@ -1,7 +1,7 @@
 import { computed, type MaybeRefOrGetter, toValue } from 'vue'
 import { mdiBookOpenOutline, mdiCalendarClockOutline, mdiCogPlayOutline, mdiConsoleLine, mdiFileDocumentOutline, mdiFileEditOutline, mdiFilePlusOutline, mdiFileSearchOutline, mdiFormatListChecks, mdiHelpCircleOutline, mdiLockOutline, mdiServerNetwork, mdiSourceBranch, mdiWeb, mdiWebBox } from '@mdi/js'
 import type { ToolCallItem } from '../../api/chat'
-import { buildToolCallSummary } from '../../utils/toolDisplay'
+import { buildToolCallSummary, extractToolReason } from '../../utils/toolDisplay'
 
 type Translate = (key: string) => string
 
@@ -107,6 +107,10 @@ export function useToolCallDisplay(item: MaybeRefOrGetter<ToolCallItem>, t: Tran
   const toolCommandLabel = computed(() => getToolCallCommandLabel(toValue(item).toolName, toValue(item).command, t))
   const statusLabel = computed(() => getToolCallStatusLabel(toValue(item).status, t))
   const statusTone = computed(() => getToolCallStatusTone(toValue(item).status))
+  const toolReason = computed(() => {
+    const call = toValue(item)
+    return call.toolName === 'request_secret' ? '' : extractToolReason(call.params)
+  })
   const toolSummary = computed(() => buildToolCallSummary(toValue(item)))
 
   const statusDotClass = computed(() => `status-dot-${statusTone.value}`)
@@ -117,6 +121,7 @@ export function useToolCallDisplay(item: MaybeRefOrGetter<ToolCallItem>, t: Tran
     toolLabel,
     toolCommandLabel,
     toolSummary,
+    toolReason,
     statusLabel,
     statusDotClass,
     statusTextClass,

@@ -2,23 +2,29 @@ package tools
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"math"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/google/uuid"
 )
 
 const (
-	htmlRenderDir       = "html_renders"
-	htmlRenderMaxBytes  = 512 * 1024
-	htmlRenderTitleMax  = 200
-	htmlRenderHeight    = 360
-	htmlRenderMinHeight = 80
-	htmlRenderMaxHeight = 2000
+	htmlRenderDir            = "html_renders"
+	htmlRenderMaxBytes       = 512 * 1024
+	htmlRenderMaxImageBytes  = 4 * 1024 * 1024
+	htmlRenderMaxStoredBytes = 6 * 1024 * 1024
+	htmlRenderTitleMax       = 200
+	htmlRenderHeight         = 360
+	htmlRenderMinHeight      = 80
+	htmlRenderMaxHeight      = 2000
 )
 
 // HTMLRenderStore keeps render artifacts alongside the application's database.
@@ -92,11 +98,11 @@ func (s *HTMLRenderStore) Read(sessionID, renderID string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > htmlRenderMaxBytes {
+	if !info.Mode().IsRegular() || info.Size() > htmlRenderMaxStoredBytes {
 		return nil, os.ErrNotExist
 	}
-	data, err := io.ReadAll(io.LimitReader(file, htmlRenderMaxBytes+1))
-	if len(data) > htmlRenderMaxBytes {
+	data, err := io.ReadAll(io.LimitReader(file, htmlRenderMaxStoredBytes+1))
+	if len(data) > htmlRenderMaxStoredBytes {
 		return nil, os.ErrNotExist
 	}
 	return data, err
@@ -148,6 +154,10 @@ func (htmlRenderTool) Execute(ctx context.Context, command string, params map[st
 	if len(html) == 0 || len(html) > htmlRenderMaxBytes {
 		return &ExecuteResult{Error: "HTML must contain between 1 and 524288 bytes."}, nil
 	}
+	preparedHTML, err := prepareHTMLRenderImages(html)
+	if err != nil {
+		return &ExecuteResult{Error: err.Error()}, nil
+	}
 	height := htmlRenderHeight
 	if value, ok := params["height"]; ok {
 		switch n := value.(type) {
@@ -166,7 +176,7 @@ func (htmlRenderTool) Execute(ctx context.Context, command string, params map[st
 	if runtime.HTMLRenders == nil || !validHTMLRenderID(runtime.SessionID) {
 		return &ExecuteResult{Error: "HTML rendering requires a saved conversation."}, nil
 	}
-	renderID, err := runtime.HTMLRenders.save(ctx, runtime.SessionID, html)
+	renderID, err := runtime.HTMLRenders.save(ctx, runtime.SessionID, preparedHTML)
 	if err != nil {
 		return nil, fmt.Errorf("save HTML render: %w", err)
 	}
@@ -176,4 +186,127 @@ func (htmlRenderTool) Execute(ctx context.Context, command string, params map[st
 			"id": renderID, "sessionId": runtime.SessionID, "title": title, "height": height,
 		}},
 	}, nil
+}
+
+var htmlImgTagRe = regexp.MustCompile(`(?is)<img\b[^>]*>`)
+var htmlSrcAttrRe = regexp.MustCompile(`(?is)(\bsrc\s*=\s*)(?:"([^"]*)"|'([^']*)')`)
+
+var htmlRenderImageMIMEs = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif":  "image/gif",
+	".bmp":  "image/bmp",
+	".avif": "image/avif",
+	".svg":  "image/svg+xml",
+}
+
+func prepareHTMLRenderImages(html string) (string, error) {
+	var firstErr error
+	result := htmlImgTagRe.ReplaceAllStringFunc(html, func(tag string) string {
+		if firstErr != nil {
+			return tag
+		}
+		return htmlSrcAttrRe.ReplaceAllStringFunc(tag, func(attr string) string {
+			if firstErr != nil {
+				return attr
+			}
+			matches := htmlSrcAttrRe.FindStringSubmatch(attr)
+			if len(matches) < 4 {
+				return attr
+			}
+			prefix := matches[1]
+			quote := `"`
+			rawSrc := matches[2]
+			if rawSrc == "" && strings.HasPrefix(strings.TrimSpace(attr[len(prefix):]), "'") {
+				quote = "'"
+				rawSrc = matches[3]
+			}
+			trimmed := strings.TrimSpace(rawSrc)
+			if trimmed == "" {
+				return attr
+			}
+			lower := strings.ToLower(trimmed)
+			if strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "blob:") {
+				return attr
+			}
+			if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "//") {
+				firstErr = fmt.Errorf("html_render runs in an offline sandbox and cannot load external image URL %q; download the image locally first and reference its local file path or embed a data: URI", trimmed)
+				return attr
+			}
+			localPath, ok := resolveLocalImagePath(trimmed)
+			if !ok {
+				return attr
+			}
+			dataURI, err := inlineLocalImageAsDataURI(localPath)
+			if err != nil {
+				firstErr = err
+				return attr
+			}
+			return prefix + quote + dataURI + quote
+		})
+	})
+	if firstErr != nil {
+		return "", firstErr
+	}
+	if len(result) > htmlRenderMaxStoredBytes {
+		return "", fmt.Errorf("HTML render with inlined images exceeds the %d MB storage limit", htmlRenderMaxStoredBytes/(1024*1024))
+	}
+	return result, nil
+}
+
+func resolveLocalImagePath(raw string) (string, bool) {
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "file://") {
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			return "", false
+		}
+		p := parsed.Path
+		if unescaped, err := url.PathUnescape(p); err == nil {
+			p = unescaped
+		}
+		if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
+			p = "//" + parsed.Host + p
+		}
+		// Strip leading slash before Windows drive letter (e.g. /C:/foo.jpg -> C:/foo.jpg).
+		if len(p) >= 3 && p[0] == '/' && ((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z')) && p[2] == ':' {
+			p = p[1:]
+		}
+		return filepath.Clean(p), true
+	}
+	if filepath.IsAbs(raw) || (len(raw) >= 3 && ((raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')) && raw[1] == ':' && (raw[2] == '/' || raw[2] == '\\')) {
+		return filepath.Clean(raw), true
+	}
+	return "", false
+}
+
+func inlineLocalImageAsDataURI(path string) (string, error) {
+	ext := strings.ToLower(filepath.Ext(path))
+	mimeType, ok := htmlRenderImageMIMEs[ext]
+	if !ok {
+		return "", fmt.Errorf("html_render cannot inline unsupported local image type %q (%s)", ext, filepath.Base(path))
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("html_render could not read local image %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("html_render local image %q is not a regular file", path)
+	}
+	if info.Size() <= 0 || info.Size() > htmlRenderMaxImageBytes {
+		return "", fmt.Errorf("html_render local image %q must be between 1 byte and %d MB", filepath.Base(path), htmlRenderMaxImageBytes/(1024*1024))
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("html_render could not read local image %q: %w", path, err)
+	}
+	if ext != ".svg" {
+		detected := http.DetectContentType(data)
+		if strings.HasPrefix(detected, "image/") {
+			mimeType = detected
+		}
+	}
+	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data), nil
 }

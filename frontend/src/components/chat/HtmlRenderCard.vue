@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, Copy, Maximize2 } from 'lucide-vue-next'
+import { AppWindow, Check, Copy, Maximize2 } from 'lucide-vue-next'
 import { sessionAPI } from '@/api/chat'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import { useTheme } from '@/composables/useTheme'
@@ -120,6 +120,29 @@ onUnmounted(() => {
 
 <template>
   <div class="html-render-card relative max-w-full overflow-hidden rounded-xl">
+    <div class="html-render-header">
+      <div class="html-render-title-wrap min-w-0">
+        <AppWindow :size="14" class="html-render-title-icon shrink-0" aria-hidden="true" />
+        <span class="html-render-title truncate" v-tooltip.truncate="render.title">{{ render.title }}</span>
+      </div>
+      <div v-if="inlineDocument" class="html-render-actions">
+        <button
+          type="button"
+          :aria-label="t('htmlRenderExpand')"
+          v-tooltip="t('htmlRenderExpand')"
+          @click="expand"
+        ><Maximize2 :size="14" aria-hidden="true" /></button>
+        <button
+          type="button"
+          :aria-label="t(copied ? 'htmlRenderCopied' : 'htmlRenderCopy')"
+          v-tooltip="t(copied ? 'htmlRenderCopied' : 'htmlRenderCopy')"
+          @click="copyHtml"
+        >
+          <Check v-if="copied" :size="14" aria-hidden="true" />
+          <Copy v-else :size="14" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
     <iframe
       v-if="inlineDocument"
       ref="inlineFrame"
@@ -138,23 +161,6 @@ onUnmounted(() => {
       role="status"
     >
       {{ t(failed ? 'htmlRenderLoadFailed' : 'htmlRenderLoading', { title: render.title }) }}
-    </div>
-    <div v-if="inlineDocument" class="html-render-actions">
-      <button
-        type="button"
-        :aria-label="t('htmlRenderExpand')"
-        v-tooltip="t('htmlRenderExpand')"
-        @click="expand"
-      ><Maximize2 :size="14" aria-hidden="true" /></button>
-      <button
-        type="button"
-        :aria-label="t(copied ? 'htmlRenderCopied' : 'htmlRenderCopy')"
-        v-tooltip="t(copied ? 'htmlRenderCopied' : 'htmlRenderCopy')"
-        @click="copyHtml"
-      >
-        <Check v-if="copied" :size="14" aria-hidden="true" />
-        <Copy v-else :size="14" aria-hidden="true" />
-      </button>
     </div>
     <AppDialog v-model:visible="expanded" :title="render.title" width="min(92vw, 1100px)" hide-footer>
       <iframe
@@ -176,6 +182,33 @@ onUnmounted(() => {
 <style scoped>
 .html-render-card {
   border: 1px solid var(--border-subtle);
+  background: var(--bg-main);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.html-render-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 5px 8px 5px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+.html-render-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+}
+.html-render-title-icon {
+  color: var(--text-muted);
+}
+.html-render-title {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 .html-render-frame {
   display: block;
@@ -195,40 +228,28 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 .html-render-actions {
-  position: absolute;
-  inset: 6px 6px auto auto;
   display: flex;
+  align-items: center;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  opacity: 0;
-  transition: opacity 150ms ease;
-}
-.html-render-card:hover .html-render-actions,
-.html-render-card:focus-within .html-render-actions {
-  opacity: 1;
+  flex-shrink: 0;
+  color: var(--text-muted);
 }
 .html-render-actions button {
   display: grid;
   width: 26px;
   height: 26px;
   place-items: center;
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 .html-render-actions button:hover,
 .html-render-actions button:focus-visible {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
-@media (hover: none) {
-  .html-render-actions { opacity: 1; }
-}
 @media (prefers-reduced-motion: reduce) {
   .html-render-frame--inline,
-  .html-render-actions { transition: none; }
+  .html-render-actions button { transition: none; }
 }
 </style>

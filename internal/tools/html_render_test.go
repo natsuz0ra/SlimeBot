@@ -120,3 +120,62 @@ func TestHTMLRenderRejectsTraversal(t *testing.T) {
 		t.Fatalf("invalid session wrote to storage: %v", err)
 	}
 }
+
+func TestHTMLRenderInlinesLocalImagesAndRejectsBlockedURLs(t *testing.T) {
+	storage := t.TempDir()
+	sessionID := uuid.NewString()
+	store := NewHTMLRenderStore(storage)
+	ctx := WithTurnToolRuntime(t.Context(), TurnToolRuntime{SessionID: sessionID, HTMLRenders: store})
+
+	// Minimal valid 1x1 PNG bytes.
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89,
+		0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54,
+		0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
+		0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00,
+		0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	imgPath := filepath.Join(t.TempDir(), "sample preview.png")
+	if err := os.WriteFile(imgPath, pngBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileURL := "file:///" + strings.ReplaceAll(filepath.ToSlash(imgPath), " ", "%20")
+	fileURL = strings.Replace(fileURL, "file:////", "file:///", 1)
+
+	res, err := (htmlRenderTool{}).Execute(ctx, "render", map[string]any{
+		"title": "Inline image",
+		"html":  `<div><img src="` + fileURL + `" alt="sample"></div>`,
+	})
+	if err != nil || res.Error != "" {
+		t.Fatalf("inline render = %#v, %v", res, err)
+	}
+	meta := res.Metadata.(map[string]any)["htmlRender"].(map[string]any)
+	saved, err := store.Read(sessionID, meta["id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), "data:image/png;base64,") {
+		t.Fatalf("expected inlined data URI, got %q", string(saved))
+	}
+
+	// Reject external http(s) URLs.
+	extRes, err := (htmlRenderTool{}).Execute(ctx, "render", map[string]any{
+		"title": "External image",
+		"html":  `<img src="https://example.com/a.png">`,
+	})
+	if err != nil || extRes.Error == "" || extRes.Metadata != nil {
+		t.Fatalf("expected external image rejection, got %#v, %v", extRes, err)
+	}
+
+	// Reject missing local files.
+	missingRes, err := (htmlRenderTool{}).Execute(ctx, "render", map[string]any{
+		"title": "Missing image",
+		"html":  `<img src="` + filepath.Join(t.TempDir(), "missing.png") + `">`,
+	})
+	if err != nil || missingRes.Error == "" || missingRes.Metadata != nil {
+		t.Fatalf("expected missing image rejection, got %#v, %v", missingRes, err)
+	}
+}

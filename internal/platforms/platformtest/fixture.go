@@ -4,12 +4,14 @@ package platformtest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -117,6 +119,10 @@ func Upgrade(t *testing.T, w http.ResponseWriter, r *http.Request) *websocket.Co
 func ExpectClosed(t *testing.T, conn *websocket.Conn) {
 	t.Helper()
 	_, _, err := conn.ReadMessage()
+	// Closing with unread data can reset TCP instead of yielding a WebSocket EOF.
+	if errors.Is(err, syscall.ECONNRESET) {
+		return
+	}
 	if closeErr, ok := err.(*websocket.CloseError); !ok || (closeErr.Code != websocket.CloseAbnormalClosure && closeErr.Code != websocket.CloseNormalClosure) {
 		t.Errorf("expected adapter to close socket, got %v", err)
 	}

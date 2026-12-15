@@ -14,12 +14,12 @@ function fixture({ debuggerFactory } = {}) {
   const views = new Set()
   const messages = []
   const session = {}
-  const window = {
+  const window = Object.assign(new EventEmitter(), {
     webContents: { getZoomFactor: () => 1.25, isDestroyed: () => false, send: (...args) => messages.push(args) },
     getContentBounds: () => ({ width: 1000, height: 800 }),
     isDestroyed: () => false,
     contentView: { addChildView: view => views.add(view), removeChildView: view => views.delete(view) },
-  }
+  })
   class View {
     constructor(options) {
       this.options = options
@@ -35,7 +35,8 @@ function fixture({ debuggerFactory } = {}) {
           goForward: () => commit(history[++index]),
         },
         setWindowOpenHandler: handler => { this.openPopup = handler },
-        async loadURL(url) {
+        async loadURL(url, options) {
+          this.loadOptions = options
           this.emit('did-start-navigation', { url, isMainFrame: true })
           if (url.endsWith('/failure')) this.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', url, true)
           else {
@@ -57,9 +58,10 @@ function fixture({ debuggerFactory } = {}) {
     }
     setVisible(visible) { this.visible = visible }
     setBounds(bounds) { this.bounds = bounds }
+    getBounds() { return this.bounds }
   }
   const host = createBrowserHost(window, { session, WebContentsView: View, getProtectedOrigins })
-  return { host, views, session, messages }
+  return { host, views, session, messages, window }
 }
 
 test('automation opens and observes the same page as manual actions and respects session disposal', async () => {
@@ -143,12 +145,91 @@ test('browser fits the clipped view and restores natural zoom when expanded', ()
   const [view] = views
   assert.equal(view.webContents.getZoomFactor(), 1)
   for (const [x, width, height, expected] of [
-    [440, 420, 640, 0.75], [0, 280, 640, 0.6], [0, 640, 264, 0.75], [0, 640, 640, 1],
+    [320, 640, 640, 0.625], [0, 280, 640, 0.5], [0, 544, 264, 0.708], [0, 544, 640, 0.708],
+    [0, 768, 120, 1], [0, 820, 640, 1],
   ]) {
     host.setBounds('a', { x, y: 0, width, height })
     assert.equal(view.webContents.getZoomFactor(), expected)
   }
   host.dispose()
+})
+
+test('visible pages reassert frame zoom even if Chromium reports the previous factor', t => {
+  const { host, views } = fixture()
+  host.setBounds('a', { x: 0, y: 0, width: 576, height: 480 })
+  host.action('a', 'navigate', 'example.test')
+  const [view] = views
+  const contents = view.webContents
+  const zoom = t.mock.method(contents, 'setZoomFactor')
+  for (const event of ['dom-ready', 'did-finish-load']) {
+    contents.zoom = 1
+    contents.emit(event)
+    assert.equal(contents.zoom, 0.75)
+    contents.emit(event)
+  }
+  assert.equal(zoom.mock.callCount(), 4)
+  host.setBounds('a', null)
+  contents.emit('dom-ready')
+  assert.equal(zoom.mock.callCount(), 4)
+})
+
+test('window changes reclip the selected view until disposal', () => {
+  const { host, views, window } = fixture()
+  host.setBounds('a', { x: 0, y: 0, width: 800, height: 480 })
+  host.action('a', 'navigate', 'example.test')
+  const [view] = views
+  const events = ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']
+  for (const [i, event] of events.entries()) {
+    const width = 528 + i * 96
+    window.getContentBounds = () => ({ width, height: 800 })
+    window.emit(event)
+    assert.equal(view.bounds.width, width)
+    assert.equal(view.webContents.zoom, width / 960)
+  }
+  host.dispose()
+  for (const event of events) assert.equal(window.listenerCount(event), 0)
+})
+
+test('new tab and window links reuse the current view and preserve Back', () => {
+  const { host, views } = fixture()
+  host.action('a', 'navigate', 'example.test')
+  const [view] = views
+  for (const disposition of ['foreground-tab', 'background-tab', 'new-window', 'default']) {
+    const url = disposition === 'default' ? 'http://localhost:5173/page' : 'https://other.test/' + disposition
+    assert.deepEqual(view.openPopup({ url, disposition }), { action: 'deny' })
+    assert.deepEqual([...views], [view])
+    assert.equal(host.state('a').url, url)
+    host.action('a', 'back')
+    assert.equal(host.state('a').url, 'https://example.test/')
+  }
+})
+
+test('new window forms forward the post data and multipart boundary', () => {
+  const { host, views } = fixture()
+  host.action('a', 'navigate', 'example.test')
+  const [view] = views
+  const data = [{ type: 'rawData', bytes: Buffer.from('a=b') }]
+  for (const [contentType, boundary, header] of [
+    ['application/x-www-form-urlencoded', undefined, 'application/x-www-form-urlencoded'],
+    ['multipart/form-data', 'abc', 'multipart/form-data; boundary=abc'],
+  ]) {
+    const postBody = { data, contentType, boundary }
+    assert.deepEqual(view.openPopup({ url: 'https://example.test/post', postBody }), { action: 'deny' })
+    assert.deepEqual(view.webContents.loadOptions, { postData: data, extraHeaders: 'content-type: ' + header })
+  }
+})
+
+test('blocked popup probes and downloads leave the page untouched', () => {
+  const { host, views, messages } = fixture()
+  host.action('a', 'navigate', 'example.test')
+  const [view] = views
+  const before = messages.length
+  const urls = [backend, renderer, 'http://localhost:7391', 'about:blank', 'javascript:void(0)', 'file:///a', 'data:,a', '']
+  for (const details of [undefined, { disposition: 'save-to-disk', url: 'https://other.test/' }, ...urls.map(url => ({ url }))]) {
+    assert.deepEqual(view.openPopup(details), { action: 'deny' })
+    assert.equal(messages.length, before)
+    assert.equal(host.state('a').url, 'https://example.test/')
+  }
 })
 
 test('session views retain independent history, hide behind dialogs and release on close', () => {

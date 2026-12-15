@@ -18,6 +18,8 @@ const errorMessages = {
 } as const
 
 let frame = 0
+let measureAgain = false
+let inspector: Element | null | undefined
 let revealTimer: number | undefined
 let editing = false
 let observer: ResizeObserver | undefined
@@ -29,9 +31,17 @@ function applyState(next: BrowserState) {
 }
 
 function updateBounds() {
-  if (frame || props.obscured || revealTimer !== undefined) return
+  if (props.obscured || revealTimer !== undefined) return
+  if (frame) {
+    measureAgain = true
+    return
+  }
   frame = window.requestAnimationFrame(() => {
     frame = 0
+    if (measureAgain) {
+      measureAgain = false
+      updateBounds()
+    }
     const rect = viewport.value?.getBoundingClientRect()
     const bounds = props.obscured || !rect ? null : { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
     void browser?.setBounds(props.sessionId, bounds).catch(() => {})
@@ -57,6 +67,7 @@ function resetAddress() {
 function hideBrowser() {
   window.cancelAnimationFrame(frame)
   frame = 0
+  measureAgain = false
   void browser?.setBounds(props.sessionId, null).catch(() => {})
 }
 
@@ -73,6 +84,8 @@ onMounted(() => {
   }).catch(() => {})
   observer = new ResizeObserver(updateBounds)
   if (viewport.value) observer.observe(viewport.value)
+  inspector = viewport.value?.closest('.inspector')
+  inspector?.addEventListener('transitionend', updateBounds)
   window.addEventListener('resize', updateBounds)
   updateBounds()
 })
@@ -94,6 +107,7 @@ onBeforeUnmount(() => {
   unsubscribe?.()
   unsubscribe = undefined
   observer?.disconnect()
+  inspector?.removeEventListener('transitionend', updateBounds)
   window.removeEventListener('resize', updateBounds)
   window.clearTimeout(revealTimer)
   hideBrowser()

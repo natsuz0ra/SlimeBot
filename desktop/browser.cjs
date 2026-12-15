@@ -43,6 +43,10 @@ function isProtectedUrl(value, getProtectedOrigins) {
   })
 }
 
+function computeZoomFactor(viewWidth) {
+  return Math.round(Math.max(0.5, Math.min(1, viewWidth / 960)) * 1000) / 1000
+}
+
 function createBrowserHost(window, { session, WebContentsView, getProtectedOrigins }) {
   const pages = new Map()
   const deleted = new Set()
@@ -93,7 +97,16 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     }
   }
 
-  function layout(page) {
+  function applyZoom(page, force = false) {
+    if (!page.visible) return
+    const contents = pageContents(page)
+    const factor = computeZoomFactor(page.view.getBounds().width)
+    if (contents && (force || Math.abs(contents.getZoomFactor() - factor) > 0.001)) {
+      contents.setZoomFactor(factor)
+    }
+  }
+
+  function layout(page, forceZoom = false) {
     if (!page?.view || window.isDestroyed() || window.webContents.isDestroyed()) return
     page.visible = false
     if (selectedId !== page.id || !viewport || !page.url || page.error) {
@@ -111,19 +124,14 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
       return
     }
     page.view.setBounds({ x, y, width: right - x, height: bottom - y })
-    // Fit the page to the clipped view without shrinking the toolbar or making text too small.
-    const factor = Math.max(0.6, Math.min(1, (right - x) / 600, (bottom - y) / 440))
-    const contents = pageContents(page)
-    if (contents && Math.abs(contents.getZoomFactor() - factor) > 0.001) {
-      contents.setZoomFactor(factor)
-    }
     page.view.setVisible(true)
     page.visible = true
+    applyZoom(page, forceZoom)
   }
 
-  function publish(page) {
+  function publish(page, forceZoom = false) {
     if (pages.get(page.id) !== page) return
-    layout(page)
+    layout(page, forceZoom)
     sendState(page.id, state(page))
   }
 
@@ -148,7 +156,15 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     view.setBounds({ x: 0, y: 0, width: 900, height: 650 })
     window.contentView.addChildView(view)
     const contents = view.webContents
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    contents.setWindowOpenHandler(details => {
+      if (details && details.disposition !== 'save-to-disk') {
+        const target = parseWebUrl(details.url)
+        if (target && !isProtectedUrl(target.href, getProtectedOrigins)) {
+          navigate(page, target, details.postBody)
+        }
+      }
+      return { action: 'deny' }
+    })
     contents.on('will-prevent-unload', event => event.preventDefault())
     contents.debugger?.on('detach', () => { page.automationContext = undefined })
 
@@ -183,8 +199,11 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
       if (!parseWebUrl(url)) return
       page.url = url
       page.error = ''
-      publish(page)
+      publish(page, true)
     }
+    // Chromium can reset frame zoom on commit even when getZoomFactor still reports the target.
+    contents.on('dom-ready', () => applyZoom(page, true))
+    contents.on('did-finish-load', () => applyZoom(page, true))
     contents.on('did-navigate', (_event, url) => commitNavigation(url))
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (isMainFrame) {
@@ -194,7 +213,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     })
     contents.on('did-stop-loading', () => {
       page.loading = false
-      publish(page)
+      publish(page, true)
     })
     contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
       if (!isMainFrame || code === -3 || (url && url !== page.url)) return
@@ -223,7 +242,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     return contents
   }
 
-  function navigate(page, url) {
+  function navigate(page, url, postBody) {
     invalidateDocument(page)
     if (!url || isProtectedUrl(url.href, getProtectedOrigins)) {
       pageContents(page)?.stop()
@@ -239,7 +258,11 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     page.error = ''
     publish(page)
     // Main-frame load events report failures, including history and reload requests.
-    void contents.loadURL(url.href).catch(() => {})
+    const options = postBody ? {
+      postData: postBody.data,
+      extraHeaders: 'content-type: ' + postBody.contentType + (postBody.boundary ? '; boundary=' + postBody.boundary : ''),
+    } : undefined
+    void contents.loadURL(url.href, options).catch(() => {})
   }
 
   function close(id) {
@@ -355,6 +378,10 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     return Promise.race([running, canceled])
   }
 
+  const layoutEvents = ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']
+  const relayout = () => layout(pages.get(selectedId))
+  for (const event of layoutEvents) window.on(event, relayout)
+
   return {
     state: id => state(pages.get(id)),
     automate,
@@ -386,6 +413,7 @@ function createBrowserHost(window, { session, WebContentsView, getProtectedOrigi
     action,
     close,
     dispose() {
+      for (const event of layoutEvents) window.off(event, relayout)
       for (const id of pages.keys()) close(id)
       selectedId = undefined
       viewport = undefined

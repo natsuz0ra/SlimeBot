@@ -406,10 +406,19 @@ async function workspaceBrowserFixture(t: TestContext) {
   view.viewport.value = { getBoundingClientRect: () => rect }
   await flush()
   function paint() {
-    for (const [id, callback] of frames) { frames.delete(id); callback() }
+    for (const [id, callback] of [...frames]) { frames.delete(id); callback() }
   }
   return { browserWindow, view, props, paint, timers, bounds, rect, close, initial, stateListener }
 }
+
+test('browser measures the settled viewport after a resize during a pending frame', async t => {
+  const { browserWindow, paint, bounds, rect } = await workspaceBrowserFixture(t)
+  browserWindow.dispatchEvent(new Event('resize'))
+  paint()
+  rect.width = 674
+  paint()
+  assert.deepEqual(bounds.mock.calls.at(-1)?.arguments, ['a', rect])
+})
 
 test('browser address blur and Escape cancel the draft and restore the latest URL even after load failure', async t => {
   const { view, initial, close, stateListener } = await workspaceBrowserFixture(t)

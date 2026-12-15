@@ -32,30 +32,34 @@ type Release struct {
 }
 
 type CheckResult struct {
-	Current         string    `json:"current"`
-	Latest          string    `json:"latest"`
-	UpdateAvailable bool      `json:"updateAvailable"`
-	CanApply        bool      `json:"canApply"`
-	Reason          string    `json:"reason"`
-	ReleaseName     string    `json:"releaseName"`
-	ReleaseNotes    string    `json:"releaseNotes"`
-	ReleaseURL      string    `json:"releaseUrl"`
-	PublishedAt     time.Time `json:"publishedAt"`
-	AssetName       string    `json:"assetName"`
-	ManualHint      string    `json:"manualHint"`
+	InstallKind     InstallKind `json:"installKind,omitempty"`
+	InstallPath     string      `json:"installPath,omitempty"`
+	Current         string      `json:"current"`
+	Latest          string      `json:"latest"`
+	UpdateAvailable bool        `json:"updateAvailable"`
+	CanApply        bool        `json:"canApply"`
+	Reason          string      `json:"reason"`
+	ReleaseName     string      `json:"releaseName"`
+	ReleaseNotes    string      `json:"releaseNotes"`
+	ReleaseURL      string      `json:"releaseUrl"`
+	PublishedAt     time.Time   `json:"publishedAt"`
+	AssetName       string      `json:"assetName"`
+	ManualHint      string      `json:"manualHint"`
 }
 
 type JobStatus struct {
-	Phase           Phase     `json:"phase"`
-	Current         string    `json:"current"`
-	Target          string    `json:"target"`
-	Message         string    `json:"message"`
-	Error           string    `json:"error,omitempty"`
-	ManualHint      string    `json:"manualHint,omitempty"`
-	DownloadedBytes int64     `json:"downloadedBytes,omitempty"`
-	TotalBytes      int64     `json:"totalBytes,omitempty"`
-	ProgressPercent int       `json:"progressPercent,omitempty"`
-	UpdatedAt       time.Time `json:"updatedAt"`
+	InstallKind     InstallKind `json:"installKind,omitempty"`
+	InstallPath     string      `json:"installPath,omitempty"`
+	Phase           Phase       `json:"phase"`
+	Current         string      `json:"current"`
+	Target          string      `json:"target"`
+	Message         string      `json:"message"`
+	Error           string      `json:"error,omitempty"`
+	ManualHint      string      `json:"manualHint,omitempty"`
+	DownloadedBytes int64       `json:"downloadedBytes,omitempty"`
+	TotalBytes      int64       `json:"totalBytes,omitempty"`
+	ProgressPercent int         `json:"progressPercent,omitempty"`
+	UpdatedAt       time.Time   `json:"updatedAt"`
 }
 
 type ApplyRequest struct {
@@ -63,10 +67,11 @@ type ApplyRequest struct {
 }
 
 type HelperOptions struct {
-	Repo          string
-	TargetVersion string
-	StatusPath    string
-	ParentPID     int
-	Current       string
-	GitHubToken   string
+	ExecutablePath string
+	Repo           string
+	TargetVersion  string
+	StatusPath     string
+	ParentPID      int
+	Current        string
+	GitHubToken    string
 }

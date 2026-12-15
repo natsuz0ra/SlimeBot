@@ -220,7 +220,7 @@ func (s *Service) fetchWebReleaseByTag(ctx context.Context, tag string) (Release
 
 func (s *Service) probeWebRelease(ctx context.Context, tag, pageURL string) (Release, error) {
 	release := Release{TagName: tag, Name: tag, HTMLURL: pageURL}
-	name := AssetNameForPlatform(tag, s.goos, s.goarch)
+	name := s.assetName(tag)
 	if strings.ContainsAny(name, "/\\") {
 		return release, nil
 	}

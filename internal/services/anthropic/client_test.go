@@ -12,6 +12,36 @@ import (
 	llmsvc "slimebot/internal/services/llm"
 )
 
+func TestDefaultMessagesOutputLimit(t *testing.T) {
+	for _, tc := range []struct {
+		model, level string
+		window, want int
+	}{
+		{"unknown", "off", 100000, 16384},
+		{"unknown", "high", 100000, 24000 + 8192},
+		{"unknown", "low", 8192, 8191},
+		{"claude-haiku-4-5", "off", 200000, llmsvc.ModelCatalogSpec(llmsvc.ModelRuntimeConfig{Model: "claude-haiku-4-5"}).Output},
+	} {
+		t.Run(tc.model+tc.level, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if body["max_tokens"] != float64(tc.want) {
+					t.Errorf("want max_tokens %d, got %v", tc.want, body)
+				}
+				finishMessages(w)
+			}))
+			defer server.Close()
+			cfg := llmsvc.ModelRuntimeConfig{BaseURL: server.URL, APIKey: "test", Model: tc.model, ThinkingLevel: tc.level, ContextSize: tc.window}
+			if _, err := NewAnthropicClient().StreamChatWithTools(t.Context(), cfg, []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}, nil, llmsvc.StreamCallbacks{}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestStreamChatWithToolsCapturesCompatibleReasoningContentAsThinking(t *testing.T) {
 	var request map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +101,7 @@ func TestStreamChatWithToolsCapturesCompatibleReasoningContentAsThinking(t *test
 	if result.Type != llmsvc.StreamResultToolCalls {
 		t.Fatalf("result type = %v, want tool calls", result.Type)
 	}
-	if request["max_tokens"] != float64(llmsvc.BudgetForEffort("low")+4096) || result.FinishReason != "tool_use" {
+	if request["max_tokens"] != float64(16384) || result.FinishReason != "tool_use" {
 		t.Fatalf("thinking output budget/termination lost: request=%v finish=%s", request, result.FinishReason)
 	}
 	messages := request["messages"].([]any)

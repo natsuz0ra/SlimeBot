@@ -5,6 +5,31 @@ import (
 	"testing"
 )
 
+func TestDefaultOutputReserveSurvivesResolution(t *testing.T) {
+	for _, tc := range []struct {
+		model        string
+		window, want int
+	}{
+		{"unknown", 8192, 2048},
+		{"unknown", 128000, 16384},
+		{"gpt-5-mini", 400000, min(100000, ModelCatalogSpec(ModelRuntimeConfig{Model: "gpt-5-mini"}).Output)},
+	} {
+		c := ModelRuntimeConfig{Provider: ProviderOpenAI, Model: tc.model, ContextSize: tc.window}
+		for range 3 {
+			got, err := ResolveRequestConfig(c)
+			if err != nil || !got.UnboundedOutput || got.MaxOutputTokens != tc.want {
+				t.Fatalf("default reserve for %s: %+v, %v", tc.model, got, err)
+			}
+			c = got
+		}
+		c.SetOutputLimit(160)
+		got, err := ResolveRequestConfig(c)
+		if err != nil || got.UnboundedOutput || got.MaxOutputTokens != 160 {
+			t.Fatalf("explicit cap lost: %+v, %v", got, err)
+		}
+	}
+}
+
 func TestRequestOutputAndThinkingBudget(t *testing.T) {
 	c, err := ResolveRequestConfig(ModelRuntimeConfig{Provider: ProviderAnthropic, ContextSize: 32768, ThinkingLevel: "medium", MaxOutputTokens: 4096})
 	if err != nil || c.MaxOutputTokens != 10001 {

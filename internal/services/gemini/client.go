@@ -32,7 +32,7 @@ type request struct {
 }
 
 type generationConfig struct {
-	MaxOutputTokens int             `json:"maxOutputTokens"`
+	MaxOutputTokens int             `json:"maxOutputTokens,omitempty"`
 	ThinkingConfig  *thinkingConfig `json:"thinkingConfig,omitempty"`
 }
 
@@ -79,9 +79,9 @@ func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRun
 	if len(contents) == 0 {
 		return nil, fmt.Errorf("Gemini request messages are empty")
 	}
-	body := request{
-		Contents: contents, Tools: buildTools(defs),
-		GenerationConfig: generationConfig{MaxOutputTokens: cfg.MaxOutputTokens},
+	body := request{Contents: contents, Tools: buildTools(defs)}
+	if !cfg.UnboundedOutput {
+		body.GenerationConfig.MaxOutputTokens = cfg.MaxOutputTokens
 	}
 	if len(system.Parts) > 0 {
 		body.SystemInstruction = &system

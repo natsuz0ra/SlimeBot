@@ -438,7 +438,7 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		summaryConfig := c
 		summaryConfig.Purpose = "compaction"
 		summaryConfig.ThinkingLevel = "off"
-		summaryConfig.MaxOutputTokens = min(2048, max(128, c.ContextSize/16))
+		summaryConfig.SetOutputLimit(min(2048, max(128, c.ContextSize/16)))
 		summaryBudget, err := RequestBudget(summaryConfig)
 		if err != nil {
 			return p, err
@@ -453,7 +453,7 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		if outputBudget < 128 {
 			break
 		}
-		summaryConfig.MaxOutputTokens = outputBudget
+		summaryConfig.SetOutputLimit(outputBudget)
 		cp := domain.ContextCheckpoint{ID: uuid.NewString(), ScopeID: r.scope, RequestID: r.request, Status: "pending", HistoryRevision: r.snapshot.Head.HistoryRevision, ProjectionRevision: r.snapshot.Head.ProjectionRevision, BeforeTokens: before, Model: c.Provider + "/" + c.Model, Reason: p.Reason}
 		parents := []string{}
 		for _, it := range items[start:end] {

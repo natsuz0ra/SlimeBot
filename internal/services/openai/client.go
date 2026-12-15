@@ -84,10 +84,12 @@ func (c *OpenAIClient) StreamChatWithTools(
 		//Temperature: openai.Float(modelConfig.Temperature),
 	}
 
-	if !capabilities.UsesMaxCompletionTokens {
-		params.MaxTokens = openai.Int(int64(modelConfig.MaxOutputTokens))
-	} else {
-		params.MaxCompletionTokens = openai.Int(int64(modelConfig.MaxOutputTokens))
+	if !modelConfig.UnboundedOutput && modelConfig.MaxOutputTokens > 0 {
+		if capabilities.UsesMaxCompletionTokens {
+			params.MaxCompletionTokens = openai.Int(int64(modelConfig.MaxOutputTokens))
+		} else {
+			params.MaxTokens = openai.Int(int64(modelConfig.MaxOutputTokens))
+		}
 	}
 
 	if len(toolDefs) > 0 {

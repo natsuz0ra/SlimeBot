@@ -15,6 +15,19 @@ func AssetNameForPlatform(version, goos, goarch string) string {
 	return fmt.Sprintf("slimebot-%s-%s-%s%s", strings.TrimSpace(version), goos, goarch, ext)
 }
 
+func AssetNameForTarget(version, goos, goarch string, kind InstallKind) string {
+	if kind == InstallKindDesktop {
+		v := strings.TrimPrefix(strings.TrimSpace(version), "v")
+		switch {
+		case goos == "darwin":
+			return fmt.Sprintf("SlimeBot-%s-macos-universal.zip", v)
+		case goos == "windows" && goarch == "amd64":
+			return fmt.Sprintf("SlimeBot-%s-windows-x64.exe", v)
+		}
+	}
+	return AssetNameForPlatform(version, goos, goarch)
+}
+
 func ParseLatestRelease(data []byte) (Release, error) {
 	var raw struct {
 		TagName     string `json:"tag_name"`

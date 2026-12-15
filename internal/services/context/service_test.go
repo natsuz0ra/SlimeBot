@@ -31,7 +31,7 @@ func (p *summaryProvider) StreamChatWithTools(ctx context.Context, c llm.ModelRu
 	p.calls++
 	p.requests = append(p.requests, msgs)
 	p.configs = append(p.configs, c)
-	if len(tools) > 0 || c.Purpose != "compaction" || c.ThinkingLevel != "off" || c.MaxOutputTokens <= 0 {
+	if len(tools) > 0 || c.Purpose != "compaction" || c.ThinkingLevel != "off" || c.MaxOutputTokens <= 0 || c.UnboundedOutput {
 		panic("unbounded summary request")
 	}
 	b, _ := RequestBudget(c)
@@ -77,11 +77,25 @@ func longHistory() []llm.ChatMessage {
 	}
 	return append(ms, llm.ChatMessage{Role: "user", Content: "  最新请求：保留这个输入 🚀\n不要提交方案文档。  "})
 }
+func TestDefaultOutputLeavesUsableInputBudget(t *testing.T) {
+	for _, tc := range []struct {
+		window int
+		level  string
+	}{{768, "off"}, {1024, "off"}, {8192, "low"}, {32768, "max"}, {100000, "high"}} {
+		b, err := RequestBudget(llm.ModelRuntimeConfig{Provider: llm.ProviderAnthropic, ContextSize: tc.window, ThinkingLevel: tc.level})
+		if err != nil || b.HardInput <= 0 || b.Target <= 0 || b.Output <= 0 {
+			t.Fatalf("unusable budget for %+v: %+v %v", tc, b, err)
+		}
+	}
+}
+
 func TestPrepareProtectsUserAndBoundsEverySummary(t *testing.T) {
 	provider := &summaryProvider{}
 	raw := longHistory()
 	run := Ephemeral(llm.NewFactory(provider), raw)
-	p, err := run.Prepare(context.Background(), config(), nil, false)
+	cfg := config()
+	cfg.UnboundedOutput = true
+	p, err := run.Prepare(context.Background(), cfg, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

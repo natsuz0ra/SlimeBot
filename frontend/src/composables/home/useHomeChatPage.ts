@@ -38,11 +38,6 @@ export function useHomeChatPage() {
     (store.waiting && (!store.activeTurnId || uiState.pendingFiles.value.length > 0)))
   const sendDisabled = computed(() => sendBlocked.value ||
     (uiState.inputValue.value.trim() === '' && uiState.pendingFiles.value.length === 0))
-  const canContinueInterrupted = computed(() => {
-    if (store.waiting || store.hasNewerHistory || sendBlocked.value) return false
-    const last = store.messages[store.messages.length - 1]
-    return Boolean(last && last.role === 'assistant' && (last.isInterrupted || last.isStopPlaceholder))
-  })
   const stopDisabled = computed(() => !store.waiting || !store.isSocketReady)
   const sessionActions = useHomeSessionActions({
     t: (key, params) => t(key, params as never),
@@ -186,13 +181,11 @@ export function useHomeChatPage() {
     clearPromptSuggestion: store.clearPromptSuggestion,
     sendDisabled,
     sendBlocked,
-    canContinueInterrupted,
     stopDisabled,
     currentSessionPlanConfirmationVisible,
     planMode: computed(() => store.planMode),
     approvalMode,
     sendMessage: sessionActions.sendMessage,
-    continueInterrupted: sessionActions.continueInterrupted,
     stopMessage: sessionActions.stopMessage,
     onSelectFiles: sessionActions.onSelectFiles,
     removePendingFile: sessionActions.removePendingFile,

@@ -465,17 +465,6 @@ func (w *Controller) startReadLoop(
 					return
 				case chatCh <- incoming:
 				}
-			case "chat_continue":
-				if strings.TrimSpace(incoming.SessionID) == "" {
-					continue
-				}
-				incoming.dequeued = w.chatService.QueueForeground(incoming.SessionID)
-				select {
-				case <-sessionCtx.Done():
-					incoming.dequeued()
-					return
-				case chatCh <- incoming:
-				}
 			default:
 				if !enqueue(wsError{Type: "error", Error: "Unsupported message type."}) {
 					cancelSession()
@@ -529,7 +518,7 @@ func (w *Controller) handleChatIncoming(
 	if sessionID == "" {
 		return enqueue(wsError{Type: "error", SessionID: new(""), Error: "sessionId is required"})
 	}
-	if (incoming.Type == "chat_edit" || incoming.Type == "chat_continue") && constants.IsMessagePlatformSessionID(sessionID) {
+	if incoming.Type == "chat_edit" && constants.IsMessagePlatformSessionID(sessionID) {
 		return enqueue(wsError{Type: "error", SessionID: new(sessionID), Error: "Message platform session messages cannot be edited."})
 	}
 
@@ -578,7 +567,7 @@ func (w *Controller) handleChatIncoming(
 			incoming.dequeued()
 		}
 		startedAt := receivedAt
-		if incoming.Type == "chat_edit" || incoming.Type == "chat_continue" {
+		if incoming.Type == "chat_edit" {
 			startedAt = time.Now()
 		}
 		startSentAt = time.Now()
@@ -601,8 +590,6 @@ func (w *Controller) handleChatIncoming(
 			publish(buildMessageEditedPayload(session.ID, messageID, content, createdAt))
 			return nil
 		}
-	} else if incoming.Type == "chat_continue" {
-		request.ContinueTurn = true
 	}
 	streamResult, err := w.chatService.RunTurn(chatCtx, request, callbacks)
 	active.finish()

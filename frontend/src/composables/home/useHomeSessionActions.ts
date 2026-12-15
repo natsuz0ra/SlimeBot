@@ -238,29 +238,6 @@ export function useHomeSessionActions(options: {
     void store.loadSessions()
   }
 
-  async function continueInterrupted() {
-    if (store.waiting || store.hasNewerHistory || !modelState.selectedModelId.value || !store.isSocketReady) return
-    store.focusedMessageId = ''
-    scrollState.queueScrollMessagesToBottom(true)
-    let sent = false
-    try {
-      sent = await store.continueInterrupted(
-        modelState.selectedModelId.value,
-        modelState.thinkingLevel.value,
-        modelState.subagentModelId.value,
-      )
-    } catch (error) {
-      showError(error instanceof Error ? error.message : t('workspaceInvalid'))
-      return
-    }
-    if (!sent) {
-      showWarning(t('sendBlockedOffline'))
-      return
-    }
-    scrollState.queueScrollMessagesToBottom(true)
-    void store.loadSessions()
-  }
-
   function stopMessage() {
     void store.stopCurrentResponse()
   }
@@ -361,7 +338,6 @@ export function useHomeSessionActions(options: {
     pickSearchResult,
     createSession,
     sendMessage,
-    continueInterrupted,
     replyReference: drafts.replyReference,
     setReplyReference: drafts.setReplyReference,
     stopMessage,

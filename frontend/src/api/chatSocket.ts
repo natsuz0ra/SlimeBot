@@ -76,15 +76,6 @@ export class ChatSocket {
     return true
   }
 
-  sendContinue(sessionId: string, modelId: string, thinkingLevel?: string, planMode?: boolean, subagentModelId?: string, acpAgentId?: string) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      this.handlers?.onSocketError?.('socket is not connected')
-      return false
-    }
-    this.ws.send(JSON.stringify({ type: 'chat_continue', sessionId, modelId, thinkingLevel: thinkingLevel || 'off', planMode: !!planMode, subagentModelId: subagentModelId || '', acpAgentId: acpAgentId || '' }))
-    return true
-  }
-
   sendSteering(content: string, sessionId: string, turnId: string, submissionId: string) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !turnId) return false
     this.ws.send(JSON.stringify({ type: 'steer', content, sessionId, turnId, submissionId }))

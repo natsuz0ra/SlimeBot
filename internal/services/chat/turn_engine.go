@@ -51,8 +51,6 @@ func (localTurnEngine) capabilities() turnEngineCapabilities {
 
 func (localTurnEngine) emptyAnswer() string { return "The model returned no content." }
 
-const continueInterruptedPrompt = "The previous response was interrupted before completion. Continue directly from where you left off without repeating completed work."
-
 func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatTurnState, req ChatTurnRequest) error {
 	model, err := s.ResolveModelRuntimeConfig(ctx, req.ModelID)
 	if err != nil {
@@ -64,10 +62,7 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 	}
 
 	var user *domain.Message
-	if req.ContinueTurn {
-		state.userContent = continueInterruptedPrompt
-		state.modelUser = llmsvc.ChatMessage{Role: "user", Content: continueInterruptedPrompt}
-	} else if req.EditMessageID != "" {
+	if req.EditMessageID != "" {
 		user, err = s.store.UpdateUserMessageAndPruneAfter(ctx, req.SessionID, req.EditMessageID, req.Content)
 		if err != nil {
 			return err
@@ -128,20 +123,14 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 		return mcpErr
 	}
 
-	if req.ContinueTurn {
-		continueMsg := llmsvc.ChatMessage{Role: "user", Content: continueInterruptedPrompt}
-		state.backgroundInput = []llmsvc.ChatMessage{continueMsg}
-		history.messages = append(history.messages, continueMsg)
-	} else if req.EditMessageID == "" {
+	if req.EditMessageID == "" {
 		if len(state.modelUser.ContentParts) > 0 {
 			overrideLatestUserTurnWithParts(history.messages, state.modelUser.Content, state.modelUser.ContentParts)
 		} else if len(state.attachments) > 0 || strings.TrimSpace(req.DisplayContent) != "" {
 			overrideLatestUserTurn(history.messages, state.modelUser.Content)
 		}
 	}
-	if user != nil {
-		state.userMessageID = user.ID
-	}
+	state.userMessageID = user.ID
 	state.modelConfig = model
 	state.contextMessages = history.messages
 	state.prefixOptions = history.prefixOptions

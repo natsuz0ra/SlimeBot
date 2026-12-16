@@ -103,7 +103,7 @@ jobs:
   desktop-mac:
     name: Build macOS Desktop
     needs: validate
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
       CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}

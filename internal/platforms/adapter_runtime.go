@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -181,7 +183,7 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 		if err := a.Deps.Dispatcher.HandleInboundPrepared(ctx, message, sender, prepare); err != nil {
 			message.LogDispatchError(err)
 			if ctx.Err() == nil {
-				a.notice(ctx, message, sender, a.Deps.Dispatcher.Translate(ctx, "消息处理失败，请稍后重试。", "Failed to process the message. Please try again later."))
+				a.notice(ctx, message, sender, a.Deps.Dispatcher.FormatDispatchError(ctx, err))
 			}
 		}
 	}) {
@@ -207,6 +209,42 @@ func (message InboundMessage) LogDispatchError(err error) {
 		fields = append(fields, "http_status", int(rejection.Status), "provider_code", rejection.Code, "provider_message", rejection.BodySnippet)
 	}
 	logging.Warn("platform_dispatch_failed", fields...)
+}
+
+// FormatDispatchError formats a sanitized, user-facing error notice for messaging platforms.
+func (d *Dispatcher) FormatDispatchError(ctx context.Context, err error) string {
+	detail := formatDispatchErrorDetail(err)
+	if detail == "" {
+		return d.Translate(ctx, "消息处理失败，请稍后重试。", "Failed to process the message. Please try again later.")
+	}
+	return d.Translate(ctx, "消息处理失败："+detail, "Failed to process the message: "+detail)
+}
+
+func formatDispatchErrorDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	var rejection *PlatformResponseError
+	if errors.As(err, &rejection) {
+		var parts []string
+		if rejection.Status != 0 {
+			parts = append(parts, fmt.Sprintf("HTTP %d", int(rejection.Status)))
+		}
+		if rejection.Code != 0 {
+			parts = append(parts, fmt.Sprintf("code %d", rejection.Code))
+		}
+		snippet := SanitizePlatformDiagnostic(rejection.BodySnippet)
+		if snippet != "" {
+			if len(parts) > 0 {
+				return strings.Join(parts, ", ") + ": " + snippet
+			}
+			return snippet
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, ", ")
+		}
+	}
+	return SanitizePlatformDiagnostic(err.Error())
 }
 
 func (a *AdapterRuntime) notice(ctx context.Context, message InboundMessage, sender ContextualSender, text string) {

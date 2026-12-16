@@ -320,7 +320,7 @@ func (w *Worker) dispatchInboundAsync(ctx context.Context, inbound platforms.Inb
 		if err := w.dispatchInbound(taskCtx, inbound, sender, prepare); err != nil {
 			inbound.LogDispatchError(err)
 			if taskCtx.Err() == nil {
-				if sendErr := sendText(ctx, w.dispatcher.Translate(ctx, "消息处理失败，请稍后重试。", "Failed to process the message. Please try again later.")); sendErr != nil {
+				if sendErr := sendText(ctx, w.dispatcher.FormatDispatchError(ctx, err)); sendErr != nil {
 					logging.Warn("telegram_send_text_failed", "chat_id", chatID, "err", sendErr)
 				}
 			}

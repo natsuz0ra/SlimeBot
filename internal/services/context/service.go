@@ -761,7 +761,7 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
-	if result == nil || result.Type != llm.StreamResultText || len(result.ToolCalls) > 0 || (result.FinishReason != "stop" && result.FinishReason != "end_turn") {
+	if result == nil || result.Type != llm.StreamResultText || len(result.ToolCalls) > 0 || !isCompleteSummaryFinishReason(result.FinishReason) {
 		return "", "", reject("摘要未完整结束")
 	}
 	text := strings.TrimSpace(output.String())
@@ -769,7 +769,7 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 		text = strings.TrimSpace(result.AssistantMessage.Content)
 	}
 	var summary Summary
-	if err := json.Unmarshal([]byte(text), &summary); err != nil {
+	if err := json.Unmarshal([]byte(extractSummaryJSON(text)), &summary); err != nil {
 		return "", "", reject("摘要格式无效")
 	}
 	if summary.SchemaVersion != 1 || strings.TrimSpace(summary.Brief) == "" || len(summary.SourceRefs) == 0 {
@@ -779,11 +779,18 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 	for _, id := range uniqueIDs(items) {
 		allowed[id] = true
 	}
+	validRefs := make([]int64, 0, len(summary.SourceRefs))
+	seenRefs := map[int64]bool{}
 	for _, id := range summary.SourceRefs {
-		if !allowed[id] {
-			return "", "", reject("摘要引用不存在的来源")
+		if allowed[id] && !seenRefs[id] {
+			seenRefs[id] = true
+			validRefs = append(validRefs, id)
 		}
 	}
+	if len(validRefs) == 0 {
+		return "", "", reject("摘要引用不存在的来源")
+	}
+	summary.SourceRefs = validRefs
 	normalized, _ := json.Marshal(summary)
 	text = string(normalized)
 	// Missing diagnostics receive a shared, bounded allowance, not an unbounded appendix.
@@ -861,6 +868,33 @@ func (r *Run) ReadImage(id int64) (*llm.ChatMessage, error) {
 }
 
 func (s *Service) Enabled() bool { return !s.disabled }
+
+func isCompleteSummaryFinishReason(reason string) bool {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "", "stop", "end_turn", "completed", "stop_sequence":
+		return true
+	default:
+		return false
+	}
+}
+
+func extractSummaryJSON(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "```") {
+		if nl := strings.IndexByte(trimmed, '\n'); nl >= 0 {
+			inner := strings.TrimSpace(trimmed[nl+1:])
+			if closeIdx := strings.LastIndex(inner, "```"); closeIdx >= 0 {
+				trimmed = strings.TrimSpace(inner[:closeIdx])
+			}
+		}
+	}
+	if start := strings.IndexByte(trimmed, '{'); start >= 0 {
+		if end := strings.LastIndexByte(trimmed, '}'); end > start {
+			return trimmed[start : end+1]
+		}
+	}
+	return trimmed
+}
 
 func RouteHash(c llm.ModelRuntimeConfig) string {
 	route := []any{c.ConfigID, c.Provider, c.BaseURL, c.APIKey, c.Model, c.ThinkingLevel}

@@ -493,3 +493,27 @@ func TestCompactionOffRetainsRawDataAndGuards(t *testing.T) {
 		t.Fatal("disabled compaction called summary model")
 	}
 }
+
+func TestSummarizeToleratesFencedJSONMixedSourceRefsAndCaseInsensitiveFinish(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		body   string
+		finish string
+	}{
+		{"fenced_json", "```json\n{\"schema_version\":1,\"brief\":\"fenced summary\",\"source_refs\":[1]}\n```", "STOP"},
+		{"mixed_source_refs", `{"schema_version":1,"brief":"filtered refs","source_refs":[1,99999,1]}`, "completed"},
+		{"empty_finish_reason", `{"schema_version":1,"brief":"complete without finish reason","source_refs":[1]}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &summaryProvider{bad: tc.body, finish: tc.finish}
+			r := Ephemeral(llm.NewFactory(provider), longHistory())
+			p, err := r.Prepare(context.Background(), config(), nil, false)
+			if err != nil {
+				t.Fatalf("unexpected rejection: %v", err)
+			}
+			if !p.Compacted || len(r.snapshot.Checkpoints) == 0 {
+				t.Fatalf("expected committed checkpoint: %+v", p)
+			}
+		})
+	}
+}

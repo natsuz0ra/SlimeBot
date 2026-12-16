@@ -37,6 +37,7 @@ test('signs nested Mach-O files and bundles before sealing and verifying the mac
   const outer = calls.pop()
   assert.equal(outer.at(-1), app)
   assert.equal(outer[outer.indexOf('--identifier') + 1], 'com.natsuzora.slimebot.desktop')
+  assert.equal(outer[outer.indexOf('--requirements') + 1], '=designated => identifier "com.natsuzora.slimebot.desktop"')
   assert.equal(outer[outer.indexOf('--entitlements') + 1], path.resolve(__dirname, config.mac.entitlements))
   const targets = calls.map(args => path.relative(contents, args.at(-1)).replaceAll('\\', '/'))
   assert.deepEqual(targets.slice().sort(), [...binaries, helper, 'Frameworks/Electron.framework'].sort())

@@ -105,3 +105,40 @@ func TestAdapterRuntimeRoutesMidTurnSteeringWhenTurnSlotsFull(t *testing.T) {
 		t.Fatal("missing steering acknowledgement")
 	}
 }
+
+func TestAdapterRuntimeReturnsActualDispatchError(t *testing.T) {
+	chat := &scriptedPlatformChat{run: func(_ context.Context, _ chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+		return nil, errors.New("upstream 429: rate limit exceeded (Bearer secret-token-123456789012345678901234567890)")
+	}}
+	d := NewDispatcher(chat, nil)
+	adapter, err := NewAdapterRuntime("qqbot", `{}`, &struct{}{}, AdapterDeps{Dispatcher: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stopCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	defer adapter.Stop(stopCtx)
+
+	replies := make(chan string, 1)
+	sender := AdapterSender{Send: func(_ context.Context, _, text string, _ map[string]string) error {
+		replies <- text
+		return nil
+	}}
+	adapter.Dispatch(InboundMessage{ChatID: "c2c:u1", SenderID: "u1", MessageID: "m1", Text: "hi"}, sender, nil)
+	select {
+	case reply := <-replies:
+		if reply != "Failed to process the message: upstream 429: rate limit exceeded ([redacted])" {
+			t.Fatalf("reply = %q", reply)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing error notice")
+	}
+
+	respErr := &PlatformResponseError{Status: 400, Code: 40054005, BodySnippet: "not allow url"}
+	if got := d.FormatDispatchError(t.Context(), respErr); got != "Failed to process the message: HTTP 400, code 40054005: not allow url" {
+		t.Fatalf("FormatDispatchError(PlatformResponseError) = %q", got)
+	}
+}

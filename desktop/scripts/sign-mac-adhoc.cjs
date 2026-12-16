@@ -50,7 +50,7 @@ function signBundle(app, identifier, run = execFileSync) {
   }
 
   visit(rootContents)
-  sign(app, '--identifier', identifier, ...runtime)
+  sign(app, '--identifier', identifier, '--requirements', `=designated => identifier "${identifier}"`, ...runtime)
   codesign('--verify', '--deep', '--strict', app)
 }
 

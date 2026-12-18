@@ -4,72 +4,25 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"slimebot/internal/domain"
 )
 
 var (
 	ErrBusy         = errors.New("a cua-driver installation is already running")
-	ErrNotInstalled = &DriverError{
-		Code:    "cua_driver_not_installed",
-		Message: `cua-driver is not installed. Call computer__setup(action="install"), then try again.`,
-	}
+	ErrNotInstalled = domain.ErrComputerDriverNotInstalled
 )
 
-type DriverError struct {
-	Code    string `json:"error_code"`
-	Message string `json:"message"`
-}
-
-func (e *DriverError) Error() string { return e.Message }
-
-type Config struct {
-	NoOverlay bool `json:"noOverlay"`
-	Telemetry bool `json:"telemetry"`
-}
+type DriverError = domain.ComputerDriverError
+type Config = domain.ComputerConfig
+type Status = domain.ComputerStatus
+type InstallState = domain.ComputerInstallState
+type UpdateInfo = domain.ComputerUpdateInfo
+type DoctorReport = domain.ComputerDoctorReport
+type DoctorCheck = domain.ComputerDoctorCheck
+type DesktopResult = domain.ComputerDesktopResult
 
 func DefaultConfig() Config { return Config{NoOverlay: true} }
-
-type Status struct {
-	Config           Config       `json:"config"`
-	Installed        bool         `json:"installed"`
-	ManagedInstalled bool         `json:"managedInstalled"`
-	Source           string       `json:"source,omitempty"`
-	Version          string       `json:"version,omitempty"`
-	Executable       string       `json:"executable,omitempty"`
-	Running          bool         `json:"running"`
-	Install          InstallState `json:"install"`
-	Update           *UpdateInfo  `json:"update,omitempty"`
-}
-
-type InstallState struct {
-	Active          bool   `json:"active"`
-	Operation       string `json:"operation,omitempty"`
-	Version         string `json:"version,omitempty"`
-	Stage           string `json:"stage"`
-	DownloadedBytes int64  `json:"downloadedBytes"`
-	TotalBytes      int64  `json:"totalBytes"`
-	Error           string `json:"error,omitempty"`
-}
-
-type UpdateInfo struct {
-	Version    string `json:"version"`
-	Available  bool   `json:"available"`
-	ReleaseURL string `json:"releaseURL,omitempty"`
-	Error      string `json:"error,omitempty"`
-}
-
-type DoctorReport struct {
-	OK        bool          `json:"ok"`
-	Version   string        `json:"version,omitempty"`
-	ToolCount int           `json:"toolCount"`
-	Checks    []DoctorCheck `json:"checks"`
-}
-
-type DoctorCheck struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Detail string `json:"detail,omitempty"`
-	Hint   string `json:"hint,omitempty"`
-}
 
 type WindowInfo struct {
 	PID        int     `json:"pid"`

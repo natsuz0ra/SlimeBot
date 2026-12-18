@@ -8,14 +8,14 @@ import (
 	"slices"
 	"time"
 
-	"slimebot/internal/services/computer"
+	"slimebot/internal/domain"
 )
 
 type ComputerService interface {
-	Status(context.Context, bool) computer.Status
-	Doctor(context.Context) computer.DoctorReport
-	InstallAndDoctor(context.Context, string, string) (computer.InstallState, computer.DoctorReport, error)
-	Desktop(context.Context, string, string, map[string]any) (computer.DesktopResult, error)
+	Status(context.Context, bool) domain.ComputerStatus
+	Doctor(context.Context) domain.ComputerDoctorReport
+	InstallAndDoctor(context.Context, string, string) (domain.ComputerInstallState, domain.ComputerDoctorReport, error)
+	Desktop(context.Context, string, string, map[string]any) (domain.ComputerDesktopResult, error)
 }
 
 type computerTool struct{}
@@ -158,10 +158,10 @@ func (t computerTool) Execute(ctx context.Context, command string, params map[st
 	}
 	result, err := runtime.Computer.Desktop(ctx, runtime.SessionID, command, withoutToolReason(params))
 	if err != nil {
-		var driver *computer.DriverError
+		var driver *domain.ComputerDriverError
 		if errors.As(err, &driver) {
 			output := map[string]any{"ok": false, "error_code": driver.Code, "message": driver.Message}
-			if errors.Is(err, computer.ErrNotInstalled) {
+			if errors.Is(err, domain.ErrComputerDriverNotInstalled) {
 				output["installed"] = false
 			}
 			return computerOutput(output, "")

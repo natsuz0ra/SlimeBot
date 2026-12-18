@@ -264,14 +264,14 @@ func (s *MCPSession) call(ctx context.Context, label, name string, args map[stri
 		if expected != 0 && expected != s.generation {
 			cancel()
 			s.touch()
-			return ActionResult{}, &DriverError{"snapshot_expired", "The desktop connection changed. Observe again before acting."}
+			return ActionResult{}, &DriverError{Code: "snapshot_expired", Message: "The desktop connection changed. Observe again before acting."}
 		}
 		if _, supported := p.tools["start_session"]; restartLabel && supported {
 			result, err := p.callTool(attemptCtx, label, "start_session", nil)
 			if err != nil || result.IsError {
 				cancel()
 				s.stop()
-				return ActionResult{}, &DriverError{"session_ended", "cua-driver could not restart its desktop session. Run computer__setup with action doctor."}
+				return ActionResult{}, &DriverError{Code: "session_ended", Message: "cua-driver could not restart its desktop session. Run computer__setup with action doctor."}
 			}
 		}
 		result, err := p.callTool(attemptCtx, label, name, args)
@@ -282,7 +282,7 @@ func (s *MCPSession) call(ctx context.Context, label, name string, args map[stri
 				restartLabel = true
 				continue
 			}
-			return ActionResult{}, &DriverError{"session_ended", "The cua-driver session ended. Observe again before acting."}
+			return ActionResult{}, &DriverError{Code: "session_ended", Message: "The cua-driver session ended. Observe again before acting."}
 		}
 		cancel()
 		var rpc *rpcError
@@ -295,7 +295,7 @@ func (s *MCPSession) call(ctx context.Context, label, name string, args map[stri
 
 		s.stop()
 		if !read {
-			return ActionResult{}, &DriverError{"outcome_unknown", "The connection was lost while sending a desktop action. The outcome is unknown. Re-observe before deciding whether to act again."}
+			return ActionResult{}, &DriverError{Code: "outcome_unknown", Message: "The connection was lost while sending a desktop action. The outcome is unknown. Re-observe before deciding whether to act again."}
 		}
 		if attempt == 1 || ctx.Err() != nil {
 			return ActionResult{}, err
@@ -515,7 +515,7 @@ func (p *mcpProcess) callTool(ctx context.Context, label, name string, args map[
 	}
 	if _, supported := params["bring_to_front"]; args["bring_to_front"] == true && !supported {
 		if args["pid"] == nil {
-			return ActionResult{}, &DriverError{"window_required", "Bringing an app to the foreground requires a window snapshot."}
+			return ActionResult{}, &DriverError{Code: "window_required", Message: "Bringing an app to the foreground requires a window snapshot."}
 		}
 		focus, err := p.prepareTool(label, "bring_to_front", map[string]any{"pid": args["pid"], "window_id": args["window_id"]})
 		if err != nil {
@@ -532,10 +532,10 @@ func (p *mcpProcess) callTool(ctx context.Context, label, name string, args map[
 func (p *mcpProcess) prepareTool(label, name string, args map[string]any) (map[string]any, error) {
 	schema, ok := p.tools[name]
 	if !ok {
-		return nil, &DriverError{"driver_tool_unsupported", "This cua-driver version does not support " + name + "."}
+		return nil, &DriverError{Code: "driver_tool_unsupported", Message: "This cua-driver version does not support " + name + "."}
 	}
 	if _, supported := schema.Properties["delivery_mode"]; !supported && args["delivery_mode"] == "foreground" {
-		return nil, &DriverError{"foreground_unsupported", "This cua-driver tool does not support foreground delivery."}
+		return nil, &DriverError{Code: "foreground_unsupported", Message: "This cua-driver tool does not support foreground delivery."}
 	}
 	params := make(map[string]any, len(args)+1)
 	for key, value := range args {
@@ -548,7 +548,7 @@ func (p *mcpProcess) prepareTool(label, name string, args map[string]any) (map[s
 			params[key] = value
 		} else if key == "element_token" || (key == "count" && number(value) > 1) || key == "scope" ||
 			(key == "button" && value != "left") || key == "modifiers" {
-			return nil, &DriverError{"driver_argument_unsupported", "This cua-driver tool does not support the requested " + key + "."}
+			return nil, &DriverError{Code: "driver_argument_unsupported", Message: "This cua-driver tool does not support the requested " + key + "."}
 		}
 	}
 	if _, supported := schema.Properties["session"]; supported && label != "" {

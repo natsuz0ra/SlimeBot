@@ -30,7 +30,7 @@ const props = defineProps<{
 const { t } = useI18n()
 const store = useChatStore()
 const ctx = useChatContext()
-provideChatContext({ ...ctx, jumpToMessageById })
+provideChatContext({ ...ctx, jumpToMessageById, jumpToElement: target => emit('jumpToMessage', target) })
 const toast = useToast()
 const emit = defineEmits<{
   scrollToBottom: []

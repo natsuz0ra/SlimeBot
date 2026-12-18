@@ -14,6 +14,8 @@ export interface ChatMessageContext {
   replyToMessage?: (message: MessageItem) => void
   quoteMessageSelection?: (messageId: string, text: string) => void
   jumpToMessageById?: (messageId: string) => void
+  jumpToElement?: (target: HTMLElement) => void
+  settleToolExpansion?: () => void
   openWorkspaceDiff?: (path: string) => void
   openWorkspaceFile?: (path: string, lineStart?: number, lineEnd?: number) => void
   openAgentDetails?: (id?: string, tool?: ToolCallLocation) => void

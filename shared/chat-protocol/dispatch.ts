@@ -132,6 +132,7 @@ export interface ToolCallReviewData {
 export interface ToolApprovalRequiredData extends ToolCallReviewData {
   params: Record<string, unknown>
   requiresApproval: boolean
+  requiredAt?: string
 }
 
 export interface ToolCallResultData {
@@ -443,6 +444,7 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
     case 'tool_call_approval_required':
       handlers.onToolApprovalRequired?.({
         ...normalizeToolReview(data), params: data.params ?? {}, requiresApproval: data.requiresApproval ?? false,
+        ...(data.requiredAt ? { requiredAt: data.requiredAt } : {}),
       }, sid)
       break
     case 'tool_call_result':

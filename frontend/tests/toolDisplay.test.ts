@@ -556,12 +556,14 @@ test('LightweightToolGroup left-aligns expanded items and uses status icons', ()
   assert.doesNotMatch(source, /grid-column: 2 \/ 4;/)
 })
 
-test('reply tool segments bound their expanded height and expose approvals without an extra click', () => {
+test('reply tool segments use the chat scroll area and expose approvals without an extra click', () => {
   const source = readFileSync(resolve(import.meta.dirname, '../src/components/chat/ReplyToolSegment.vue'), 'utf8')
 
   assert.match(source, /props\.expanded \|\| props\.needsApproval/)
-  assert.match(source, /data-reply-tool-scroll/)
-  assert.match(source, /\.reply-tool-segment-scroll \{[^}]*max-height:[^}]*overflow: auto/)
+  assert.doesNotMatch(source, /data-reply-tool-scroll|tabindex="0"|overflow: auto/)
+  assert.match(source, /role="region" :aria-labelledby/)
+  assert.match(source, /class="reply-tool-collapse" :disabled="needsApproval"/)
+  assert.match(source, /\.thinking-content-text\)[\s\S]*?max-height: 220px/)
 })
 
 test('reply tool summary and activity labels stay vertically aligned with their icons', () => {
@@ -608,7 +610,7 @@ test('tool and thinking expandables use grid row transitions and honor reduced m
 
   for (const { file, transition, shell, inner, wrappers } of cases) {
     const source = readFileSync(resolve(import.meta.dirname, `../src/components/chat/${file}`), 'utf8')
-    const transitionCount = (source.match(new RegExp(`<Transition name="${transition}">`, 'g')) ?? []).length
+    const transitionCount = (source.match(new RegExp(`<Transition name="${transition}"[^>]*>`, 'g')) ?? []).length
     const shellCount = (source.match(new RegExp(`class="${shell}"`, 'g')) ?? []).length
     const innerCount = (source.match(new RegExp(`class="${inner}"`, 'g')) ?? []).length
 

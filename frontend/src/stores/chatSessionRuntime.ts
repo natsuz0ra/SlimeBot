@@ -8,7 +8,7 @@ import { i18n } from '@/i18n'
 import { buildReplyBatchesFromHistory, type AssistantReplyBatch } from '@/utils/replyBatchBuilder'
 import { describeChatWSDiagnostic, type SkillLearningActivity } from '../../../shared/chat-protocol/events.js'
 import { isModelRetryScope } from '../../../shared/chat-protocol/dispatch.js'
-import { getBatchApprovalToolCallIds } from '@/utils/toolApprovals'
+import { getBatchApprovalToolCallIds, isNewManualApproval } from '@/utils/toolApprovals'
 import { materializeStoppedMessages } from '@/utils/chatMessages'
 import { withAttachmentPreviews } from '@/utils/attachmentPreviews'
 import { canEditUserMessage, findLatestEditableUserMessageId, rollbackMessagesFromUserMessage } from '@/utils/messageEditing'
@@ -38,6 +38,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   onBackgroundIdle: (id: string) => void
   onReconnect: (id: string) => void
   onSessionSync: (id: string) => void
+  onManualApproval: (sessionId: string, toolCallId: string) => void
 }) {
   const currentSessionId = ref(sessionId)
   const focusedMessageId = ref('')
@@ -51,6 +52,8 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const backgroundTaskList = computed(() => Object.values(backgroundTasks.value))
   const backgroundTaskCount = computed(() => backgroundTaskList.value.length)
   const turnBatches = new Map<string, string>()
+  const notifiedApprovals = new Set<string>()
+  let approvalTurnId = ''
   const activeTurnId = ref('')
   const waiting = ref(false)
   const streamingStarted = ref(false)
@@ -93,6 +96,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
 
   const ws = new ChatSocket()
   let reconnecting = false
+  let watchedSince = 0
   let bufferedChunks: ChatRuntimeChunkEvent[] = []
   let bufferedChunkFrame: number | null = null
 
@@ -478,6 +482,26 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     const next = reduceChatRuntimeEvent(previous, event, reducerDeps)
     if (next === previous) return false
     applyRuntimeState(next)
+    if (event.type === 'tool_call_start' || event.type === 'tool_approval_required') {
+      const turnId = activeTurnId.value || currentBatchId.value
+      if (turnId !== approvalTurnId) {
+        notifiedApprovals.clear()
+        approvalTurnId = turnId
+      }
+      const { toolCallId } = event.data
+      const session = currentSessionId.value
+      if (session && !notifiedApprovals.has(toolCallId)) {
+        const prior = previous.replyBatches.find(batch => batch.id === previous.currentBatchId)
+          ?.toolCalls.find(tool => tool.toolCallId === toolCallId)
+        const current = getCurrentBatch()?.toolCalls.find(tool => tool.toolCallId === toolCallId)
+        if (isNewManualApproval(prior, current)) {
+          notifiedApprovals.add(toolCallId)
+          const stamp = event.type === 'tool_call_start' ? event.data.startedAt : event.data.requiredAt
+          // Replayed approval events carry their original server timestamps.
+          if (!stamp || Date.parse(stamp) >= watchedSince) callbacks.onManualApproval(session, toolCallId)
+        }
+      }
+    }
     return true
   }
 
@@ -725,6 +749,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         connectionStatus.value = status
         if (error) connectionError.value = error
         else if (status === 'connected') {
+          watchedSince = Date.now()
           ws.watchSession(currentSessionId.value || '')
           connectionError.value = ''
         }

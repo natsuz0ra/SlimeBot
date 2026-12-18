@@ -632,3 +632,63 @@ test('a scrollbar drag can leave and rejoin bottom-follow while a reply grows', 
   await nextTick()
   assert.equal(scroller.scrollTop, 900)
 })
+
+test('coalesced manual approvals return to the latest page and respect subsequent reading', async t => {
+  const frames = new Map<number, FrameRequestCallback>()
+  let frameId = 0
+  const { mount } = rendererFixture(t, {}, {}, {
+    requestAnimationFrame: (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId },
+    cancelAnimationFrame: (id: number) => frames.delete(id),
+  })
+  const useHomeScroll = await scrollComposable()
+  const scroller = new ChatScroller()
+  const store = reactive({
+    ...scrollStore(), hasNewerHistory: true, focusedMessageId: 'older', loadingOlderHistory: true,
+    liveManualApproval: undefined as { sessionId: string; toolCallId: string } | undefined,
+    pendingApprovalToolCallIds: ['approval-1', 'approval-2'],
+    isSessionVisible: (id: string): boolean => store.currentSessionId === id,
+    selectSession: t.mock.fn(async (_id: string, _target: undefined, stillRequested: () => boolean) => {
+      await flush()
+      if (stillRequested()) store.hasNewerHistory = false
+    }),
+  })
+  const scroll = mount(() => {
+    const scroll = useHomeScroll({ store: store as unknown as Parameters<typeof useHomeScroll>[0]['store'], isEmptySession: ref(false) })
+    scroll.setMessagesRef(scroller)
+    return scroll
+  })
+  const runFrames = () => {
+    for (const [id, callback] of [...frames]) {
+      frames.delete(id)
+      callback(0)
+    }
+  }
+  scroller.scrollTop = 250
+  await nextTick()
+  store.liveManualApproval = { sessionId: 'b', toolCallId: 'ignored' }
+  assert.equal(frames.size, 0)
+  store.liveManualApproval = { sessionId: 'a', toolCallId: 'approval-1' }
+  store.liveManualApproval = { sessionId: 'a', toolCallId: 'approval-2' }
+  assert.equal(frames.size, 1)
+  runFrames()
+  await flush()
+  assert.equal(store.selectSession.mock.callCount(), 1)
+  assert.equal(store.focusedMessageId, '')
+  assert.equal(scroller.scrollTop, 600)
+
+  scroller.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: -50 }))
+  scroller.scrollTop = 300
+  scroller.dispatchEvent(new Event('scroll'))
+  scroller.scrollHeight = 1200
+  scroll.settleToolExpansion()
+  assert.equal(scroller.scrollTop, 300)
+
+  store.hasNewerHistory = true
+  store.focusedMessageId = 'old-again'
+  store.liveManualApproval = { sessionId: 'a', toolCallId: 'approval-1' }
+  runFrames()
+  scroller.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: -50 }))
+  await flush()
+  assert.equal(store.focusedMessageId, 'old-again')
+  assert.equal(scroller.scrollTop, 300)
+})

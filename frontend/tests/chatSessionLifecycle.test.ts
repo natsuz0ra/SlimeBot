@@ -92,6 +92,40 @@ test('model retry events affect only their own active session', async t => {
   assert.equal(store.modelRetry, null)
 })
 
+test('live manual approvals notify once after reduction and ignore replay or background sessions', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'historyNav', async () => [])
+  store.setChatViewActive(true)
+  const socket = await select(store, 'a')
+  const notifications: string[] = []
+  const stop = watch(() => store.liveManualApproval, value => {
+    if (value) {
+      assert.ok(store.pendingApprovalToolCallIds.includes(value.toolCallId))
+      notifications.push(value.toolCallId)
+    }
+  }, { flush: 'sync' })
+  t.after(stop)
+  const live = new Date().toISOString()
+  const manual = { toolName: 'exec', requiresApproval: true }
+  socket.emit('start', 'a')
+  socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'replayed', startedAt: '2026-04-29T01:02:03Z' })
+  socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'secret', toolName: 'request_secret', startedAt: live })
+  socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'question', toolName: 'ask_questions', startedAt: live })
+  socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'team', teamRunId: 'team-run', startedAt: live })
+  socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'manual', startedAt: live })
+  socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'manual', startedAt: live })
+  socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'review', reviewStatus: 'reviewing', startedAt: live })
+  socket.emit('tool_call_review', 'a', { ...manual, toolCallId: 'review', reviewStatus: 'needs_user' })
+  socket.emit('tool_call_approval_required', 'a', { ...manual, toolCallId: 'review', reviewStatus: 'needs_user', requiredAt: live })
+  socket.emit('tool_call_approval_required', 'a', { ...manual, toolCallId: 'review', reviewStatus: 'needs_user', requiredAt: live })
+  assert.deepEqual(notifications, ['manual', 'review'])
+  await select(store, 'b')
+  socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'background', startedAt: live })
+  await store.selectSession('a')
+  assert.deepEqual(notifications, ['manual', 'review'])
+})
+
 test('model retry flushes queued animation frame chunks before rolling them back', async t => {
   const frames = new Map<number, FrameRequestCallback>()
   const { requestAnimationFrame, cancelAnimationFrame } = globalThis

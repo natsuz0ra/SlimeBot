@@ -40,6 +40,9 @@ export function useHomeScroll(options: {
   let programmaticJumpTarget: HTMLElement | null = null
   let programmaticJumpUntil = 0
   let programmaticJumpCleanup: (() => void) | null = null
+  let readingRevision = 0
+  let approvalFrame: number | undefined
+  const queuedApprovals = new Set<string>()
 
   const showScrollToBottom = computed(() => !isEmptySession.value && (!autoStickToBottom.value || store.hasNewerHistory))
 
@@ -217,6 +220,7 @@ export function useHomeScroll(options: {
   }
 
   async function scrollToMessage(id: string) {
+    readingRevision++
     autoStickToBottom.value = false
     await nextTick()
     await waitForAnimationFrame()
@@ -226,18 +230,37 @@ export function useHomeScroll(options: {
     previousGeometry = geometry(messagesRef.value)
   }
 
-  async function scrollToBottomByButton() {
-    if (store.hasNewerHistory && store.currentSessionId) await store.selectSession(store.currentSessionId)
-    store.focusedMessageId = ''
+  async function returnToLatest(sessionId: string, stillRequested: () => boolean) {
+    if (!stillRequested()) return
+    olderHistoryBurst = undefined
     clearPrependAnchor()
     clearProgrammaticJump()
+    if (store.hasNewerHistory) await store.selectSession(sessionId, undefined, stillRequested)
+    if (!stillRequested()) return
+    store.focusedMessageId = ''
     await nextTick()
-    scrollMessagesToBottom(true)
+    if (stillRequested()) {
+      clearPrependAnchor()
+      scrollMessagesToBottom(true)
+    }
+  }
+
+  function scrollToBottomByButton() {
+    const sessionId = store.currentSessionId
+    const revision = readingRevision
+    if (sessionId) return returnToLatest(sessionId, () => store.currentSessionId === sessionId && readingRevision === revision)
+  }
+
+  function cancelQueuedApprovals() {
+    if (approvalFrame !== undefined) cancelAnimationFrame(approvalFrame)
+    approvalFrame = undefined
+    queuedApprovals.clear()
   }
 
   function jumpToMessage(target: HTMLElement, smooth = false) {
     const el = messagesRef.value
     if (!el?.contains(target)) return
+    readingRevision++
     olderHistoryBurst = undefined
     clearPrependAnchor()
     clearProgrammaticJump()
@@ -338,6 +361,7 @@ export function useHomeScroll(options: {
     const current = geometry(el)
     const upwardDistance = previousGeometry.top - current.top
     const scrollInterval = now - prevScrollAt
+    if (upwardDistance > 1 && now <= scrollInputUntil) readingRevision++
     if (!prependAnchor && !store.hasNewerHistory) {
       const userScroll = now <= scrollInputUntil
       const follows = followAfterChatScroll(isFollowingLatest(), previousGeometry, current, userScroll)
@@ -376,6 +400,7 @@ export function useHomeScroll(options: {
     let touchY: number | undefined
     const recordInput = (target: EventTarget | null, up: boolean) => {
       if (innerScrollerHandles(target, el, up)) return
+      if (up) readingRevision++
       clearPrependAnchor()
       clearProgrammaticJump()
       scrollInputUntil = Math.max(scrollInputUntil, performance.now() + 180)
@@ -488,6 +513,8 @@ export function useHomeScroll(options: {
   watch(
     () => store.currentSessionId,
     () => {
+      readingRevision++
+      cancelQueuedApprovals()
       clearPrependAnchor()
       clearProgrammaticJump()
       autoStickToBottom.value = !store.focusedMessageId && !store.hasNewerHistory
@@ -495,6 +522,20 @@ export function useHomeScroll(options: {
       queueScrollMessagesToBottom(true)
     },
   )
+
+  watch(() => store.liveManualApproval, (approval) => {
+    if (!approval || !store.isSessionVisible(approval.sessionId)) return
+    queuedApprovals.add(approval.toolCallId)
+    if (approvalFrame !== undefined) return
+    const revision = readingRevision
+    approvalFrame = requestAnimationFrame(() => {
+      const ids = new Set(queuedApprovals)
+      cancelQueuedApprovals()
+      const valid = () => readingRevision === revision && store.isSessionVisible(approval.sessionId) &&
+        store.pendingApprovalToolCallIds.some(id => ids.has(id))
+      void returnToLatest(approval.sessionId, valid).catch(() => {})
+    })
+  }, { flush: 'sync' })
 
   watch(
     () => store.messages[0]?.id,
@@ -572,6 +613,8 @@ export function useHomeScroll(options: {
   )
 
   onUnmounted(() => {
+    readingRevision++
+    cancelQueuedApprovals()
     window.removeEventListener('resize', onWindowResizeForSidebarPageSize)
     olderHistoryBurst = undefined
     clearPrependAnchor()
@@ -598,5 +641,8 @@ export function useHomeScroll(options: {
     scrollToBottomByButton,
     scrollToMessage,
     jumpToMessage,
+    settleToolExpansion: () => {
+      if (isFollowingLatest()) scrollMessagesToBottom()
+    },
   }
 }

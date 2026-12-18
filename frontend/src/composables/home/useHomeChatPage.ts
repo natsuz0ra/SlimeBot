@@ -222,6 +222,7 @@ export function useHomeChatPage() {
     setMessagesRef: scrollState.setMessagesRef,
     scrollToBottomByButton: scrollState.scrollToBottomByButton,
     jumpToMessage: scrollState.jumpToMessage,
+    settleToolExpansion: scrollState.settleToolExpansion,
   })
 
   return {

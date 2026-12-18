@@ -24,6 +24,7 @@ export const useChatStore = defineStore('chat', () => {
   const searchSelection = ref<SessionItem>()
   const sessionMetadata = new Map<string, SessionItem>()
   const currentSessionId = ref<string>()
+  const liveManualApproval = shallowRef<{ sessionId: string; toolCallId: string }>()
   let historyGeneration = 0
   const creatingSession = ref(false)
   const draftWorkingDirectory = ref(typeof window !== 'undefined' ? window.localStorage.getItem('slimebot:last-working-directory') || '' : '')
@@ -51,6 +52,9 @@ export const useChatStore = defineStore('chat', () => {
         if (selected) selected.name = title
       },
       onSessionsChanged: loadSessions,
+      onManualApproval: (sessionId, toolCallId) => {
+        if (isSessionVisible(sessionId)) liveManualApproval.value = { sessionId, toolCallId }
+      },
       onBackgroundSnapshot: (id) => {
         if (currentSessionId.value === id) void loadNewMessagesForSession(id, true).catch(() => {})
       },
@@ -425,7 +429,7 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function selectSession(id: string, target?: ChatSearchHit): Promise<void> {
+  async function selectSession(id: string, target?: ChatSearchHit, stillRequested = () => true): Promise<void> {
     const generation = ++historyGeneration
     loadingOlderHistory.value = false
     loadingNewerMessages.value = false
@@ -433,7 +437,8 @@ export const useChatStore = defineStore('chat', () => {
     const rollbackRevision = cached?.historyRollbackRevision.value
     const latestCachedMessage = cached?.messages.value[cached.messages.value.length - 1]
     const preserveRuntime = () => cached && (cached.waiting.value || cached.contextCompacting.value || cached.backgroundTaskCount.value > 0 || cached.pendingPlanConfirmation.value || (latestCachedMessage && cached.assistantErrorIds.value.has(latestCachedMessage.id)))
-    if (preserveRuntime() && cached && cached.messages.value.length > 0 && (!target?.messageId || cached.messages.value.some((item) => item.id === target.messageId))) {
+    if (preserveRuntime() && cached && cached.messages.value.length > 0 &&
+        (target?.messageId ? cached.messages.value.some(item => item.id === target.messageId) : !cached.hasNewerHistory.value)) {
       releaseIdleSocket(id)
       currentSessionId.value = id
       focusedMessageId.value = target?.messageId || ''
@@ -451,8 +456,8 @@ export const useChatStore = defineStore('chat', () => {
       const newer = target?.messageId ? await sessionAPI.history(id, {
         limit: INITIAL_HISTORY_PAGE_SIZE, after: target.createdAt, afterSeq: target.seq,
       }) : undefined
-      if (generation !== historyGeneration) return
-      if (rollbackRevision !== cached?.historyRollbackRevision.value) return selectSession(id, target)
+      if (generation !== historyGeneration || !stillRequested()) return
+      if (rollbackRevision !== cached?.historyRollbackRevision.value) return selectSession(id, target, stillRequested)
       if (target?.messageId && !history.messages.some((item) => item.id === target.messageId)) {
         throw new Error('Search result no longer exists')
       }
@@ -465,7 +470,18 @@ export const useChatStore = defineStore('chat', () => {
       currentSessionId.value = id
       // Search may load an older page while the live reply continues. Keep its runtime intact.
       if (preserveRuntime() && cached) {
-        if (!target?.messageId) mergeLiveSessionHistory(cached, id, history)
+        if (!target?.messageId) {
+          if (cached.hasNewerHistory.value) {
+            const firstSeq = history.messages[0]?.seq
+            if (firstSeq !== undefined) {
+              cached.messages.value = cached.messages.value.filter(item => item.seq === undefined || item.seq >= firstSeq)
+              const retained = new Set(cached.messages.value.map(item => item.id))
+              cached.replyBatches.value = cached.replyBatches.value.filter(batch => retained.has(batch.assistantMessageId))
+            }
+          }
+          mergeLiveSessionHistory(cached, id, history)
+          hasNewerHistory.value = false
+        }
         else {
           prependUniqueMessages(materializeHistory(id, history.messages))
           mergeReplyBatchesFromHistory(id, history, 'prepend')
@@ -498,7 +514,7 @@ export const useChatStore = defineStore('chat', () => {
         mergeReplyBatchesFromHistory(id, newer, 'append')
       }
     } catch (error) {
-      if (generation !== historyGeneration) return
+      if (generation !== historyGeneration || !stillRequested()) return
       // Message-platform session may have no DB row before the first platform message; show read-only empty state first.
       if (isMessagePlatformSessionId(id) && !target?.messageId) {
         releaseIdleSocket(id)
@@ -832,6 +848,8 @@ export const useChatStore = defineStore('chat', () => {
     sessionPageSize,
     setSessionPageSize,
     currentSessionId,
+    liveManualApproval,
+    isSessionVisible,
     messages,
     historyNavItems,
     waiting,

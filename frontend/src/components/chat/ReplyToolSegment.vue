@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { ChevronRight, LoaderCircle, Terminal, TriangleAlert, Wrench } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import type { ToolCallItem } from '@/api/chat'
@@ -16,10 +16,20 @@ const props = defineProps<{
   expanded: boolean
   needsApproval: boolean
 }>()
-const emit = defineEmits<{ toggle: [] }>()
+const emit = defineEmits<{ toggle: []; expanded: [] }>()
 const ctx = useChatContext()
 const { t, locale } = useI18n()
 const id = useId()
+const summaryButton = ref<HTMLButtonElement | null>(null)
+
+function collapseFromEnd() {
+  if (props.needsApproval || !summaryButton.value) return
+  const button = summaryButton.value
+  button.focus({ preventScroll: true })
+  if (ctx.jumpToElement) ctx.jumpToElement(button)
+  else button.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+  emit('toggle')
+}
 
 const hasFailure = computed(() => props.items.some(tool => tool.status === 'error' || tool.status === 'rejected'))
 const activity = computed(() => getReplyToolSegmentActivity(props.steps, t))
@@ -41,7 +51,7 @@ const summary = computed(() => {
 
 <template>
   <section class="reply-tool-segment" :class="{ 'reply-tool-segment--expanded': expanded }">
-    <button type="button" class="reply-tool-segment-summary" :id="`${id}-label`" :aria-controls="expanded ? id : undefined"
+    <button ref="summaryButton" type="button" class="reply-tool-segment-summary" :id="`${id}-label`" :aria-controls="expanded ? id : undefined"
       :aria-expanded="expanded" :aria-disabled="needsApproval || undefined" @click="!needsApproval && emit('toggle')">
       <component :is="counts.commands ? Terminal : Wrench" :size="13" aria-hidden="true" />
       <span class="reply-tool-segment-title" v-tooltip.truncate="summary">{{ summary }}</span>
@@ -53,17 +63,20 @@ const summary = computed(() => {
       <TriangleAlert v-else-if="hasFailure" class="reply-tool-failed" :size="13" :aria-label="t('replyToolIssues')" />
       <ChevronRight class="reply-tool-segment-chevron" :size="13" aria-hidden="true" />
     </button>
-    <Transition name="reply-tool-expand">
+    <Transition name="reply-tool-expand" @after-enter="emit('expanded')">
       <div v-if="expanded" class="reply-tool-segment-body">
         <div class="reply-tool-segment-body-inner">
-          <div :id="id" class="reply-tool-segment-scroll sb-scrollbar" data-reply-tool-scroll role="region" :aria-labelledby="`${id}-label`" tabindex="0">
-            <template v-for="step in steps" :key="step.id">
+          <div :id="id" class="reply-tool-segment-steps" role="region" :aria-labelledby="`${id}-label`">
+            <div v-for="step in steps" :key="step.id" class="reply-tool-step">
               <ThinkingBlock v-if="step.kind === 'thinking'" class="reply-tool-segment-thinking" :content="step.entry.content"
                 :done="step.entry.done" :duration-ms="step.entry.durationMs" />
               <ToolCallInline v-else :message-id="messageId" :item="step.item"
                 :nested-tools="ctx.getSubagentChildTools(messageId, step.item.toolCallId)"
                 @approve="ctx.approveToolCall($event, true)" @reject="ctx.approveToolCall($event, false)" />
-            </template>
+            </div>
+            <button v-if="steps.length > 1" type="button" class="reply-tool-collapse" :disabled="needsApproval" @click="collapseFromEnd">
+              {{ t('replyToolCollapse') }}
+            </button>
           </div>
         </div>
       </div>
@@ -77,7 +90,7 @@ const summary = computed(() => {
 .reply-tool-segment-summary { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 4px 8px; border-radius: 8px; text-align: left; font-size: 12px; line-height: 1.25; cursor: pointer; }
 .reply-tool-segment-summary:hover { color: var(--text-primary); background: var(--bg-hover); }
 .reply-tool-segment-summary[aria-disabled='true'] { cursor: default; }
-.reply-tool-segment-summary:focus-visible, .reply-tool-segment-scroll:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
+.reply-tool-segment-summary:focus-visible, .reply-tool-collapse:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
 .reply-tool-segment-summary svg { flex-shrink: 0; }
 .reply-tool-segment-title { display: inline-flex; align-items: center; flex: 1; min-width: 0; height: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 13px; }
 .reply-tool-activity { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: min(45%, 220px); flex: 0 1 auto; }
@@ -90,14 +103,19 @@ const summary = computed(() => {
 .reply-tool-segment--expanded .reply-tool-segment-chevron { transform: rotate(90deg); }
 .reply-tool-segment-body { display: grid; grid-template-rows: 1fr; min-width: 0; overflow: hidden; }
 .reply-tool-segment-body-inner { min-width: 0; min-height: 0; overflow: hidden; }
-.reply-tool-segment-scroll { display: flex; flex-direction: column; gap: 5px; max-height: min(360px, 44dvh); overflow: auto; padding: 2px 6px 6px; scrollbar-gutter: stable; }
+.reply-tool-segment-steps { display: flex; flex-direction: column; padding: 2px 6px 6px; }
+.reply-tool-step { min-width: 0; padding-block: 3px; }
+.reply-tool-step + .reply-tool-step { border-top: 1px solid var(--border-subtle); }
+.reply-tool-collapse { align-self: flex-start; padding: 4px 8px; border-radius: 6px; font-size: 12px; }
+.reply-tool-collapse:not(:disabled):hover { color: var(--text-primary); background: var(--bg-hover); }
+.reply-tool-collapse:disabled { opacity: .55; }
 .reply-tool-expand-enter-active,
 .reply-tool-expand-leave-active { transition: grid-template-rows 200ms var(--ease-out-expo); }
 .reply-tool-expand-enter-from,
 .reply-tool-expand-leave-to { grid-template-rows: 0fr; }
 .reply-tool-expand-leave-active { pointer-events: none; }
 .reply-tool-segment-thinking { flex-shrink: 0; }
-.reply-tool-segment-scroll :deep(.reply-tool-segment-thinking.thinking-block) {
+.reply-tool-segment-steps :deep(.reply-tool-segment-thinking.thinking-block) {
   border-radius: 8px;
   border: 1px solid var(--tool-card-border, rgba(100, 116, 139, 0.15));
   background:
@@ -105,40 +123,40 @@ const summary = computed(() => {
     var(--glass-card);
   box-shadow: var(--glass-rim);
 }
-.reply-tool-segment-scroll :deep(.reply-tool-segment-thinking.thinking-block:hover) {
+.reply-tool-segment-steps :deep(.reply-tool-segment-thinking.thinking-block:hover) {
   border-color: var(--tool-card-border-hover, rgba(100, 116, 139, 0.3));
   box-shadow: var(--tool-card-shadow-hover, none);
 }
-.reply-tool-segment-scroll :deep(.reply-tool-segment-thinking .thinking-summary) {
+.reply-tool-segment-steps :deep(.reply-tool-segment-thinking .thinking-summary) {
   min-height: 30px;
   padding: 5px 10px;
   gap: 6px;
   font-size: 12.5px;
   line-height: 1.25;
 }
-.reply-tool-segment-scroll :deep(.reply-tool-segment-thinking .thinking-summary[aria-expanded]:hover) {
+.reply-tool-segment-steps :deep(.reply-tool-segment-thinking .thinking-summary[aria-expanded]:hover) {
   background: var(--tool-summary-bg, rgba(100, 116, 139, 0.06));
 }
-.reply-tool-segment-scroll :deep(.reply-tool-segment-thinking .thinking-dot) {
+.reply-tool-segment-steps :deep(.reply-tool-segment-thinking .thinking-dot) {
   margin-inline: 3px;
   color: var(--tool-meta-icon, var(--text-muted));
 }
-.reply-tool-segment-scroll :deep(.reply-tool-segment-thinking .thinking-dot--pulsing) {
+.reply-tool-segment-steps :deep(.reply-tool-segment-thinking .thinking-dot--pulsing) {
   color: var(--sb-brand);
 }
-.reply-tool-segment-scroll :deep(.reply-tool-segment-thinking .thinking-summary-text) {
+.reply-tool-segment-steps :deep(.reply-tool-segment-thinking .thinking-summary-text) {
   color: var(--text-secondary);
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
-.reply-tool-segment-scroll :deep(.reply-tool-segment-thinking .thinking-content) {
+.reply-tool-segment-steps :deep(.reply-tool-segment-thinking .thinking-content) {
   margin: 0;
   padding: 8px 10px;
   border-left: 0;
   border-top: 1px solid var(--tool-divider, var(--border-subtle));
   background: var(--tool-section-bg, var(--bg-subtle));
 }
-.reply-tool-segment-scroll :deep(.reply-tool-segment-thinking .thinking-content-text) {
+.reply-tool-segment-steps :deep(.reply-tool-segment-thinking .thinking-content-text) {
   font-size: 12px;
   line-height: 1.55;
   max-height: 220px;

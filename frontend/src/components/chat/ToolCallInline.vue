@@ -178,6 +178,9 @@ function toggleSubagentTimeline() {
         <span v-else-if="isSecret && secretStatus" class="inline-tool-pending-label">
           {{ t(`secretStatus_${secretStatus}`) }}
         </span>
+        <span v-else-if="item.status === 'error' || item.status === 'rejected'" class="inline-tool-pending-label inline-status--error">
+          {{ t(item.status === 'error' ? 'replyToolFailed' : 'replyToolRejected') }}
+        </span>
 
         <span class="inline-tool-status" :class="statusIcon.class">
           <svg

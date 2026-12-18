@@ -23,6 +23,7 @@ import { collectHtmlRenders } from '@/utils/htmlRender'
 import { useToast } from '@/composables/useToast'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { cleanAssistantReply } from '@/utils/composerReply'
+import { getBatchApprovalToolCallIds } from '@/utils/toolApprovals'
 
 const props = defineProps<{
   item: MessageItem
@@ -111,12 +112,20 @@ const assistantImages = computed(() => getAssistantMessageImages(
   renderedRows.value.flatMap(row => row.visible && row.kind === 'entry' && row.entry.kind === 'text' ? [row.entry.content] : []),
   props.item.sessionId,
 ))
-const pendingApprovalIds = computed(() => fullTimeline.value
-  .filter((entry) => entry.kind === 'tool_start')
-  .map((entry) => entry.kind === 'tool_start' ? ctx.getReplyToolItem(props.item.id, entry.toolCallId) : undefined)
-  .filter((tool) => tool && tool.status === 'pending' && tool.toolName !== 'ask_questions' && tool.toolName !== 'request_secret')
-  .map((tool) => tool!.toolCallId))
+const pendingApprovalIds = computed(() => getBatchApprovalToolCallIds(
+  replyBatch.value?.toolCalls.filter(tool => !tool.teamRunId) ?? [],
+))
 const showBatchApprovalActions = computed(() => pendingApprovalIds.value.length > 1)
+
+function jumpToPendingApproval(event: MouseEvent) {
+  const button = event.currentTarget as HTMLElement
+  const rows = button.closest('[data-message-id]')?.querySelectorAll<HTMLElement>('[data-pending-tool-call-id]')
+  const row = rows && Array.from(rows).find(item => pendingApprovalIds.value.includes(item.dataset.pendingToolCallId ?? ''))
+  if (row) {
+    row.querySelector('button')?.focus({ preventScroll: true })
+    ctx.jumpToElement?.(row)
+  }
+}
 const isEmptyPlaceholder = computed(() => ctx.isEmptyPlaceholder(props.item.id))
 const isTypingPlaceholder = computed(() => isEmptyPlaceholder.value && ctx.waiting.value)
 const persistedMessageId = computed(() => {
@@ -257,6 +266,7 @@ onUnmounted(() => {
               :expanded="expandedSegments.has(row.id)"
               :needs-approval="toolSegments.get(row.id)?.needsApproval ?? false"
               @toggle="toggleToolSegment(row.id)"
+              @expanded="ctx.settleToolExpansion?.()"
             />
 
             <AgentTeamBlock
@@ -314,11 +324,14 @@ onUnmounted(() => {
     </div>
     <MessageImagePreviews :key="item.id" :images="assistantImages" />
 
-    <div v-if="showBatchApprovalActions" class="reply-approval-actions">
-      <button type="button" class="reply-approval-btn reply-approval-btn--approve" @click="ctx.approveAllPendingToolCalls()">
+    <div v-if="showBatchApprovalActions || (ctx.jumpToElement && pendingApprovalIds.length)" class="reply-approval-actions">
+      <button v-if="ctx.jumpToElement" type="button" class="reply-approval-btn reply-approval-btn--locate" @click="jumpToPendingApproval">
+        {{ t('toolCallLocatePending') }}
+      </button>
+      <button v-if="showBatchApprovalActions" type="button" class="reply-approval-btn reply-approval-btn--approve" @click="ctx.approveAllPendingToolCalls()">
         {{ t('toolCallApproveAll') }}
       </button>
-      <button type="button" class="reply-approval-btn reply-approval-btn--reject" @click="ctx.rejectAllPendingToolCalls()">
+      <button v-if="showBatchApprovalActions" type="button" class="reply-approval-btn reply-approval-btn--reject" @click="ctx.rejectAllPendingToolCalls()">
         {{ t('toolCallRejectAll') }}
       </button>
     </div>
@@ -393,6 +406,7 @@ onUnmounted(() => {
 
 .reply-approval-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   width: min(100%, 680px);
@@ -411,6 +425,12 @@ onUnmounted(() => {
   color: var(--tool-success-text);
   background: var(--tool-success-bg);
   border: 1px solid var(--tool-success-border);
+}
+
+.reply-approval-btn--locate {
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
 }
 
 .reply-approval-btn--reject {

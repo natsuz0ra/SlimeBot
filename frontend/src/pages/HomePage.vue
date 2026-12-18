@@ -743,6 +743,7 @@ function referenceMessage(kind: ComposerReplyReference['kind'], messageId: strin
 }
 
 provideChatContext({
+  settleToolExpansion: scroll.settleToolExpansion,
   isMessagePlatformSession: computed(() => sessions.isMessagePlatformSession),
   forkingSession: computed(() => sessions.forkingSession),
   forkFromMessage: async (id) => {

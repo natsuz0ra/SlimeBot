@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronUp, X } from 'lucide-vue-next'
+import { ChevronUp, Copy, Square, X } from 'lucide-vue-next'
 import type { BackgroundTaskData } from '@/api/chatSocket'
+import AppContextMenu, { type AppContextMenuItem } from '@/components/ui/AppContextMenu.vue'
+import { useToast } from '@/composables/useToast'
+import { copyTextToClipboard } from '@/utils/clipboard'
 
 const props = defineProps<{
   tasks: BackgroundTaskData[]
@@ -14,6 +17,34 @@ const { t } = useI18n()
 const open = ref(false)
 const rootRef = ref<HTMLElement | null>(null)
 const stoppingIds = ref<Set<string>>(new Set())
+const toast = useToast()
+const taskMenu = ref<{ taskId: string; x: number; y: number } | null>(null)
+const selectedTask = computed(() => props.tasks.find(task => task.taskId === taskMenu.value?.taskId))
+
+watch([open, selectedTask], ([visible, task]) => {
+  if (!visible || !task) taskMenu.value = null
+})
+
+function showTaskMenu(event: MouseEvent, taskId: string) {
+  taskMenu.value = { taskId, x: event.clientX, y: event.clientY }
+}
+
+const taskMenuItems = computed<AppContextMenuItem[]>(() => {
+  const task = selectedTask.value
+  if (!task) return []
+  return [
+    {
+      id: 'copy', label: t('contextMenuCopy'), icon: Copy,
+      action: async () => {
+        if (!await copyTextToClipboard(taskTitle(task))) toast.error(t('messageCopyFailed'))
+      },
+    },
+    {
+      id: 'stop', label: t('backgroundTaskStopOne'), icon: Square, danger: true,
+      disabled: stoppingIds.value.has(task.taskId), action: () => stopOne(task.taskId),
+    },
+  ]
+})
 
 watch(() => props.tasks, (nextTasks) => {
   const active = new Set(nextTasks.map(task => task.taskId))
@@ -58,6 +89,7 @@ function stopAllTasks() {
 
 function onGlobalClick(e: MouseEvent) {
   if (!open.value) return
+  if (taskMenu.value && e.target instanceof Element && e.target.closest('.app-context-menu')) return
   const target = e.target as Node | null
   if (target && rootRef.value?.contains(target)) return
   open.value = false
@@ -83,17 +115,17 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="bg-tasks-anchor relative z-20 mx-3 h-8 min-w-0 text-xs">
+  <div ref="rootRef" class="bg-tasks-anchor relative z-0 mx-3 h-8 min-w-0 text-xs">
     <div
-      class="bg-tasks-bar"
+      class="bg-tasks-bar rounded-t-xl"
       :class="{ 'is-open bg-tasks-popover': open }"
       :role="open ? 'dialog' : undefined"
       :aria-label="open ? t('backgroundTasksTitle', { count: tasks.length }) : undefined"
     >
-      <div class="bg-tasks-header flex h-8 min-w-0 items-center gap-1 px-2.5 cursor-pointer" @click="open = !open">
+      <div class="bg-tasks-header flex h-[31px] min-w-0 items-center gap-1 px-2.5 cursor-pointer" @click="open = !open">
         <button
           type="button"
-          class="bg-tasks-trigger flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 text-left cursor-pointer"
+          class="bg-tasks-trigger flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left cursor-pointer"
           :aria-expanded="open"
           v-tooltip="t('backgroundTasksHint')"
           @click.stop="open = !open"
@@ -125,6 +157,7 @@ onUnmounted(() => {
               v-for="task in tasks"
               :key="task.taskId"
               class="bg-tasks-item flex items-center gap-2 rounded-lg px-2 py-1.5"
+              @contextmenu.prevent.stop="showTaskMenu($event, task.taskId)"
             >
               <span class="bg-tasks-status shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium">
                 {{ statusLabel(task.status) }}
@@ -147,6 +180,8 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+    <AppContextMenu v-if="taskMenu && selectedTask" :position="taskMenu" :items="taskMenuItems"
+      :label="taskTitle(selectedTask)" @close="taskMenu = null" />
   </div>
 </template>
 
@@ -156,18 +191,12 @@ onUnmounted(() => {
   right: 0;
   bottom: 0;
   left: 0;
-  z-index: 30;
   overflow: hidden;
   color: var(--text-secondary);
   background: var(--glass-composer);
   backdrop-filter: blur(20px) saturate(125%);
   border: 1px solid var(--input-border);
   border-bottom: 0;
-  border-radius: 12px 12px 0 0;
-  transition: box-shadow 180ms ease;
-}
-.bg-tasks-bar.is-open {
-  box-shadow: 0 -6px 20px rgb(0 0 0 / 12%);
 }
 .bg-tasks-header {
   background: var(--primary-alpha-05);
@@ -264,7 +293,6 @@ onUnmounted(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   .bg-tasks-dot { animation: none; }
-  .bg-tasks-bar,
   .bg-tasks-header,
   .bg-tasks-chevron,
   .bg-tasks-drawer,

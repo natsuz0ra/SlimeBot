@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { sessionAPI, type MessageItem } from '../src/api/chat'
 import { apiClient } from '../src/api/client'
 import AssistantMessageBody from '../src/components/chat/AssistantMessageBody.vue'
+import BackgroundTasksBar from '../src/components/chat/BackgroundTasksBar.vue'
 import ChatComposer from '../src/components/chat/ChatComposer.vue'
 import ChatMessageList from '../src/components/chat/ChatMessageList.vue'
 import MessageSelectionPopover from '../src/components/chat/MessageSelectionPopover.vue'
@@ -183,6 +184,38 @@ async function openMenu(editor: HTMLElement, x = 40, y = 50) {
   expect(menu).not.toBeNull()
   return menu
 }
+
+it('keeps the background drawer open when using the task context menu', async () => {
+  const stopTask = vi.fn(async () => true)
+  const tasks = ref([
+    { taskId: 'one', processId: 'pid-1', status: 'running' },
+    { taskId: 'two', processId: 'pid-2', status: 'running', command: 'echo ' + 'word '.repeat(60) + 'end' },
+  ])
+  const root = mount({ render: () => h(BackgroundTasksBar, { tasks: tasks.value, stopTask, stopAll: () => false }) })
+  root.querySelector<HTMLButtonElement>('.bg-tasks-trigger')!.click()
+  await nextTick()
+  const rows = root.querySelectorAll<HTMLElement>('.bg-tasks-item')
+  const menu = await openMenu(rows[1])
+  const danger = menu.querySelector('.app-context-menu-item--danger')
+  expect(danger).toBe(getButton(menu, 'Stop'))
+  expect(danger?.textContent?.trim()).toBe('Stop')
+  expect(danger?.querySelector('svg')?.getAttribute('stroke')).toBe('currentColor')
+  expect(getButton(menu, 'Copy')!.classList.contains('app-context-menu-item--danger')).toBe(false)
+  getButton(menu, 'Copy')!.click()
+  await nextTick()
+  expect(clipboard.writeText).toHaveBeenCalledWith(tasks.value[1].command)
+  expect(root.querySelector('.bg-tasks-popover')).not.toBeNull()
+  expect(document.querySelector('.app-context-menu')).toBeNull()
+  getButton(await openMenu(rows[1]), 'Stop')!.click()
+  await nextTick()
+  expect(stopTask).toHaveBeenCalledExactlyOnceWith('two')
+  expect(getButton(await openMenu(rows[1]), 'Stop')!.disabled).toBe(true)
+  tasks.value.pop()
+  await nextTick()
+  expect(document.querySelector('.app-context-menu')).toBeNull()
+  getButton(await openMenu(rows[0]), 'Copy')!.click()
+  expect(clipboard.writeText).toHaveBeenLastCalledWith('pid-1')
+})
 
 it('shows reply and quote references directly above the composer and dismisses them', async () => {
   const { root, replyReference, composer, editor } = await mountComposer()

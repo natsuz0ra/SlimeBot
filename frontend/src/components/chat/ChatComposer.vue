@@ -850,6 +850,16 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <div v-if="mention || slashMatches.length" class="composer-suggestions-anchor">
+    <FileMentionMenu
+      v-if="mention" :id="mentionMenuId" :files="mentionFiles" :active="mentionIndex" :status="t(mentionStatus)"
+      @highlight="mentionIndex = $event" @select="selectMention"
+    />
+    <SlashCommandMenu
+      v-else :id="slashMenuId" :commands="slashMatches" :active="slashIndex"
+      @highlight="slashIndex = $event" @select="selectSlashCommand"
+    />
+  </div>
   <WorkspacePicker v-if="workspaceEditable" :path="workingDirectory" :editable="workspaceEditable" @select="emit('workspaceChange', $event)" />
   <BackgroundTasksBar
     v-else-if="backgroundTasks && backgroundTasks.length > 0"
@@ -868,15 +878,7 @@ onUnmounted(() => {
   </div>
   <AppContextMenu v-if="editMenu" :position="editMenu" :items="editorMenuItems"
     :label="t('composerEditActions')" @close="editMenu = null" />
-  <div class="input-container glass-card focus-ring rounded-xl">
-    <FileMentionMenu
-      v-if="mention" :id="mentionMenuId" :files="mentionFiles" :active="mentionIndex" :status="t(mentionStatus)"
-      @highlight="mentionIndex = $event" @select="selectMention"
-    />
-    <SlashCommandMenu
-      v-else-if="slashMatches.length" :id="slashMenuId" :commands="slashMatches" :active="slashIndex"
-      @highlight="slashIndex = $event" @select="selectSlashCommand"
-    />
+  <div class="input-container composer-focus-glow glass-card focus-ring rounded-xl">
     <div v-if="planConfirmationVisible" class="plan-confirm-inline" data-plan-confirmation="true">
       <div class="plan-confirm-copy">{{ t('planConfirmPrompt') }}</div>
       <div class="plan-confirm-actions">
@@ -1329,6 +1331,16 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 
+.composer-focus-glow {
+  --composer-focus-spread: 4px;
+}
+
+.composer-suggestions-anchor {
+  position: relative;
+  z-index: 25;
+  height: 0;
+}
+
 .input-container.glass-card {
   background: var(--glass-composer);
   backdrop-filter: blur(20px) saturate(125%);
@@ -1338,11 +1350,11 @@ onUnmounted(() => {
 
 .input-container.glass-card:focus-within {
   border-color: var(--sb-brand);
-  box-shadow: var(--glass-rim), 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-12), 0 4px 14px rgb(0 0 0 / 6%);
+  box-shadow: var(--glass-rim), 0 0 0 1px var(--sb-brand), 0 0 0 var(--composer-focus-spread) var(--primary-alpha-12), 0 4px 14px rgb(0 0 0 / 6%);
 }
 
 :global(.dark) .input-container.glass-card:focus-within {
-  box-shadow: var(--glass-rim), 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-18), 0 4px 14px rgb(0 0 0 / 6%);
+  box-shadow: var(--glass-rim), 0 0 0 1px var(--sb-brand), 0 0 0 var(--composer-focus-spread) var(--primary-alpha-18), 0 4px 14px rgb(0 0 0 / 6%);
 }
 
 .composer-textarea-wrap {

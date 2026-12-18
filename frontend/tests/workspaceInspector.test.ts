@@ -61,19 +61,24 @@ test('agent reveal opens only the selected browser session and removes its liste
   assert.equal(subscribeBrowserReveal(undefined, () => session, () => assert.fail()), undefined)
 })
 
-test('background task bar uses a frosted composer surface and expands upward as a unified drawer', () => {
+test('background tasks meet the composer like the project bar and expand without a shadow', () => {
   const tasks = readFileSync(new URL('../src/components/chat/BackgroundTasksBar.vue', import.meta.url), 'utf8')
   const composer = readFileSync(new URL('../src/components/chat/ChatComposer.vue', import.meta.url), 'utf8')
   const bar = tasks.match(/\.bg-tasks-bar\s*\{([^}]+)\}/)?.[1] ?? ''
   assert.match(tasks, /\.bg-tasks-header\s*\{[^}]*background: var\(--primary-alpha-05\)/)
   assert.doesNotMatch(tasks, /<Terminal\b/)
+  const expanded = tasks.match(/\.bg-tasks-bar\.is-open\s*\{([^}]+)\}/)?.[1] ?? ''
   for (const rule of ['background: var(--glass-composer)', 'backdrop-filter: blur(20px) saturate(125%)']) {
     assert.ok(bar.includes(rule))
     assert.ok(composer.includes(rule))
   }
+  assert.doesNotMatch(expanded, /background|backdrop-filter/)
   assert.match(bar, /position:\s*absolute/)
   assert.match(bar, /bottom:\s*0/)
-  assert.match(tasks, /\.bg-tasks-bar\.is-open\s*\{[^}]*box-shadow: 0 -6px 20px rgb\(0 0 0 \/ 12%\)/)
+  assert.match(tasks, /bg-tasks-anchor relative z-0 mx-3 h-8/)
+  assert.match(bar, /border-bottom: 0/)
+  assert.doesNotMatch(bar + expanded, /box-shadow/)
+  assert.doesNotMatch(composer, /composer-tasks--adjacent/)
   assert.match(tasks, /\.bg-tasks-drawer\s*\{[^}]*grid-template-rows:\s*0fr/)
   assert.match(tasks, /\.bg-tasks-bar\.is-open \.bg-tasks-drawer\s*\{[^}]*grid-template-rows:\s*1fr/)
   assert.match(tasks, /:focus-visible\s*\{/)

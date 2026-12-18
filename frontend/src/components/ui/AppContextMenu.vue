@@ -7,6 +7,7 @@ export interface AppContextMenuItem {
   icon: Component
   shortcut?: string
   disabled?: boolean
+  danger?: boolean
   action: () => void
 }
 </script>
@@ -75,6 +76,7 @@ watch([menu, () => props.position], ([element, position], _, onCleanup) => {
       <button
         v-for="item in items" :key="item.id" type="button" :disabled="item.disabled"
         class="app-context-menu-item flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm"
+        :class="{ 'app-context-menu-item--danger': item.danger }"
         @mousedown.prevent @click="activate(item)"
       >
         <component :is="item.icon" :size="15" class="shrink-0" aria-hidden="true" />
@@ -100,6 +102,7 @@ watch([menu, () => props.position], ([element, position], _, onCleanup) => {
   color: var(--text-primary);
   cursor: pointer;
 }
+.app-context-menu-item--danger { color: var(--color-danger); }
 .app-context-menu-item:not(:disabled):is(:hover, :focus-visible) { background: var(--bg-hover); }
 .app-context-menu-item:disabled { opacity: 0.45; cursor: default; }
 .app-context-menu-shortcut {

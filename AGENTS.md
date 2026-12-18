@@ -176,6 +176,7 @@ Quick index (feature -> first place to inspect):
 - Declarative configuration and SQLite migration: `internal/configstore/`, `internal/config/config.go` (`config.json`, `config.schema.json`, `SLIMEBOT_CONFIG`)
 - HTTP controller behavior: `internal/server/controller/`
 - Messaging platform gateway and configuration: `internal/platforms/catalog.go`, `internal/platforms/manager.go`, `internal/platforms/adapter_runtime.go`, `internal/platforms/adapter_transport.go`, `internal/app/app.go` (`wirePlatformManager`), `internal/server/controller/message_platform_configs.go`
+- QQ Bot reply quotas, text fallback, and proactive continuation: `internal/platforms/qqbot/reply.go`
 - Messaging platform commands and conversation history: `internal/platforms/commands.go`, `internal/platforms/command_sessions.go`, `internal/repositories/repo_platform_sessions.go`, `frontend/src/utils/messagePlatformSessions.ts`
 - WebSocket server flow: `internal/server/ws/`
 - Shared chat wire contract and history timeline: `internal/server/ws/events.go`, `shared/chat-protocol/` (Vue and CLI decoding, projection, and cross-surface golden fixtures)
@@ -222,7 +223,7 @@ Quick index (feature -> first place to inspect):
 - CLI collaboration: `cli/src/components/CooperativeView.tsx`, `/agents` routing in `cli/src/controllers/commands.ts` and `cli/src/app.tsx`
 - Legacy Agent Team compatibility: `internal/services/team/`, `internal/services/chat/team_runtime.go`
 - Tool implementations: `internal/tools/`
-- Computer Use and cua-driver lifecycle: `internal/services/computer/`, `internal/tools/computer.go`, `internal/server/controller/computer_use.go`, `frontend/src/components/settings/SettingsComputerUseTab.vue`, and `cli/src/utils/computer.ts` (`slimebot cua` and Ink `/cua`)
+- Computer Use and cua-driver lifecycle: `internal/services/computer/`, shared tool and service types in `internal/domain/computer_use.go`, `internal/tools/computer.go`, `internal/server/controller/computer_use.go`, `frontend/src/components/settings/SettingsComputerUseTab.vue`, and `cli/src/utils/computer.ts` (`slimebot cua` and Ink `/cua`)
 - Update checking/apply flow: `internal/updater/`, `internal/server/controller/update.go`
 - Build/version metadata: `internal/version/`
 - Desktop settings page UI: `frontend/src/components/settings/`, `frontend/src/composables/settings/`, `frontend/src/pages/`
@@ -241,6 +242,7 @@ Quick index (feature -> first place to inspect):
 - Release/install packaging: `scripts/`
 - GitHub Release automation: `.github/workflows/release.yml`
 - Shared local host discovery, client leases, and idle shutdown: `internal/app/local_host.go`, `internal/runtime/daemon_state.go` (`host.json` for managed sessions and `daemon.json` for explicit daemons), `internal/runtime/local_host_client.go`, `internal/cliapp/local_host.go`, `desktop/host-client.cjs`
+- Windows desktop backend startup and exit diagnostics: `desktop/backend-diagnostics.cjs`, `desktop/host-client.cjs`, `cmd/server/main.go`
 - Background daemon and OS service management: `internal/app/bootstrap.go`, `internal/servicecontrol/`
 - Desktop host and loopback token middleware: `internal/app/desktop.go`, `cmd/server/main.go`, `internal/server/middleware/auth_local.go`
 - Desktop title bar, settings modal, and inspector: `desktop/main.cjs`, `frontend/src/components/home/HomeHeaderBar.vue`, `frontend/src/components/home/SettingsModal.vue`, `frontend/src/components/home/WorkspaceInspector.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"slimebot/internal/platforms"
@@ -212,7 +213,7 @@ func TestSendMarkdownPolicy(t *testing.T) {
 			}
 			a := rt.(*adapter)
 			a.api, a.oauth, a.client = server.URL, server.URL+"/token", platformtest.Client(t, server)
-			a.replies.Put("group:room\x00inbound", &reply{id: "inbound"})
+			a.replies.Put("group:room\x00inbound", &reply{id: "inbound", receivedAt: time.Now()})
 			if err := a.SendTextWithContext(t.Context(), "group:room", text, map[string]string{"messageID": "inbound"}); err != nil {
 				t.Fatal(err)
 			}
@@ -288,7 +289,7 @@ func TestSendRetriesLinkRejectionOnceWithDefangedURL(t *testing.T) {
 			}
 			a := runtime.(*adapter)
 			a.api, a.oauth, a.client = server.URL, server.URL+"/token", platformtest.Client(t, server)
-			a.replies.Put("group:room\x00inbound", &reply{id: "inbound"})
+			a.replies.Put("group:room\x00inbound", &reply{id: "inbound", receivedAt: time.Now()})
 			const original = "See https://docs.example.com/v1.2?q=a.b, or HTTP://site.test."
 			const defanged = "See docs[.]example[.]com/v1.2?q=a.b, or site[.]test."
 			err = a.SendTextWithContext(t.Context(), "group:room", original, map[string]string{"messageID": "inbound"})
@@ -511,7 +512,7 @@ func sendMockQQText(t *testing.T, markdown bool, text string, respond func(attem
 	}
 	a := rt.(*adapter)
 	a.api, a.oauth, a.client = server.URL, server.URL+"/token", platformtest.Client(t, server)
-	a.replies.Put("group:room\x00inbound", &reply{id: "inbound"})
+	a.replies.Put("group:room\x00inbound", &reply{id: "inbound", receivedAt: time.Now()})
 	err = a.SendTextWithContext(t.Context(), "group:room", text, map[string]string{"messageID": "inbound"})
 	mu.Lock()
 	defer mu.Unlock()

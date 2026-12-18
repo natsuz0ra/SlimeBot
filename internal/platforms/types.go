@@ -52,6 +52,28 @@ type ContextualSender interface {
 	SendApprovalWithContext(ctx context.Context, chatID, text, approveData, rejectData string, meta map[string]string) error
 }
 
+type TurnReplyKind uint8
+
+const (
+	TurnProgress TurnReplyKind = iota
+	TurnToolStatus
+	TurnInteraction
+	TurnFinal
+)
+
+// TurnReply separates the final model answer from text between tool calls.
+type TurnReply struct {
+	Kind      TurnReplyKind
+	Text      string
+	Narration []string
+	Chinese   bool
+}
+
+type TurnReplySender interface {
+	// delivered reports whether the text was fully sent. An adapter may skip progress.
+	SendTurnReply(ctx context.Context, chatID string, reply TurnReply, meta map[string]string) (delivered bool, err error)
+}
+
 type CommandButton struct {
 	Label string
 	Data  string

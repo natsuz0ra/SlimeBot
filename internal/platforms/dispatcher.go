@@ -22,9 +22,9 @@ import (
 )
 
 const approvalCommandMaxRunes = 160
-const qqbotIntermediateReplyLimit = 3
 
 var finalMarkerRegex = regexp.MustCompile(`(?s)\n?<!-- (?:TOOL_CALL:.+?|THINKING:.+?|STEERING:.+?|PLAN_START|PLAN_END) -->\n?`)
+var toolCallMarkerRegex = regexp.MustCompile(`<!-- TOOL_CALL:[^\r\n]+? -->`)
 
 // Dispatcher resolves the session and model for inbound platform turns.
 type Dispatcher struct {
@@ -148,6 +148,18 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		return err
 	}
 	zh := d.isChinese(ctx)
+	turnSender, _ := sender.(TurnReplySender)
+	sendTurnReply := func(ctx context.Context, kind TurnReplyKind, text string) (bool, error) {
+		if turnSender != nil {
+			return turnSender.SendTurnReply(ctx, chatID, TurnReply{Kind: kind, Text: text, Chinese: zh}, message.Metadata)
+		}
+		err := sendTextWithContext(ctx, text)
+		return err == nil, err
+	}
+	sendToolStatus := func(text string) error {
+		_, err := sendTurnReply(ctx, TurnToolStatus, text)
+		return err
+	}
 	approval, isApproval := ApprovalCommand(content)
 	if isApproval {
 		if err := d.touchActivePlatformSession(ctx, message); err != nil {
@@ -323,7 +335,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			return err
 		}
 		if !spec.SupportsButtons {
-			err = sendText(toolApprovalDetails(req, zh) + tr(zh, "\n请回复 /approve 同意，或回复 /deny 拒绝。", "\nReply /approve to approve or /deny to reject."))
+			_, err = sendTurnReply(turnCtx, TurnInteraction, toolApprovalDetails(req, zh)+tr(zh, "\n请回复 /approve 同意，或回复 /deny 拒绝。", "\nReply /approve to approve or /deny to reject."))
 		} else if contextual != nil {
 			err = contextual.SendApprovalWithContext(context.WithValue(ctx, approvalLanguageKey{}, zh), chatID, formatToolApprovalPrompt(req, zh), approveData, rejectData, message.Metadata)
 		} else {
@@ -341,27 +353,26 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 
 	// Track ask_questions toolCallIDs for auto-approval on platforms without Q&A UI.
 	askQuestionsIDs := make(map[string]string) // toolCallID -> questions JSON
-	quietToolProgress := message.Platform == "qqbot"
 	var stepMu sync.Mutex
 	var stepText strings.Builder
 	type progressReply struct{ toolCallID, text string }
 	var sentProgress []progressReply
-	intermediateAttempts := 0
 	flushIntermediate := func(toolCallID string) {
 		stepMu.Lock()
 		defer stepMu.Unlock()
 		text := strings.TrimSpace(stepText.String())
 		stepText.Reset()
-		if text == "" || turnCtx.Err() != nil || quietToolProgress && intermediateAttempts >= qqbotIntermediateReplyLimit {
+		if text == "" || turnCtx.Err() != nil {
 			return
 		}
-		// QQ Bot v2 allows up to five passive replies to an inbound message.
-		intermediateAttempts++
-		if err := sendTextWithContext(turnCtx, text); err != nil {
+		delivered, err := sendTurnReply(turnCtx, TurnProgress, text)
+		if err != nil {
 			logging.Warn("platform_intermediate_reply_failed", "platform", message.Platform, "chat_id", chatID, "session_id", current.SessionID, "err", err)
 			return
 		}
-		sentProgress = append(sentProgress, progressReply{toolCallID: toolCallID, text: text})
+		if delivered {
+			sentProgress = append(sentProgress, progressReply{toolCallID: toolCallID, text: text})
+		}
 	}
 
 	callbacks := chatsvc.AgentCallbacks{
@@ -407,7 +418,8 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 						return menu.SendCommandMenu(turnCtx, chatID, chunks[0], buttons, message.Metadata)
 					}
 				}
-				return sendTextWithContext(turnCtx, prompt)
+				_, err = sendTurnReply(turnCtx, TurnInteraction, prompt)
+				return err
 			}
 			// Messaging platforms use defaults in place of an interactive Q&A UI.
 			autoAnswer := req.ToolName == constants.AskQuestionsTool
@@ -415,24 +427,21 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 				askQuestionsIDs[req.ToolCallID] = fmt.Sprintf("%v", req.Params["questions"])
 			}
 			if req.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
-				if quietToolProgress {
-					return nil
-				}
-				return sendText(tr(zh, "正在自动审批评审：", "Automatic approval review is checking this tool call: ") + formatToolStartSummary(req, zh))
+				return sendToolStatus(tr(zh, "正在自动审批评审：", "Automatic approval review is checking this tool call: ") + formatToolStartSummary(req, zh))
 			}
 			if req.RequiresApproval {
 				if autoAnswer {
-					return sendText(tr(zh, "助手请求你回答问题，当前平台将使用默认答案。", "The assistant requested input. This platform will use the default answers."))
+					return sendToolStatus(tr(zh, "助手请求你回答问题，当前平台将使用默认答案。", "The assistant requested input. This platform will use the default answers."))
 				}
 				return sendApproval(req)
 			}
-			if !quietToolProgress && message.ShowToolProgress {
-				return sendText(formatToolStartSummary(req, zh))
+			if message.ShowToolProgress {
+				return sendToolStatus(formatToolStartSummary(req, zh))
 			}
 			return nil
 		},
 		OnToolApprovalReview: func(event chatsvc.ApprovalReviewEvent) error {
-			if quietToolProgress || event.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
+			if event.ReviewStatus == string(chatsvc.ApprovalReviewStatusReviewing) {
 				return nil
 			}
 			status := tr(zh, "自动审批未通过，需要人工确认：", "Auto-approval escalated. Manual confirmation required for ")
@@ -446,7 +455,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			if strings.TrimSpace(event.ReviewReason) != "" {
 				text += tr(zh, "\n原因: ", "\nReason: ") + strings.TrimSpace(event.ReviewReason)
 			}
-			return sendText(text)
+			return sendToolStatus(text)
 		},
 		OnToolApprovalRequired: sendApproval,
 		WaitApproval: func(waitCtx context.Context, toolCallID string) (*chatsvc.ApprovalResponse, error) {
@@ -475,11 +484,8 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 				closeSecret(result.ToolCallID)
 				return nil
 			}
-			if quietToolProgress {
-				return nil
-			}
 			if toolResultFailed(result) || message.ShowToolProgress && strings.EqualFold(strings.TrimSpace(result.Status), constants.ToolCallStatusCompleted) {
-				return sendText(formatToolResultSummary(result, zh))
+				return sendToolStatus(formatToolResultSummary(result, zh))
 			}
 			return nil
 		},
@@ -487,6 +493,9 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 
 	origin := message.deliveryOrigin()
 	turnCtx = constants.WithMessagingPlatform(turnCtx, origin.Platform)
+	if provider, ok := sender.(interface{ ReplyPolicy(string) constants.ReplyPolicy }); ok {
+		turnCtx = constants.WithReplyPolicy(turnCtx, provider.ReplyPolicy(chatID))
+	}
 	streamResult, err := d.chat.RunTurn(turnCtx, chatsvc.ChatTurnRequest{
 		SessionID: current.SessionID, RequestID: uuid.NewString(), Content: content, ModelID: modelID,
 		Surface: constants.ClientSurfaceMessaging, AttachmentIDs: attachmentIDs, ThinkingLevel: thinkingLevel, ApprovalModeOverride: approvalMode,
@@ -508,8 +517,17 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		return nil
 	}
 	answer := strings.TrimSpace(streamResult.Answer)
+	stepMu.Lock()
+	defer stepMu.Unlock()
 	if answer == "" && len(sentProgress) == 0 {
 		answer = tr(zh, "模型未返回任何内容。", "The model returned no content.")
+	}
+	var conclusion string
+	if markers := toolCallMarkerRegex.FindAllStringIndex(answer, -1); len(markers) != 0 {
+		end := markers[len(markers)-1][1]
+		answer, conclusion = answer[:end], answer[end:]
+	} else {
+		answer, conclusion = "", answer
 	}
 	var blocks []string
 	for _, progress := range sentProgress {
@@ -527,13 +545,17 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 		answer = after
 	}
 	blocks = append(blocks, splitFinalAnswerBlocks(answer)...)
-	if len(blocks) == 0 {
+	final := splitFinalAnswerBlocks(conclusion)
+	if len(blocks) == 0 && len(final) == 0 {
 		return nil
 	}
-	if quietToolProgress {
-		return sendText(strings.Join(blocks, "\n\n"))
+	if turnSender != nil {
+		_, err := turnSender.SendTurnReply(turnCtx, chatID, TurnReply{
+			Kind: TurnFinal, Text: strings.Join(final, "\n\n"), Narration: blocks, Chinese: zh,
+		}, message.Metadata)
+		return err
 	}
-	for _, block := range blocks {
+	for _, block := range append(blocks, final...) {
 		if err := sendText(block); err != nil {
 			return err
 		}

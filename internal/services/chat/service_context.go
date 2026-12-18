@@ -255,6 +255,7 @@ func (s *ChatService) sessionContextPrefix(ctx context.Context, sessionID string
 	}
 	surface := constants.ClientSurfaceFromContext(ctx)
 	platform := constants.MessagingPlatformFromContext(ctx)
+	policy := constants.ReplyPolicyFromContext(ctx)
 	build := func(ctx context.Context, prefix []llmsvc.ChatMessage, catalog, memory string) ([]llmsvc.ChatMessage, error) {
 		tail, err := s.buildContextTail(ctx, directory, catalog, memory)
 		if err != nil {
@@ -267,6 +268,7 @@ func (s *ChatService) sessionContextPrefix(ctx context.Context, sessionID string
 		Rebuild: func(rebuildCtx context.Context) ([]llmsvc.ChatMessage, error) {
 			rebuildCtx = constants.WithClientSurface(rebuildCtx, surface)
 			rebuildCtx = constants.WithMessagingPlatform(rebuildCtx, platform)
+			rebuildCtx = constants.WithReplyPolicy(rebuildCtx, policy)
 			rebuildCtx, _, err := s.contextWorkspace(rebuildCtx, sessionID)
 			if err != nil {
 				return nil, err
@@ -336,11 +338,23 @@ func (s *ChatService) liveContextCatalogAndMemory(ctx context.Context) (catalog,
 func responseStyleHint(ctx context.Context) string {
 	switch constants.ClientSurfaceFromContext(ctx) {
 	case constants.ClientSurfaceMessaging:
-		hint := "You are replying on a messaging platform. Keep paragraphs short and easy to scan on a phone.\nUse tight bullet points in place of wide Markdown tables or deeply nested headings. Omit filler.\n" +
-			"The user cannot see live tool calls here. For multi-step or slow tool-using tasks, write brief one-line progress updates before the first major tool phase and between major phases. Say what you are checking, what you found, or what comes next. For simple single-step tasks, reply directly."
-		switch constants.MessagingPlatformFromContext(ctx) {
-		case "qqbot":
-			return hint + "\nQQ Bot usually delivers plain text. Use simple lists and write any essential URLs explicitly."
+		hint := "You are replying on a messaging platform. Keep paragraphs short and easy to scan on a phone.\nUse tight bullet points in place of wide Markdown tables or deeply nested headings. Omit filler.\nThe user cannot see live tool calls here."
+		const directReply = " For simple single-step tasks, reply directly."
+		platform := constants.MessagingPlatformFromContext(ctx)
+		if platform == "qqbot" {
+			hint += directReply + "\nQQ Bot usually delivers plain text. Use simple lists and write any essential URLs explicitly. For slow or multi-step tasks, give at most one short progress update. Include all essential results in the final answer."
+			policy := constants.ReplyPolicyFromContext(ctx)
+			if policy.PassiveLimit == 0 {
+				return hint
+			}
+			hint += fmt.Sprintf("\nSlimeBot budgets %d passive replies per incoming message in this chat. Progress, approvals and answer fragments share this budget. SlimeBot handles splitting and counting automatically. Do not split the answer yourself.", policy.PassiveLimit)
+			if policy.ProactiveContinuation {
+				return hint + " Proactive continuation is enabled. Give a complete final answer. SlimeBot can send remaining final answer fragments to this chat after the budget runs out, subject to QQ permissions and rate limits."
+			}
+			return hint + " Proactive continuation is disabled. Lead with the conclusion and keep the final answer concise because excess text may be truncated."
+		}
+		hint += " For multi-step or slow tool-using tasks, write brief one-line progress updates before the first major tool phase and between major phases. Say what you are checking, what you found, or what comes next." + directReply
+		switch platform {
 		case "weixin", "wecom_callback", "bluebubbles", "line", "signal", "email", "yuanbao", "sms", "irc", "homeassistant":
 			return hint + "\nThis destination displays plain text. Use line breaks and simple lists, and write any essential URLs explicitly."
 		case "slack":

@@ -49,6 +49,21 @@ test('createPlatformForm applies defaults and keeps secret inputs blank on edit'
   assert.equal(form.values.allowAllUsers, false)
 })
 
+test('proactive continuation defaults on for new and old QQ configs and retains false on save', () => {
+  const spec: MessagePlatformSpec = {
+    ...feishuSpec, id: 'qqbot',
+    fields: [{ key: 'allowProactiveContinuation', label: 'Allow proactive continuation', type: 'boolean',
+      required: false, secret: false, default: true, section: 'credentials' }],
+  }
+  const old = { id: 'qqbot', platform: 'qqbot', displayName: 'QQ', authConfigJson: '{}', isEnabled: false }
+  assert.equal(createPlatformForm(spec, 'QQ').values.allowProactiveContinuation, true)
+  const form = createPlatformForm(spec, 'QQ', old)
+  assert.equal(form.values.allowProactiveContinuation, true)
+  form.values.allowProactiveContinuation = false
+  const { payload } = serializePlatformForm(spec, form)
+  assert.equal(createPlatformForm(spec, 'QQ', { ...old, ...payload }).values.allowProactiveContinuation, false)
+})
+
 test('serializePlatformForm retains configured secrets unless cleared and validates numbers', () => {
   const form = createPlatformForm(feishuSpec, 'Feishu', {
     id: 'cfg-1',

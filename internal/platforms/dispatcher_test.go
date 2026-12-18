@@ -140,6 +140,7 @@ func (m *mockPlatformChatService) RunTurn(_ context.Context, _ chatsvc.ChatTurnR
 }
 
 type captureAttachmentChatService struct {
+	lastPolicy    constants.ReplyPolicy
 	lastPlatform  string
 	lastContextID string
 	lastRequest   chatsvc.ChatTurnRequest
@@ -160,8 +161,29 @@ func (m *captureAttachmentChatService) ResolvePlatformRuntimeSettings(_ context.
 
 func (m *captureAttachmentChatService) RunTurn(ctx context.Context, req chatsvc.ChatTurnRequest, _ chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
 	m.lastContextID = constants.MessagingPlatformFromContext(ctx)
+	m.lastPolicy = constants.ReplyPolicyFromContext(ctx)
 	m.lastRequest = req
 	return &chatsvc.ChatStreamResult{Answer: "ok"}, nil
+}
+
+type policySender struct{ mockSender }
+
+func (*policySender) ReplyPolicy(chat string) constants.ReplyPolicy {
+	if chat == "group:room" {
+		return constants.ReplyPolicy{PassiveLimit: 5, ProactiveContinuation: true}
+	}
+	return constants.ReplyPolicy{}
+}
+
+func TestDispatcherPassesDestinationReplyPolicy(t *testing.T) {
+	chat := &captureAttachmentChatService{}
+	d := NewDispatcher(chat, newMockApprovalBroker())
+	if err := d.HandleInbound(t.Context(), InboundMessage{Platform: "qqbot", ChatID: "group:room", Text: "hello"}, &policySender{}); err != nil {
+		t.Fatal(err)
+	}
+	if chat.lastPolicy.PassiveLimit != 5 || !chat.lastPolicy.ProactiveContinuation {
+		t.Fatalf("missing reply policy: %+v", chat.lastPolicy)
+	}
 }
 
 type mockApprovalChatService struct{}
@@ -412,7 +434,7 @@ func (qqbotToolProgressChat) RunTurn(_ context.Context, _ chatsvc.ChatTurnReques
 
 func TestQQBotDispatcherSkipsToolProgressButSendsApprovalAndAnswer(t *testing.T) {
 	dispatcher := NewDispatcher(&qqbotToolProgressChat{}, newMockApprovalBroker())
-	sender := &mockSender{}
+	sender := &turnReplyTestSender{}
 	err := dispatcher.HandleInbound(t.Context(), InboundMessage{Platform: "qqbot", ChatID: "group:room", Text: "run tools", ShowToolProgress: true}, sender)
 	if err != nil {
 		t.Fatal(err)
@@ -420,6 +442,31 @@ func TestQQBotDispatcherSkipsToolProgressButSendsApprovalAndAnswer(t *testing.T)
 	if len(sender.items) != 2 || !strings.Contains(sender.items[0], "Reply /approve") || sender.items[1] != "Summary\n\nFinal answer" {
 		t.Fatalf("sent replies = %q", sender.items)
 	}
+}
+
+type turnReplyTestSender struct {
+	mockSender
+	replies []TurnReply
+	failed  string
+}
+
+func (s *turnReplyTestSender) SendTurnReply(_ context.Context, _ string, reply TurnReply, _ map[string]string) (bool, error) {
+	s.replies = append(s.replies, reply)
+	switch reply.Kind {
+	case TurnToolStatus:
+		return false, nil
+	case TurnProgress:
+		if reply.Text == s.failed {
+			return false, errors.New("fixture failed to send progress")
+		}
+		if len(s.items) != 0 {
+			return false, nil
+		}
+	case TurnFinal:
+		text := strings.Join(append(append([]string(nil), reply.Narration...), reply.Text), "\n\n")
+		return true, s.SendText("", text)
+	}
+	return true, s.SendText("", reply.Text)
 }
 
 type scriptedPlatformChat struct {
@@ -566,7 +613,7 @@ func TestDispatcherIncludesFailedIntermediateSendInFinalReply(t *testing.T) {
 }
 
 func TestQQBotDispatcherCapsIntermediateRepliesAndJoinsFinalBlocks(t *testing.T) {
-	sender := &mockSender{}
+	sender := &turnReplyTestSender{failed: "Progress 1."}
 	chat := &scriptedPlatformChat{run: func(_ context.Context, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
 		var answer strings.Builder
 		for i := 1; i <= 5; i++ {
@@ -580,10 +627,10 @@ func TestQQBotDispatcherCapsIntermediateRepliesAndJoinsFinalBlocks(t *testing.T)
 			}
 			fmt.Fprintf(&answer, "%s\n<!-- TOOL_CALL:%s -->\n", line, toolID)
 		}
-		if want := []string{"Progress 1.", "Progress 2.", "Progress 3."}; !slices.Equal(sender.items, want) {
+		if want := []string{"Progress 2."}; !slices.Equal(sender.items, want) {
 			t.Fatalf("messages during turn = %q, want %q", sender.items, want)
 		}
-		answer.WriteString("Done.")
+		answer.WriteString("Progress 2.")
 		return &chatsvc.ChatStreamResult{Answer: answer.String()}, nil
 	}}
 	dispatcher := NewDispatcher(chat, nil)
@@ -591,9 +638,13 @@ func TestQQBotDispatcherCapsIntermediateRepliesAndJoinsFinalBlocks(t *testing.T)
 	if err := dispatcher.HandleInbound(t.Context(), message, sender); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Progress 1.", "Progress 2.", "Progress 3.", "Progress 4.\n\nProgress 5.\n\nDone."}
+	want := []string{"Progress 2.", "Progress 1.\n\nProgress 3.\n\nProgress 4.\n\nProgress 5.\n\nProgress 2."}
 	if !slices.Equal(sender.items, want) {
 		t.Fatalf("messages = %q, want %q", sender.items, want)
+	}
+	final := sender.replies[len(sender.replies)-1]
+	if final.Kind != TurnFinal || final.Text != "Progress 2." || len(final.Narration) != 4 {
+		t.Fatalf("final reply = %#v", final)
 	}
 }
 

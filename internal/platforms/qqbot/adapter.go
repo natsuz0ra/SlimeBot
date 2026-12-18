@@ -11,11 +11,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 
-	"slimebot/internal/logging"
 	"slimebot/internal/platforms"
 )
 
@@ -23,9 +21,10 @@ const intents = (1 << 25) | (1 << 30) | (1 << 12) | (1 << 26)
 const codeTokenExpiredOrMissing = 11244
 
 type config struct {
-	AppID, ClientSecret string
-	Sandbox             bool
-	MarkdownSupport     bool
+	AppID, ClientSecret        string
+	Sandbox                    bool
+	MarkdownSupport            bool
+	AllowProactiveContinuation bool
 }
 
 type adapter struct {
@@ -40,11 +39,6 @@ type adapter struct {
 	seq           atomic.Int64
 	latest        platforms.ContextCache[*reply]
 	replies       platforms.ContextCache[*reply]
-}
-
-type reply struct {
-	id       string
-	sequence atomic.Uint32
 }
 
 type gatewayFrame struct {
@@ -72,7 +66,7 @@ var linkHost = regexp.MustCompile(`(?i)(?:https?://|\bwww\.)(?:\[[a-f0-9:.]+\]|[
 
 func NewRuntimeAdapter(raw string, deps platforms.AdapterDeps) (platforms.RuntimeAdapter, error) {
 	a := &adapter{
-		cfg:    config{MarkdownSupport: true},
+		cfg:    config{MarkdownSupport: true, AllowProactiveContinuation: true},
 		client: platforms.AdapterHTTPClient(15 * time.Second),
 		api:    "https://api.sgroup.qq.com",
 		oauth:  "https://bots.qq.com/app/getAppAccessToken",
@@ -282,7 +276,7 @@ func (a *adapter) inbound(kind string, e inboundMessage) {
 	if a.Policy.Allows(m) && m.SenderID != "" && m.MessageID != "" {
 		key := m.ChatID + "\x00" + m.MessageID
 		if a.replies.Get(key) == nil {
-			r := &reply{id: m.MessageID}
+			r := &reply{id: m.MessageID, receivedAt: time.Now()}
 			a.replies.Put(key, r)
 			a.latest.Put(m.ChatID, r)
 		}
@@ -308,101 +302,6 @@ func replyPath(chat string) (string, error) {
 		return "/dms/" + id + "/messages", nil
 	}
 	return "", platforms.PublicConnectionError("Invalid QQ Bot conversation type.")
-}
-
-func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]string) error {
-	path, err := replyPath(chat)
-	if err != nil {
-		return err
-	}
-	var r *reply
-	if id := meta["messageID"]; id != "" {
-		r = a.replies.Get(chat + "\x00" + id)
-		if r == nil {
-			return platforms.PublicConnectionError("QQ Bot reply context expired.")
-		}
-	} else {
-		r = a.latest.Get(chat)
-	}
-	v2 := strings.HasPrefix(path, "/v2/")
-	nativeMarkdown := v2 && a.cfg.MarkdownSupport
-	tryMarkdown := nativeMarkdown
-	var chunks []string
-	if nativeMarkdown {
-		chunks = platforms.SplitMarkdownText(a.Platform(), text)
-	} else {
-		chunks = platforms.SplitPlatformText(a.Platform(), platforms.StripMarkdown(text, false))
-	}
-	var sendPlain func(string) error
-	sendPlain = func(chunk string) error {
-		err := a.deliver(ctx, path, replyPayload(chunk, r, v2))
-		var rejection *platforms.PlatformResponseError
-		if !errors.As(err, &rejection) {
-			return err
-		}
-		if isLinkRejection(rejection) {
-			defanged := defangLinks(chunk)
-			if defanged != chunk {
-				logging.Warn("qqbot_message_link_rejected", "chat_id", chat, "http_status", int(rejection.Status),
-					"provider_code", rejection.Code, "provider_message", rejection.BodySnippet)
-				chunk = defanged
-				err = a.deliver(ctx, path, replyPayload(chunk, r, v2))
-				if !errors.As(err, &rejection) {
-					return err
-				}
-			}
-		}
-		if isLengthRejection(rejection) {
-			return retryShorterMessage(chat, chunk, false, rejection, sendPlain)
-		}
-		return err
-	}
-	var sendChunk func(string) error
-	sendChunk = func(chunk string) error {
-		if tryMarkdown {
-			payload := replyPayload(chunk, r, true)
-			delete(payload, "content")
-			payload["msg_type"] = 2
-			payload["markdown"] = map[string]string{"content": chunk}
-			err := a.deliver(ctx, path, payload)
-			var rejected *platforms.PlatformResponseError
-			if !errors.As(err, &rejected) {
-				return err
-			}
-			if isLengthRejection(rejected) {
-				return retryShorterMessage(chat, chunk, true, rejected, sendChunk)
-			}
-			if !canFallbackToText(rejected.Status) {
-				return err
-			}
-			// The provider explicitly rejected Markdown. Use text for the
-			// rest of this reply as well.
-			tryMarkdown = false
-		}
-		if nativeMarkdown {
-			chunk = platforms.StripMarkdown(chunk, false)
-			if chunk == "" {
-				return nil
-			}
-		}
-		return sendPlain(chunk)
-	}
-	return platforms.SendTextChunks(chunks, sendChunk)
-}
-
-func retryShorterMessage(chat, chunk string, markdown bool, rejection *platforms.PlatformResponseError, send func(string) error) error {
-	const minSplitRunes = 200
-	size := utf8.RuneCountInString(chunk)
-	if size <= minSplitRunes {
-		return rejection
-	}
-	left, right := platforms.BisectMessageText(chunk, markdown)
-	if left == "" || right == "" || utf8.RuneCountInString(left) >= size || utf8.RuneCountInString(right) >= size {
-		return rejection
-	}
-	logging.Warn("qqbot_message_length_rejected", "chat_id", chat, "http_status", int(rejection.Status),
-		"provider_code", rejection.Code, "provider_message", rejection.BodySnippet, "runes", size)
-	return platforms.SendTextChunks([]string{left, right}, send)
 }
 
 func canFallbackToText(status platforms.PlatformHTTPError) bool {

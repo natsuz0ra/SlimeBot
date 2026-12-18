@@ -11,6 +11,25 @@ const (
 
 type clientSurfaceContextKey struct{}
 type messagingPlatformContextKey struct{}
+type replyPolicyContextKey struct{}
+
+// ReplyPolicy describes the destination's configured budget, not a live balance.
+type ReplyPolicy struct {
+	PassiveLimit          int
+	ProactiveContinuation bool
+}
+
+func WithReplyPolicy(ctx context.Context, policy ReplyPolicy) context.Context {
+	return context.WithValue(ctx, replyPolicyContextKey{}, policy)
+}
+
+func ReplyPolicyFromContext(ctx context.Context) ReplyPolicy {
+	if ctx == nil {
+		return ReplyPolicy{}
+	}
+	policy, _ := ctx.Value(replyPolicyContextKey{}).(ReplyPolicy)
+	return policy
+}
 
 func WithClientSurface(ctx context.Context, surface string) context.Context {
 	if ctx == nil {

@@ -32,6 +32,6 @@ description: Diagnose and operate SlimeBot itself, including process modes, loca
 | 运行目录、SQLite 表、字段、索引、状态值和检查 SQL | `references/storage-schema.md` |
 | 消息持久化、模型上下文、平台会话和定时投递的数据流 | `references/data-flows.md` |
 | 从 Hermes Agent 或其他工具导入聊天、记忆和技能 | `references/migration-import.md` |
-| 定时任务参数、投递目标、记忆、技能和服务排查 | `references/conversational-ops.md` |
+| QQ Bot 回复额度与主动续发、定时任务参数、投递目标、记忆、技能和服务排查 | `references/conversational-ops.md` |
 
 日常配置用应用支持的工具和设置。导入前核对实际数据库位置，停止占用进程并备份。诊断时保留报错和必要字段，避免输出访问令牌、完整配置和对话内容。完成后通过用户原来的入口验证结果。

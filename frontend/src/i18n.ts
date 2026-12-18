@@ -1956,6 +1956,9 @@ const messages = {
         domains: "Separate domain names with commas or new lines."
       },
       platformField: {
+        qqbot: {
+          allowProactiveContinuation: "Allow proactive continuation of long replies"
+        },
         dingtalk: {
           webhookUrl: "Fallback Webhook URL"
         },
@@ -1979,6 +1982,9 @@ const messages = {
         }
       },
       platformHelp: {
+        qqbot: {
+          allowProactiveContinuation: "On by default. When the passive reply quota runs out, send the rest of the final answer to the same direct or group chat, subject to QQ permissions and rate limits."
+        },
         whatsapp_cloud: {
           appSecret: "Required to verify incoming Webhook signatures.",
           verifyToken: "Used for the Webhook verification handshake."

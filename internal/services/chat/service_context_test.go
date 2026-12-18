@@ -878,8 +878,38 @@ func TestResponseStyleUsesOnlyRuntimeLayer(t *testing.T) {
 			continue
 		}
 		for _, hint := range []string{"cannot see live tool calls", "one-line progress updates", "For simple single-step tasks, reply directly"} {
-			if strings.Contains(msgs[1].Content, hint) != (tc.surface == constants.ClientSurfaceMessaging) {
+			want := tc.surface == constants.ClientSurfaceMessaging && (tc.platform != "qqbot" || hint != "one-line progress updates")
+			if strings.Contains(msgs[1].Content, hint) != want {
 				t.Errorf("surface %q platform %q has incorrect progress guidance for %q", tc.surface, tc.platform, hint)
+			}
+		}
+	}
+}
+
+func TestQQReplyPolicyInRuntimeAndRebuiltPrefix(t *testing.T) {
+	svc := NewChatService(newTestRepo(t), nil, nil, nil, nil)
+	ctx := constants.WithClientSurface(t.Context(), constants.ClientSurfaceMessaging)
+	ctx = constants.WithMessagingPlatform(ctx, "qqbot")
+	for _, tc := range []struct {
+		limit int
+		on    bool
+		want  string
+	}{{4, true, "is enabled"}, {5, false, "is disabled"}, {0, false, ""}} {
+		turn := constants.WithReplyPolicy(ctx, constants.ReplyPolicy{PassiveLimit: tc.limit, ProactiveContinuation: tc.on})
+		prefix, opts, err := svc.sessionContextPrefix(turn, "qq-style", domain.ContextHead{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rebuilt, err := opts.Rebuild(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, messages := range [][]llmsvc.ChatMessage{prefix, rebuilt} {
+			style := messages[1].Content
+			if !strings.Contains(style, "at most one short progress update") || strings.Contains(style, "between major phases") ||
+				strings.Contains(style, "Proactive continuation") != (tc.limit > 0) ||
+				tc.limit > 0 && (!strings.Contains(style, fmt.Sprintf("%d passive replies", tc.limit)) || !strings.Contains(style, "Proactive continuation "+tc.want)) {
+				t.Fatalf("incorrect QQ delivery guidance: %s", style)
 			}
 		}
 	}

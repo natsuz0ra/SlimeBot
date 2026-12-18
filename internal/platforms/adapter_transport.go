@@ -551,13 +551,18 @@ func (e partialTextDelivery) Unwrap() error { return e.error }
 func SendTextChunks(chunks []string, send func(string) error) error {
 	for i, chunk := range chunks {
 		if err := send(chunk); err != nil {
-			if i != 0 {
-				return partialTextDelivery{err}
-			}
-			return err
+			return TextDeliveryResult(i, err)
 		}
 	}
 	return nil
+}
+
+// TextDeliveryResult preserves partial delivery when adapters split dynamically.
+func TextDeliveryResult(sent int, err error) error {
+	if sent > 0 && err != nil {
+		return partialTextDelivery{err}
+	}
+	return err
 }
 
 // outboundTextChunks leaves formatting and chunking to the platform adapter

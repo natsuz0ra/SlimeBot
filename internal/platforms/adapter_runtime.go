@@ -182,7 +182,8 @@ func (a *AdapterRuntime) dispatch(message InboundMessage, sender ContextualSende
 		}
 		if err := a.Deps.Dispatcher.HandleInboundPrepared(ctx, message, sender, prepare); err != nil {
 			message.LogDispatchError(err)
-			if ctx.Err() == nil {
+			var handled interface{ SuppressDispatchNotice() }
+			if ctx.Err() == nil && !errors.As(err, &handled) {
 				a.notice(ctx, message, sender, a.Deps.Dispatcher.FormatDispatchError(ctx, err))
 			}
 		}

@@ -205,12 +205,11 @@ function togglePlatformSessions(platform: string) {
           type="button" class="workspace-group flex h-9 w-full items-center gap-1.5 rounded-lg px-2 text-left text-sm font-semibold cursor-pointer"
           :aria-expanded="!pinnedCollapsed" @click="pinnedCollapsed = !pinnedCollapsed"
         >
-          <ChevronDown :size="13" :stroke-width="1.75" :class="pinnedCollapsed ? '-rotate-90' : ''" aria-hidden="true" />
           <Pin :size="14" :stroke-width="1.75" aria-hidden="true" />
           {{ t('sessionPinned') }} <span class="sb-text-muted ml-1 text-xs">{{ sidebarGroups.pinnedSessions.length }}</span>
         </button>
         <div class="desktop-accordion" :data-collapsed="pinnedCollapsed" :inert="pinnedCollapsed">
-          <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
+          <div class="workspace-session-list ml-3.5 mt-0.5 space-y-0.5 border-l pl-2">
           <SidebarSessionRow
             v-for="item in sidebarGroups.pinnedSessions" :key="item.id" :item="item" :active="item.id === currentSessionId" :has-draft="hasDraft(item.id)"
             @pick="emit('pickSession', item.id)" @menu="emit('toggleSessionMenu', item.id, $event)"
@@ -227,7 +226,6 @@ function togglePlatformSessions(platform: string) {
             :aria-expanded="isGroupExpanded(group.path)"
             @click="toggleGroup(group.path)"
           >
-            <ChevronDown :size="13" :stroke-width="1.75" class="flex-shrink-0 transition-transform duration-150" :class="!isGroupExpanded(group.path) ? '-rotate-90' : ''" aria-hidden="true" />
             <Folder :size="18" :stroke-width="1.75" class="flex-shrink-0" aria-hidden="true" />
             <span class="min-w-0 truncate">{{ group.name }}</span>
           </button>
@@ -241,7 +239,7 @@ function togglePlatformSessions(platform: string) {
           ><SquarePen :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
         </div>
         <div class="desktop-accordion" :data-collapsed="!isGroupExpanded(group.path)" :inert="!isGroupExpanded(group.path)">
-          <div class="workspace-session-list ml-7 mt-0.5 space-y-0.5 border-l pl-2">
+          <div class="workspace-session-list ml-3.5 mt-0.5 space-y-0.5 border-l pl-2">
           <SidebarSessionRow
             v-for="item in visibleSessions(group)" :key="item.id" :item="item" :active="item.id === currentSessionId" :has-draft="hasDraft(item.id)"
             @pick="emit('pickSession', item.id)" @menu="emit('toggleSessionMenu', item.id, $event)"

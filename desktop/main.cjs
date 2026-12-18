@@ -4,6 +4,7 @@ const { createBrowserHost, createBrowserSession } = require('./browser.cjs')
 const { startBrowserBridge, isSessionId } = require('./browser-bridge.cjs')
 const { registerSpeech } = require('./speech.cjs')
 const { connectLocalHost } = require('./host-client.cjs')
+const { createBackendDiagnostics, backendFailureDetail } = require('./backend-diagnostics.cjs')
 const { inspectMacCLI, installMacCLI, readMacLoginPath, uninstallMacCLI, repairStaleMacCLI } = require('./mac-cli.cjs')
 const { createMacUpdater, installAndRestart } = require('./mac-updater.cjs')
 const { spawn } = require('node:child_process')
@@ -163,9 +164,14 @@ async function startBackend() {
   const rendererPath = app.isPackaged
     ? path.join(process.resourcesPath, 'renderer')
     : path.resolve(__dirname, '../web/dist')
+  const executable = backendExecutable()
+  const diagnostics = process.platform === 'win32' ? createBackendDiagnostics({
+    executable, version: app.getVersion(), logPath: path.join(app.getPath('userData'), 'backend-diagnostics.log'),
+  }) : undefined
   try {
     const connection = await connectLocalHost({
-      executable: backendExecutable(),
+      executable,
+      diagnostics,
       browser: browserBridge.config,
       rendererPath: app.isPackaged || existsSync(path.join(rendererPath, 'index.html')) ? rendererPath : undefined,
       userHome: app.getPath('home'),
@@ -173,12 +179,12 @@ async function startBackend() {
       signal: startup.signal,
       async onLost(error) {
         if (backend !== connection || quitting) return
-        await stopBackend()
+        await stopBackend('connection-lost')
         void recover(error)
       },
     })
     if (startup.signal.aborted) {
-      await connection.detach()
+      await connection.detach('startup-cancelled')
       throw startup.signal.reason
     }
     backend = connection
@@ -190,14 +196,14 @@ async function startBackend() {
   }
 }
 
-async function stopBackend(shutdown = false) {
+async function stopBackend(reason = 'desktop-quit') {
   backendStartup?.abort()
   const connection = backend
   backend = undefined
   backendOrigin = ''
   backendToken = ''
-  await connection?.detach()
-  if (shutdown) await connection?.shutdown()
+  await connection?.detach(reason)
+  if (reason === 'update') await connection?.shutdown()
 }
 
 async function recover(error) {
@@ -205,7 +211,7 @@ async function recover(error) {
   window?.hide()
   const result = await dialog.showMessageBox({
     type: 'error', title: 'SlimeBot', message: label('桌面服务已停止', 'Desktop service stopped'),
-    detail: error.message,
+    detail: backendFailureDetail(error, label),
     buttons: [label('重试', 'Retry'), label('退出', 'Quit')],
     defaultId: 0, cancelId: 1,
   })
@@ -362,7 +368,7 @@ async function startRenderer() {
       rendererOrigin = devServer.resolvedUrls.local[0].replace(/\/$/, '')
       return rendererOrigin
     } catch (error) {
-      await stopBackend()
+      await stopBackend('renderer-failed')
       throw error
     }
   }
@@ -861,7 +867,7 @@ function registerUpdates() {
       quitting = true
       try {
         sendAppLifecycle('desktop:app-closing')
-        await stopBackend(true)
+        await stopBackend('update')
         browserHost?.dispose()
         browserBridge?.close()
         browserBridge = undefined

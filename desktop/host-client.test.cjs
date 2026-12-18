@@ -1,12 +1,13 @@
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { mkdtemp, rm, writeFile } = require('node:fs/promises')
+const { mkdtemp, readFile, rm, unlink, writeFile } = require('node:fs/promises')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 const { test } = require('node:test')
 const { setTimeout: delay } = require('node:timers/promises')
 const { connectLocalHost, discoverLocalHost } = require('./host-client.cjs')
+const { createBackendDiagnostics } = require('./backend-diagnostics.cjs')
 
 const browser = { port: 32123, token: 'ab'.repeat(32) }
 
@@ -25,7 +26,7 @@ async function fixture(t, managed) {
     const body = raw ? JSON.parse(raw) : undefined
     requests.push({ method: req.method, url: req.url, headers: req.headers, body })
     if (req.url === '/api/daemon/status' && req.headers['x-cli-token'] === state.token) {
-      res.end(JSON.stringify({ status: 'ok', pid: state.pid, dbPath: state.dbPath }))
+      res.end(JSON.stringify({ status: 'ok', pid: state.pid, dbPath: state.dbPath, version: 'v2.4.3' }))
       return
     }
     if (req.headers.authorization !== `Bearer ${state.desktopToken}`) {
@@ -164,4 +165,79 @@ test('Desktop update leaves an explicit daemon running', async t => {
   await connection.shutdown()
   assert.equal(f.requests.some(req => req.url === '/api/host/shutdown'), false)
   assert.equal((await discoverLocalHost(f.home)).pid, process.pid)
+})
+
+test('Windows diagnostics report a missing backend before attempting to spawn', async t => {
+  const f = await fixture(t, true)
+  const executable = path.join(f.home, 'slimebot.exe')
+  const logPath = path.join(f.home, 'backend-diagnostics.log')
+  const diagnostics = createBackendDiagnostics({ executable, logPath, version: '2.4.3' })
+  await assert.rejects(connectLocalHost({
+    executable, diagnostics, env: { SLIMEBOT_HOME: f.home }, browser,
+    spawnProcess: () => assert.fail('spawned a missing backend'),
+  }), { backendFailure: 'missing', message: /quarantine records/ })
+  const entries = (await readFile(logPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(entries.map(entry => [entry.event, entry.executable, entry.version]), [
+    ['starting', 'missing', '2.4.3'],
+    ['startup-failed', 'missing', '2.4.3'],
+  ])
+  assert.ok(entries.every(entry => Number.isFinite(Date.parse(entry.time))))
+})
+
+test('Windows diagnostics distinguish a failed listen from permission denial and keep paths out of logs', async t => {
+  const f = await fixture(t, true)
+  const executable = path.join(f.home, 'slimebot.exe')
+  const logPath = path.join(f.home, 'backend-diagnostics.log')
+  const diagnostics = createBackendDiagnostics({ executable, logPath, version: '2.4.3' })
+  await writeFile(executable, 'fixture')
+  for (const [kind, event, args] of [
+    ['listen', 'exit', [73, null]],
+    ['permission', 'error', [Object.assign(new Error(executable), { code: 'EACCES' })]],
+  ]) {
+    await assert.rejects(connectLocalHost({
+      executable, diagnostics, env: { SLIMEBOT_HOME: f.home }, browser, startupMs: 400,
+      spawnProcess() {
+        const child = new EventEmitter()
+        child.unref = () => {}
+        setImmediate(() => child.emit(event, ...args))
+        return child
+      },
+    }), { backendFailure: kind })
+  }
+  const log = await readFile(logPath, 'utf8')
+  assert.match(log, /"exitCode":73/)
+  assert.match(log, /"reason":"permission"/)
+  assert.equal(log.includes('slimebot.exe'), false)
+})
+
+test('Windows diagnostics identify a disappeared backend after an unexpected exit and mark update shutdown as expected', async t => {
+  for (const reason of ['unexpected', 'update']) {
+    const f = await fixture(t, true)
+    const executable = path.join(f.home, 'slimebot.exe')
+    const logPath = path.join(f.home, 'backend-diagnostics.log')
+    const diagnostics = createBackendDiagnostics({ executable, logPath, version: '2.4.3' })
+    await writeFile(executable, 'fixture')
+    const child = new EventEmitter()
+    child.pid = f.state.pid
+    child.unref = () => {}
+    const losses = []
+    const connection = await connectLocalHost({
+      executable, diagnostics, env: { SLIMEBOT_HOME: f.home }, browser, onLost: error => losses.push(error),
+      spawnProcess() {
+        void f.publish()
+        return child
+      },
+    })
+    t.after(() => connection.detach())
+    if (reason === 'update') await connection.detach('update')
+    await unlink(executable)
+    child.emit('exit', reason === 'update' ? 0 : 42, null)
+    const entries = (await readFile(logPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    const exit = entries.find(entry => entry.event === 'exited')
+    assert.equal(exit.executable, 'missing')
+    assert.equal(exit.version, 'v2.4.3')
+    assert.equal(exit.reason, reason)
+    assert.equal(exit.exitCode, reason === 'update' ? 0 : 42)
+    assert.deepEqual(losses.map(error => error.backendFailure), reason === 'update' ? [] : ['missing'])
+  }
 })

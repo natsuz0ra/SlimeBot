@@ -76,7 +76,7 @@ async function discoverLocalHost(homeDir, { dbPath, signal } = {}) {
           state.token.toLowerCase() === state.desktopToken.toLowerCase()) continue
       const status = await request(origin, '/api/daemon/status', { headers: { 'X-CLI-Token': state.token }, signal })
       if (status?.status === 'ok' && status.pid === state.pid && status.dbPath === state.dbPath) {
-        return { ...state, origin, managed: file === 'host.json' && state.managed === true }
+        return { ...state, origin, version: status.version, managed: file === 'host.json' && state.managed === true }
       }
     } catch (error) {
       if (signal?.aborted || accessDenied(error)) throw error
@@ -148,7 +148,7 @@ async function attachLocalHost(state, { browser, rendererPath, signal, onLost, h
 async function connectLocalHost({
   executable, browser, rendererPath, onLost,
   userHome = os.homedir(), cwd = userHome, env = process.env, startupMs = 30_000,
-  heartbeatMs = 5_000, signal, spawnProcess = spawn,
+  heartbeatMs = 5_000, signal, spawnProcess = spawn, diagnostics,
 }) {
   // The desktop used to spawn in the user's home. Keep relative settings and
   // discovery shared with the CLI even when the process starts in userData.
@@ -166,33 +166,81 @@ async function connectLocalHost({
   let child
   let lastError
   let nextSpawnAt = 0
+  let startupExitCode
+  let attachedExitCode
+  let attachedPID
+  let detachReason
+  let lost = false
+  const reportLost = error => {
+    if (lost || detachReason) return
+    lost = true
+    const state = diagnostics?.record('connection-lost', { exitCode: attachedExitCode })
+    onLost?.(diagnostics?.failure({ state, exitCode: attachedExitCode, code: 'connection-lost' }) ?? error)
+  }
+  diagnostics?.record('starting')
   try {
     while (!startup.aborted) {
-      if (lastError && accessDenied(lastError)) throw lastError
+      if (lastError && accessDenied(lastError)) throw diagnostics?.failure(lastError) ?? lastError
       const state = await discoverLocalHost(homeDir, { dbPath, signal: startup })
       if (state) {
         try {
-          return await attachLocalHost(state, { browser, rendererPath, signal: startup, onLost, heartbeatMs })
+          const connection = await attachLocalHost(state, { browser, rendererPath, signal: startup, onLost: reportLost, heartbeatMs })
+          attachedPID = state.pid
+          diagnostics?.record('attached', { backendVersion: state.version })
+          return {
+            ...connection,
+            detach(reason = 'desktop-quit') {
+              if (!detachReason) diagnostics?.record('detached', { reason })
+              detachReason = reason
+              return connection.detach()
+            },
+          }
         } catch (error) {
           lastError = error
         }
       } else if (!child && Date.now() >= nextSpawnAt && !startup.aborted) {
+        const state = diagnostics?.fileState()
+        if (state === 'missing' || state === 'invalid' || state === 'permission') {
+          diagnostics.record('startup-failed', { reason: state })
+          throw diagnostics.failure({ state })
+        }
         nextSpawnAt = Date.now() + 1000
-        child = spawnProcess(executable, ['local-host'], { cwd, env: childEnv, detached: true, windowsHide: true, stdio: 'ignore' })
+        const processHandle = spawnProcess(executable, ['local-host'], { cwd, env: childEnv, detached: true, windowsHide: true, stdio: 'ignore' })
+        child = processHandle
         child.once('error', error => {
-          lastError = error
-          child = undefined
+          diagnostics?.record('spawn-failed', { reason: accessDenied(error) ? 'permission' : 'spawn' })
+          if (child === processHandle) {
+            lastError = error
+            child = undefined
+          }
         })
-        child.once('exit', code => {
-          if (code) lastError = new Error(`Local host exited with status ${code}`)
-          child = undefined
+        child.once('exit', (code, signal) => {
+          if (child === processHandle) {
+            startupExitCode = code
+            if (code) lastError = new Error(`Local host exited with status ${code}`)
+            child = undefined
+          }
+          diagnostics?.record('exited', { reason: detachReason ?? 'unexpected', exitCode: code, signal })
+          if (diagnostics && attachedPID && attachedPID === processHandle.pid) {
+            attachedExitCode = code
+            reportLost()
+          }
         })
         child.unref()
       }
       await delay(150, undefined, { signal: startup })
     }
   } catch (error) {
-    if (signal?.aborted || !deadline.aborted) throw error
+    if (signal?.aborted) throw error
+    if (!deadline.aborted) {
+      if (!diagnostics || error.backendFailure) throw error
+      diagnostics.record('startup-failed', { reason: accessDenied(error) ? 'permission' : 'startup' })
+      throw diagnostics.failure(error)
+    }
+  }
+  if (diagnostics) {
+    diagnostics.record('startup-failed', { reason: 'timeout', exitCode: startupExitCode })
+    throw diagnostics.failure({ exitCode: startupExitCode })
   }
   throw new Error(`Local host startup timed out${lastError ? `: ${lastError.message}` : ''}`)
 }

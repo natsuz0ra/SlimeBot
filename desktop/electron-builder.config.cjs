@@ -13,7 +13,7 @@ module.exports = {
   files: ['main.cjs', 'preload.cjs', 'host-client.cjs', 'browser.cjs', 'browser-automation.cjs', 'browser-bridge.cjs',
     'mac-cli.cjs', 'mac-updater.cjs',
     'speech.cjs', 'speech-audio.cjs', 'speech-catalog.json', 'speech-engine.cjs', 'speech-models.cjs', 'speech-worker.cjs',
-    'package.json', 'resources/icon.png', 'resources/tray.png', 'resources/trayTemplate.png', 'resources/trayTemplate@2x.png', 'resources/tray-*.png'],
+    'backend-diagnostics.cjs', 'package.json', 'resources/icon.png', 'resources/tray.png', 'resources/trayTemplate.png', 'resources/trayTemplate@2x.png', 'resources/tray-*.png'],
   asarUnpack: ['speech-worker.cjs', 'speech-audio.cjs', 'node_modules/transcribe-cpp/**', 'node_modules/@transcribe-cpp/**',
     'node_modules/koffi/**', 'node_modules/@koromix/**'],
   extraResources: [

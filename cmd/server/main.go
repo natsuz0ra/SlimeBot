@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 
@@ -109,9 +110,16 @@ func runLocalHost() error {
 	err := app.RunLocalHostFromEnv()
 	if err != nil {
 		logging.Error("local_host_failed", "err", err)
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "listen" {
+			return cliapp.ExitError{Code: exitLocalHostListen}
+		}
 	}
 	return err
 }
+
+// The desktop host client uses this status to distinguish listen failures.
+const exitLocalHostListen = 73
 
 func runService(args []string, stdout io.Writer) error {
 	return servicecontrol.RunCommand(args, stdout, runDaemon)

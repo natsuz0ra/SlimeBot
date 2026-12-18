@@ -22,6 +22,7 @@ interface Window {
     chooseWorkingDirectory: (currentPath?: string) => Promise<string>
     notify?: (body: string) => Promise<boolean>
     writeClipboard?: (text: string) => Promise<void>
+    paste?: () => Promise<void>
     browser?: import('@/types/desktopBrowser').DesktopBrowser
     speech?: import('@/types/desktopSpeech').DesktopSpeech
     getCloseBehavior?: () => Promise<DesktopCloseBehavior>

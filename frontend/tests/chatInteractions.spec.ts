@@ -239,6 +239,27 @@ it('cuts, copies, pastes and selects all using the captured composer range', asy
   expect(document.querySelector('.app-context-menu')).toBeNull()
 })
 
+it('restores the menu selection and uses native desktop paste without browser clipboard access', async () => {
+  const { editor } = await mountComposer()
+  const paste = vi.fn(async () => ({ focus: document.activeElement, selection: document.getSelection()?.toString() }))
+  vi.stubGlobal('slimebotDesktop', { paste })
+  try {
+    editor.focus()
+    select(firstTextNode(editor), 0, firstTextNode(editor), 5)
+    const menu = await openMenu(editor)
+    select(firstTextNode(editor), 6, firstTextNode(editor), 12)
+    getButton(menu, 'Paste')!.click()
+    expect(paste).toHaveBeenCalledTimes(1)
+    const result = await paste.mock.results[0].value
+    expect(result.focus).toBe(editor)
+    expect(result.selection).toBe('first')
+    expect(clipboard.readText).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('preserves the composer on clipboard errors, ignores stale paste and closes on Escape or outside clicks', async () => {
   const { model, editor, sessionId } = await mountComposer()
   select(firstTextNode(editor), 0, firstTextNode(editor), 5)

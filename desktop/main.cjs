@@ -643,6 +643,11 @@ function registerSecurity() {
     verifySender(event)
     clipboard.writeText(String(text ?? ''))
   })
+  ipcMain.handle('desktop:paste', event => {
+    verifySender(event)
+    if (event.sender.focusedFrame !== event.senderFrame) throw new Error('Main frame is not focused')
+    event.sender.paste()
+  })
   const webSession = session.defaultSession
   webSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const trusted = Boolean(

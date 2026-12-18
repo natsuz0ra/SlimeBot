@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
   chooseWorkingDirectory: currentPath => ipcRenderer.invoke('desktop:choose-working-directory', currentPath),
   notify: body => ipcRenderer.invoke('desktop:notify', { body }),
   writeClipboard: text => ipcRenderer.invoke('desktop:write-clipboard', text),
+  paste: () => ipcRenderer.invoke('desktop:paste'),
   browser: Object.freeze({
     state: id => ipcRenderer.invoke('desktop:browser-state', id),
     setBounds: (id, bounds) => ipcRenderer.invoke('desktop:browser-bounds', id, bounds),

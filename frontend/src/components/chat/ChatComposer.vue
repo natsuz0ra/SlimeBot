@@ -701,9 +701,10 @@ const editorMenuItems = computed<AppContextMenuItem[]>(() => {
   if (!menu || !ed) return []
   const { from, to, value, selectedText, sessionId } = menu
   const hasSelection = from !== to
+  const isCurrentDraft = () => props.sessionId === sessionId && editor.value === ed && currentEditorMarkdown() === value
   const replaceSelection = (text: string) => {
     // A pending clipboard permission prompt can outlive the draft it was opened from.
-    if (props.sessionId !== sessionId || editor.value !== ed || currentEditorMarkdown() !== value) return
+    if (!isCurrentDraft()) return
     ed.view.dom.focus()
     if (text === '') {
       ed.chain().deleteRange({ from, to }).setTextSelection(from).run()
@@ -729,6 +730,13 @@ const editorMenuItems = computed<AppContextMenuItem[]>(() => {
       id: 'paste', label: t('contextMenuPaste'), icon: ClipboardPaste, shortcut: shortcutPrefix + 'V',
       action: async () => {
         try {
+          if (window.slimebotDesktop?.paste) {
+            if (!isCurrentDraft()) return
+            ed.commands.setTextSelection({ from, to })
+            ed.view.focus()
+            await window.slimebotDesktop.paste()
+            return
+          }
           const text = await navigator.clipboard.readText()
           if (text) replaceSelection(text)
         } catch {

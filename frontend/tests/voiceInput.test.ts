@@ -140,6 +140,7 @@ test('desktop grants media permission to the trusted renderer for audio capture 
   assert.equal(request('media', { mediaTypes: ['audio'] }, { ...webContents }), false)
   assert.equal(request('geolocation', {}), false)
   assert.equal(request('clipboard-write', {}), true)
+  assert.equal(request('clipboard-read', {}), false)
   assert.equal(request('media', { isMainFrame: false, mediaTypes: ['audio'] }), false)
   assert.equal(request('clipboard-write', { isMainFrame: false }), false)
 })

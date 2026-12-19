@@ -5,7 +5,7 @@ import { inspectionState, launcherShortcuts, resolveLauncherShortcut, resolveWor
 
 test('restoring a macOS workspace and refocusing after denial wait for an explicit retry', () => {
   const access = workspaceAccess('darwin')
-  for (const path of ['/Users/test', '/Users/test/Desktop', '/Users/test/Documents/app', '/Users/test/downloads/', '/Volumes/external', '/Users/test/Library/Mobile Documents/app']) {
+  for (const path of ['/', '/Users', '/Users/test', '/Users/test/Desktop', '/Users/test/Documents/app', '/Users/test/downloads/', '/Volumes/external', '/Network/Share', '/Users/test/Library/Mobile Documents/app', '/System/Volumes/Data/Users/test/Downloads/demo', '/Users/test//./Library/CloudStorage/demo', '/Users/test/projects/..']) {
     assert.equal(access.canRefresh(path), false, path)
     assert.equal(workspaceAccess('linux').canRefresh(path), true)
     access.allow(path)
@@ -16,8 +16,21 @@ test('restoring a macOS workspace and refocusing after denial wait for an explic
   access.deny(path)
   assert.equal(access.canRefresh(path), false)
   assert.equal(access.canRefresh('/Users/test/src'), true)
+  assert.equal(access.canRefresh('/Users/test/src/Documents/app'), true)
   access.allow(path)
   assert.equal(access.canRefresh(path), true)
+})
+
+test('macOS reuses a workspace access result for equivalent paths during the window lifetime', () => {
+  const access = workspaceAccess('darwin')
+  const path = '/Users/test/Documents/app'
+  const alias = '/System/Volumes/Data/Users/test//Documents/./app/'
+  assert.equal(access.canRefresh(alias), false)
+  access.allow(path)
+  assert.equal(access.canRefresh(alias), true)
+  access.deny(alias)
+  assert.equal(access.canRefresh(path), false)
+  assert.equal(workspaceAccess('darwin').canRefresh(path), false)
 })
 
 test('the inspector replaces the rail and widening temporarily collapses the left sidebar', () => {

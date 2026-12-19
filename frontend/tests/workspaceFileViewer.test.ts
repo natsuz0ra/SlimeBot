@@ -106,3 +106,11 @@ test('the workspace file viewer owns the full pane and exposes only the requeste
   assert.doesNotMatch(source, /\stitle\s*=/)
   assert.doesNotMatch(source, /workspaceShowFileExplorer|PanelLeftOpen|FolderTree/)
 })
+
+test('macOS linked-file previews avoid reading the rest of the workspace', () => {
+  const source = readFileSync(new URL('../src/components/chat/WorkspaceDrawer.vue', import.meta.url), 'utf8')
+  assert.match(source, /deferLinkedFileTree = computed\(\(\) => desktop\?\.platform === 'darwin' && Boolean\(props\.requestedFile\)\)/)
+  assert.match(source, /if \(props\.tab === 'files' && !deferLinkedFileTree\.value\) void loadFolder\(''\)/)
+  assert.match(source, /void selectFile\(requested\.path, requested\)\s+if \(deferLinkedFileTree\.value/)
+  assert.match(source, /function closeFileView\(\)[\s\S]*?void loadFolder\(''\)/)
+})

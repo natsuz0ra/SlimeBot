@@ -44,9 +44,9 @@ module.exports = {
     artifactName: 'SlimeBot-${version}-macos-${arch}.${ext}',
     hardenedRuntime: true,
     extendInfo: {
-      NSDesktopFolderUsageDescription: 'SlimeBot needs access to read and edit project files you choose on your Desktop.',
-      NSDocumentsFolderUsageDescription: 'SlimeBot needs access to read and edit project files you choose in Documents.',
-      NSDownloadsFolderUsageDescription: 'SlimeBot needs access to open downloads you attach or select as project files.',
+      NSDesktopFolderUsageDescription: 'Allow SlimeBot to access Desktop files for tasks you request, including through messaging platforms.',
+      NSDocumentsFolderUsageDescription: 'Allow SlimeBot to access Documents for tasks you request, including through messaging platforms.',
+      NSDownloadsFolderUsageDescription: 'Allow SlimeBot to access Downloads for tasks you request, including through messaging platforms.',
       NSRemovableVolumesUsageDescription: 'SlimeBot needs access to work with projects you choose on external drives.',
       NSMicrophoneUsageDescription: 'SlimeBot uses the microphone to transcribe voice input into the chat composer.',
     },

@@ -129,32 +129,43 @@ func RunHelper(ctx context.Context, opts HelperOptions) error {
 	}
 
 	writeStatus(PhaseInstalling, "Installing update package", "")
-	var apply func() error
+	stopped := false
+	stopService := func() { stopped = runServiceAction("stop") == nil }
+	var installErr error
+	var reopenMacApp bool
 	switch {
 	case install.Kind == InstallKindDesktop && runtime.GOOS == "darwin":
 		staged, err := extractMacApp(ctx, archivePath, tmpDir, target)
 		if err != nil {
 			return fail("Failed to prepare the macOS app", err)
 		}
-		apply = func() error { return installMacApp(ctx, staged, install.AppPath) }
+		reopenMacApp, installErr = installMacApp(ctx, staged, install.AppPath, stopService)
 	case install.Kind == InstallKindDesktop && runtime.GOOS == "windows" && runtime.GOARCH == "amd64":
-		apply = func() error { return installWindowsApp(ctx, archivePath, install.AppPath, opts.ParentPID) }
+		stopService()
+		installErr = installWindowsApp(ctx, archivePath, install.AppPath, opts.ParentPID)
 	default:
 		packageDir, err := extractArchive(archivePath, tmpDir)
 		if err != nil {
 			return fail("Failed to extract update package", err)
 		}
-		apply = func() error { return runInstallScript(ctx, packageDir) }
+		stopService()
+		installErr = runInstallScript(ctx, packageDir)
 	}
-	stopped := runServiceAction("stop") == nil
-	installErr := apply()
 	var restartErr error
 	if stopped || install.Kind == InstallKindCLI && installErr == nil {
 		writeStatus(PhaseRestarting, "Restarting SlimeBot service", "")
 		restartErr = runServiceAction("start")
 	}
+	var reopenErr error
+	if reopenMacApp {
+		writeStatus(PhaseRestarting, "Reopening SlimeBot", "")
+		reopenErr = openMacApp(ctx, install.AppPath)
+	}
 	if installErr != nil {
-		return fail("Failed to install update package", errors.Join(installErr, restartErr))
+		return fail("Failed to install update package", errors.Join(installErr, restartErr, reopenErr))
+	}
+	if reopenErr != nil {
+		return fail("Update installed. Reopen SlimeBot manually.", errors.Join(reopenErr, restartErr))
 	}
 	if restartErr != nil {
 		writeStatus(PhaseSucceeded, "Update installed. Restart SlimeBot manually if the service is not running.", "")

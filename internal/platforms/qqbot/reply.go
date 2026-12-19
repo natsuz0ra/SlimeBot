@@ -143,6 +143,11 @@ func (a *adapter) route(chat string, meta map[string]string, turn bool) (replyRo
 		return replyRoute{}, err
 	}
 	route := replyRoute{path: path, v2: strings.HasPrefix(path, "/v2/")}
+	// Scheduled deliveries have their own target and must not inherit a
+	// passive reply's lifetime or consume its remaining slots.
+	if !turn && route.v2 && meta[platforms.ProactiveMetadataKey] == "true" {
+		return route, nil
+	}
 	if id := meta["messageID"]; id != "" {
 		route.reference = a.replies.Get(chat + "\x00" + id)
 		if route.reference == nil {
@@ -261,7 +266,7 @@ func (a *adapter) sendReply(ctx context.Context, route replyRoute, message platf
 			}
 			remaining, err = passive.reserve(ctx, route.limit, progress, progressRetry)
 			if err != nil {
-				if !proactive || !errors.Is(err, errReplyQuota) {
+				if !proactive || !(errors.Is(err, errReplyQuota) || errors.Is(err, errReplyExpired)) {
 					return sent, err
 				}
 				// Send without a passive reference and discard any remaining narration.
@@ -322,7 +327,9 @@ func (a *adapter) sendReply(ctx context.Context, route replyRoute, message platf
 			return sent, err
 		}
 		if refusal := passiveRefusal(rejected); refusal != nil {
-			if proactive && route.limit > 0 && errors.Is(refusal, errReplyQuota) {
+			if proactive && route.limit > 0 {
+				// settle recorded the explicit quota or expiry rejection.
+				// Reserve will switch this unsent fragment to proactive delivery.
 				continue
 			}
 			return sent, refusal

@@ -906,6 +906,11 @@ func TestQQReplyPolicyInRuntimeAndRebuiltPrefix(t *testing.T) {
 		}
 		for _, messages := range [][]llmsvc.ChatMessage{prefix, rebuilt} {
 			style := messages[1].Content
+			if strings.Contains(style, "no recent incoming message") != (tc.limit > 0) ||
+				strings.Contains(style, "60 minutes") != (tc.limit > 0) ||
+				strings.Contains(style, "passive reply expires") != (tc.limit > 0 && tc.want == "is enabled") {
+				t.Fatalf("incorrect QQ expiration or scheduled delivery guidance: %s", style)
+			}
 			if !strings.Contains(style, "at most one short progress update") || strings.Contains(style, "between major phases") ||
 				strings.Contains(style, "Proactive continuation") != (tc.limit > 0) ||
 				tc.limit > 0 && (!strings.Contains(style, fmt.Sprintf("%d passive replies", tc.limit)) || !strings.Contains(style, "Proactive continuation "+tc.want)) {

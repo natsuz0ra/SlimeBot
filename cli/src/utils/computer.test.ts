@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runCliCommand, type CliCommandHandlers } from "../controllers/commands.js";
-import { runComputerCommand, type ComputerInstallState } from "./computer.js";
+import { formatComputerStatus, runComputerCommand, type ComputerInstallState } from "./computer.js";
 
 test("routes /cua subcommands through the status, install, update, and Doctor APIs", async () => {
   const calls: string[] = [];
@@ -36,4 +36,12 @@ test("routes /cua subcommands through the status, install, update, and Doctor AP
   assert.match(output[3], /v0.73.0 update in progress/);
   assert.match(output[4], /\[WARN\] screen capture\n  Grant access\./);
   assert.equal(output[5], "Usage: /cua [status [--refresh] | install | update | doctor]");
+});
+
+test("reports macOS permission setup failures as follow-up to a completed install", () => {
+  const output = formatComputerStatus({
+    installed: true, running: false,
+    install: { active: false, stage: "complete", downloadedBytes: 0, totalBytes: 0, permissionSetupError: "No desktop" },
+  });
+  assert.match(output, /Driver installed\. Run \/cua doctor/);
 });

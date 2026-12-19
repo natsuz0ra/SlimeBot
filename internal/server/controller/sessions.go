@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"path/filepath"
 	"slimebot/internal/apperrors"
@@ -170,7 +171,11 @@ func (h *HTTPController) ValidateWorkingDirectory(c WebContext) {
 	}
 	path, err := sessionsvc.ValidateWorkingDirectory(req.Path)
 	if err != nil {
-		jsonError(c, http.StatusBadRequest, err.Error())
+		if errors.Is(err, fs.ErrPermission) {
+			workspaceResult(c, nil, err)
+		} else {
+			jsonError(c, http.StatusBadRequest, err.Error())
+		}
 		return
 	}
 	c.JSON(http.StatusOK, map[string]string{"path": path, "branch": sessionsvc.WorkingDirectoryGitBranch(path)})

@@ -265,9 +265,13 @@ func TestTimeoutConsumesOneSlotAndExpiredBindingDoesNotUseLatest(t *testing.T) {
 }
 
 func TestScheduledDeliveryDoesNotUseFinalContinuationSwitch(t *testing.T) {
+	if spec, ok := platforms.LookupPlatformSpec("qqbot"); !ok || spec.ProactivePushMode != "native" {
+		t.Fatal("QQ scheduled delivery must advertise native push")
+	}
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			a, packets := replyFixture(t, fmt.Sprintf(`,"allowProactiveContinuation":%t`, enabled), nil)
+			a.bindTestReply("c2c:peer", "old", time.Now().Add(-2*replyLifetime))
 			meta := map[string]string{platforms.ProactiveMetadataKey: "true"}
 			if err := a.SendTextWithContext(t.Context(), "c2c:peer", "scheduled report", meta); err != nil {
 				t.Fatal(err)
@@ -277,6 +281,50 @@ func TestScheduledDeliveryDoesNotUseFinalContinuationSwitch(t *testing.T) {
 				t.Fatal("scheduled proactive delivery changed with the final continuation setting")
 			}
 		})
+	}
+}
+
+func TestScheduledGroupIgnoresStaleMetadataAndFreshLatest(t *testing.T) {
+	a, packets := replyFixture(t, "", nil)
+	a.bindTestReply("group:room", "fresh", time.Now())
+	meta := map[string]string{platforms.ProactiveMetadataKey: "true", "messageID": "evicted"}
+	if err := a.SendTextWithContext(t.Context(), "group:room", "report", meta); err != nil {
+		t.Fatal(err)
+	}
+	if got := packets(); len(got) != 1 || got[0].MsgID != "" || got[0].MsgSeq != 0 || got[0].path != "/v2/groups/room/messages" {
+		t.Fatalf("unexpected delivery: %+v", got)
+	}
+}
+
+func TestExpiredFinalContinuation(t *testing.T) {
+	for _, provider := range []bool{false, true} {
+		for _, enabled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("provider=%t/enabled=%t", provider, enabled), func(t *testing.T) {
+				a, packets := replyFixture(t, fmt.Sprintf(`,"allowProactiveContinuation":%t`, enabled), func(w http.ResponseWriter, _ *http.Request, part sentFragment, _ int) {
+					if part.MsgID != "" {
+						w.WriteHeader(http.StatusBadRequest)
+						fmt.Fprint(w, `{"message":"msg_id has expired"}`)
+						return
+					}
+					fmt.Fprint(w, `{"id":"sent"}`)
+				})
+				at := time.Now().Add(-replyLifetime)
+				want := 0
+				if provider {
+					at = time.Now()
+					want++
+				}
+				meta := a.bindTestReply("c2c:peer", "old", at)
+				_, err := a.SendTurnReply(t.Context(), "c2c:peer", platforms.TurnReply{Kind: platforms.TurnFinal, Text: "answer"}, meta)
+				if enabled {
+					want++
+				}
+				got := packets()
+				if (err == nil) != enabled || len(got) != want || enabled && (got[want-1].MsgID != "" || got[want-1].Content != "answer") {
+					t.Fatalf("packets=%+v err=%v", got, err)
+				}
+			})
+		}
 	}
 }
 

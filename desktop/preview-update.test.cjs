@@ -18,6 +18,7 @@ function setupDesktop(t, {
   signed = false,
   autoUpdate = false,
   isPackaged = true,
+  singleInstance = false,
   platform = 'win32',
   backendConnection,
   macUpdater,
@@ -41,6 +42,7 @@ function setupDesktop(t, {
   const scheduleTimeout = t.mock.fn()
   const hideWindow = t.mock.fn()
   const loadURL = t.mock.fn()
+  const appQuit = t.mock.fn()
   const exit = t.mock.fn()
   const installMacUpdate = t.mock.fn(async () => {})
   const createMacUpdater = t.mock.fn(() => macUpdater)
@@ -48,8 +50,13 @@ function setupDesktop(t, {
   const installCLI = t.mock.fn(() => ({ supported: true, status: 'installed' }))
   const uninstallCLI = t.mock.fn(() => ({ supported: true, status: 'not_installed' }))
   let desktop
+  const processEvents = new EventEmitter()
   const electron = {
-    app: { isPackaged, getVersion: () => version, getPath: name => `/test/${name}`, requestSingleInstanceLock: () => false, quit() {}, exit },
+    app: Object.assign(new EventEmitter(), {
+      isPackaged, getVersion: () => version, getPath: name => `/test/${name}`,
+      requestSingleInstanceLock: () => singleInstance,
+      whenReady: () => new Promise(() => {}), quit: appQuit, exit,
+    }),
     dialog: { showMessageBox },
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
     ipcRenderer: {
@@ -71,7 +78,7 @@ function setupDesktop(t, {
       }
       return require(name)
     },
-    process: { env, platform, pid: 123, execPath: '/Applications/SlimeBot.app/Contents/MacOS/SlimeBot' },
+    process: Object.assign(processEvents, { env, platform, pid: 123, execPath: '/Applications/SlimeBot.app/Contents/MacOS/SlimeBot' }),
     Date: class extends Date { static now() { return now } },
     AbortSignal, URL, fetch, origin, sender, backendConnection, hideWindow, loadURL, reconnectRenderer, updateResources,
     setTimeout: scheduleTimeout,
@@ -96,7 +103,7 @@ function setupDesktop(t, {
     check: desktop.updateCheck,
     job: desktop.updateJob,
     apply: desktop.updateApply,
-    quit,
+    quit, appQuit, appEvents: electron.app, processEvents,
     onAppClosing: desktop.onAppClosing,
     onAppClosingCancelled: desktop.onAppClosingCancelled,
     autoUpdater, createMacUpdater, installMacUpdate, showMessageBox, scheduleTimeout, hideWindow, loadURL, exit,
@@ -311,6 +318,47 @@ test('quit signals the renderer before detaching from the service', async t => {
   assert.deepEqual(events, [])
   await app.quit()
   assert.deepEqual(events, ['closing', 'detach'])
+})
+
+test('the packaged macOS app cleans up on the CLI update signal without waiting for a quit prompt', async t => {
+  const events = []
+  const app = setupDesktop(t, {
+    platform: 'darwin', singleInstance: true,
+    backendConnection: { detach: async () => events.push('detach') },
+    updateResources: {
+      browserBridge: { close: () => events.push('close bridge') },
+      speech: { close: () => events.push('close speech') },
+    },
+  })
+  const preventDefault = t.mock.fn()
+  t.after(app.onAppClosing(() => events.push('closing')))
+  let finishConfirmation
+  app.showMessageBox.mock.mockImplementationOnce(() => new Promise(resolve => { finishConfirmation = resolve }))
+  app.appEvents.emit('before-quit', { preventDefault })
+  assert.equal(preventDefault.mock.callCount(), 1)
+  assert.equal(app.showMessageBox.mock.callCount(), 1)
+  assert.deepEqual(events, [])
+
+  app.processEvents.emit('SIGTERM')
+  app.processEvents.emit('SIGTERM')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(events, ['closing', 'detach', 'close bridge', 'close speech'])
+  assert.equal(app.showMessageBox.mock.callCount(), 1)
+  assert.equal(app.appQuit.mock.callCount(), 1)
+  finishConfirmation({ response: 1 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(app.appQuit.mock.callCount(), 1)
+})
+
+test('only the packaged macOS primary instance handles the CLI update signal', t => {
+  for (const options of [
+    { platform: 'darwin', isPackaged: false, singleInstance: true },
+    { platform: 'darwin' },
+    { platform: 'win32', singleInstance: true },
+  ]) {
+    const app = setupDesktop(t, options)
+    assert.equal(app.processEvents.listenerCount('SIGTERM'), 0)
+  }
 })
 
 test('Windows updater failure restores the service and the ready job', async t => {

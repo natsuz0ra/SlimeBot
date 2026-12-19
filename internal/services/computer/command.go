@@ -174,7 +174,9 @@ func (d daemonComputer) run(ctx context.Context, command, version string, refres
 			return errors.New(state.Error)
 		}
 		var report DoctorReport
-		if err := d.request(ctx, http.MethodPost, "doctor", nil, &report); err != nil {
+		if state.PermissionSetupError != "" {
+			report = permissionSetupReport(state)
+		} else if err := d.request(ctx, http.MethodPost, "doctor", nil, &report); err != nil {
 			return err
 		}
 		return encoder.Encode(struct {

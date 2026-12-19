@@ -6,6 +6,7 @@ export interface ComputerInstallState {
   downloadedBytes: number;
   totalBytes: number;
   error?: string;
+  permissionSetupError?: string;
 }
 
 export interface ComputerStatus {
@@ -50,6 +51,8 @@ export function formatComputerStatus(status: ComputerStatus): string {
     lines.push(`Driver installation failed: ${install.error}`);
   } else if (install.stage === "canceled") {
     lines.push("Driver installation canceled.");
+  } else if (install.permissionSetupError) {
+    lines.push("Driver installed. Run /cua doctor for help granting CuaDriver Accessibility and Screen Recording access.");
   }
   return lines.join("\n");
 }

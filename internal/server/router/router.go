@@ -64,6 +64,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 		desktop.Put("/api/desktop/browser-bridge", rc.Host.RegisterBrowser)
 		desktop.Delete("/api/desktop/browser-bridge", rc.Host.UnregisterBrowser)
 		desktop.Post("/api/host/shutdown", rc.Host.Shutdown)
+		desktop.Post("/api/desktop/folder-access", checkDesktopFolders)
 		r.With(middleware.RequireLocalToken(rc.CLIToken, ""), middleware.DaemonCLIWorkspace).Get("/ws/acp", rc.Host.ACP)
 	}
 

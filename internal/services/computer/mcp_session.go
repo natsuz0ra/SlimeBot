@@ -34,6 +34,7 @@ type MCPSession struct {
 	config     func() Config
 	running    atomic.Pointer[mcpProcess]
 	command    func(context.Context, string, ...string) *exec.Cmd
+	prepare    func(context.Context, binaryInfo, Config) error
 	proc       *mcpProcess
 	binary     string
 	settings   Config
@@ -206,6 +207,11 @@ func (s *MCPSession) connect(ctx context.Context) (*mcpProcess, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if s.prepare != nil && binary.Source == "managed" {
+		if err := s.prepare(ctx, binary, config); err != nil {
+			return nil, err
+		}
 	}
 	cmd := s.command(context.Background(), binary.Path, args...)
 	cmd.Env = driverEnv(config.Telemetry)

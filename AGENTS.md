@@ -248,7 +248,9 @@ Quick index (feature -> first place to inspect):
 - Desktop title bar, settings modal, and inspector: `desktop/main.cjs`, `frontend/src/components/home/HomeHeaderBar.vue`, `frontend/src/components/home/SettingsModal.vue`, `frontend/src/components/home/WorkspaceInspector.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
 - Desktop in-app browser: `desktop/browser.cjs`, `desktop/browser-automation.cjs`, `internal/tools/browser.go`, `internal/app/browser_bridge.go`, `frontend/src/components/home/WorkspaceBrowser.vue`, `frontend/src/pages/HomePage.vue`
 - Desktop packaging and release: `desktop/`, `.github/workflows/release.yml`
-- macOS desktop CLI PATH and update routing: `desktop/mac-cli.cjs`, `desktop/mac-updater.cjs`, `desktop/main.cjs`, `frontend/src/components/settings/SettingsBasicTab.vue`
+- macOS desktop CLI PATH and update routing: `desktop/mac-cli.cjs`, `desktop/mac-updater.cjs`, `desktop/main.cjs`, `frontend/src/components/settings/SettingsBasicTab.vue`. Bundled CLI updates stop and relaunch the target app via `internal/updater/helper_mac.go` and `internal/updater/stop_mac_app.js`.
+- macOS startup folder access and CUA permissions: `desktop/main.cjs`, `internal/server/router/desktop_folders.go`, `frontend/src/pages/HomePage.vue`, `internal/services/computer/mac_driver.go`
+- Checkpoint summary sizing and fallback: `internal/services/context/summary.go`, `internal/services/context/service.go`
 - Bundled ripgrep binaries for release packages: `third_party/ripgrep/`
 
 Notes:

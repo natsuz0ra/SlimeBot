@@ -184,7 +184,19 @@ func uniqueIDs(items []item) []int64 {
 	return ids
 }
 
-// region selects only complete steps; the latest user and most recent current-turn step stay verbatim.
+func compactionAnchors(items []item) (user, current int) {
+	user, current = -1, -1
+	for i, it := range items {
+		if it.checkpoint == "" && (isAnchor(it.kind) || (it.kind == "" && it.message.Role == "user")) {
+			user, current = i, i
+		} else if it.kind == "background_resume" {
+			current = i
+		}
+	}
+	return user, current
+}
+
+// region selects complete steps around the current task and retains its latest step.
 func region(items []item, maxTokens, retain int, force bool) (int, int) {
 	// Prefix costs avoid rescanning the entire transcript for every step boundary.
 	costs := make([]int, len(items)+1)
@@ -192,14 +204,9 @@ func region(items []item, maxTokens, retain int, force bool) (int, int) {
 		costs[i+1] = costs[i] + Estimate([]llm.ChatMessage{it.message}, nil) - 3
 	}
 	estimateRange := func(start, end int) int { return 3 + costs[end] - costs[start] }
-	user := -1
-	for i, it := range items {
-		if it.checkpoint == "" && (isAnchor(it.kind) || (it.kind == "" && it.message.Role == "user")) {
-			user = i
-		}
-	}
-	spans := [][2]int{{0, user}, {user + 1, len(items)}}
-	for _, span := range spans {
+	user, current := compactionAnchors(items)
+	spans := [][2]int{{0, user}, {user + 1, current}, {current + 1, len(items)}}
+	for spanIndex, span := range spans {
 		start, end := span[0], span[1]
 		if end <= start || start < 0 {
 			continue
@@ -222,7 +229,7 @@ func region(items []item, maxTokens, retain int, force bool) (int, int) {
 				}
 			}
 		}
-		if start > user {
+		if spanIndex == len(spans)-1 {
 			if len(boundaries) < 2 {
 				continue
 			}

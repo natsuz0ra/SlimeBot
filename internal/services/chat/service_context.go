@@ -347,9 +347,9 @@ func responseStyleHint(ctx context.Context) string {
 			if policy.PassiveLimit == 0 {
 				return hint
 			}
-			hint += fmt.Sprintf("\nSlimeBot budgets %d passive replies per incoming message in this chat. Progress, approvals and answer fragments share this budget. SlimeBot handles splitting and counting automatically. Do not split the answer yourself.", policy.PassiveLimit)
+			hint += fmt.Sprintf("\nSlimeBot budgets %d passive replies per incoming message in this chat, valid for 60 minutes. Progress, approvals and answer fragments share this budget. SlimeBot handles splitting and counting automatically. Do not split the answer yourself. Scheduled deliveries to QQ direct and group chats use native push independently of this budget and the continuation setting. They need no recent incoming message but remain subject to QQ permissions and rate limits.", policy.PassiveLimit)
 			if policy.ProactiveContinuation {
-				return hint + " Proactive continuation is enabled. Give a complete final answer. SlimeBot can send remaining final answer fragments to this chat after the budget runs out, subject to QQ permissions and rate limits."
+				return hint + " Proactive continuation is enabled. Give a complete final answer. If the passive reply expires or the budget runs out, SlimeBot can proactively send only the remaining final answer to this chat, subject to QQ permissions and rate limits."
 			}
 			return hint + " Proactive continuation is disabled. Lead with the conclusion and keep the final answer concise because excess text may be truncated."
 		}

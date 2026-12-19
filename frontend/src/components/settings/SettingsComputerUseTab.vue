@@ -204,6 +204,9 @@ onUnmounted(() => {
       </div>
       <p v-if="error" class="computer-error" role="alert"><CircleAlert :size="16" aria-hidden="true" />{{ error }}</p>
       <p v-else-if="install?.stage === 'canceled'" class="settings-item-sub" role="status">{{ t('computerUse.stages.canceled') }}</p>
+      <p v-if="!install?.active && install?.permissionSetupError && !report?.ok" class="settings-item-sub" role="status" v-tooltip="install.permissionSetupError">
+        {{ t('computerUse.permissionSetupFailed') }}
+      </p>
 
       <div class="computer-actions">
         <div class="computer-action-group">

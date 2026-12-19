@@ -257,6 +257,85 @@ func TestManagedInstallUpdateCancelRollbackAndUninstall(t *testing.T) {
 	}
 }
 
+func TestFreshMacInstallStartsPermissionSetupAfterActivation(t *testing.T) {
+	t.Setenv(overrideEnv, "")
+	version := "0.73.0"
+	archiveName, binary, err := platformAsset(version, "darwin", "arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: binary, Mode: 0755}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checksum := sha256.Sum256(archive.Bytes())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := "http://" + r.Host
+		switch r.URL.Path {
+		case "/releases":
+			_ = json.NewEncoder(w).Encode([]release{{Tag: driverTag + version, Assets: []asset{
+				{Name: archiveName, URL: base + "/archive"},
+				{Name: "SHA256SUMS", URL: base + "/checksums"},
+			}}})
+		case "/archive":
+			_, _ = w.Write(archive.Bytes())
+		case "/checksums":
+			fmt.Fprintf(w, "%x *%s\n", checksum, archiveName)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	m := newManager(t.TempDir(), srv.URL+"/releases", srv.Client())
+	t.Cleanup(m.close)
+	m.goos, m.goarch = "darwin", "arm64"
+	m.probe = func(context.Context, string) (manifest, error) { return manifest{Version: version}, nil }
+	m.activate = func(_ context.Context, change func() error) error { return change() }
+	var calls int
+	m.prepareMacDriver = func(_ context.Context, b binaryInfo) error {
+		calls++
+		if b != m.managed() || b.Version != version || !strings.HasSuffix(b.Path, filepath.FromSlash(binary)) {
+			t.Errorf("permission setup did not receive the committed driver: %+v", b)
+		}
+		return fmt.Errorf("no interactive desktop")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	service := &Service{manager: m}
+	state, report, err := service.InstallAndDoctor(ctx, "install", "")
+	if err != nil || state.Stage != "complete" || state.PermissionSetupError != "no interactive desktop" {
+		t.Fatalf("permission setup failure changed installation result: %+v, %v", state, err)
+	}
+	if report.OK || len(report.Checks) != 1 || report.Checks[0].Name != "permission_setup" || report.Checks[0].Hint == "" {
+		t.Fatalf("missing permission guidance: %+v", report)
+	}
+	for _, operation := range []string{"install", "update"} {
+		job, _, err := m.start(operation, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-job.done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("installer did not finish")
+		}
+		if job.state.Stage != "complete" || calls != 1 {
+			t.Fatalf("installation %s: state %+v, permission requests %d", operation, job.state, calls)
+		}
+		if job.state.PermissionSetupError != "" {
+			t.Fatalf("existing installation retained old permission result: %+v", job.state)
+		}
+	}
+}
+
 func zipBytes(t *testing.T, files map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer

@@ -408,6 +408,8 @@ const messages = {
     workspacePlaceComputer: '计算机',
     workspaceServerPathHint: '请输入 SlimeBot 所在机器上的目录路径。',
     workspaceInvalid: '工作目录不存在或无法访问。',
+    workspacePermissionDenied: '无法访问此目录。请在系统设置的「隐私与安全性」→「文件与文件夹」中允许 SlimeBot 访问，然后重试。',
+    workspacePermissionSettings: '打开文件与文件夹权限',
     workspaceFileOutsideWorkspace: '此文件位于当前会话的工作区之外，无法预览。',
     workspaceNewChat: '在此项目中新建会话',
     workspaceShowMore: '显示更多',
@@ -1582,6 +1584,8 @@ const messages = {
     workspacePlaceComputer: 'Computer',
     workspaceServerPathHint: 'Enter a directory on the machine running SlimeBot.',
     workspaceInvalid: 'Working directory does not exist or is inaccessible.',
+    workspacePermissionDenied: 'This directory is inaccessible. In System Settings, allow SlimeBot under Privacy & Security → Files and Folders, then retry.',
+    workspacePermissionSettings: 'Open Files and Folders settings',
     workspaceFileOutsideWorkspace: 'This file is outside the current session workspace and cannot be previewed.',
     workspaceNewChat: 'New chat in this project',
     workspaceShowMore: 'Show more',
@@ -1961,7 +1965,7 @@ const messages = {
       },
       platformField: {
         qqbot: {
-          allowProactiveContinuation: "Allow proactive continuation of long replies"
+          allowProactiveContinuation: "Allow proactive delivery of final answers"
         },
         dingtalk: {
           webhookUrl: "Fallback Webhook URL"
@@ -1987,7 +1991,7 @@ const messages = {
       },
       platformHelp: {
         qqbot: {
-          allowProactiveContinuation: "On by default. When the passive reply quota runs out, send the rest of the final answer to the same direct or group chat, subject to QQ permissions and rate limits."
+          allowProactiveContinuation: "On by default. If a passive reply expires or runs out of quota, send the remaining answer to the same direct or group chat. Scheduled messages use proactive delivery independently. QQ permissions and rate limits apply."
         },
         whatsapp_cloud: {
           appSecret: "Required to verify incoming Webhook signatures.",

@@ -122,11 +122,11 @@ func (r *Run) SetRuntimeState(state RuntimeState) { r.runtimeState = state }
 
 // managedState gives reload and host facts a reserved share of the bounded
 // capsule, then fills the remainder with the latest confirmed TODO state.
-func (r *Run) managedState(limit int) string {
+func (r *Run) managedState(limit int, newlyCovered ...int64) string {
 	if limit <= 0 {
 		return ""
 	}
-	auxiliary := r.auxiliaryState(limit / 2)
+	auxiliary := r.auxiliaryState(limit/2, newlyCovered...)
 	remaining := limit
 	if auxiliary != "" {
 		remaining -= EstimateText(auxiliary) + 1
@@ -145,7 +145,7 @@ func nonEmpty(values ...string) []string {
 	return result
 }
 
-func (r *Run) auxiliaryState(limit int) string {
+func (r *Run) auxiliaryState(limit int, newlyCovered ...int64) string {
 	if limit < 96 {
 		return ""
 	}
@@ -153,7 +153,7 @@ func (r *Run) auxiliaryState(limit int) string {
 		Skills []skillReloadState `json:"skills,omitempty"`
 		Files  []RuntimeFileState `json:"files,omitempty"`
 		Tasks  []RuntimeTaskState `json:"tasks,omitempty"`
-	}{Skills: r.skillReloads()}
+	}{Skills: r.skillReloads(newlyCovered...)}
 	for _, file := range r.runtimeState.Files {
 		if len(state.Files) >= 6 {
 			break
@@ -203,8 +203,11 @@ func (r *Run) auxiliaryState(limit int) string {
 	return render(state)
 }
 
-func (r *Run) skillReloads() []skillReloadState {
+func (r *Run) skillReloads(newlyCovered ...int64) []skillReloadState {
 	compressed := map[int64]bool{}
+	for _, id := range newlyCovered {
+		compressed[id] = true
+	}
 	for _, checkpoint := range r.snapshot.Checkpoints {
 		var ids []int64
 		if json.Unmarshal([]byte(checkpoint.SourceIDs), &ids) == nil {

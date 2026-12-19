@@ -20,6 +20,7 @@ interface Window {
     updateApply: (installTarget?: string) => Promise<import('@/types/update').UpdateJobStatus>
     cli?: import('@/types/desktopCLI').DesktopCLI
     chooseWorkingDirectory: (currentPath?: string) => Promise<string>
+    openWorkspacePermissionSettings?: () => Promise<void>
     notify?: (body: string) => Promise<boolean>
     writeClipboard?: (text: string) => Promise<void>
     paste?: () => Promise<void>

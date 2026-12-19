@@ -142,7 +142,11 @@ func TestCompactionProtocolLifecycle(t *testing.T) {
 						}
 						writeContextResponse(w, protocol, text, mode)
 					} else {
-						if !strings.Contains(string(data), "Historical context checkpoint") || !strings.Contains(string(data), "CTX-134") || !strings.Contains(string(data), "current_read") || !strings.Contains(string(data), "current-ok") {
+						checkpointText := "CTX-134"
+						if mode == "length" {
+							checkpointText = "Older history was omitted"
+						}
+						if !strings.Contains(string(data), "Historical context checkpoint") || !strings.Contains(string(data), checkpointText) || !strings.Contains(string(data), "current_read") || !strings.Contains(string(data), "current-ok") {
 							t.Error("checkpoint/current tool pair missing on wire")
 						}
 						if protocol == llm.ProviderAnthropic && !strings.Contains(string(data), `"signature":"sig-current"`) {
@@ -189,7 +193,7 @@ func TestCompactionProtocolLifecycle(t *testing.T) {
 				if len(attempts) != 1 || requests.Load() != 1 || settled.Load() != 1 {
 					t.Fatalf("unbounded/missing summary: attempts=%d requests=%d settled=%d", len(attempts), requests.Load(), settled.Load())
 				}
-				if mode != "success" && mode != "pressure" {
+				if mode != "success" && mode != "pressure" && mode != "length" {
 					status := "failed"
 					if mode == "cancelled" {
 						status = "cancelled"
@@ -202,8 +206,15 @@ func TestCompactionProtocolLifecycle(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !prepared.Compacted || len(after.Checkpoints) != 1 || prepared.InputTokens >= prepared.BeforeTokens || attempts[0].UsageJSON == "" {
-					t.Fatalf("checkpoint/usage missing: %+v", prepared)
+				if !prepared.Compacted || len(after.Checkpoints) != 1 || prepared.InputTokens >= prepared.BeforeTokens {
+					t.Fatalf("checkpoint missing: %+v", prepared)
+				}
+				if mode == "length" {
+					if strings.Contains(attempts[0].Summary, "CTX-134") || !strings.Contains(attempts[0].Summary, "context_read") {
+						t.Fatal("truncated content entered the replacement checkpoint")
+					}
+				} else if attempts[0].UsageJSON == "" {
+					t.Fatal("summary usage missing")
 				}
 				if err := validatePairing(prepared.Messages); err != nil {
 					t.Fatal(err)

@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
     uninstall: () => ipcRenderer.invoke('desktop:cli-uninstall'),
   }),
   chooseWorkingDirectory: currentPath => ipcRenderer.invoke('desktop:choose-working-directory', currentPath),
+  openWorkspacePermissionSettings: () => ipcRenderer.invoke('desktop:workspace-permission-settings'),
   notify: body => ipcRenderer.invoke('desktop:notify', { body }),
   writeClipboard: text => ipcRenderer.invoke('desktop:write-clipboard', text),
   paste: () => ipcRenderer.invoke('desktop:paste'),

@@ -1961,7 +1961,7 @@ const messages = {
       },
       platformField: {
         qqbot: {
-          allowProactiveContinuation: "Allow proactive continuation of long replies"
+          allowProactiveContinuation: "Allow proactive delivery of final answers"
         },
         dingtalk: {
           webhookUrl: "Fallback Webhook URL"
@@ -1987,7 +1987,7 @@ const messages = {
       },
       platformHelp: {
         qqbot: {
-          allowProactiveContinuation: "On by default. When the passive reply quota runs out, send the rest of the final answer to the same direct or group chat, subject to QQ permissions and rate limits."
+          allowProactiveContinuation: "On by default. If a passive reply expires or runs out of quota, send the remaining answer to the same direct or group chat. Scheduled messages use proactive delivery independently. QQ permissions and rate limits apply."
         },
         whatsapp_cloud: {
           appSecret: "Required to verify incoming Webhook signatures.",

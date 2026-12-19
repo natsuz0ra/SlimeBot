@@ -15,7 +15,7 @@ type scheduleTargetLister struct{}
 
 func (scheduleTargetLister) ListDeliverableTargets(context.Context) ([]domain.DeliverablePlatformTarget, error) {
 	return []domain.DeliverablePlatformTarget{{
-		Platform: "qqbot", ProactivePushMode: "context_required", HasHomeChannel: true,
+		Platform: "qqbot", ProactivePushMode: "native", HasHomeChannel: true,
 		Status:      domain.MessagePlatformStatus{State: "connected"},
 		RecentChats: []domain.DeliverablePlatformChat{{ChatID: "c2c:peer"}},
 	}}, nil
@@ -69,7 +69,7 @@ func TestScheduleToolDeliveryFieldsRunsAndTargets(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &page); err != nil || len(page.Runs) != 1 || page.Runs[0].Answer != "Report" || page.Runs[0].Status != "ok" || page.Runs[0].DeliveryStatus != "failed" || page.Runs[0].DeliveryError != "Platform disconnected." {
 		t.Fatalf("runs = %s, %v", raw, err)
 	}
-	if targets := run("targets", nil); !strings.Contains(targets, "context_required") || !strings.Contains(targets, "c2c:peer") {
+	if targets := run("targets", nil); !strings.Contains(targets, "native") || !strings.Contains(targets, "c2c:peer") {
 		t.Fatalf("targets = %s", targets)
 	}
 	delete(params, "delivery_target")

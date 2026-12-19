@@ -73,7 +73,7 @@ var platformCatalog = []PlatformSpec{
 	platformSpec("qqbot", "QQ 机器人", "china", "websocket", "接入 QQ 私聊、群聊与频道机器人。", "https://bot.q.qq.com/wiki/", false, 4000, "runes",
 		textField("appId", "App ID", true), secretField("clientSecret", "Client Secret", true), defaultField("sandbox", "沙箱环境", "boolean", false),
 		PlatformField{Key: "markdownSupport", Label: "启用原生 Markdown", Type: "boolean", Default: true, Help: "默认开启，需要 QQ 机器人具备 Markdown 消息权限；关闭或被平台拒绝时自动改用纯文本。"},
-		PlatformField{Key: "allowProactiveContinuation", Label: "允许主动续发长回复", Type: "boolean", Default: true, Help: "被动回复额度用完后，向同一私聊或群聊续发最终答复。默认开启，仍受 QQ 的主动消息权限和频率限制。"}),
+		PlatformField{Key: "allowProactiveContinuation", Label: "允许主动续发最终答复", Type: "boolean", Default: true, Help: "被动回复过期或额度用完后，向同一私聊或群聊续发最终答复。默认开启。定时推送独立使用主动消息，均受 QQ 权限和频率限制。"}),
 	platformSpec("yuanbao", "腾讯元宝", "china", "websocket", "通过元宝开放平台长连接收发消息。", "https://yuanbao.tencent.com/", false, 4000, "runes",
 		textField("appId", "App ID", true), secretField("appSecret", "App Secret", true),
 		textField("botId", "Bot ID", false), defaultField("apiDomain", "API 地址", "text", "https://bot.yuanbao.tencent.com"),
@@ -155,7 +155,7 @@ func platformSpec(id, name, category, transport, description, docsURL string, bu
 	switch id {
 	case "dingtalk", "webhook":
 		spec.ProactivePushMode = "webhook_fallback"
-	case "weixin", "wecom", "qqbot", "yuanbao", "teams", "whatsapp_cloud":
+	case "weixin", "wecom", "yuanbao", "teams", "whatsapp_cloud":
 		spec.ProactivePushMode = "context_required"
 	default:
 		spec.ProactivePushMode = "native"

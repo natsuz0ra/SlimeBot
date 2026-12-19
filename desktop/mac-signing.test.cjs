@@ -67,3 +67,10 @@ test('backend and native open panel avoid probing the home and selected director
   assert.doesNotMatch(main, /existsSync\(currentPath\)/)
   assert.match(main, /path\.isAbsolute\(currentPath\).*options.defaultPath = currentPath/)
 })
+
+test('workspace permission help opens the fixed macOS Files and Folders pane from trusted desktop IPC', () => {
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8')
+  const preload = fs.readFileSync(path.join(__dirname, 'preload.cjs'), 'utf8')
+  assert.match(preload, /openWorkspacePermissionSettings: \(\) => ipcRenderer\.invoke\('desktop:workspace-permission-settings'\)/)
+  assert.match(main, /ipcMain\.handle\('desktop:workspace-permission-settings', event => \{\s+verifySender\(event\)\s+if \(process\.platform === 'darwin'\) \{\s+return shell\.openExternal\('x-apple\.systempreferences:com\.apple\.preference\.security\?Privacy_FilesAndFolders'\)/)
+})

@@ -256,6 +256,28 @@ function protectedBrowserOrigins() {
   return [backendOrigin, rendererOrigin, browserBridge?.origin]
 }
 
+let checkedStartupFolders = false
+async function checkStartupFolders() {
+  if (checkedStartupFolders || process.platform !== 'darwin' || !backendOrigin || !backendToken) return
+  checkedStartupFolders = true
+  const response = await fetch(new URL('/api/desktop/folder-access', backendOrigin), {
+    method: 'POST', headers: { Authorization: `Bearer ${backendToken}` }, redirect: 'error',
+  })
+  if (!response.ok) throw new Error(`Folder access check failed (HTTP ${response.status})`)
+  const blocked = await response.json()
+  if (!blocked.length || quitting || !window || window.isDestroyed()) return
+  const names = { Desktop: '桌面', Documents: '文稿', Downloads: '下载' }
+  const folders = blocked.map(name => chinese ? names[name] || name : name).join(chinese ? '、' : ', ')
+  const { response: choice } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: label(`无法访问${folders}`, `Cannot access ${folders}`),
+    detail: label('消息平台任务可能无法读取这些目录。请在系统设置的“文件与文件夹”中允许访问。', 'Messaging tasks may fail to read these folders. Allow access in System Settings under Files and Folders.'),
+    buttons: [label('打开系统设置', 'Open System Settings'), label('稍后', 'Later')],
+    cancelId: 1,
+  })
+  if (choice === 0) await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders')
+}
+
 function makeWindow(origin) {
   const dark = nativeTheme.shouldUseDarkColors
   const savedBounds = readWindowBounds()
@@ -306,6 +328,7 @@ function makeWindow(origin) {
   window.once('ready-to-show', () => {
     if (savedBounds.maximized) window.maximize()
     showWindow()
+    void checkStartupFolders().catch(error => console.warn('Startup folder access check failed', error))
   })
   window.on('resize', schedulePersistWindowBounds)
   window.on('move', schedulePersistWindowBounds)
@@ -626,6 +649,12 @@ function registerSecurity() {
     if (typeof currentPath === 'string' && path.isAbsolute(currentPath) && !currentPath.includes('\0')) options.defaultPath = currentPath
     const result = await dialog.showOpenDialog(window, options)
     return result.canceled ? '' : result.filePaths[0] || ''
+  })
+  ipcMain.handle('desktop:workspace-permission-settings', event => {
+    verifySender(event)
+    if (process.platform === 'darwin') {
+      return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders')
+    }
   })
   ipcMain.handle('desktop:get-close-behavior', event => {
     verifySender(event)

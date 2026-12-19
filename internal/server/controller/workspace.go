@@ -36,7 +36,11 @@ func (h *HTTPController) workspacePreviewDirectory(c WebContext) (string, bool) 
 	}
 	directory, err := sessionsvc.ValidateWorkingDirectory(c.Query("workingDirectory"))
 	if err != nil {
-		jsonError(c, http.StatusBadRequest, err.Error())
+		if errors.Is(err, fs.ErrPermission) {
+			workspaceResult(c, nil, err)
+		} else {
+			jsonError(c, http.StatusBadRequest, err.Error())
+		}
 		return "", false
 	}
 	return directory, true

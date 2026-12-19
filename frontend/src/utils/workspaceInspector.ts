@@ -9,18 +9,31 @@ export type WorkspaceFileRequest = LocalFileTarget & { nonce: number; directory?
 // A restored session or window focus is not a request to inspect a protected
 // directory. Check paths lexically so deciding whether to probe never does I/O.
 export function deferWorkspaceAccess(path: string, platform?: string) {
-  if (platform !== 'darwin') return false
-  return /^\/Volumes(?:\/|$)/i.test(path) || /^\/Users\/[^/]+\/?$/i.test(path)
-    || /^\/Users\/[^/]+\/(?:Desktop|Documents|Downloads|Library\/(?:Mobile Documents|CloudStorage))(?:\/|$)/i.test(path)
+  if (platform !== 'darwin' || !path) return false
+  const location = workspaceAccessKey(path)
+  if (location.split('/').includes('..')) return true
+  if (/^\/(?:Volumes|Network|net)(?:\/|$)/i.test(location)
+    || /^(?:\/|\/Users|\/Users\/[^/]+|\/Users\/[^/]+\/Library)$/i.test(location)
+  ) return true
+  const homeRelative = location.replace(/^\/Users\/[^/]+(?=\/)/i, '')
+  const protectedFolders = /\/(?:Desktop|Documents|Downloads|Library\/(?:Mobile Documents|CloudStorage|Containers|Group Containers))(?:\/|$)/i
+  const match = protectedFolders.exec(homeRelative)
+  return Boolean(match && (homeRelative === location || match.index === 0))
 }
 
 export function workspaceAccess(platform?: string) {
   const decisions = new Map<string, boolean>()
+  const key = platform === 'darwin' ? workspaceAccessKey : (path: string) => path
   return {
-    canRefresh: (path: string) => decisions.get(path) ?? !deferWorkspaceAccess(path, platform),
-    allow: (path: string) => decisions.set(path, true),
-    deny: (path: string) => decisions.set(path, false),
+    canRefresh: (path: string) => decisions.get(key(path)) ?? !deferWorkspaceAccess(path, platform),
+    allow: (path: string) => decisions.set(key(path), true),
+    deny: (path: string) => decisions.set(key(path), false),
   }
+}
+
+function workspaceAccessKey(path: string) {
+  const normalized = path.replace(/\/{2,}/g, '/').replace(/(?:\/\.)+(?=\/|$)/g, '').replace(/\/+$/, '')
+  return normalized.replace(/^\/System\/Volumes\/Data(?=\/|$)/i, '') || '/'
 }
 
 export interface AgentInspectorTarget {

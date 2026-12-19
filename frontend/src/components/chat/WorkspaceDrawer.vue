@@ -16,7 +16,7 @@ import { copyTextToClipboard } from '@/utils/clipboard'
 
 const props = defineProps<{
   sessionId: string; directory: string; status?: WorkspaceGitStatus; statusLoading: boolean
-  statusFailed: boolean; tab: 'git' | 'files'; canQuote: boolean
+  statusFailed: boolean; statusAccessDenied?: boolean; tab: 'git' | 'files'; canQuote: boolean
   requestedPath?: string; requestedFile?: WorkspaceFileRequest; canCheckpoint?: boolean
   editorAvailable?: boolean
 }>()
@@ -28,6 +28,7 @@ const folders = reactive(new Map<string, WorkspaceTreeEntry[]>())
 const expanded = reactive(new Set<string>())
 const loading = reactive(new Set<string>())
 const folderErrors = reactive(new Set<string>())
+const deniedFolders = reactive(new Set<string>())
 const folderRequests = new Map<string, { controller: AbortController; done: Promise<void> }>()
 const file = ref<WorkspaceFile>()
 const diff = ref<WorkspaceGitDiff>()
@@ -35,6 +36,7 @@ const activePath = ref('')
 const activeChange = ref('')
 const previewBusy = ref(false)
 const previewFailed = ref(false)
+const previewAccessDenied = ref(false)
 const codePane = ref<HTMLElement>()
 const requestedLines = ref<Pick<LocalFileTarget, 'lineStart' | 'lineEnd'>>()
 const markdownPreview = ref(false)
@@ -44,6 +46,14 @@ const contentCopied = ref(false)
 let previewRequest: AbortController | undefined
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 const desktop = typeof window === 'undefined' ? undefined : window.slimebotDesktop
+const deferLinkedFileTree = computed(() => desktop?.platform === 'darwin' && Boolean(props.requestedFile))
+const showPermissionSettings = computed(() => desktop?.platform === 'darwin' && desktop.openWorkspacePermissionSettings && (
+  props.tab === 'git' ? props.statusAccessDenied || previewAccessDenied.value : deniedFolders.size > 0 || previewAccessDenied.value
+))
+
+function openPermissionSettings() {
+  void desktop?.openWorkspacePermissionSettings?.().catch(() => toast.error(t('workspacePermissionDenied')))
+}
 
 const WORD_WRAP_STORAGE_KEY = 'slimebot:workspace-file-wrap'
 function readWordWrap() {
@@ -124,6 +134,7 @@ function clearFiles() {
   expanded.clear()
   loading.clear()
   folderErrors.clear()
+  deniedFolders.clear()
 }
 
 function clearPreview() {
@@ -131,6 +142,7 @@ function clearPreview() {
   previewRequest = undefined
   activeChange.value = activePath.value = ''
   previewBusy.value = previewFailed.value = false
+  previewAccessDenied.value = false
   file.value = diff.value = undefined
   requestedLines.value = undefined
   markdownPreview.value = false
@@ -163,6 +175,7 @@ function loadFolder(path: string) {
   const controller = new AbortController()
   loading.add(path)
   folderErrors.delete(path)
+  deniedFolders.delete(path)
   const done = workspaceAPI.tree(props.sessionId, path, hidden.value, controller.signal, props.directory)
     .then(items => {
       if (!controller.signal.aborted) folders.set(path, items)
@@ -170,7 +183,10 @@ function loadFolder(path: string) {
     .catch(error => {
       if (controller.signal.aborted) return
       folderErrors.add(path)
-      if (isAxiosError(error) && error.response?.status === 403) emit('accessDenied', props.directory)
+      if (isAxiosError(error) && error.response?.status === 403) {
+        deniedFolders.add(path)
+        emit('accessDenied', props.directory)
+      }
     })
     .finally(() => {
       if (folderRequests.get(path)?.controller === controller) {
@@ -198,8 +214,10 @@ async function selectFile(path: string, lines?: Pick<LocalFileTarget, 'lineStart
   try {
     const content = await workspaceAPI.file(props.sessionId, path, request.signal, props.directory)
     if (!request.signal.aborted) file.value = content
-  } catch {
-    if (!request.signal.aborted) previewFailed.value = true
+  } catch (error) {
+    if (request.signal.aborted) return
+    previewFailed.value = true
+    previewAccessDenied.value = isAxiosError(error) && error.response?.status === 403
   } finally {
     if (!request.signal.aborted) previewBusy.value = false
   }
@@ -207,7 +225,7 @@ async function selectFile(path: string, lines?: Pick<LocalFileTarget, 'lineStart
 
 async function revealRequestedFile(requested: WorkspaceFileRequest) {
   void selectFile(requested.path, requested)
-  if (isWindowsWorkspacePath(requested.path) || requested.path.startsWith('/')) return
+  if (deferLinkedFileTree.value || isWindowsWorkspacePath(requested.path) || requested.path.startsWith('/')) return
   const request = previewRequest
   const ancestors = requested.path.split('/').slice(0, -1)
   let parent = ''
@@ -235,7 +253,10 @@ async function selectChange(path: string, staged: boolean) {
   } catch (error) {
     if (request.signal.aborted) return
     previewFailed.value = true
-    if (isAxiosError(error) && error.response?.status === 403) emit('accessDenied', props.directory)
+    if (isAxiosError(error) && error.response?.status === 403) {
+      previewAccessDenied.value = true
+      emit('accessDenied', props.directory)
+    }
   } finally {
     if (!request.signal.aborted) previewBusy.value = false
   }
@@ -245,15 +266,15 @@ function refresh() {
   emit('refresh')
   clearFiles()
   if (props.tab === 'files') {
-    void loadFolder('')
     if (activePath.value) void selectFile(activePath.value, requestedLines.value)
+    if (!activePath.value || !deferLinkedFileTree.value) void loadFolder('')
   }
 }
 
 function resetWorkspace() {
   clearFiles()
   clearPreview()
-  if (props.tab === 'files') void loadFolder('')
+  if (props.tab === 'files' && !deferLinkedFileTree.value) void loadFolder('')
 }
 
 watch([() => props.sessionId, () => props.directory], resetWorkspace, { immediate: true })
@@ -271,7 +292,7 @@ watch([codePane, highlightedLines, codeLines, activePath, wordWrap, markdownPrev
 }, { flush: 'post' })
 watch(() => props.tab, tab => {
   clearPreview()
-  if (tab === 'files' && !folders.has('')) void loadFolder('')
+  if (tab === 'files' && !deferLinkedFileTree.value && !folders.has('')) void loadFolder('')
 })
 watch(hidden, () => {
   clearFiles()
@@ -392,6 +413,10 @@ function isHighlightedLine(line: number) {
         <button v-if="tab === 'git' && canCheckpoint" type="button" class="workspace-icon" :aria-label="t('checkpoints.title')" v-tooltip="t('checkpoints.title')" @click="emit('checkpoints')"><History :size="15" aria-hidden="true" /></button>
       </div>
     </header>
+    <p v-if="showPermissionSettings" class="workspace-state" role="status">
+      {{ t('workspacePermissionDenied') }}
+      <button type="button" class="underline" @click="openPermissionSettings">{{ t('workspacePermissionSettings') }}</button>
+    </p>
     <template v-if="tab === 'git'">
       <p v-if="statusLoading && !status" class="workspace-state">{{ t('loading') }}</p>
       <p v-else-if="statusFailed" class="workspace-state" role="alert">{{ t('workspaceLoadFailed') }}</p>

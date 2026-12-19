@@ -1,21 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { isAxiosError } from 'axios'
 import { useI18n } from 'vue-i18n'
 import { mdiAlertCircleOutline, mdiArrowUp, mdiFolderOutline, mdiHomeOutline, mdiMonitor, mdiSourceBranch } from '@mdi/js'
 import { sessionAPI } from '@/api/chat'
-import { deferWorkspaceAccess } from '@/utils/workspaceInspector'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
+import { deferWorkspaceAccess } from '@/utils/workspaceInspector'
 
 const props = defineProps<{ path: string; editable: boolean }>()
 const emit = defineEmits<{ select: [path: string] }>()
 const { t } = useI18n()
-const isDesktop = Boolean(window.slimebotDesktop)
+const desktop = window.slimebotDesktop
+const isDesktop = Boolean(desktop)
 const open = ref(false)
 const busy = ref(false)
 const choosing = ref(false)
 const browsing = ref(false)
 const error = ref('')
+const permissionDenied = ref(false)
 const browserPath = ref('')
 const parentPath = ref('')
 const locationInput = ref('')
@@ -43,7 +46,7 @@ watch(() => props.path, async (path) => {
   selectedPath = ''
   if (selected) return
   branch.value = ''
-  if (!path || deferWorkspaceAccess(path, window.slimebotDesktop?.platform)) { pathAvailable.value = true; return }
+  if (!path || deferWorkspaceAccess(path, desktop?.platform)) { pathAvailable.value = true; return }
   try {
     const result = await sessionAPI.validateWorkingDirectory(path)
     if (request === validationRequest) {
@@ -85,6 +88,7 @@ async function selectPath(path: string) {
   if (!props.editable || busy.value) return
   busy.value = true
   error.value = ''
+  permissionDenied.value = false
   try {
     const result = await sessionAPI.validateWorkingDirectory(path)
     if (!props.editable) return
@@ -96,8 +100,9 @@ async function selectPath(path: string) {
     recent.value = [result.path, ...recent.value.filter((item) => item !== result.path)].slice(0, 8)
     try { window.localStorage.setItem(recentKey, JSON.stringify(recent.value)) } catch { /* Storage may be unavailable. */ }
     open.value = false
-  } catch {
-    error.value = t('workspaceInvalid')
+  } catch (err) {
+    permissionDenied.value = desktop?.platform === 'darwin' && isAxiosError(err) && err.response?.status === 403
+    error.value = t(permissionDenied.value ? 'workspacePermissionDenied' : 'workspaceInvalid')
   } finally {
     busy.value = false
   }
@@ -106,10 +111,11 @@ async function selectPath(path: string) {
 async function openPicker() {
   if (!props.editable || busy.value || choosing.value) return
   error.value = ''
-  if (isDesktop) {
+  permissionDenied.value = false
+  if (desktop) {
     choosing.value = true
     try {
-      const path = await window.slimebotDesktop!.chooseWorkingDirectory(props.path || recent.value[0])
+      const path = await desktop.chooseWorkingDirectory(props.path || recent.value[0])
       if (path) await selectPath(path)
     } catch {
       error.value = t('workspaceInvalid')
@@ -120,6 +126,10 @@ async function openPicker() {
   }
   open.value = true
   await browseDirectory(props.path)
+}
+
+function openPermissionSettings() {
+  void desktop?.openWorkspacePermissionSettings?.().catch(() => { error.value = t('workspacePermissionDenied') })
 }
 </script>
 
@@ -142,7 +152,11 @@ async function openPicker() {
       <MdiIcon :path="mdiSourceBranch" :size="13" class="flex-shrink-0" />
       <span class="truncate">{{ branch }}</span>
     </span>
-    <MdiIcon v-if="error || (path && !pathAvailable)" :path="mdiAlertCircleOutline" :size="14" class="ml-auto flex-shrink-0 text-red-500" v-tooltip="t('workspaceInvalid')" />
+    <button v-if="permissionDenied && desktop?.openWorkspacePermissionSettings" type="button" class="ml-auto flex-shrink-0 text-red-500"
+      :aria-label="t('workspacePermissionSettings')" v-tooltip="error" @click="openPermissionSettings">
+      <MdiIcon :path="mdiAlertCircleOutline" :size="14" />
+    </button>
+    <MdiIcon v-else-if="error || (path && !pathAvailable)" :path="mdiAlertCircleOutline" :size="14" class="ml-auto flex-shrink-0 text-red-500" v-tooltip="error || t('workspaceInvalid')" />
   </div>
 
   <AppDialog

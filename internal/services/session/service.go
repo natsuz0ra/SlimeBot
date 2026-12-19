@@ -33,10 +33,13 @@ func ValidateWorkingDirectory(path string) (string, error) {
 	}
 	resolved, err := filepath.EvalSymlinks(filepath.Clean(path))
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidWorkingDirectory, err)
+		return "", fmt.Errorf("%w: %w", ErrInvalidWorkingDirectory, err)
 	}
 	info, err := os.Stat(resolved)
-	if err != nil || !info.IsDir() {
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrInvalidWorkingDirectory, err)
+	}
+	if !info.IsDir() {
 		return "", fmt.Errorf("%w: path must be an existing directory", ErrInvalidWorkingDirectory)
 	}
 	return resolved, nil

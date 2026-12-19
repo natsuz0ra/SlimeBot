@@ -217,6 +217,7 @@ const checkpointCount = ref<number>()
 const gitStatus = ref<WorkspaceGitStatus>()
 const gitLoading = ref(false)
 const gitFailed = ref(false)
+const gitAccessDenied = ref(false)
 const workspaceDirectory = computed(() => store.currentWorkingDirectory.trim())
 const previewDirectory = computed(() => workspaceDirectory.value || requestedFile.value?.directory || '')
 const layout = computed(() => inspectionState(railVisible.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen))
@@ -231,7 +232,7 @@ async function refreshWorkspace() {
 }
 
 function refreshInspector() {
-  void refreshGitStatus(inspectorTab.value === 'diff')
+  if (inspectorTab.value === 'diff') void refreshGitStatus(true)
   void refreshCheckpointCount()
 }
 
@@ -365,8 +366,9 @@ async function changeWorkspaceDirectory() {
     if (sessionId !== store.currentSessionId || isTasksWorkspace.value) return
     if (sessionId) await createSession(selected.path)
     else store.setDraftWorkingDirectory(selected.path)
-  } catch {
-    toast.error(t('workspaceInvalid'))
+  } catch (error) {
+    const denied = platform === 'darwin' && isAxiosError(error) && error.response?.status === 403
+    toast.error(t(denied ? 'workspacePermissionDenied' : 'workspaceInvalid'))
   }
 }
 
@@ -380,6 +382,7 @@ async function refreshGitStatus(explicit = false) {
   statusRequest = request
   gitLoading.value = true
   gitFailed.value = false
+  gitAccessDenied.value = false
   try {
     const status = await workspaceAPI.status(id, request.signal)
     if (!request.signal.aborted) {
@@ -391,6 +394,7 @@ async function refreshGitStatus(explicit = false) {
     if (isAxiosError(error) && error.response?.status === 403) {
       access.deny(directory)
       gitStatus.value = undefined
+      gitAccessDenied.value = true
     }
     gitFailed.value = true
   } finally {
@@ -412,6 +416,7 @@ watch([() => store.currentSessionId, workspaceDirectory, isTasksWorkspace], () =
   gitStatus.value = undefined
   gitLoading.value = false
   gitFailed.value = false
+  gitAccessDenied.value = false
   if (isTasksWorkspace.value) {
     inspectorTab.value = null
     inspectorWide.value = false
@@ -1267,7 +1272,7 @@ onUnmounted(() => {
             <template #workspace>
               <WorkspaceDrawer v-if="(store.currentSessionId && workspaceDirectory) || (inspectorTab === 'files' && previewDirectory)"
                 :session-id="workspaceDirectory ? store.currentSessionId || '' : ''" :directory="previewDirectory" :tab="inspectorTab === 'diff' ? 'git' : 'files'"
-                :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed"
+                :status="gitStatus" :status-loading="gitLoading" :status-failed="gitFailed" :status-access-denied="gitAccessDenied"
                 :requested-path="requestedPath" :requested-file="requestedFile"
                 :can-quote="!sessions.isMessagePlatformSession" :can-checkpoint="Boolean(checkpointSession)" :editor-available="editorAvailable"
                 @refresh="refreshInspector" @access-denied="access.deny" @quote="quoteWorkspacePath" @checkpoints="openCheckpoints"

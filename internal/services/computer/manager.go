@@ -26,12 +26,13 @@ type binaryInfo struct {
 }
 
 type Manager struct {
-	dir      string
-	goos     string
-	goarch   string
-	releases releaseClient
-	activate func(context.Context, func() error) error
-	probe    func(context.Context, string) (manifest, error)
+	dir              string
+	goos             string
+	goarch           string
+	releases         releaseClient
+	activate         func(context.Context, func() error) error
+	probe            func(context.Context, string) (manifest, error)
+	prepareMacDriver func(context.Context, binaryInfo) error
 
 	mu     sync.Mutex
 	job    *installJob
@@ -227,11 +228,23 @@ func (m *Manager) install(ctx context.Context, operation, version string) error 
 		return fmt.Errorf("release %s contains cua-driver %s", version, contract.Version)
 	}
 	m.transition("activating")
-	return m.activate(ctx, func() error {
+	if err := m.activate(ctx, func() error {
 		return m.commit(ctx, stage, payload, currentRelease{
 			Version: version, BinaryRel: binary, InstalledAt: time.Now().UTC(), SHA256: sum,
 		})
-	})
+	}); err != nil {
+		return err
+	}
+	if m.goos == "darwin" && operation == "install" && current.Path == "" && m.prepareMacDriver != nil {
+		if b := m.resolve(); b.Source == "managed" {
+			if err := m.prepareMacDriver(ctx, b); err != nil {
+				m.mu.Lock()
+				m.state.PermissionSetupError = err.Error()
+				m.mu.Unlock()
+			}
+		}
+	}
+	return nil
 }
 
 func (m *Manager) commit(ctx context.Context, stage, payload string, record currentRelease) error {

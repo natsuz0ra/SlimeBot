@@ -29,6 +29,7 @@ export const computerUseMessages = {
       diagnosing: '正在自检…',
       doctorEmpty: '运行自检以验证桌面权限、屏幕捕获和 MCP 连接。',
       doctorMissing: '安装驱动后即可运行环境自检。',
+      permissionSetupFailed: '驱动已安装。若授权窗口未打开，请在运行自检后，按提示为 CuaDriver 授予辅助功能与屏幕录制权限。',
       doctorPassed: '{passed} / {total} 通过',
       doctorAttention: '{passed} / {total} 通过 · {actionNeeded} 项需处理',
       checks: {
@@ -78,6 +79,7 @@ export const computerUseMessages = {
       diagnosing: 'Running Doctor…',
       doctorEmpty: 'Run Doctor to check desktop permissions, screen capture, and the MCP connection.',
       doctorMissing: 'Install the driver to run environment checks.',
+      permissionSetupFailed: 'The driver is installed. If the permission window did not open, run Doctor and follow the instructions to grant CuaDriver Accessibility and Screen Recording access.',
       doctorPassed: '{passed} / {total} passed',
       doctorAttention: '{passed} / {total} passed · {actionNeeded} need attention',
       checks: {

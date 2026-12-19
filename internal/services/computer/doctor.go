@@ -8,6 +8,13 @@ import (
 	"runtime"
 )
 
+func permissionSetupReport(state InstallState) DoctorReport {
+	return DoctorReport{Version: state.Version, Checks: []DoctorCheck{{
+		Name: "permission_setup", Status: "warn", Detail: state.PermissionSetupError,
+		Hint: desktopHint(""),
+	}}}
+}
+
 func (s *Service) Doctor(ctx context.Context) DoctorReport {
 	report := DoctorReport{OK: true}
 	add := func(name, status, detail, hint string) {

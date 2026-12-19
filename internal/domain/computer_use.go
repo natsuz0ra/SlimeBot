@@ -25,13 +25,14 @@ type ComputerStatus struct {
 }
 
 type ComputerInstallState struct {
-	Active          bool   `json:"active"`
-	Operation       string `json:"operation,omitempty"`
-	Version         string `json:"version,omitempty"`
-	Stage           string `json:"stage"`
-	DownloadedBytes int64  `json:"downloadedBytes"`
-	TotalBytes      int64  `json:"totalBytes"`
-	Error           string `json:"error,omitempty"`
+	Active               bool   `json:"active"`
+	Operation            string `json:"operation,omitempty"`
+	Version              string `json:"version,omitempty"`
+	Stage                string `json:"stage"`
+	DownloadedBytes      int64  `json:"downloadedBytes"`
+	TotalBytes           int64  `json:"totalBytes"`
+	Error                string `json:"error,omitempty"`
+	PermissionSetupError string `json:"permissionSetupError,omitempty"`
 }
 
 type ComputerUpdateInfo struct {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -32,6 +33,17 @@ func newService(dir, endpoint string, client *http.Client) *Service {
 	}
 	s.session = newMCPSession(s.manager.resolve, s.Config)
 	s.manager.activate = s.session.reset
+	if runtime.GOOS == "darwin" {
+		starter := &macDriverStarter{command: driverCommand}
+		s.session.prepare = starter.ensureRunning
+		s.manager.prepareMacDriver = func(ctx context.Context, b binaryInfo) error {
+			if err := s.session.lock(ctx); err != nil {
+				return err
+			}
+			defer s.session.unlock()
+			return starter.ensureRunning(ctx, b, s.Config())
+		}
+	}
 	return s
 }
 
@@ -114,6 +126,9 @@ func (s *Service) InstallAndDoctor(ctx context.Context, operation, version strin
 		return job.state, DoctorReport{}, errors.New(job.state.Error)
 	case "canceled":
 		return job.state, DoctorReport{}, context.Canceled
+	}
+	if job.state.PermissionSetupError != "" {
+		return job.state, permissionSetupReport(job.state), nil
 	}
 	return job.state, s.Doctor(ctx), nil
 }

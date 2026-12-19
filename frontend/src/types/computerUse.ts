@@ -11,6 +11,7 @@ export interface ComputerInstallState {
   downloadedBytes: number
   totalBytes: number
   error?: string
+  permissionSetupError?: string
 }
 
 export interface ComputerUseStatus {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"slimebot/internal/domain"
 	"slimebot/internal/repositories"
 	llm "slimebot/internal/services/llm"
@@ -194,7 +195,7 @@ func TestLongCurrentTurnRetainsClosedStepsAndSignatures(t *testing.T) {
 	}
 }
 func TestQualityFailuresNeverReplaceRawHistory(t *testing.T) {
-	for _, tc := range []struct{ name, bad, finish string }{{"invalid_json", "not json", ""}, {"empty", "{}", ""}, {"truncated", "", "length"}, {"refused", "", "content_filter"}, {"invalid_source", `{"schema_version":1,"brief":"bad","source_refs":[99999]}`, ""}, {"oversized", `{"schema_version":1,"brief":"` + strings.Repeat("巨大", 4000) + `","source_refs":[1]}`, ""}} {
+	for _, tc := range []struct{ name, bad, finish string }{{"invalid_json", "not json", ""}, {"empty", "{}", ""}, {"refused", "", "content_filter"}, {"invalid_source", `{"schema_version":1,"brief":"bad","source_refs":[99999]}`, ""}} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &summaryProvider{bad: tc.bad, finish: tc.finish}
 			raw := longHistory()
@@ -207,6 +208,155 @@ func TestQualityFailuresNeverReplaceRawHistory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOversizedStructuredSummaryFitsCheckpointBudget(t *testing.T) {
+	ctx := context.Background()
+	summary := Summary{
+		SchemaVersion: 1,
+		Brief:         "已定位异常 E204 🚀 " + strings.Repeat("历史诊断 <原始输出> ", 60),
+		Goal:          "修复消息平台会话",
+		Constraints:   []string{"保留原会话"},
+		Artifacts:     []string{"internal/example.go:42"},
+		NextSteps:     []string{"验证消息回复"},
+		SourceRefs:    []int64{1, 99999, 1, 2},
+	}
+	encoded, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &summaryProvider{bad: string(encoded)}
+	_, repo, _, run := newProtocolRun(t, llm.NewFactory(provider), protocolHistory())
+	const budget = 512
+	if checkpointTokens(provider.bad) <= budget {
+		t.Fatal("fixture does not exceed the checkpoint budget")
+	}
+	p, err := run.Prepare(ctx, config(), nil, true)
+	if err != nil || !p.Compacted || p.InputTokens > p.Budget.HardInput || provider.calls != 1 {
+		t.Fatalf("compaction=%v calls=%d err=%v", p.Compacted, provider.calls, err)
+	}
+	if got := provider.configs[0].MaxOutputTokens; got+checkpointTokens("") != budget {
+		t.Fatalf("output budget %d does not reserve checkpoint framing", got)
+	}
+	snapshot, err := repo.GetContextSnapshot(ctx, run.scope)
+	if err != nil || len(snapshot.Checkpoints) != 1 {
+		t.Fatalf("checkpoints=%d err=%v", len(snapshot.Checkpoints), err)
+	}
+	cp := snapshot.Checkpoints[0]
+	var fitted Summary
+	if err := json.Unmarshal([]byte(cp.Summary), &fitted); err != nil {
+		t.Fatal(err)
+	}
+	if cp.AfterTokens != checkpointTokens(cp.Summary) || cp.AfterTokens > budget || !utf8.ValidString(cp.Summary) ||
+		!strings.Contains(fitted.Brief, "E204 🚀") || fitted.Goal != summary.Goal || !slices.Equal(fitted.Constraints, summary.Constraints) ||
+		!slices.Equal(fitted.Artifacts, summary.Artifacts) || !slices.Equal(fitted.NextSteps, summary.NextSteps) || !slices.Equal(fitted.SourceRefs, []int64{1, 2}) {
+		t.Fatalf("invalid fitted summary: %+v", fitted)
+	}
+}
+
+func TestSummaryAboveStreamLimitFallsBackWithOriginalHistory(t *testing.T) {
+	ctx := context.Background()
+	provider := &summaryProvider{bad: strings.Repeat("巨大输出", 2000)}
+	repo, run, scope, _ := persistentRun(t, provider)
+	before, err := repo.GetContextSnapshot(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config()
+	cfg.ContextSize = 16384
+	cfg.MaxOutputTokens = 2048
+	p, err := run.Prepare(ctx, cfg, nil, false)
+	if err != nil || !p.Compacted || p.InputTokens > p.Budget.HardInput || provider.calls != 1 {
+		t.Fatalf("fallback compacted=%v calls=%d err=%v", p.Compacted, provider.calls, err)
+	}
+	after, err := repo.GetContextSnapshot(ctx, scope)
+	if err != nil || len(after.Checkpoints) != 1 || !slices.Equal(before.Entries, after.Entries) || before.Head.HistoryRevision != after.Head.HistoryRevision {
+		t.Fatalf("fallback changed original history: entries=%d checkpoints=%d err=%v", len(after.Entries), len(after.Checkpoints), err)
+	}
+	var ids []int64
+	var summary Summary
+	cp := after.Checkpoints[0]
+	if err := json.Unmarshal([]byte(cp.SourceIDs), &ids); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(cp.Summary), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if cp.ScopeID != scope || len(ids) < 2 || !slices.Equal(ids, summary.SourceRefs) || !strings.Contains(summary.Brief, "context_read") || strings.Contains(cp.Summary, "巨大输出") {
+		t.Fatalf("fallback lost provenance: %+v", cp)
+	}
+	if original, err := run.Read(ids[0], 0, 128); err != nil || !strings.Contains(original, "history 0") {
+		t.Fatalf("raw entry unavailable: %q %v", original, err)
+	}
+	if latest := longHistory()[len(before.Entries)-1].Content; !slices.ContainsFunc(p.Messages, func(m llm.ChatMessage) bool { return m.Content == latest }) {
+		t.Fatal("latest user was dropped")
+	}
+}
+
+func TestSummarySizeFallbackDoesNotOmitCurrentTurn(t *testing.T) {
+	provider := &summaryProvider{finish: "length"}
+	run := Ephemeral(llm.NewFactory(provider), []llm.ChatMessage{
+		{Role: "user", Content: "current task"},
+		{Role: "assistant", Content: strings.Repeat("current step ", 500)},
+		{Role: "assistant", Content: "current latest step"},
+	})
+	if _, err := run.Prepare(context.Background(), config(), nil, true); err == nil || len(run.snapshot.Checkpoints) != 0 || provider.calls != 1 {
+		t.Fatalf("current turn was eligible for fallback: checkpoints=%d calls=%d err=%v", len(run.snapshot.Checkpoints), provider.calls, err)
+	}
+}
+
+func TestCompactionRetainsCurrentBackgroundResume(t *testing.T) {
+	provider := &summaryProvider{}
+	resume := strings.Repeat("background result ", 200)
+	run := Ephemeral(llm.NewFactory(provider), []llm.ChatMessage{
+		{Role: "user", Content: "current task"},
+		{Role: "user", Content: resume, SourceKind: "background_resume"},
+		{Role: "assistant", Content: "continue current work"},
+	})
+	p, err := run.Prepare(context.Background(), config(), nil, true)
+	if err != nil || provider.calls != 0 || !slices.ContainsFunc(p.Messages, func(m llm.ChatMessage) bool { return m.Content == resume }) {
+		t.Fatalf("current background resume lost: calls=%d err=%v", provider.calls, err)
+	}
+}
+
+type contextAttemptStore struct {
+	Store
+	finishErr error
+}
+
+func (s contextAttemptStore) FinishContextAttempt(context.Context, string, string, string) error {
+	return s.finishErr
+}
+
+func TestSummaryFallbackSurfacesCheckpointPersistenceErrors(t *testing.T) {
+	t.Run("commit conflict", func(t *testing.T) {
+		ctx := context.Background()
+		provider := &summaryProvider{finish: "length"}
+		repo, run, scope, userID := persistentRun(t, provider)
+		provider.hook = func() {
+			if _, err := repo.UpdateUserMessageAndPruneAfter(ctx, scope, userID, "edited input"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := run.Prepare(ctx, config(), nil, false); !errors.Is(err, repositories.ErrContextConflict) {
+			t.Fatalf("fallback swallowed commit error: %v", err)
+		}
+		snapshot, err := repo.GetContextSnapshot(ctx, scope)
+		if err != nil || len(snapshot.Checkpoints) != 0 || provider.calls != 1 {
+			t.Fatalf("fallback committed or retried: checkpoints=%d calls=%d err=%v", len(snapshot.Checkpoints), provider.calls, err)
+		}
+	})
+	t.Run("attempt finalization", func(t *testing.T) {
+		provider := &summaryProvider{bad: "not JSON"}
+		repo, run, _, _ := persistentRun(t, provider)
+		failure := errors.New("cannot finalize compaction attempt")
+		run.service.store = contextAttemptStore{Store: repo, finishErr: failure}
+		cfg := config()
+		cfg.ContextSize = 17000
+		if _, err := run.Prepare(context.Background(), cfg, nil, false); !errors.Is(err, failure) {
+			t.Fatalf("attempt finalization error lost: %v", err)
+		}
+	})
 }
 func TestSoftFailureAndOversizedCurrentInput(t *testing.T) {
 	provider := &summaryProvider{err: errors.New("temporary network failure")}

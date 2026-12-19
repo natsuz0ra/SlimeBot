@@ -63,6 +63,32 @@ func TestSwapMacAppSuccessAndRollback(t *testing.T) {
 	}
 }
 
+func TestStopMacAppAlreadyClosed(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("requires macOS AppKit")
+	}
+	app := filepath.Join(t.TempDir(), "SlimeBot Fixture.app")
+	contents := filepath.Join(app, "Contents")
+	bin := filepath.Join(contents, "MacOS")
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const plist = `<?xml version="1.0"?><plist version="1.0"><dict>
+		<key>CFBundleIdentifier</key><string>com.natsuzora.slimebot.desktop</string>
+		<key>CFBundleExecutable</key><string>SlimeBot</string>
+		<key>CFBundlePackageType</key><string>APPL</string>
+	</dict></plist>`
+	if err := os.WriteFile(filepath.Join(contents, "Info.plist"), []byte(plist), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "SlimeBot"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if reopen, err := stopMacApp(t.Context(), app); err != nil || reopen {
+		t.Fatalf("stop closed fixture: reopen=%t, err=%v", reopen, err)
+	}
+}
+
 func TestCopyHelperExecutable(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "slimebot.exe")
 	if err := os.WriteFile(source, []byte("test image"), 0600); err != nil {

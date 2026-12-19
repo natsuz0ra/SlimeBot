@@ -546,6 +546,10 @@ async function requestQuit(force = false) {
       return
     }
   }
+  await finishQuit()
+}
+
+async function finishQuit() {
   if (quitting) return
   quitting = true
   sendAppLifecycle('desktop:app-closing')
@@ -1080,6 +1084,10 @@ function verifySender(event) {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
+  if (process.platform === 'darwin' && app.isPackaged) {
+    // The bundled CLI updater sends SIGTERM to the installed app before replacing it.
+    process.on('SIGTERM', () => { void finishQuit().catch(error => console.error(error)) })
+  }
   app.on('second-instance', showWindow)
   app.on('activate', showWindow)
   app.on('window-all-closed', () => {})

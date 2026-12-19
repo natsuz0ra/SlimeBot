@@ -6,6 +6,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { test } = require('node:test')
+const { runInNewContext } = require('node:vm')
 const { createMacUpdater, fetchUpdateAsset, installAndRestart, parseLatestMacYml, resolveMacAppBundle, verifyInfoPlist } = require('./mac-updater.cjs')
 
 const { promises: fsp } = fs
@@ -31,6 +32,93 @@ function plist(version = '2.2.10', id = bundleId) {
     <key>CFBundleShortVersionString</key><string>${version}</string>
   </dict></plist>`
 }
+
+const stopAppSource = fs.readFileSync(path.join(__dirname, '../internal/updater/stop_mac_app.js'), 'utf8')
+const installedApp = '/Applications/SlimeBot Test.app'
+const macURL = value => ({ isNil: () => false, URLByResolvingSymlinksInPath: { path: value } })
+
+function runningApp(pid, bundlePath = installedApp, executablePath = `${bundlePath}/Contents/MacOS/SlimeBot`, launchedAt = 1) {
+  return {
+    processIdentifier: pid, bundleURL: macURL(bundlePath), executableURL: macURL(executablePath),
+    launchDate: { timeIntervalSince1970: launchedAt }, isTerminated: false,
+    get forceTerminate() { this.isTerminated = true },
+  }
+}
+
+function stopBundledApp(apps, onSignal = () => {}, onPoll = () => {}) {
+  let now = 0
+  const run = runInNewContext(`${stopAppSource}\nrun`, {
+    Date: { now: () => now },
+    ObjC: { import: () => {}, unwrap: value => value },
+    $: {
+      NSURL: { fileURLWithPath: macURL },
+      NSBundle: { bundleWithURL: () => ({
+        isNil: () => false, bundleIdentifier: bundleId, executableURL: macURL(`${installedApp}/Contents/MacOS/SlimeBot`),
+      }) },
+      NSRunningApplication: { runningApplicationsWithBundleIdentifier: id => {
+        assert.equal(id, bundleId)
+        return { count: apps.length, objectAtIndex: index => apps[index] }
+      } },
+      NSTask: { launchedTaskWithLaunchPathArguments: (command, [signal, pid]) => {
+        assert.equal(command, '/bin/kill')
+        assert.equal(signal, '-TERM')
+        onSignal(Number(pid))
+        return { terminationStatus: 0 }
+      } },
+      NSDate: { dateWithTimeIntervalSinceNow: seconds => ({ seconds, timeIntervalSinceNow: 0 }) },
+      NSRunLoop: { currentRunLoop: { runUntilDate: ({ seconds }) => {
+        now += seconds * 1000
+        onPoll(now)
+      } } },
+    },
+  })
+  return run([installedApp])
+}
+
+test('the bundled CLI requests graceful exit and ignores other installs and helpers', () => {
+  const app = runningApp(123)
+  const otherCopy = runningApp(124, '/Users/test/SlimeBot.app')
+  const helper = runningApp(125, installedApp, `${installedApp}/Contents/Frameworks/helper`)
+  const signals = []
+  assert.equal(stopBundledApp([app, otherCopy, helper], pid => {
+    signals.push(pid)
+    app.isTerminated = true
+  }), 'stopped')
+  assert.deepEqual(signals, [123])
+  assert.equal(otherCopy.isTerminated, false)
+  assert.equal(helper.isTerminated, false)
+  assert.equal(stopBundledApp([otherCopy, helper], () => assert.fail('signalled an unrelated app')), 'already-closed')
+})
+
+test('the bundled CLI force-terminates the verified app after its grace period', () => {
+  const app = runningApp(123)
+  const otherCopy = runningApp(124, '/Users/test/SlimeBot.app')
+  const signals = []
+  let elapsed = 0
+  assert.equal(stopBundledApp([app, otherCopy], pid => signals.push(pid), now => { elapsed = now }), 'stopped')
+  assert.deepEqual(signals, [123])
+  assert.equal(elapsed, 10_000)
+  assert.equal(app.isTerminated, true)
+  assert.equal(otherCopy.isTerminated, false)
+})
+
+test('the bundled CLI fails if the verified app still runs after forced termination', () => {
+  const app = runningApp(123)
+  let forceAttempts = 0
+  Object.defineProperty(app, 'forceTerminate', { get: () => { forceAttempts++ } })
+  let elapsed = 0
+  assert.throws(() => stopBundledApp([app], () => {}, now => { elapsed = now }), /did not exit/)
+  assert.equal(forceAttempts, 1)
+  assert.equal(elapsed, 15_000)
+})
+
+test('the bundled CLI refuses to force-terminate a relaunched app with a reused PID', () => {
+  const original = runningApp(123)
+  const relaunched = runningApp(123, installedApp, undefined, 2)
+  const apps = [original]
+  assert.throws(() => stopBundledApp(apps, () => { apps[0] = relaunched }), /reopened during the update/)
+  assert.equal(relaunched.isTerminated, false)
+})
 
 async function tempDirectory(t) {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'slimebot-mac-update-test-'))

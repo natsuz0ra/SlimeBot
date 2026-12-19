@@ -2,6 +2,7 @@ package updater
 
 import (
 	"context"
+	_ "embed"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -9,7 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+//go:embed stop_mac_app.js
+var stopMacAppScript string
 
 func extractMacApp(ctx context.Context, archive, tempDir, version string) (string, error) {
 	extracted := filepath.Join(tempDir, "extracted")
@@ -76,25 +81,72 @@ func verifyInfoPlist(data []byte, version string) error {
 	return nil
 }
 
-func installMacApp(ctx context.Context, staged, app string) error {
+func installMacApp(ctx context.Context, staged, app string, stopService func()) (bool, error) {
 	// Keep both renames on the destination volume. Never recursively remove
 	// the staging directory: it may contain the only backup after a failed rollback.
 	dir, err := os.MkdirTemp(filepath.Dir(app), ".SlimeBot-update-*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.Remove(dir)
 	incoming := filepath.Join(dir, "incoming.app")
 	defer os.RemoveAll(incoming)
 	backup := filepath.Join(dir, "previous.app")
 	if err := exec.CommandContext(ctx, "/usr/bin/ditto", staged, incoming).Run(); err != nil {
-		return fmt.Errorf("copy staged app: %w", err)
+		return false, fmt.Errorf("copy staged app: %w", err)
+	}
+	stopService()
+	reopen, err := stopMacApp(ctx, app)
+	if err != nil {
+		return false, err
 	}
 	if err := swapMacApp(app, incoming, backup); err != nil {
-		return err
+		// The swap can leave the original in the backup directory if rollback fails.
+		_, statErr := os.Stat(app)
+		return reopen && statErr == nil, err
 	}
 	_ = exec.CommandContext(ctx, "/usr/bin/xattr", "-dr", "com.apple.quarantine", app).Run()
-	return os.RemoveAll(backup)
+	_ = os.RemoveAll(backup)
+	return reopen, nil
+}
+
+func stopMacApp(ctx context.Context, app string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", stopMacAppScript, app).Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, fmt.Errorf("wait for SlimeBot to quit: %w", ctx.Err())
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+			return false, fmt.Errorf("quit SlimeBot: %s", strings.TrimSpace(string(exitErr.Stderr)))
+		}
+		return false, fmt.Errorf("quit SlimeBot: %w", err)
+	}
+	switch strings.TrimSpace(string(output)) {
+	case "stopped":
+		return true, nil
+	case "already-closed":
+		return false, nil
+	default:
+		return false, errors.New("Could not confirm that SlimeBot exited")
+	}
+}
+
+func openMacApp(ctx context.Context, app string) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, "/usr/bin/open", "-n", app).CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("reopen SlimeBot: %w", ctx.Err())
+		}
+		if detail := strings.TrimSpace(string(output)); detail != "" {
+			return fmt.Errorf("reopen SlimeBot: %w: %s", err, detail)
+		}
+		return fmt.Errorf("reopen SlimeBot: %w", err)
+	}
+	return nil
 }
 
 func swapMacApp(app, incoming, backup string) error {

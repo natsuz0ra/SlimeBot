@@ -26,7 +26,12 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
   }),
   chooseWorkingDirectory: currentPath => ipcRenderer.invoke('desktop:choose-working-directory', currentPath),
   openWorkspacePermissionSettings: () => ipcRenderer.invoke('desktop:workspace-permission-settings'),
-  notify: body => ipcRenderer.invoke('desktop:notify', { body }),
+  notify: payload => ipcRenderer.invoke('desktop:notify', payload),
+  onFocusSession: callback => {
+    const listener = (_event, target) => callback(target)
+    ipcRenderer.on('desktop:focus-session', listener)
+    return () => ipcRenderer.removeListener('desktop:focus-session', listener)
+  },
   writeClipboard: text => ipcRenderer.invoke('desktop:write-clipboard', text),
   paste: () => ipcRenderer.invoke('desktop:paste'),
   browser: Object.freeze({

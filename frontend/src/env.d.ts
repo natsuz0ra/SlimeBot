@@ -4,6 +4,9 @@ declare const __APP_VERSION__: string
 
 type DesktopCloseBehavior = 'ask' | 'tray' | 'quit'
 
+type DesktopFocusSession = { sessionId: string; kind: 'approval' | 'completion' }
+type DesktopNotification = { title?: string; body?: string; sessionId?: string; kind?: DesktopFocusSession['kind'] }
+
 interface Window {
   slimebotDesktop?: {
     platform: string
@@ -21,7 +24,8 @@ interface Window {
     cli?: import('@/types/desktopCLI').DesktopCLI
     chooseWorkingDirectory: (currentPath?: string) => Promise<string>
     openWorkspacePermissionSettings?: () => Promise<void>
-    notify?: (body: string) => Promise<boolean>
+    notify?: (payload: string | DesktopNotification) => Promise<boolean>
+    onFocusSession?: (callback: (target: DesktopFocusSession) => void) => () => void
     writeClipboard?: (text: string) => Promise<void>
     paste?: () => Promise<void>
     browser?: import('@/types/desktopBrowser').DesktopBrowser

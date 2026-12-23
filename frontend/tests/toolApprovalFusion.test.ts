@@ -306,7 +306,7 @@ test('AssistantMessageBody renders the parent reply collapse bar and visible tim
 
   assert.match(assistantBodySource, /reply-collapse-bar/)
   assert.match(assistantBodySource, /splitReplyActivity/)
-  assert.match(assistantBodySource, /:needs-approval="toolSegments\.get\(row\.id\)\?\.needsApproval \?\? false"/)
+  assert.match(assistantBodySource, /:expanded="expandedSegments.has\(row.id\)"/)
   assert.match(assistantBodySource, /ctx\.toggleReplyCollapsed\(item\.id\)/)
   assert.match(assistantBodySource, /ctx\.getReplyElapsedMs\((props\.)?item\.id\)/)
   assert.match(assistantBodySource, /reply-collapse-arrow/)

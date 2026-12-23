@@ -3,6 +3,8 @@ import { computed, inject, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { mdiAccountGroupOutline } from '@mdi/js'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
+import PendingApprovalDock from '@/components/chat/PendingApprovalDock.vue'
+import { getSegmentApprovals } from '@/utils/toolApprovals'
 import AgentTeamDetailDialog from '@/components/chat/AgentTeamDetailDialog.vue'
 import { CHAT_CONTEXT_KEY } from '@/composables/chat/useChatContext'
 import type { ToolCallItem } from '@/api/chat'
@@ -45,7 +47,15 @@ function openDetails() {
 
 const active = computed(() => props.team.status === 'running')
 const duration = computed(() => formatAgentTeamDuration(getAgentTeamDurationMs(props.team, now.value)))
-const hasPendingApproval = computed(() => props.team.members.some((member) => findAgentTeamPendingTool(member, props.toolCalls)))
+const pending = computed(() => props.team.members.flatMap(member =>
+  getSegmentApprovals(props.toolCalls.filter(tool => tool.toolCallId === member.toolCallId),
+    id => props.toolCalls.filter(tool => tool.parentToolCallId === id))))
+function decide(ids: string[], approved: boolean) {
+  for (const id of ids) {
+    if (approved) emit('approve', id)
+    else emit('reject', id)
+  }
+}
 const singleMember = computed(() => props.team.members.length === 1 ? props.team.members[0] : undefined)
 const displayTitle = computed(() => {
   const memberTitle = singleMember.value?.title?.trim()
@@ -60,8 +70,8 @@ interface SummarySegment {
 }
 
 const summarySegments = computed<SummarySegment[]>(() => {
-  if (hasPendingApproval.value) {
-    return [{ key: 'approval', label: t('agentTeamApprovalRequired'), tone: 'running' }]
+  if (pending.value.length) {
+    return [{ key: 'approval', label: t('approvalDockCount', { count: pending.value.length }), tone: 'running' }]
   }
   if (props.team.members.length === 0) {
     return [{ key: 'empty', label: t('agentTeamWaitingMembers'), tone: 'muted' }]
@@ -125,6 +135,8 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       </span>
       <span v-if="duration" class="agent-team-duration">{{ duration }}</span>
     </button>
+
+    <PendingApprovalDock v-if="!dialogVisible && pending.length" :approvals="pending" @decision="decide" />
 
     <AgentTeamDetailDialog
       v-if="dialogVisible"

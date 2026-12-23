@@ -175,7 +175,11 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 	var cooperative *cooperativeLoop
 	if s.cooperative != nil {
 		var rootErr error
-		ctx, rootErr = s.cooperative.Runtime.BeginRoot(ctx, sessionID, requestID)
+		beginRoot := s.cooperative.Runtime.BeginRoot
+		if hasTurnDelivery(ctx) {
+			beginRoot = s.cooperative.Runtime.BeginChatRoot
+		}
+		ctx, rootErr = beginRoot(ctx, sessionID, requestID)
 		if rootErr != nil {
 			return nil, rootErr
 		}
@@ -232,11 +236,14 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 	agentStart := time.Now()
 	var planCompleted bool
 	var latestUsage llmsvc.TokenUsage
+	var generation time.Duration
+	var outputTokens int
+	usageComplete := true
 	answer, err := s.agent.RunAgentLoop(ctx, state.modelConfig, sessionID, state.contextMessages, state.enabledMCPConfigs, activatedSkills, agentCallbacks, AgentLoopOptions{
-		allowBrowser:    state.session.Kind == domain.SessionKindChat && len(state.backgroundInput) == 0,
-		PlatformOrigin:  turn.request.PlatformOrigin,
-		Cooperative:     cooperative,
-		steering: func() *turnInbox { v, _ := ctx.Value(turnInboxKey{}).(*turnInbox); return v }(),
+		allowBrowser:   state.session.Kind == domain.SessionKindChat && len(state.backgroundInput) == 0,
+		PlatformOrigin: turn.request.PlatformOrigin,
+		Cooperative:    cooperative,
+		steering:       func() *turnInbox { v, _ := ctx.Value(turnInboxKey{}).(*turnInbox); return v }(),
 		onBackgroundWake: func(wake backgroundWake) bool {
 			return s.backgrounds().consumeWakeInTurn(sessionID, wake)
 		},
@@ -245,6 +252,14 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 		PlanComplete:    &planCompleted,
 		SubagentModelID: subagentModelID,
 		LatestUsage:     &latestUsage,
+		onGeneration: func(duration time.Duration, usage *llmsvc.TokenUsage) {
+			generation += duration
+			if usage != nil && usage.OutputTokens > 0 {
+				outputTokens += usage.OutputTokens
+			} else if duration > 0 {
+				usageComplete = false
+			}
+		},
 		OnProviderUsage: func(usage llmsvc.TokenUsage) error {
 			return usageTracker.setUsedTokens(usage.InputContextTokens(state.modelConfig.Provider))
 		},
@@ -299,8 +314,19 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 	}
 	sort.Strings(state.activatedSkillIDs)
 	s.mergeSessionActivatedSkills(sessionID, activatedSkills)
+	var metrics *TurnMetrics
+	if generation > 0 || outputTokens > 0 {
+		metrics = &TurnMetrics{GenerationMs: generation.Milliseconds()}
+		if usageComplete && outputTokens > 0 {
+			metrics.OutputTokens = outputTokens
+			if metrics.GenerationMs > 0 {
+				metrics.TokensPerSecond = float64(outputTokens) / generation.Seconds()
+			}
+		}
+	}
 	return &chatTurnResult{
-		answer: answer, planCompleted: planCompleted,
+		metrics: metrics,
+		answer:  answer, planCompleted: planCompleted,
 		tokenUsage: nonZeroTokenUsage(latestUsage), teamRuntime: requestTeamRuntime,
 	}, err
 }

@@ -23,10 +23,11 @@ import { collectHtmlRenders } from '@/utils/htmlRender'
 import { useToast } from '@/composables/useToast'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { cleanAssistantReply } from '@/utils/composerReply'
-import { getBatchApprovalToolCallIds } from '@/utils/toolApprovals'
+import { getBatchApprovalToolCallIds, getSegmentApprovals } from '@/utils/toolApprovals'
 
 const props = defineProps<{
   item: MessageItem
+  searchActive?: boolean
 }>()
 
 const ctx = useChatContext()
@@ -50,7 +51,7 @@ const modelRetryLabel = computed(() => {
     ? t('modelRetryWaiting', { attempt, maxAttempts, reason, seconds })
     : t('modelRetryRunning', { attempt, maxAttempts })
 })
-const isExpanded = computed(() => isStreaming.value || !ctx.isReplyToolCollapsed(props.item.id))
+const isExpanded = computed(() => isStreaming.value || props.searchActive || !ctx.isReplyToolCollapsed(props.item.id))
 const replyBatch = computed(() => store.replyBatches.find((batch) => batch.assistantMessageId === props.item.id))
 const agentTeams = computed(() => replyBatch.value?.teamRuns ?? [])
 const fullTimeline = computed(() => {
@@ -113,19 +114,18 @@ const assistantImages = computed(() => getAssistantMessageImages(
   props.item.sessionId,
 ))
 const pendingApprovalIds = computed(() => getBatchApprovalToolCallIds(
-  replyBatch.value?.toolCalls.filter(tool => !tool.teamRunId) ?? [],
+  replyBatch.value?.toolCalls ?? [],
 ))
-const showBatchApprovalActions = computed(() => pendingApprovalIds.value.length > 1)
-
-function jumpToPendingApproval(event: MouseEvent) {
-  const button = event.currentTarget as HTMLElement
-  const rows = button.closest('[data-message-id]')?.querySelectorAll<HTMLElement>('[data-pending-tool-call-id]')
-  const row = rows && Array.from(rows).find(item => pendingApprovalIds.value.includes(item.dataset.pendingToolCallId ?? ''))
-  if (row) {
-    row.querySelector('button')?.focus({ preventScroll: true })
-    ctx.jumpToElement?.(row)
-  }
-}
+const showBatchApprovalActions = computed(() => {
+  if (pendingApprovalIds.value.length < 2) return false
+  const hasApprovals = (items: ToolCallItem[]) => getSegmentApprovals(
+    items, id => ctx.getSubagentChildTools(props.item.id, id),
+  ).length > 0
+  const segments = [...toolSegments.value.values()].filter(segment => hasApprovals(segment.items))
+  const teams = agentTeams.value.filter(team => hasApprovals((replyBatch.value?.toolCalls ?? [])
+    .filter(tool => team.members.some(member => member.toolCallId === tool.toolCallId))))
+  return segments.length + teams.length > 1
+})
 const isEmptyPlaceholder = computed(() => ctx.isEmptyPlaceholder(props.item.id))
 const isTypingPlaceholder = computed(() => isEmptyPlaceholder.value && ctx.waiting.value)
 const persistedMessageId = computed(() => {
@@ -222,7 +222,7 @@ onUnmounted(() => {
       type="button"
       class="reply-collapse-bar"
       :aria-expanded="isExpanded ? 'true' : 'false'"
-      :disabled="isStreaming"
+      :disabled="isStreaming || searchActive"
       @click="ctx.toggleReplyCollapsed(item.id)"
     >
       <span class="reply-collapse-time">{{ elapsedLabel }}</span>
@@ -250,7 +250,7 @@ onUnmounted(() => {
     </button>
 
     <div v-if="renderedRows.length > 0" class="assistant-reply-timeline">
-      <Transition v-for="row in renderedRows" :key="row.id" name="reply-segment">
+      <Transition v-for="row in renderedRows" :key="row.id" name="reply-segment" :css="!searchActive">
         <div
           v-if="row.visible"
           class="assistant-reply-segment"
@@ -264,7 +264,6 @@ onUnmounted(() => {
               :items="toolSegments.get(row.id)?.items ?? []"
               :steps="toolSegments.get(row.id)?.steps ?? []"
               :expanded="expandedSegments.has(row.id)"
-              :needs-approval="toolSegments.get(row.id)?.needsApproval ?? false"
               @toggle="toggleToolSegment(row.id)"
               @expanded="ctx.settleToolExpansion?.()"
             />
@@ -324,14 +323,11 @@ onUnmounted(() => {
     </div>
     <MessageImagePreviews :key="item.id" :images="assistantImages" />
 
-    <div v-if="showBatchApprovalActions || (ctx.jumpToElement && pendingApprovalIds.length)" class="reply-approval-actions">
-      <button v-if="ctx.jumpToElement" type="button" class="reply-approval-btn reply-approval-btn--locate" @click="jumpToPendingApproval">
-        {{ t('toolCallLocatePending') }}
-      </button>
-      <button v-if="showBatchApprovalActions" type="button" class="reply-approval-btn reply-approval-btn--approve" @click="ctx.approveAllPendingToolCalls()">
+    <div v-if="showBatchApprovalActions" class="reply-approval-actions">
+      <button type="button" class="reply-approval-btn reply-approval-btn--approve" @click="ctx.approveAllPendingToolCalls()">
         {{ t('toolCallApproveAll') }}
       </button>
-      <button v-if="showBatchApprovalActions" type="button" class="reply-approval-btn reply-approval-btn--reject" @click="ctx.rejectAllPendingToolCalls()">
+      <button type="button" class="reply-approval-btn reply-approval-btn--reject" @click="ctx.rejectAllPendingToolCalls()">
         {{ t('toolCallRejectAll') }}
       </button>
     </div>

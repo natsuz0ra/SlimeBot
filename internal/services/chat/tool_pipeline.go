@@ -264,7 +264,7 @@ func waitApprovalIfNeeded(
 			}
 		}
 	}
-	approvalCtx, cancel := context.WithTimeout(ctx, constants.AgentApprovalTimeout)
+	approvalCtx, cancel := manualApprovalContext(ctx)
 	defer cancel()
 
 	var approval *ApprovalResponse
@@ -440,4 +440,11 @@ func buildToolResultContent(execResult *tools.ExecuteResult) string {
 		return fmt.Sprintf("Execution result:\n%s\nError: %s", execResult.Output, execResult.Error)
 	}
 	return fmt.Sprintf("Execution result:\n%s", execResult.Output)
+}
+
+func manualApprovalContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if hasTurnDelivery(ctx) {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, constants.AgentApprovalTimeout)
 }

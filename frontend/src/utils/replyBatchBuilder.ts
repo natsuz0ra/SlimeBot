@@ -1,3 +1,5 @@
+import type { TurnMetrics } from '../../../shared/chat-protocol/events.js'
+import type { TurnMetricsTracker } from '../../../shared/chat-protocol/turnMetrics.js'
 import type { SessionHistoryPayload, SessionHistoryReplyTimingItem, SessionHistoryThinkingItem, SessionHistoryToolCallItem, ToolCallItem } from '@/api/chat'
 import type { ReplyTimelineEntry } from '@/types/chat'
 import { isOpenToolStatus, parseChatTimestamp as parseTimestamp, projectChatHistory } from '../../../shared/chat-protocol/timeline.js'
@@ -9,6 +11,8 @@ export { normalizeToolStatus } from '../../../shared/chat-protocol/timeline.js'
 export type AssistantReplyTimelineItem = ReplyTimelineEntry
 
 export interface AssistantReplyBatch {
+  metrics?: TurnMetrics
+  metricsTracker?: TurnMetricsTracker
   id: string
   sessionId: string
   assistantMessageId: string

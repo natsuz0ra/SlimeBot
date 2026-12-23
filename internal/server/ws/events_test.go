@@ -54,6 +54,7 @@ func TestChatWSEventsMatchGolden(t *testing.T) {
 	events["done"] = buildChatDonePayload(sid, &chatsvc.ChatStreamResult{
 		AssistantMessageID: "assistant-1", Answer: "result", PlanID: "plan-1", PlanBody: "# Plan",
 		SkillLearning: &chatsvc.SkillLearningNotice{SkillID: "inspect", Status: "completed", Message: "Saved"},
+		Metrics:       &chatsvc.TurnMetrics{TTFTMs: new(int64(750)), OutputTokens: 120, GenerationMs: 2000, TokensPerSecond: 60},
 	}, started, finished)
 	events["done_without_plan"] = buildChatDonePayload(sid, &chatsvc.ChatStreamResult{
 		IsInterrupted: true, IsStopPlaceholder: true,
@@ -196,5 +197,23 @@ func TestChatWSEventsMatchGolden(t *testing.T) {
 				t.Fatalf("got %s\nwant %s", encoded, expected)
 			}
 		})
+	}
+}
+
+func TestFirstChunkTimestampStartsWithRootThinking(t *testing.T) {
+	now := time.Now()
+	var first time.Time
+	callbacks := (&Controller{}).buildCallbacks(func(any) bool { return true }, newApprovalBroker(), "test", &first, func() time.Time { return now })
+	_ = callbacks.OnChunk("")
+	_ = callbacks.OnThinkingChunk("nested", chatsvc.ThinkingEventMeta{ParentToolCallID: "tool", SubagentRunID: "nested"})
+	if !first.IsZero() {
+		t.Fatalf("empty or nested output started the root timer: %v", first)
+	}
+	_ = callbacks.OnThinkingChunk("reasoning", chatsvc.ThinkingEventMeta{})
+	want := now
+	now = now.Add(time.Second)
+	_ = callbacks.OnChunk("answer")
+	if !first.Equal(want) {
+		t.Fatalf("first output timestamp = %v, want %v", first, want)
 	}
 }

@@ -548,3 +548,10 @@ test("formatWaitingStatsSuffix prefers active thinking over thought duration", (
     "(13m 27s · ↑ 23.7k tokens · thinking)",
   );
 });
+
+test("formatWaitingStatsSuffix omits lower priority metrics to fit", () => {
+  const stats = { elapsedMs: 12_400, tokenEstimate: 420, metrics: { ttftMs: 800, tokensPerSecond: 64.2 } };
+  assert.equal(formatWaitingStatsSuffix(stats), "(12.4s · TTFT 0.8s · 64.2 t/s · ↑ 420 tokens)");
+  assert.equal(formatWaitingStatsSuffix({ ...stats, maxWidth: 19 }), "(12.4s · TTFT 0.8s)");
+  assert.equal(formatWaitingStatsSuffix({ ...stats, maxWidth: 4 }), "");
+});

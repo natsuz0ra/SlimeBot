@@ -643,6 +643,12 @@ func (a *AgentService) RunAgentLoop(
 		var streamCallbackErr error
 		var thinkingStarted bool
 		var thinkingDone bool
+		var generationStarted time.Time
+		markGeneration := func() {
+			if opts.onGeneration != nil && generationStarted.IsZero() {
+				generationStarted = time.Now()
+			}
+		}
 		thinkingMeta := ThinkingEventMeta{}
 		finishThinking := func() error {
 			if !thinkingStarted || thinkingDone || callbacks.OnThinkingDone == nil {
@@ -659,10 +665,12 @@ func (a *AgentService) RunAgentLoop(
 			OnPrivacy:         callbacks.OnPrivacy,
 			DisableSDKRetries: true,
 			OnToolCallDelta: func() {
+				markGeneration()
 				emittedAnyOutput = true
 			},
 			OnChunk: func(chunk string) error {
 				if chunk != "" {
+					markGeneration()
 					emittedAnyOutput = true
 					if err := finishThinking(); err != nil {
 						streamCallbackErr = err
@@ -677,6 +685,9 @@ func (a *AgentService) RunAgentLoop(
 				return streamCallbackErr
 			},
 			OnThinkingChunk: func(thinkingChunk string) error {
+				if thinkingChunk != "" {
+					markGeneration()
+				}
 				emittedAnyOutput = true
 				if thinkingDone {
 					return nil
@@ -717,7 +728,19 @@ func (a *AgentService) RunAgentLoop(
 					return nil, err
 				}
 				emittedAnyOutput = false
+				generationStarted = time.Time{}
 				result, err := provider.StreamChatWithTools(requestCtx, modelConfig, wire, toolDefs, streamCallbacks)
+				if opts.onGeneration != nil {
+					var duration time.Duration
+					if !generationStarted.IsZero() {
+						duration = time.Since(generationStarted)
+					}
+					var usage *llmsvc.TokenUsage
+					if result != nil {
+						usage = result.TokenUsage
+					}
+					opts.onGeneration(duration, usage)
+				}
 				if streamCallbackErr != nil {
 					return nil, streamCallbackErr
 				}

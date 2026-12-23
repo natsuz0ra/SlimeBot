@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest'
-import { createApp, h, nextTick, reactive } from 'vue'
+import { createApp, h, nextTick, reactive, ref } from 'vue'
 import type { ToolCallItem } from '../src/api/chat'
 import ToolCallCard from '../src/components/chat/ToolCallCard.vue'
 import ToolCallInline from '../src/components/chat/ToolCallInline.vue'
+import ReplyToolSegment from '../src/components/chat/ReplyToolSegment.vue'
+import { provideChatContext, type ChatMessageContext } from '../src/composables/chat/useChatContext'
 import { i18n } from '../src/i18n'
 
 for (const [name, component] of [['card', ToolCallCard], ['inline', ToolCallInline]] as const) {
@@ -41,3 +43,65 @@ for (const [name, component] of [['card', ToolCallCard], ['inline', ToolCallInli
     })
   }
 }
+
+it('keeps the tool segment collapsed and pages through only pending tools', async () => {
+  const complete = reactive<ToolCallItem>({ toolCallId: 'past', toolName: 'exec', command: 'run',
+    status: 'completed', requiresApproval: false, params: { command: 'past command' } })
+  const parent = reactive<ToolCallItem>({ toolCallId: 'parent', toolName: 'run_subagent', command: 'run',
+    status: 'executing', requiresApproval: false, params: {}, subagentTitle: 'Reviewer' })
+  const nested = reactive<ToolCallItem>({ toolCallId: 'nested', parentToolCallId: 'parent', toolName: 'exec', command: 'run',
+    status: 'pending', requiresApproval: true, params: { command: 'nested command' } })
+  const pending = reactive<ToolCallItem>({ toolCallId: 'pending', toolName: 'exec', command: 'run',
+    status: 'pending', requiresApproval: true, params: { command: 'current command' } })
+  const items = [complete, parent, pending]
+  const decisions: Array<[string, boolean]> = []
+  const expanded = ref(false)
+  const root = document.createElement('div')
+  const app = createApp({
+    setup() {
+      provideChatContext({
+        getSubagentChildTools: (_, id) => id === 'parent' ? [nested] : [],
+        approveToolCall(id, approved) {
+          decisions.push([id, approved])
+          const tool = id === nested.toolCallId ? nested : pending
+          tool.status = approved ? 'executing' : 'rejected'
+        },
+      } as ChatMessageContext)
+      return () => h(ReplyToolSegment, {
+        messageId: 'message', expanded: expanded.value, items,
+        steps: items.map(item => ({ kind: 'tool', id: item.toolCallId, item })),
+        onToggle: () => { expanded.value = !expanded.value },
+      })
+    },
+  })
+  i18n.global.locale.value = 'en-US'
+  app.use(i18n).directive('tooltip', {}).mount(root)
+  try {
+    const summary = root.querySelector<HTMLButtonElement>('.reply-tool-segment-summary')!
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+    expect(summary.textContent).toContain('Approval required (2)')
+    expect(root.textContent).toContain('Reviewer')
+    expect(root.textContent).toContain('nested command')
+    expect(root.textContent).not.toContain('past command')
+    root.querySelector<HTMLButtonElement>('button[aria-label="Next approval"]')!.click()
+    await nextTick()
+    expect(root.textContent).toContain('2 / 2')
+    expect(root.textContent).toContain('current command')
+    summary.click()
+    await nextTick()
+    expect(summary.getAttribute('aria-expanded')).toBe('true')
+    expect(root.querySelector('.approval-dock')).toBeNull()
+    summary.click()
+    await nextTick()
+    const dock = root.querySelector('.approval-dock')!
+    const approveAll = Array.from(dock.querySelectorAll('button')).find(button => button.textContent?.trim() === i18n.global.t('toolCallApproveAll'))!
+    approveAll.click()
+    await nextTick()
+    expect(decisions).toEqual([['nested', true], ['pending', true]])
+    expect(root.querySelector('.approval-dock')).toBeNull()
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+  } finally {
+    app.unmount()
+    i18n.global.locale.value = 'zh-CN'
+  }
+})

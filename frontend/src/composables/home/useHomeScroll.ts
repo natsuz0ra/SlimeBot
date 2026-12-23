@@ -257,7 +257,7 @@ export function useHomeScroll(options: {
     queuedApprovals.clear()
   }
 
-  function jumpToMessage(target: HTMLElement, smooth = false) {
+  function jumpToMessage(target: HTMLElement, smooth = false, range?: Range) {
     const el = messagesRef.value
     if (!el?.contains(target)) return
     readingRevision++
@@ -269,9 +269,12 @@ export function useHomeScroll(options: {
     autoStickToBottom.value = false
 
     const computeTargetTop = () => {
-      const offset = target.getBoundingClientRect().top - el.getBoundingClientRect().top
+      const rangeTop = range && typeof range.getBoundingClientRect === 'function' && target.contains(range.startContainer)
+        ? range.getBoundingClientRect().top : undefined
+      const offset = (rangeTop ?? target.getBoundingClientRect().top) - el.getBoundingClientRect().top
+      const pad = rangeTop !== undefined ? Math.max(24, el.clientHeight * 0.25) : 24
       const maxTop = Math.max(0, el.scrollHeight - el.clientHeight)
-      return Math.min(maxTop, Math.max(0, el.scrollTop + offset - 24))
+      return Math.min(maxTop, Math.max(0, el.scrollTop + offset - pad))
     }
 
     const reducedMotion = typeof window.matchMedia === 'function'
@@ -282,6 +285,10 @@ export function useHomeScroll(options: {
 
     el.scrollTo({ top: computeTargetTop(), behavior: useSmooth ? 'smooth' : 'instant' })
     previousGeometry = geometry(el)
+
+    // Exact text-range jumps (e.g. in-session search) should perform a single direct scroll
+    // without a secondary settle animation jumping back and forth.
+    if (range) return
 
     let settled = false
     const settle = () => {

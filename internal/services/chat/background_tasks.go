@@ -30,6 +30,11 @@ func WithTurnDelivery(ctx context.Context, delivered <-chan struct{}) context.Co
 	return context.WithValue(ctx, deliveryKey{}, delivered)
 }
 
+func hasTurnDelivery(ctx context.Context) bool {
+	_, ok := ctx.Value(deliveryKey{}).(<-chan struct{})
+	return ok
+}
+
 type backgroundOptions struct {
 	sessionID, modelID, thinking, subagent, surface, approval string
 	originTurnID                                              string
@@ -85,15 +90,17 @@ type BackgroundStartEvent struct {
 }
 
 type BackgroundDoneEvent struct {
-	Type              string `json:"type"`
-	SessionID         string `json:"sessionId"`
-	Answer            string `json:"answer"`
-	IsInterrupted     bool   `json:"isInterrupted"`
-	IsStopPlaceholder bool   `json:"isStopPlaceholder"`
-	FinishedAt        string `json:"finishedAt"`
-	DurationMs        int64  `json:"durationMs"`
-	PlanID            string `json:"planId"`
-	PlanBody          string `json:"planBody"`
+	AssistantMessageID string       `json:"assistantMessageId,omitempty"`
+	Type               string       `json:"type"`
+	SessionID          string       `json:"sessionId"`
+	Answer             string       `json:"answer"`
+	IsInterrupted      bool         `json:"isInterrupted"`
+	IsStopPlaceholder  bool         `json:"isStopPlaceholder"`
+	FinishedAt         string       `json:"finishedAt"`
+	DurationMs         int64        `json:"durationMs"`
+	PlanID             string       `json:"planId"`
+	PlanBody           string       `json:"planBody"`
+	Metrics            *TurnMetrics `json:"metrics,omitempty"`
 }
 
 type BackgroundErrorEvent struct {
@@ -590,7 +597,7 @@ func (b *backgroundRuntime) work(sessionID string) {
 			continue
 		}
 		b.mu.Unlock()
-		ctx, cancel := context.WithTimeout(b.ctx, constants.WSChatTimeout)
+		ctx, cancel := context.WithCancel(b.ctx)
 		if wake.options.source != nil {
 			_ = waitBackground(ctx, wake.options.source.done)
 		}
@@ -671,10 +678,10 @@ func (b *backgroundRuntime) work(sessionID string) {
 				b.task(sessionID, backgroundTask{domain.BackgroundTask{ID: wake.taskID, ProcessID: wake.event.ID, SessionID: sessionID, Status: domain.BackgroundStatusFailed, Error: "自动继续失败，请检查模型配置、权限或手动重试。"}})
 			} else {
 				b.publish(sessionID, BackgroundDoneEvent{
-					Type: "done", SessionID: sessionID, Answer: result.Answer,
+					Type: "done", SessionID: sessionID, Answer: result.Answer, AssistantMessageID: result.AssistantMessageID,
 					IsInterrupted: result.IsInterrupted, IsStopPlaceholder: result.IsStopPlaceholder,
 					FinishedAt: time.Now().Format(time.RFC3339Nano), DurationMs: time.Since(started).Milliseconds(),
-					PlanID: result.PlanID, PlanBody: result.PlanBody,
+					PlanID: result.PlanID, PlanBody: result.PlanBody, Metrics: result.Metrics,
 				})
 				b.task(sessionID, backgroundTask{domain.BackgroundTask{ID: wake.taskID, ProcessID: wake.event.ID, SessionID: sessionID, Status: domain.BackgroundStatusCompleted}})
 			}
@@ -917,6 +924,7 @@ func (s *ChatService) resumeBackground(ctx context.Context, wake backgroundWake,
 		ApprovalModeOverride: s.backgroundApproval(ctx, wake.options.approval),
 	}, state, callbacks)
 	ctx.Value(turnInboxKey{}).(*turnInbox).open()
+	turn.startedAt = time.Now()
 	if turn.events.OnTurnStarted != nil {
 		_ = turn.events.OnTurnStarted(requestID)
 	}

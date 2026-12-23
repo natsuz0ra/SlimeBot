@@ -25,11 +25,15 @@ func (s *ChatService) cooperativeApprovals(ctx context.Context, c subagent.Calle
 		if err = s.cooperative.Store.PutAgentApproval(ctx, a); err != nil {
 			return err
 		}
-		s.cooperative.Runtime.Emit(ctx, c.RootID, c.AgentID, turn, "approval_required", a)
+		notice := *a
+		if len(notice.Payload) > 12000 {
+			notice.Payload = ""
+		}
+		s.cooperative.Runtime.Emit(ctx, c.RootID, c.AgentID, turn, "approval_required", notice)
 		return nil
 	}
 	start, required, wait, result := cb.OnToolCallStart, cb.OnToolApprovalRequired, cb.WaitApproval, cb.OnToolCallResult
-	var secretRequests sync.Map
+	var secretRequests, relayedApprovals sync.Map
 	cb.OnToolCallStart = func(req ApprovalRequest) error {
 		if req.ToolName == constants.RequestSecretTool {
 			if start == nil || wait == nil {
@@ -38,7 +42,9 @@ func (s *ChatService) cooperativeApprovals(ctx context.Context, c subagent.Calle
 			secretRequests.Store(req.ToolCallID, struct{}{})
 			return start(req)
 		}
-		if req.RequiresApproval && req.ReviewStatus != "reviewing" {
+		if req.relayed {
+			relayedApprovals.Store(req.ToolCallID, struct{}{})
+		} else if req.RequiresApproval && req.ReviewStatus != "reviewing" {
 			if err := record(req); err != nil {
 				return err
 			}
@@ -58,6 +64,12 @@ func (s *ChatService) cooperativeApprovals(ctx context.Context, c subagent.Calle
 		return nil
 	}
 	cb.WaitApproval = func(waitCtx context.Context, tool string) (*ApprovalResponse, error) {
+		if _, relayed := relayedApprovals.Load(tool); relayed {
+			if wait == nil {
+				return nil, nil
+			}
+			return wait(waitCtx, tool)
+		}
 		if _, secret := secretRequests.Load(tool); secret {
 			return wait(waitCtx, tool)
 		}
@@ -106,7 +118,7 @@ func (s *ChatService) cooperativeApprovals(ctx context.Context, c subagent.Calle
 	cb.OnToolCallResult = func(x ToolCallResult) error {
 		if x.ToolName == constants.RequestSecretTool {
 			secretRequests.Delete(x.ToolCallID)
-		} else {
+		} else if _, relayed := relayedApprovals.LoadAndDelete(x.ToolCallID); !relayed {
 			_ = s.cooperative.Store.ResolveAgentApproval(context.WithoutCancel(ctx), id(x.ToolCallID), "expired")
 		}
 		if result != nil {

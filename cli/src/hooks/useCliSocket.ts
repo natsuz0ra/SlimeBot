@@ -141,6 +141,7 @@ export function useCliSocket({
           durationMs: meta?.durationMs,
           finishedAt: parseChatTimestamp(meta?.finishedAt),
           isInterrupted: meta?.isInterrupted,
+          metrics: meta?.metrics,
         });
         if (meta?.planId) {
           dispatch({

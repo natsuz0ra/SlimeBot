@@ -6,6 +6,8 @@ import { apiClient } from '../src/api/client'
 import AssistantMessageBody from '../src/components/chat/AssistantMessageBody.vue'
 import BackgroundTasksBar from '../src/components/chat/BackgroundTasksBar.vue'
 import ChatComposer from '../src/components/chat/ChatComposer.vue'
+import SessionSearchBar from '../src/components/chat/SessionSearchBar.vue'
+import { findMessageSearchRanges } from '../src/utils/sessionSearchHighlight'
 import ChatMessageList from '../src/components/chat/ChatMessageList.vue'
 import MessageSelectionPopover from '../src/components/chat/MessageSelectionPopover.vue'
 import { provideChatContext, type ChatMessageContext } from '../src/composables/chat/useChatContext'
@@ -539,4 +541,44 @@ it('forks from sidebar and reply through one action and clears sent composer ref
   )
   expect(actions.replyReference.value).toBeNull()
   expect(inputValue.value).toBe('')
+})
+
+it('debounces session search and navigates every occurrence across messages', async () => {
+  vi.useFakeTimers()
+  const first = { messageId: 'old', seq: 1, role: 'user' as const, snippet: '猫 猫', matchCount: 2, createdAt: '' }
+  const second = { messageId: 'new', seq: 201, role: 'assistant' as const, snippet: '猫', matchCount: 1, createdAt: '' }
+  const search = vi.spyOn(sessionAPI, 'findContent').mockResolvedValue({ matches: [first, second], total: 3 })
+  const openMatch = vi.fn(async () => {})
+  const close = vi.fn()
+  const root = mount({ setup: () => () => h(SessionSearchBar, {
+    sessionId: 'session', mode: 'rail', openMatch, onClose: close,
+  }) })
+  const input = root.querySelector('input')!
+  input.value = '猫'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await vi.advanceTimersByTimeAsync(199)
+  expect(search).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(search).toHaveBeenCalledWith('session', '猫', expect.any(AbortSignal))
+  expect(openMatch).toHaveBeenLastCalledWith(second, '猫', 0, expect.any(Function))
+
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  expect(openMatch).toHaveBeenLastCalledWith(first, '猫', 1, expect.any(Function))
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+  expect(openMatch).toHaveBeenLastCalledWith(first, '猫', 0, expect.any(Function))
+  await nextTick()
+  expect(root.querySelector('.session-find-count')?.textContent?.trim()).toBe('1/3')
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  expect(openMatch).toHaveBeenLastCalledWith(first, '猫', 1, expect.any(Function))
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('finds literal Unicode ranges across Markdown nodes without changing their markup', () => {
+  const message = document.createElement('article')
+  message.dataset.messageId = 'msg'
+  message.innerHTML = '<div class="assistant-reply-segment--text"><div class="bubble-markdown"><code>ä.+</code><strong>中</strong> Ä.+中 <button>Ä.+中</button></div></div>'
+  const before = message.innerHTML
+  expect(findMessageSearchRanges(message, 'Ä.+中').map(range => range.toString())).toEqual(['ä.+中', 'Ä.+中'])
+  expect(message.innerHTML).toBe(before)
 })

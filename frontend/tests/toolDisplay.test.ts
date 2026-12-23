@@ -559,10 +559,10 @@ test('LightweightToolGroup left-aligns expanded items and uses status icons', ()
 test('reply tool segments use the chat scroll area and expose approvals without an extra click', () => {
   const source = readFileSync(resolve(import.meta.dirname, '../src/components/chat/ReplyToolSegment.vue'), 'utf8')
 
-  assert.match(source, /props\.expanded \|\| props\.needsApproval/)
+  assert.match(source, /<PendingApprovalDock v-if="!expanded && pending.length"/)
   assert.doesNotMatch(source, /data-reply-tool-scroll|tabindex="0"|overflow: auto/)
   assert.match(source, /role="region" :aria-labelledby/)
-  assert.match(source, /class="reply-tool-collapse" :disabled="needsApproval"/)
+  assert.match(source, /class="reply-tool-collapse" @click="collapseFromEnd"/)
   assert.match(source, /\.thinking-content-text\)[\s\S]*?max-height: 220px/)
 })
 

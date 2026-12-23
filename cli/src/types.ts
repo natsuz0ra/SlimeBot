@@ -1,3 +1,5 @@
+import type { TurnMetrics } from "../../shared/chat-protocol/events.js";
+import type { TurnMetricsTracker } from "../../shared/chat-protocol/turnMetrics.js";
 import type { RuntimeTodoItem, ContextUsageData as ContextUsage, MCPWarning, ModelRetryData } from "../../shared/chat-protocol/dispatch.js";
 import type { ToolCallStatus } from "../../shared/chat-protocol/events.js";
 
@@ -458,6 +460,7 @@ export interface SubagentThinking {
 }
 
 export interface TimelineEntry {
+  metrics?: TurnMetrics;
   kind: "user" | "assistant" | "system" | "tool" | "thinking" | "plan" | "team" | "steering";
   content: string;
   messageId?: string;
@@ -493,6 +496,8 @@ export interface TimelineEntry {
 }
 
 export interface PendingApprovalItem {
+  parentToolCallId?: string;
+  subagentRunId?: string;
   reviewStatus?: string;
   reviewRisk?: string;
   reviewReason?: string;
@@ -626,6 +631,7 @@ export interface AppState {
   planGenerating: boolean;
   planReceived: boolean;
   turnStartedAt?: number;
+  turnMetricsTracker?: TurnMetricsTracker;
   turnWaitingPhraseIndex?: number;
   lastWaitingPhraseIndex?: number;
   turnTimelineStart: number;
@@ -750,7 +756,7 @@ export type AppAction =
   | { type: "STREAM_STOPPING" }
   | { type: "MODEL_RETRY"; retry: ModelRetryData }
   | { type: "MCP_WARNING"; warnings: MCPWarning[] }
-  | { type: "STREAM_DONE"; error: string | null; finishedAt?: number; durationMs?: number; isInterrupted?: boolean }
+  | { type: "STREAM_DONE"; error: string | null; finishedAt?: number; durationMs?: number; isInterrupted?: boolean; metrics?: TurnMetrics }
   | { type: "SOCKET_DISCONNECTED" }
   | { type: "CONTEXT_USAGE"; usage: ContextUsage }
   | { type: "CONTEXT_COMPACTED"; usage: ContextUsage }

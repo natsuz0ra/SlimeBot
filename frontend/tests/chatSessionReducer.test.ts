@@ -410,3 +410,24 @@ test('live WebSocket reduction matches persisted history projection', () => {
   ])
   assert.equal(live.toolCalls[0]?.subagentThinkings?.length, 2)
 })
+
+test('tracks root thinking, suspends metrics for approval and uses exact done values', () => {
+  let now = 1_000
+  const deps = { ...testDeps(), now: () => now }
+  const sessionId = 'session-metrics'
+  let state = createEmptyChatRuntimeState()
+  const reduce = (event: ChatRuntimeEvent) => { state = reduceChatRuntimeEvent(state, event, deps) }
+  reduce({ type: 'start', sessionId })
+  now = 1_400
+  reduce({ type: 'thinking_chunk', data: { content: 'thinking' } })
+  now = 2_000
+  reduce({ type: 'tool_call_start', data: { toolCallId: 'tool', toolName: 'exec', command: 'run', params: {}, requiresApproval: true } })
+  assert.equal(state.replyBatches[0]?.metricsTracker?.elapsed, 600)
+  now = 30_000
+  reduce({ type: 'thinking_chunk', data: { content: 'nested output', parentToolCallId: 'tool', subagentRunId: 'nested' } })
+  assert.equal(state.replyBatches[0]?.metricsTracker?.activeSince, undefined)
+  const exact = { ttftMs: 300, generationMs: 1250, outputTokens: 25, tokensPerSecond: 20 }
+  reduce({ type: 'done', sessionId, answer: 'done', meta: { metrics: exact } })
+  assert.equal(state.replyBatches[0]?.metricsTracker, undefined)
+  assert.deepEqual(state.replyBatches[0]?.metrics, exact)
+})

@@ -2,11 +2,14 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ContextUsageData } from '@/api/chatSocket'
+import type { TurnMetrics } from '../../../../shared/chat-protocol/events.js'
 import { contextUsageTone, formatContextTokenCount } from '@/utils/contextSize'
 
 const props = defineProps<{
   usage: ContextUsageData
   modelLabel: string
+  turnMetrics?: TurnMetrics | null
+  isStreaming?: boolean
   compacting?: boolean
   disabled?: boolean
 }>()
@@ -31,6 +34,28 @@ const reasonLabel = computed(() => {
   return key ? t(key) : props.usage.compactionReason
 })
 const savedTokens = computed(() => Math.max(0, (props.usage.compactionBeforeTokens || 0) - (props.usage.compactionAfterTokens || 0)))
+const hasTurnMetrics = computed(() => Boolean(
+  props.turnMetrics && (
+    props.turnMetrics.ttftMs !== undefined
+    || props.turnMetrics.tokensPerSecond !== undefined
+    || props.turnMetrics.outputTokens !== undefined
+  ),
+))
+const formattedTtft = computed(() => {
+  const ms = props.turnMetrics?.ttftMs
+  if (ms === undefined) return ''
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`
+})
+const formattedSpeed = computed(() => {
+  const rate = props.turnMetrics?.tokensPerSecond
+  return rate === undefined ? '' : `${rate.toFixed(1)} t/s`
+})
+const formattedGenerationTime = computed(() => {
+  const ms = props.turnMetrics?.generationMs
+  if (ms === undefined || ms <= 0) return ''
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`
+})
+const liveSpeedBadge = computed(() => (props.isStreaming && formattedSpeed.value ? formattedSpeed.value : ''))
 
 function layerLabel(layer: string) {
   const keys: Record<string, string> = {
@@ -67,15 +92,25 @@ onUnmounted(() => {
   <div ref="root" class="context-usage relative z-[120] inline-flex items-center gap-1.5">
     <button
       type="button"
-      class="context-usage-indicator"
-      :class="`context-usage-indicator--${tone}`"
-      :style="circleStyle"
+      class="context-usage-trigger"
+      :class="{ 'context-usage-trigger--with-speed': Boolean(liveSpeedBadge) }"
       :aria-label="t('contextUsageLabel')"
       :aria-expanded="open"
       v-tooltip="t('contextUsageDetails')"
       @click="open = !open"
     >
-      <span class="context-usage-core" />
+      <span v-if="liveSpeedBadge" class="context-usage-live-speed">
+        <span class="context-usage-live-dot" aria-hidden="true" />
+        <span>{{ liveSpeedBadge }}</span>
+      </span>
+      <span
+        class="context-usage-indicator"
+        :class="`context-usage-indicator--${tone}`"
+        :style="circleStyle"
+        aria-hidden="true"
+      >
+        <span class="context-usage-core" />
+      </span>
     </button>
     <Transition name="context-popover">
       <section v-if="open" class="context-usage-panel" :aria-label="t('contextUsageDetails')">
@@ -96,6 +131,19 @@ onUnmounted(() => {
           <dt>{{ t('contextMeasurement') }}</dt><dd>{{ t(usage.source === 'provider-reported' ? 'contextProviderReported' : 'contextEstimated') }}</dd>
           <dt>{{ t('contextStatus') }}</dt><dd>{{ statusLabel }}</dd>
         </dl>
+
+        <div v-if="hasTurnMetrics" class="context-usage-section">
+          <div class="context-usage-section-head">
+            <h4>{{ t('turnMetricsSection') }}</h4>
+            <span v-if="isStreaming" class="context-usage-live-pill">LIVE</span>
+          </div>
+          <dl class="context-usage-grid context-usage-grid--compact">
+            <template v-if="formattedTtft"><dt>{{ t('turnMetricsTtft') }}</dt><dd class="context-usage-mono">{{ formattedTtft }}</dd></template>
+            <template v-if="formattedSpeed"><dt>{{ t('turnMetricsSpeed') }}</dt><dd class="context-usage-mono context-usage-speed-val">{{ formattedSpeed }}</dd></template>
+            <template v-if="turnMetrics?.outputTokens !== undefined"><dt>{{ t('turnMetricsOutputTokens') }}</dt><dd class="context-usage-mono">{{ formatContextTokenCount(turnMetrics.outputTokens) }}</dd></template>
+            <template v-if="!isStreaming && formattedGenerationTime"><dt>{{ t('turnMetricsGenerationTime') }}</dt><dd class="context-usage-mono">{{ formattedGenerationTime }}</dd></template>
+          </dl>
+        </div>
 
         <div v-if="usage.layers?.length" class="context-usage-section">
           <h4>{{ t('contextLayerBreakdown') }}</h4>
@@ -139,6 +187,43 @@ onUnmounted(() => {
   --context-usage-core-size: 10px;
   flex-shrink: 0;
 }
+.context-usage-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.context-usage-trigger--with-speed {
+  padding: 2px 5px 2px 7px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+.context-usage-trigger--with-speed:hover {
+  background: var(--bg-hover);
+}
+.context-usage-live-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.context-usage-live-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--sb-brand);
+  box-shadow: 0 0 0 2px var(--primary-alpha-18, rgba(99, 102, 241, 0.2));
+}
 .context-usage-indicator {
   --context-usage-color: #22c55e;
   width: var(--context-usage-size);
@@ -149,7 +234,7 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
+  flex-shrink: 0;
   background: conic-gradient(var(--context-usage-color) var(--context-usage-deg, 0deg), rgba(148, 163, 184, 0.28) 0);
   box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.22);
 }
@@ -184,6 +269,12 @@ onUnmounted(() => {
 .context-usage-grid dd { margin: 0; text-align: right; }
 .context-usage-section { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--menu-border); }
 .context-usage-section h4 { margin: 0 0 7px; font-size: 12px; font-weight: 650; }
+.context-usage-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.context-usage-section-head h4 { margin: 0; }
+.context-usage-live-pill { padding: 1px 5px; border-radius: 999px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--sb-brand); background: var(--primary-alpha-12); }
+.context-usage-grid--compact { margin-top: 0; }
+.context-usage-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.context-usage-speed-val { color: var(--text-primary); font-weight: 600; }
 .context-layer-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; color: var(--text-secondary); font-size: 11px; }
 .context-layer-row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context-usage-failure { margin: 8px 0 0; color: var(--tool-error-text); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }

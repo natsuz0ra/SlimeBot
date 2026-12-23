@@ -45,7 +45,7 @@ func (b *toolCallBatch) handleRequestSecret(ctx context.Context, invocation tool
 	if err := b.callbacks.OnToolCallStart(request); err != nil {
 		return finish("Could not open the secure input request.")
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, constants.AgentApprovalTimeout)
+	waitCtx, cancel := manualApprovalContext(ctx)
 	defer cancel()
 	response, err := b.callbacks.WaitApproval(waitCtx, request.ToolCallID)
 	if response != nil {

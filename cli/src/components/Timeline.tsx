@@ -3,6 +3,8 @@
  * Renders user/assistant/system/tool-call entries in a single chronological view.
  */
 
+import type { TurnMetrics } from "../../../shared/chat-protocol/events.js";
+import { liveTurnMetrics, turnMetricLabels, type TurnMetricsTracker } from "../../../shared/chat-protocol/turnMetrics.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { Box, Text } from "ink";
 import { splitMessageFileReferences } from "../../../shared/chat-protocol/messageFileReferences.js";
@@ -72,6 +74,7 @@ interface TimelineProps {
   turnTimelineStart?: number;
   turnTokenEstimate?: number;
   turnThoughtDurationMs?: number;
+  turnMetricsTracker?: TurnMetricsTracker;
   thinkingExpanded?: boolean;
   runtimeTodosNote?: string;
   runtimeTodos?: RuntimeTodoItem[];
@@ -84,6 +87,7 @@ interface TimelineProps {
 }
 
 interface StreamingStatusProps {
+  metrics?: TurnMetrics;
   label: string;
   modelRetry?: ModelRetryData | null;
   variant: SpinnerVariant;
@@ -93,7 +97,7 @@ interface StreamingStatusProps {
   thoughtDurationMs?: number;
 }
 
-function StreamingStatus({ label, modelRetry, variant, maxWidth, startedAt, tokenEstimate, thoughtDurationMs }: StreamingStatusProps): React.ReactElement {
+function StreamingStatus({ label, modelRetry, variant, maxWidth, startedAt, tokenEstimate, thoughtDurationMs, metrics }: StreamingStatusProps): React.ReactElement {
   const [phase, setPhase] = useState(0);
   const interval = variant === "approval" ? (startedAt === undefined ? 0 : 1000) : SPINNER_FRAME_INTERVAL;
   useEffect(() => {
@@ -114,9 +118,9 @@ function StreamingStatus({ label, modelRetry, variant, maxWidth, startedAt, toke
       ? `Retrying model (${attempt}) in ${seconds}s… ${modelRetry.reason}`
       : `Retrying model (${attempt})…`;
   }
-  const suffix = formatWaitingStatsSuffix({ elapsedMs, tokenEstimate, thoughtDurationMs });
   const labelWidth = maxWidth - stringWidth(getSpinnerFrame(variant, phase)) - 1;
   const statsWidth = labelWidth - stringWidth(label) - 1;
+  const suffix = formatWaitingStatsSuffix({ elapsedMs, tokenEstimate, thoughtDurationMs, metrics, maxWidth: statsWidth });
   return (
     <Box columnGap={1}>
       <Spinner phase={phase} variant={variant} colorLevel={colorLevel} />
@@ -130,7 +134,7 @@ function StreamingStatus({ label, modelRetry, variant, maxWidth, startedAt, toke
           maxWidth={labelWidth}
         />
       )}
-      {statsWidth > 0 && <Text color={colorLevel > 0 ? WAITING_STATS_COLOR : undefined}>{fitTerminalLine(suffix, statsWidth)}</Text>}
+      {suffix && <Text color={colorLevel > 0 ? WAITING_STATS_COLOR : undefined}>{suffix}</Text>}
     </Box>
   );
 }
@@ -250,7 +254,7 @@ const TimelineBlock = React.memo(function TimelineBlock({
   }
 
   if (entry.kind === "assistant") {
-    const cue = [formatTurnDuration(entry.durationMs), entry.isInterrupted ? "[interrupted]" : ""].filter(Boolean).join(" · ");
+    const cue = [formatTurnDuration(entry.durationMs), entry.isInterrupted ? "[interrupted]" : "", ...turnMetricLabels(entry.metrics)].filter(Boolean).join(" · ");
     return (
       <Box flexDirection="column">
         {entry.content && <AssistantBlock content={entry.content} maxWidth={maxWidth} compact={compact} />}
@@ -409,6 +413,7 @@ export const Timeline = React.memo(function Timeline({
   turnTimelineStart = 0,
   turnTokenEstimate = 0,
   turnThoughtDurationMs,
+  turnMetricsTracker,
   thinkingExpanded = false,
   runtimeTodosNote = "",
   runtimeTodos = [],
@@ -425,6 +430,7 @@ export const Timeline = React.memo(function Timeline({
     }
     return -1;
   }, [displayRows]);
+  const metrics = liveTurnMetrics(turnMetricsTracker);
   const status = !streaming ? undefined :
     modelRetry ? "waiting" :
     planGenerating && !planReceived ? "planning" :
@@ -511,6 +517,11 @@ export const Timeline = React.memo(function Timeline({
         <>
           {(liveAssistant.trim() || status) && needsBlankLine(entryKindAt(displayRows.length - 1), "assistant") && <Text> </Text>}
           {liveAssistant.trim() && <AssistantBlock content={liveAssistant} maxWidth={maxWidth} compact={compact} />}
+          {!status && liveAssistant.trim() && turnStartedAt !== undefined && (
+            <Text color={CLI_THEME.hint}>{formatWaitingStatsSuffix({
+              elapsedMs: Date.now() - turnStartedAt, tokenEstimate: turnTokenEstimate, metrics, maxWidth,
+            })}</Text>
+          )}
           {status && (
             <StreamingStatus
               label={status === "waiting" ? getWaitingPhrase(turnWaitingPhraseIndex) : STATUS_LABELS[status]}
@@ -519,6 +530,7 @@ export const Timeline = React.memo(function Timeline({
               maxWidth={maxWidth}
               startedAt={turnStartedAt}
               tokenEstimate={turnTokenEstimate}
+              metrics={metrics}
               thoughtDurationMs={activeWork === "thinking" ? undefined : turnThoughtDurationMs}
             />
           )}

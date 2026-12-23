@@ -67,7 +67,18 @@ func (s *ChatService) beginTurn(ctx context.Context, sessionID, requestID string
 			return ctx, nil, ErrTurnBusy
 		}
 	}
+	stop := func() {}
+	if s.lifetime != nil {
+		turnCtx, cancel := context.WithCancel(ctx)
+		stopLifetime := context.AfterFunc(s.lifetime, cancel)
+		if s.lifetime.Err() != nil {
+			cancel()
+		}
+		stop = func() { stopLifetime(); cancel() }
+		ctx = turnCtx
+	}
 	return context.WithValue(ctx, turnInboxKey{}, inbox), func() {
+		stop()
 		inbox.mu.Lock()
 		if inbox.finished {
 			inbox.mu.Unlock()
@@ -91,6 +102,13 @@ func (s *ChatService) beginTurn(ctx context.Context, sessionID, requestID string
 		}
 
 	}, nil
+}
+
+// CancelActiveTurns ends turns detached from a client connection during shutdown.
+func (s *ChatService) CancelActiveTurns() {
+	if s.stopTurns != nil {
+		s.stopTurns()
+	}
 }
 
 // Steer durably accepts a text message for exactly one active turn. Submission

@@ -26,6 +26,8 @@ type ScheduledResultDeliverer interface {
 	SendProactive(context.Context, platforms.ProactiveSendRequest) (string, error)
 }
 
+const ScheduledTurnTimeout = 30 * time.Minute
+
 func (r scheduleChatRunner) RunScheduledTask(ctx context.Context, task domain.ScheduledTask) schedulesvc.RunResult {
 	result := r.runScheduledTurn(ctx, task)
 	result.Answer = strings.TrimSpace(domain.StripContentMarkers(result.Answer))
@@ -59,7 +61,7 @@ func (r scheduleChatRunner) runScheduledTurn(ctx context.Context, task domain.Sc
 		return result
 	}
 	result.SessionID = session.ID
-	runCtx, cancel := context.WithTimeout(ctx, constants.WSChatTimeout)
+	runCtx, cancel := context.WithTimeout(ctx, ScheduledTurnTimeout)
 	defer cancel()
 	approvalMode := strings.TrimSpace(task.ApprovalMode)
 	if approvalMode == "" || approvalMode == constants.ApprovalModeAuto {

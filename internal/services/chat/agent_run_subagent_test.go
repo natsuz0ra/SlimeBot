@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"reflect"
@@ -1331,4 +1332,68 @@ func (a *AgentService) handleRunSubagentTool(
 	})
 	*messages = appendToolMessage(*messages, tc.ID, buildToolResultContent(execResult))
 	return nil
+}
+
+func TestCooperativeChildApprovalUsesOriginalDurableDecision(t *testing.T) {
+	repo := newTestRepo(t)
+	service := NewChatService(repo, nil, llmsvc.NewFactory(&captureToolDefsProvider{}), nil, nil)
+	req := turnTestRequest(t, repo)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := service.cooperative.Runtime.BeginChatRoot(ctx, req.SessionID, req.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	const childID, childTurnID, childToolID = "child", "child-turn", "child-tool"
+	payload, err := json.Marshal(ApprovalRequest{
+		ToolCallID: childToolID, ToolName: "exec", RequiresApproval: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval := domain.AgentApproval{
+		ID: childTurnID + ":" + childToolID, RootID: req.SessionID, RequestID: req.RequestID,
+		AgentID: childID, TurnID: childTurnID, ToolCallID: childToolID, Status: "pending", Payload: string(payload),
+	}
+	if err := repo.PutAgentApproval(ctx, &approval); err != nil {
+		t.Fatal(err)
+	}
+	notice, err := json.Marshal(approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callbacks := AgentCallbacks{
+		OnToolCallStart: func(got ApprovalRequest) error {
+			if got.ToolCallID != approval.ID || got.ParentToolCallID != "parent-tool" || got.SubagentRunID != childID {
+				t.Errorf("relayed request: %+v", got)
+			}
+			return nil
+		},
+		WaitApproval: func(ctx context.Context, id string) (*ApprovalResponse, error) {
+			return &ApprovalResponse{ToolCallID: id, Approved: true}, nil
+		},
+	}
+	base := service.cooperativeApprovals(ctx, subagentCaller(req.SessionID, req.RequestID, "", false), req.RequestID, callbacks)
+	wrapped := wrapSubagentCallbacks(base, AgentEventMeta{ParentToolCallID: "parent-tool", SubagentRunID: childID})
+	executor := cooperativeSubagentExecutor{loop: &cooperativeLoop{service: service.cooperative}}
+	id, stop := executor.relayApproval(ctx, domain.AgentEvent{RootID: req.SessionID, AgentID: childID, TurnID: childTurnID, Payload: string(notice)}, wrapped)
+	if stop == nil || id != approval.ID {
+		t.Fatalf("did not relay child approval: %q", id)
+	}
+	defer stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		approvals, err := repo.ListAgentApprovals(ctx, req.SessionID)
+		if err != nil || len(approvals) != 1 {
+			t.Fatalf("expected one durable approval, got %+v, %v", approvals, err)
+		}
+		if approvals[0].Status == "approved" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("child's durable approval did not receive the parent decision")
+		case <-tick.C:
+		}
+	}
 }

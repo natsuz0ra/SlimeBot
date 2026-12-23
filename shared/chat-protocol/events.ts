@@ -46,6 +46,13 @@ function object<S extends Shape>(shape: S): Validator<ShapeValue<S>> {
 export const isToolCallStatus = oneOf('pending', 'reviewing', 'rejected', 'executing', 'completed', 'error')
 export type ToolCallStatus = ValueOf<typeof isToolCallStatus>
 
+const nonnegative: Validator<number> = (value): value is number => number(value) && value >= 0
+const turnMetrics = object({
+  ttftMs: optional(nonnegative), outputTokens: optional(positiveInteger),
+  generationMs: optional(nonnegative), tokensPerSecond: optional(nonnegative),
+})
+export type TurnMetrics = ValueOf<typeof turnMetrics>
+
 const todoItem = object({ id, content: string, status: oneOf('pending', 'in_progress', 'completed') })
 const backgroundTask = object({ taskId: id, processId: string, status: string, command: optional(string) })
 const skillLearning = object({ skillId: optional(string), status: string, message: string })
@@ -101,7 +108,7 @@ const eventShapes = {
     assistantMessageId: optional(id),
     answer: optional(string), isInterrupted: optional(boolean), isStopPlaceholder: optional(boolean),
     planId: optional(string), planBody: optional(string), narration: optional(string),
-    finishedAt: optional(string), durationMs: optional(number), skillLearning: optional(skillLearning),
+    finishedAt: optional(string), durationMs: optional(number), skillLearning: optional(skillLearning), metrics: optional(turnMetrics),
   },
   error: { error: string, requestRejected: optional(boolean), submissionId: optional(string) },
   message_edited: { messageId: id, content: string, createdAt: optional(string) },

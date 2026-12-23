@@ -28,6 +28,20 @@ export interface ChatSearchHit {
   createdAt: string
   seq?: number
 }
+export interface SessionContentMatch {
+  messageId: string
+  seq: number
+  role: 'user' | 'assistant'
+  snippet: string
+  createdAt: string
+  matchCount: number
+}
+
+export interface SessionContentSearch {
+  matches: SessionContentMatch[]
+  total: number
+}
+
 export type ChatSearchScope = 'all' | 'titles' | 'messages'
 export interface ChatSearchResponse { hits: ChatSearchHit[]; hasMore: boolean }
 
@@ -261,6 +275,8 @@ export const sessionAPI = {
   get: async (id: string) => (await apiClient.get<SessionItem>(`/api/sessions/${id}`)).data,
   search: async (q: string, scope: ChatSearchScope, offset = 0, signal?: AbortSignal) =>
     (await apiClient.get<ChatSearchResponse>('/api/sessions/search', { params: { q, scope, limit: 30, offset }, signal })).data,
+  findContent: async (id: string, q: string, signal?: AbortSignal) =>
+    (await apiClient.get<SessionContentSearch>(`/api/sessions/${encodeURIComponent(id)}/messages/search`, { params: { q }, signal })).data,
   list: async (query: SessionListQuery = {}) =>
     (await apiClient.get<SessionListResponse>('/api/sessions', { params: query })).data,
   create: async (name?: string, workingDirectory?: string) => (await apiClient.post<SessionItem>('/api/sessions', { name, workingDirectory })).data,

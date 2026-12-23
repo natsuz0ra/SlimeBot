@@ -49,6 +49,7 @@ watch(() => props.historicalAgents.length, count => {
       @pointerdown="emit('resizeStart', $event)"
       @dblclick="emit('resizeReset')"
     />
+    <slot name="top" />
     <section class="utility-card glass-card motion-cascade">
       <div class="utility-dir">
         <button type="button" class="utility-row min-w-0" v-tooltip="{ text: directory || t('desktopChooseDirectory'), truncate: !directory || directory === name }"

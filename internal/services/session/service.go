@@ -603,3 +603,7 @@ func (s *SessionService) Get(ctx context.Context, id string) (*domain.Session, e
 	}
 	return session, nil
 }
+
+func (s *SessionService) FindContent(ctx context.Context, sessionID, query string) (domain.SessionContentSearch, error) {
+	return s.store.FindSessionContent(ctx, sessionID, query)
+}

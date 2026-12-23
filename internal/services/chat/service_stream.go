@@ -79,15 +79,17 @@ type chatTurnResult struct {
 	narration     string
 	planBody      string
 	tokenUsage    *llmsvc.TokenUsage
+	metrics       *TurnMetrics
 	teamRuntime   *teamRuntime
 }
 
 type chatTurn struct {
-	request  ChatTurnRequest
-	state    *chatTurnState
-	recorder *TurnRecorder
-	sink     *EventSink
-	events   AgentCallbacks
+	request   ChatTurnRequest
+	state     *chatTurnState
+	recorder  *TurnRecorder
+	sink      *EventSink
+	events    AgentCallbacks
+	startedAt time.Time
 }
 
 func (s *ChatService) newChatTurn(req ChatTurnRequest, state *chatTurnState, callbacks AgentCallbacks) *chatTurn {
@@ -209,6 +211,7 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 		defer state.contextRun.Close()
 		ctx.Value(turnInboxKey{}).(*turnInbox).open()
 	}
+	turn.startedAt = time.Now()
 	if events.OnTurnStarted != nil {
 		_ = events.OnTurnStarted(requestID)
 	}
@@ -284,6 +287,12 @@ func (s *ChatService) executeChatTurn(ctx context.Context, turn *chatTurn) (*cha
 	var streamMu sync.Mutex
 	streamStart := time.Now()
 	var firstTokenAt time.Time
+	var firstVisibleTokenAt time.Time
+	markFirstVisibleToken := func() {
+		if firstVisibleTokenAt.IsZero() {
+			firstVisibleTokenAt = time.Now()
+		}
+	}
 	type streamPosition struct {
 		answer, narration, planBody int
 		firstTokenAt                time.Time
@@ -338,6 +347,7 @@ func (s *ChatService) executeChatTurn(ctx context.Context, turn *chatTurn) (*cha
 		}
 		streamMu.Lock()
 		markAttemptStart()
+		markFirstVisibleToken()
 		if firstTokenAt.IsZero() {
 			firstTokenAt = time.Now()
 		}
@@ -419,6 +429,11 @@ func (s *ChatService) executeChatTurn(ctx context.Context, turn *chatTurn) (*cha
 		return nil
 	}
 	callbacks.OnThinkingChunk = func(chunk string, meta ThinkingEventMeta) error {
+		if chunk != "" && meta.ParentToolCallID == "" && meta.SubagentRunID == "" {
+			streamMu.Lock()
+			markFirstVisibleToken()
+			streamMu.Unlock()
+		}
 		if err := recorder.appendThinking(ctx, meta, chunk); err != nil {
 			return err
 		}
@@ -464,6 +479,12 @@ func (s *ChatService) executeChatTurn(ctx context.Context, turn *chatTurn) (*cha
 			return nil, runErr
 		}
 		result = &chatTurnResult{}
+	}
+	if !firstVisibleTokenAt.IsZero() {
+		if result.metrics == nil {
+			result.metrics = &TurnMetrics{}
+		}
+		result.metrics.TTFTMs = new(firstVisibleTokenAt.Sub(turn.startedAt).Milliseconds())
 	}
 	result.interrupted = result.interrupted || canceled
 	if !result.interrupted {
@@ -544,6 +565,7 @@ func (s *ChatService) finalizeChatTurn(ctx context.Context, turn *chatTurn, resu
 	if completed.Deduplicated {
 		return streamResult, nil
 	}
+	streamResult.Metrics = result.metrics
 	streamResult.Narration = result.narration
 	streamResult.PlanBody = result.planBody
 	capabilities := state.engine.capabilities()

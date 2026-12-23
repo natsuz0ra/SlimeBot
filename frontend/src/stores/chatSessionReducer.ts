@@ -18,6 +18,7 @@ import type {
   ToolCallStartData,
   UserMessageData,
 } from '../../../shared/chat-protocol/dispatch.js'
+import { finishTurnMetrics, pauseTurnMetrics, startTurnMetrics, trackTurnOutput } from '../../../shared/chat-protocol/turnMetrics.js'
 import { clearModelRetryScope } from '../../../shared/chat-protocol/dispatch.js'
 import { isOpenToolStatus, parseContentMarkers, stripContentMarkers } from '../../../shared/chat-protocol/timeline.js'
 import {
@@ -224,6 +225,8 @@ function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
       batch.teamRuns = []
       batch.finishedAt = undefined
       batch.durationMs = undefined
+      batch.metrics = undefined
+      batch.metricsTracker = startTurnMetrics(deps.now())
       next.pendingQuestions = null
       clearAssistantError(next, nextAssistant.id)
       next.currentBatchId = batch.id
@@ -255,6 +258,7 @@ function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
     timeline: [],
     collapsed: false,
     startedAt: timestamp(event.meta?.startedAt, deps),
+    metricsTracker: startTurnMetrics(deps.now()),
   })
   next.currentBatchId = batchId
   next.activeTurnId = event.meta?.turnId || ''
@@ -327,6 +331,8 @@ function reduceDone(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, { 
       if (liveText && savedText && liveText.content.trim() === savedText.content.trim()) savedText.id = liveText.id
       batch.timeline = timeline
     }
+    batch.metrics = finishTurnMetrics(batch.metricsTracker, deps.now(), event.meta?.metrics)
+    batch.metricsTracker = undefined
     finalizeReplyBatchTiming(batch, finishedAt, event.meta?.durationMs)
   }
   next.currentBatchId = ''
@@ -363,6 +369,8 @@ function reduceError(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
 
   const finishedAt = deps.now()
   finalizeOpenReplyRuntimeState(batch, event.error || 'Execution cancelled.', finishedAt)
+  batch.metrics = finishTurnMetrics(batch.metricsTracker, finishedAt)
+  batch.metricsTracker = undefined
   next.assistantErrorIds = new Set(next.assistantErrorIds).add(batch.assistantMessageId)
   batch.timeline.push({ id: deps.createId(), kind: 'notice', tone: 'error', content: errorMessage })
   finalizeReplyBatchTiming(batch, finishedAt)
@@ -463,6 +471,11 @@ export function reduceChatRuntimeChunks(
     let assistant: MessageItem | undefined
     for (const event of chunks) {
       next.modelRetries = clearModelRetryScope(next.modelRetries, 'data' in event ? event.data : {})
+      if (batch.metricsTracker) {
+        const text = 'chunk' in event ? event.chunk
+          : event.type === 'thinking_chunk' && !event.data.parentToolCallId && !event.data.subagentRunId ? event.data.content : ''
+        if (text) batch.metricsTracker = trackTurnOutput(batch.metricsTracker, text, deps.now())
+      }
       switch (event.type) {
         case 'chunk':
           assistant ??= cloneMessage(next, batch.assistantMessageId)
@@ -553,6 +566,13 @@ export function reduceChatRuntimeEvent(
   event: ChatRuntimeEvent,
   deps: ChatRuntimeReducerDeps,
 ): ChatRuntimeState {
+  if (event.type === 'tool_call_start' || event.type === 'tool_approval_required' || event.type === 'model_retry') {
+    if (!event.data.parentToolCallId && !event.data.subagentRunId && currentBatch(state)?.metricsTracker) {
+      state = withCurrentBatch(state, (_next, batch) => {
+        batch.metricsTracker = pauseTurnMetrics(batch.metricsTracker!, deps.now())
+      })
+    }
+  }
   if (state.modelRetries.length) {
     switch (event.type) {
       case 'start':

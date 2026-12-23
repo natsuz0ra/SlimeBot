@@ -27,6 +27,10 @@ type storeStub struct {
 	teamMembers     []domain.TeamMemberRun
 }
 
+func (s *storeStub) FindSessionContent(context.Context, string, string) (domain.SessionContentSearch, error) {
+	return domain.SessionContentSearch{}, nil
+}
+
 func (s *storeStub) ListSessions(ctx context.Context, limit int, offset int, query string) ([]domain.Session, error) {
 	s.seenCtx = ctx
 	return s.sessions, nil

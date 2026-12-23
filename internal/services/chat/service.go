@@ -36,6 +36,8 @@ type ChatService struct {
 	acp                 acpTurnClient
 	backgroundOnce      sync.Once
 	background          *backgroundRuntime
+	lifetime            context.Context
+	stopTurns           context.CancelFunc
 	turnInboxes         sync.Map // session ID -> active turn inbox
 	store               domain.ChatStore
 	settingsStore       domain.SettingsStore
@@ -108,6 +110,7 @@ type ChatStreamResult struct {
 	Narration          string // text before the first heading in plan mode
 	PlanBody           string // text from the first heading onwards in plan mode
 	SkillLearning      *SkillLearningNotice
+	Metrics            *TurnMetrics
 }
 
 // ChatServiceDeps declares the complete chat composition. Store and
@@ -163,6 +166,7 @@ func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 		learningSlots:        make(chan struct{}, 2),
 		contextHistoryRounds: constants.DefaultContextHistoryRounds,
 	}
+	s.lifetime, s.stopTurns = context.WithCancel(context.Background())
 	if deps.ContextStore != nil {
 		s.contexts = contextsvc.New(deps.ContextStore, deps.ProviderFactory)
 	}

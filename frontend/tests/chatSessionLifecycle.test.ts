@@ -1240,3 +1240,38 @@ test('logout closes all channels and opening a clean draft does not reconnect', 
   assert.equal(store.runningSessionIds.size, 0)
   assert.equal(store.unreadSessionIds.size, 0)
 })
+
+test('desktop notifications send live approvals and completions once, skipping replay and Stop', async t => {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM()
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'DOMParser')
+  Object.defineProperty(globalThis, 'DOMParser', { configurable: true, value: dom.window.DOMParser })
+  t.after(() => {
+    dom.window.close()
+    if (original) Object.defineProperty(globalThis, 'DOMParser', original)
+    else Reflect.deleteProperty(globalThis, 'DOMParser')
+  })
+  const notify = t.mock.fn(async (_notice: unknown) => true)
+  Object.assign(window.slimebotDesktop!, { notify })
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'historyNav', async () => [])
+  const socket = await select(store, 'a')
+  const finishedAt = new Date().toISOString()
+  const approval = { toolCallId: 'tool', requiresApproval: true, toolName: 'exec', command: 'run', params: { command: 'pwd' } }
+  socket.emit('start', 'a')
+  socket.emit('tool_call_start', 'a', { ...approval, toolCallId: 'old', startedAt: '2026-04-29T01:02:03Z' })
+  socket.emit('tool_call_start', 'a', { ...approval, startedAt: finishedAt })
+  socket.emit('tool_call_approval_required', 'a', { ...approval, requiredAt: finishedAt })
+  socket.emit('done', 'a', { answer: '**Reply** with text', finishedAt })
+  socket.emit('done', 'a', { answer: '**Reply** with text', finishedAt })
+  socket.emit('start', 'a')
+  socket.emit('done', 'a', { answer: 'stopped', finishedAt, isInterrupted: true, isStopPlaceholder: true })
+  const emitted = notify.mock.calls.map(call => call.arguments[0] as DesktopNotification)
+  assert.deepEqual(emitted.map(({ sessionId, kind }) => ({ sessionId, kind })), [
+    { sessionId: 'a', kind: 'approval' },
+    { sessionId: 'a', kind: 'completion' },
+  ])
+  assert.match(emitted[0]?.body ?? '', /pwd/)
+  assert.equal(emitted[1]?.body, 'Reply with text')
+})

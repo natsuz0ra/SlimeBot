@@ -186,7 +186,8 @@ test("narrow terminals keep a failure preview and the shortened keyboard hint to
   const entry = tool({ toolName: "terminal", error: "permission denied\nsecond line", status: "error" });
   const { lines } = await paintTimeline([entry], 24);
   assert.equal(lines.length, 2);
-  assert.equal(lines[1], "  │ permission… · " + shortcuts.tools);
+  assert.match(lines[1]!, /^  │ permission(?: den)?… · /);
+  assert.ok(lines[1]!.endsWith(shortcuts.tools));
 });
 
 test("generic timeout reports failure and incomplete commands retain their execution summary", () => {

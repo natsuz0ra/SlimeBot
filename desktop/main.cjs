@@ -28,6 +28,7 @@ const PREVIEW_USER_AGENT = 'SlimeBot-Desktop'
 const previewReleaseCache = { release: null, api: null, checkedAt: 0, rateLimitedUntil: 0, pending: null }
 
 let window
+let unreadNotifications = 0
 let browserHost
 let browserBridge
 let speech
@@ -329,6 +330,11 @@ function makeWindow(origin) {
     if (savedBounds.maximized) window.maximize()
     showWindow()
     void checkStartupFolders().catch(error => console.warn('Startup folder access check failed', error))
+  })
+  hostWindow.on('focus', () => {
+    unreadNotifications = 0
+    if (process.platform === 'darwin') app.dock?.setBadge('')
+    else hostWindow.flashFrame(false)
   })
   window.on('resize', schedulePersistWindowBounds)
   window.on('move', schedulePersistWindowBounds)
@@ -637,9 +643,26 @@ function registerSecurity() {
   })
   ipcMain.handle('desktop:notify', (event, payload) => {
     verifySender(event)
-    if (!Notification.isSupported() || window?.isFocused()) return false
-    const notification = new Notification({ title: 'SlimeBot', body: String(payload?.body || '').slice(0, 240) })
-    notification.on('click', () => { window?.show(); window?.focus() })
+    const target = window
+    if (!target || (target.isFocused() && target.isVisible() && !target.isMinimized())) return false
+
+    if (process.platform === 'darwin') {
+      unreadNotifications++
+      app.dock?.setBadge(String(unreadNotifications))
+      app.dock?.bounce('informational')
+    } else {
+      target.flashFrame(true)
+    }
+    if (!Notification.isSupported()) return false
+    const body = typeof payload === 'string' ? payload : payload?.body
+    const title = typeof payload?.title === 'string' && payload.title.trim() ? payload.title : 'SlimeBot'
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : ''
+    const kind = payload?.kind === 'approval' ? 'approval' : 'completion'
+    const notification = new Notification({ title: title.slice(0, 160), body: String(body ?? '').slice(0, 240), silent: true })
+    notification.on('click', () => {
+      showWindow()
+      if (sessionId) sendAppLifecycle('desktop:focus-session', { sessionId, kind })
+    })
     notification.show()
     return true
   })

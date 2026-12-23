@@ -1547,6 +1547,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
             turnTimelineStart={state.turnTimelineStart}
             turnTokenEstimate={state.turnTokenEstimate}
             turnThoughtDurationMs={state.turnThoughtDurationMs}
+            turnMetricsTracker={state.turnMetricsTracker}
             thinkingExpanded={state.thinkingExpanded}
             runtimeTodos={state.runtimeTodos}
             runtimeTodosNote={state.runtimeTodosNote}

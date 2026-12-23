@@ -14,6 +14,7 @@ import (
 
 // ApprovalRequest is sent to the client for tool-call approval.
 type ApprovalRequest struct {
+	relayed          bool
 	ToolCallID       string         `json:"toolCallId"`
 	ToolName         string         `json:"toolName"`
 	Command          string         `json:"command"`
@@ -227,6 +228,7 @@ type AgentLoopOptions struct {
 	PlanComplete         *bool
 	SubagentModelID      string
 	LatestUsage          *llmsvc.TokenUsage
+	onGeneration         func(time.Duration, *llmsvc.TokenUsage)
 	OnProviderUsage      func(usage llmsvc.TokenUsage) error
 	SandboxPolicy        *sandboxpolicy.Policy
 	AllowedToolFunctions map[string]struct{}

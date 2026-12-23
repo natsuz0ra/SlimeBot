@@ -38,6 +38,7 @@ test('dispatches the shared WebSocket golden fixtures', () => {
   assert.equal(thinking[2]?.finishedAt, wire.thinking_done.finishedAt)
   assert.equal(thinking[2]?.parentToolCallId, wire.thinking_done.parentToolCallId)
   assert.deepEqual(done[0]?.skillLearning, wire.done.skillLearning)
+  assert.deepEqual(done[0]?.metrics, wire.done.metrics)
   assert.equal(done[0]?.assistantMessageId, wire.done.assistantMessageId)
   assert.equal(done[0]?.durationMs, wire.done.durationMs)
   assert.equal(done[0]?.planId, wire.done.planId)

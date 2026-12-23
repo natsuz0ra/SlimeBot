@@ -44,6 +44,12 @@
       "skillId": "inspect",
       "status": "completed",
       "message": "Saved"
+    },
+    "metrics": {
+      "ttftMs": 750,
+      "outputTokens": 120,
+      "generationMs": 2000,
+      "tokensPerSecond": 60
     }
   },
   "done_without_plan": {

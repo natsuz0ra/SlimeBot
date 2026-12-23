@@ -142,3 +142,63 @@ func TestWSAdaptsChatAndEditToRecordedTurns(t *testing.T) {
 		t.Fatalf("edited event = %+v, edited history = %+v, initial history = %+v", edit, after, initial)
 	}
 }
+
+type blockingWSTurnProvider struct {
+	contexts chan context.Context
+}
+
+func (p blockingWSTurnProvider) StreamChatWithTools(ctx context.Context, _ llmsvc.ModelRuntimeConfig, _ []llmsvc.ChatMessage, _ []llmsvc.ToolDef, _ llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error) {
+	p.contexts <- ctx
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestWSInteractiveTurnHasNoDeadlineAndStopCancelsIt(t *testing.T) {
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "ws_stop_turn"))
+	t.Cleanup(func() { _ = repo.Close() })
+	session, err := repo.CreateSession(t.Context(), "Stop test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := repo.CreateLLMConfig(t.Context(), domain.LLMConfig{
+		Name: "fake", Provider: llmsvc.ProviderOpenAI, BaseURL: "http://fake.invalid", APIKey: "fake", Model: "fake",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := blockingWSTurnProvider{contexts: make(chan context.Context, 1)}
+	service := chatsvc.NewChatService(repo, nil, llmsvc.NewFactory(provider), nil, nil)
+	controller := NewController(service, nil)
+	socketCtx, disconnect := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(disconnect)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		controller.handleChatIncoming(socketCtx, func(any) bool { return true }, func(string) {}, chatIncoming{
+			Type: "chat", SessionID: session.ID, ModelID: model.ID, Content: "start",
+		})
+	}()
+	t.Cleanup(func() {
+		service.CancelActiveTurns()
+		<-finished
+	})
+	var turnCtx context.Context
+	select {
+	case turnCtx = <-provider.contexts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream did not start")
+	}
+	if deadline, ok := turnCtx.Deadline(); ok {
+		t.Fatalf("interactive stream has a deadline: %v", deadline)
+	}
+	disconnect()
+	if turnCtx.Err() != nil {
+		t.Fatal("socket disconnection canceled the turn")
+	}
+	controller.stopSession(session.ID)
+	select {
+	case <-turnCtx.Done():
+	default:
+		t.Fatal("stopSession returned before canceling the turn")
+	}
+}

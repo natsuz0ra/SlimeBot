@@ -1,4 +1,7 @@
 import { extractToolReason, toolReasonKeys } from "../../../shared/chat-protocol/toolReason.js";
+import type { TurnMetrics } from "../../../shared/chat-protocol/events.js";
+import { turnMetricLabels } from "../../../shared/chat-protocol/turnMetrics.js";
+import { stringWidth } from "./stringWidth.js";
 import { cliShortcuts } from "./shortcuts.js";
 import wrapAnsi from "wrap-ansi";
 import { fileToolSummaryFromParams, isFileToolName } from "./fileToolDisplay.js";
@@ -599,9 +602,13 @@ export function formatWaitingStatsSuffix(stats: {
   tokenEstimate: number;
   thoughtDurationMs?: number;
   thinkingActive?: boolean;
+  metrics?: TurnMetrics;
+  maxWidth?: number;
 }): string {
   const parts = [
-    formatTurnDuration(stats.elapsedMs),
+    stats.metrics?.ttftMs !== undefined && stats.elapsedMs < 60_000
+      ? `${(Math.max(0, stats.elapsedMs) / 1000).toFixed(1)}s` : formatTurnDuration(stats.elapsedMs),
+    ...turnMetricLabels(stats.metrics),
     `↑ ${formatCompactTokenCount(stats.tokenEstimate)}`,
   ];
   if (stats.thinkingActive) {
@@ -609,7 +616,8 @@ export function formatWaitingStatsSuffix(stats: {
   } else if (stats.thoughtDurationMs !== undefined) {
     parts.push(`thought for ${formatTurnDuration(stats.thoughtDurationMs)}`);
   }
-  return `(${parts.join(" · ")})`;
+  while (parts.length && stringWidth(`(${parts.join(" · ")})`) > (stats.maxWidth ?? Infinity)) parts.pop();
+  return parts.length ? `(${parts.join(" · ")})` : "";
 }
 
 /** Formats tool output for display. Exec output gets a structured layout when possible. */

@@ -72,6 +72,7 @@ type wsDone struct {
 	PlanBody           *string                      `json:"planBody,omitempty"`
 	Narration          *string                      `json:"narration,omitempty"`
 	SkillLearning      *chatsvc.SkillLearningNotice `json:"skillLearning,omitempty"`
+	Metrics            *chatsvc.TurnMetrics         `json:"metrics,omitempty"`
 }
 
 type wsMessageEdited struct {
@@ -323,6 +324,7 @@ func buildChatDonePayload(sessionID string, result *chatsvc.ChatStreamResult, re
 	event.IsInterrupted = new(result.IsInterrupted)
 	event.IsStopPlaceholder = new(result.IsStopPlaceholder)
 	event.SkillLearning = result.SkillLearning
+	event.Metrics = result.Metrics
 	if result.PlanID != "" {
 		event.PlanID = result.PlanID
 		event.PlanBody = new(result.PlanBody)

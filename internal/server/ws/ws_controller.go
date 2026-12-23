@@ -541,7 +541,7 @@ func (w *Controller) handleChatIncoming(
 	startSentAt := time.Now()
 	var firstChunkSentAt time.Time
 	requestID := uuid.NewString()
-	chatCtx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), constants.WSChatTimeout)
+	chatCtx, cancel := context.WithCancel(context.WithoutCancel(sessionCtx))
 	delivered := make(chan struct{})
 	defer close(delivered)
 	chatCtx = chatsvc.WithTurnDelivery(chatCtx, delivered)
@@ -605,9 +605,13 @@ func (w *Controller) handleChatIncoming(
 			return false
 		}
 	}
+	doneSentAt := time.Now()
+	if !publish(buildChatDonePayload(session.ID, streamResult, receivedAt, doneSentAt)) {
+		return false
+	}
 	var usageEvents []any
 	if strings.TrimSpace(incoming.ModelID) != "" {
-		usageCtx, cancelUsage := context.WithTimeout(context.WithoutCancel(sessionCtx), constants.WSChatTimeout)
+		usageCtx, cancelUsage := context.WithTimeout(context.WithoutCancel(sessionCtx), 30*time.Second)
 		usage, compactedNow, usageErr := w.chatService.GetContextUsageDetailed(usageCtx, session.ID, incoming.ModelID)
 		cancelUsage()
 		if usageErr != nil {
@@ -615,10 +619,6 @@ func (w *Controller) handleChatIncoming(
 		} else {
 			usageEvents = buildPostDoneContextUsagePayloads(session.ID, usage, compactedNow)
 		}
-	}
-	doneSentAt := time.Now()
-	if !publish(buildChatDonePayload(session.ID, streamResult, receivedAt, doneSentAt)) {
-		return false
 	}
 	for _, payload := range usageEvents {
 		if !publish(payload) {
@@ -657,14 +657,18 @@ func (w *Controller) buildCallbacks(
 		return nil
 	}
 	stamp := func() string { return now().Format(time.RFC3339Nano) }
+	var firstOutput sync.Once
+	markFirstOutput := func(chunk string) {
+		if chunk != "" {
+			firstOutput.Do(func() { *firstChunkSentAt = now() })
+		}
+	}
 	return chatsvc.AgentCallbacks{
 		OnPrivacy: func(summary llmsvc.PrivacySummary) error {
 			return emit(wsPrivacy{wsSessionEvent{"privacy", sessionID}, summary})
 		},
 		OnChunk: func(chunk string) error {
-			if firstChunkSentAt.IsZero() && chunk != "" {
-				*firstChunkSentAt = now()
-			}
+			markFirstOutput(chunk)
 			return emit(&wsOutChunk{wsSessionEvent{"chunk", sessionID}, chunk})
 		},
 		OnMCPWarning: func(warnings []mcp.LoadWarning) error {
@@ -691,6 +695,9 @@ func (w *Controller) buildCallbacks(
 			return emit(wsThinkingStart{wsSessionEvent{"thinking_start", sessionID}, chatsvc.AgentEventMeta(meta), stamp()})
 		},
 		OnThinkingChunk: func(chunk string, meta chatsvc.ThinkingEventMeta) error {
+			if meta.ParentToolCallID == "" && meta.SubagentRunID == "" {
+				markFirstOutput(chunk)
+			}
 			return emit(wsThinkingChunk{wsSessionEvent{"thinking_chunk", sessionID}, chatsvc.AgentEventMeta(meta), chunk, stamp()})
 		},
 		OnThinkingDone: func(meta chatsvc.ThinkingEventMeta) error {
@@ -781,6 +788,7 @@ func (w *Controller) buildCallbacks(
 			return emit(wsPlanStart{wsSessionEvent{"plan_start", sessionID}})
 		},
 		OnPlanChunk: func(chunk string) error {
+			markFirstOutput(chunk)
 			return emit(wsPlanChunk{wsSessionEvent{"plan_chunk", sessionID}, chunk})
 		},
 		OnPlanBody: func(planBody string) error {

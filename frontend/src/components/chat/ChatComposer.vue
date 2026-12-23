@@ -29,6 +29,7 @@ import {
 import { useToast } from '@/composables/useToast'
 import { closeImageLightbox, imageLightboxState, openImageLightbox } from '@/composables/useImageLightbox'
 import type { BackgroundTaskData, ContextUsageData } from '@/api/chatSocket'
+import type { TurnMetrics } from '../../../../shared/chat-protocol/events.js'
 import type { ApprovalMode } from '@/types/settings'
 import WorkspacePicker from '@/components/chat/WorkspacePicker.vue'
 import BackgroundTasksBar from '@/components/chat/BackgroundTasksBar.vue'
@@ -76,6 +77,7 @@ const props = defineProps<{
   workspaceEditable: boolean
   planConfirmationVisible?: boolean
   contextUsage?: ContextUsageData | null
+  turnMetrics?: TurnMetrics | null
   contextCompacting?: boolean
   slashCommands?: SlashCommand[]
   externalEngine?: boolean
@@ -988,6 +990,8 @@ onUnmounted(() => {
           v-if="contextUsage"
           :usage="contextUsage"
           :model-label="currentModelLabel"
+          :turn-metrics="turnMetrics"
+          :is-streaming="isStreaming"
           :compacting="contextCompacting"
           :disabled="isStreaming"
           @compact="emit('compactContext')"

@@ -750,10 +750,11 @@ test("TODO_UPDATE survives completion until it is replaced or the session change
 test("completed assistant replies keep server duration and interruption metadata", () => {
 	let state = reduce(initState(), { type: "STREAM_START", startedAt: 1_000 });
 	state = reduce(state, { type: "STREAM_CHUNK", chunk: "partial answer" });
-	state = reduce(state, { type: "STREAM_DONE", error: null, finishedAt: 3_750, durationMs: 2_700, isInterrupted: true });
+	const metrics = { ttftMs: 500, outputTokens: 64, generationMs: 800, tokensPerSecond: 80 };
+	state = reduce(state, { type: "STREAM_DONE", error: null, finishedAt: 3_750, durationMs: 2_700, isInterrupted: true, metrics });
 	assert.deepEqual(state.timeline.at(-1), {
 		kind: "assistant", content: "partial answer", isInterrupted: true, durationMs: 2_700,
-		createdAt: new Date(3_750).toISOString(),
+		createdAt: new Date(3_750).toISOString(), metrics,
 	});
 });
 

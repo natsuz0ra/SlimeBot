@@ -1,5 +1,6 @@
 import type { AppAction, AppState, SubagentThinking, TimelineEntry } from "../types.js";
 import { clearModelRetryScope, type ModelRetryData } from "../../../shared/chat-protocol/dispatch.js";
+import { finishTurnMetrics, pauseTurnMetrics, startTurnMetrics, trackTurnOutput } from "../../../shared/chat-protocol/turnMetrics.js";
 import { estimateTokens } from "../utils/format.js";
 import {
   clampAgentTeamCursor,
@@ -19,6 +20,7 @@ function clearTurnStats() {
     turnId: undefined,
     disconnectedTurn: undefined,
     turnStartedAt: undefined,
+    turnMetricsTracker: undefined,
     turnWaitingPhraseIndex: undefined,
     turnTimelineStart: 0,
     turnTokenEstimate: 0,
@@ -196,6 +198,21 @@ function rollbackModelStream(state: AppState, retry: ModelRetryData): AppState {
 
 /** Streaming chat, tools, subagents, approvals, Q&A, plans, and Team state. */
 export function chatReducer(state: AppState, action: AppAction): AppState | null {
+  const tracker = state.turnMetricsTracker;
+  if (tracker) {
+    const now = Date.now();
+    if (action.type === "STREAM_CHUNK" || action.type === "PLAN_CHUNK" ||
+      (action.type === "THINKING_CHUNK" && !action.parentToolCallId && !action.subagentRunId)) {
+      state = { ...state, turnMetricsTracker: trackTurnOutput(tracker, action.chunk, now) };
+    } else {
+      const scope = action.type === "FLUSH_AND_WAIT" ? action
+        : action.type === "MODEL_RETRY" ? action.retry
+        : action.type === "ADD_PENDING_APPROVAL" ? action.item : undefined;
+      if (scope && !scope.parentToolCallId && !scope.subagentRunId) {
+        state = { ...state, turnMetricsTracker: pauseTurnMetrics(tracker, now) };
+      }
+    }
+  }
   if (state.modelRetries.length) {
     switch (action.type) {
       case "STREAM_START":
@@ -233,7 +250,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
     case "STREAM_START": {
       if (state.streaming) {
         return action.turnId && !state.turnId
-          ? { ...state, turnId: action.turnId, turnStartedAt: action.startedAt ?? state.turnStartedAt }
+          ? { ...state, turnId: action.turnId, turnStartedAt: action.startedAt ?? state.turnStartedAt, turnMetricsTracker: startTurnMetrics(Date.now()) }
           : state;
       }
       const timeline = state.disconnectedTurn?.id === action.turnId && state.disconnectedTurn
@@ -251,6 +268,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         liveAssistant: "",
         planReceived: false,
         turnStartedAt: action.startedAt ?? Date.now(),
+        turnMetricsTracker: startTurnMetrics(Date.now()),
         turnWaitingPhraseIndex: waitingPhraseIndex,
         lastWaitingPhraseIndex: waitingPhraseIndex,
         turnTimelineStart: timeline.length,
@@ -287,14 +305,15 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
       const entries = finalizeOpenRuntimeEntries(state.timeline, error || "Execution cancelled.", finishedAt);
       // PLAN_BODY already flushed narration and cleared liveAssistant. Any remaining text
       // therefore belongs to the post-plan execution response, not to the plan itself.
-      const metadata = { durationMs, isInterrupted, createdAt: new Date(finishedAt).toISOString() };
+      const metrics = finishTurnMetrics(state.turnMetricsTracker, Date.now(), action.type === "STREAM_DONE" ? action.metrics : undefined);
+      const metadata = { durationMs, isInterrupted, createdAt: new Date(finishedAt).toISOString(), ...(metrics ? { metrics } : {}) };
       if (state.liveAssistant.trim()) entries.push({ kind: "assistant", content: state.liveAssistant, ...metadata });
       else if (state.streaming) {
         let lastReply = entries.length - 1;
         while (lastReply >= state.turnTimelineStart && entries[lastReply]?.kind !== "assistant") lastReply--;
         if (lastReply < state.turnTimelineStart) lastReply = -1;
         if (lastReply !== -1) entries[lastReply] = { ...entries[lastReply]!, ...metadata };
-        else if (isInterrupted) entries.push({ kind: "assistant", content: "", ...metadata });
+        else if (isInterrupted || metrics) entries.push({ kind: "assistant", content: "", ...metadata });
       }
       if (error) entries.push({ kind: "system", content: `Error: ${error}` });
       return {

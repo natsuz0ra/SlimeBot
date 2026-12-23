@@ -1,4 +1,4 @@
-import type { BackgroundTaskData, ChatWSDiagnostic, ChatWSEvent, ContextUsageWire, RuntimeTodoItem, SkillLearningActivity, SkillLearningData, ToolCallStatus } from './events.js'
+import type { BackgroundTaskData, ChatWSDiagnostic, ChatWSEvent, ContextUsageWire, RuntimeTodoItem, SkillLearningActivity, SkillLearningData, ToolCallStatus, TurnMetrics } from './events.js'
 
 export type { BackgroundTaskData, RuntimeTodoItem, RuntimeTodoStatus, SkillLearningData } from './events.js'
 
@@ -13,6 +13,7 @@ export type ChatDoneData = {
   finishedAt?: string
   durationMs?: number
   skillLearning?: SkillLearningData
+  metrics?: TurnMetrics
 }
 export type SteeringData = {
   submissionId: string
@@ -417,6 +418,7 @@ export function dispatchChatWSEvent(data: ChatWSEvent, handlers: ChatEventHandle
         isInterrupted: data.isInterrupted, isStopPlaceholder: data.isStopPlaceholder,
         planId: data.planId, planBody: data.planBody, narration: data.narration,
         finishedAt: data.finishedAt, durationMs: data.durationMs, skillLearning: data.skillLearning,
+        ...(data.metrics ? { metrics: data.metrics } : {}),
       })
       break
     case 'error':

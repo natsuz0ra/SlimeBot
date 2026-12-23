@@ -86,6 +86,11 @@ const latestTurnMetrics = computed(() => {
   }
   return null
 })
+const userPromptHistory = computed(() =>
+  store.messages
+    .filter(message => message.role === 'user' && message.content.trim())
+    .map(message => message.content),
+)
 const approvalFocus = ref<string>()
 let unsubscribeFocusSession: (() => void) | undefined
 const shortcutsHelpVisible = ref(false)
@@ -1298,6 +1303,7 @@ onUnmounted(() => {
                 :slash-commands="slashCommands"
                 :external-engine="models.externalEngine"
                 :prompt-suggestion="composer.promptSuggestion"
+                :prompt-history="userPromptHistory"
                 @slash-action="runSlashAction"
                 @open-file="openWorkspaceFile"
                 @dismiss-prompt-suggestion="composer.clearPromptSuggestion"

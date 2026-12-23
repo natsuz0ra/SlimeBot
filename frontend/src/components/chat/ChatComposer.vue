@@ -82,6 +82,7 @@ const props = defineProps<{
   slashCommands?: SlashCommand[]
   externalEngine?: boolean
   promptSuggestion?: string
+  promptHistory?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -291,8 +292,22 @@ const primaryActionLabel = computed(() => {
   if (showStopAction.value) return t('shortcutStopStream')
   return props.isStreaming ? t('steerSend') : t('send')
 })
+function matchWorkbenchSlashCommand(text: string): SlashCommand | undefined {
+  const match = /^\/([a-z\d_-]+)$/i.exec(text.trim())
+  if (!match) return undefined
+  const slug = match[1]!.toLowerCase()
+  return props.slashCommands?.find(cmd => cmd.kind === 'workbench' && cmd.slash.toLowerCase() === slug)
+}
+
 function requestSend() {
   if (props.sendBlocked || composing.value) return
+  const wbCommand = matchWorkbenchSlashCommand(props.modelValue)
+  if (wbCommand && wbCommand.kind === 'workbench') {
+    historyState = undefined
+    setEditorPlainText('')
+    emit('slashAction', wbCommand.slash)
+    return
+  }
   if (voiceInput.state === 'recording') {
     sendAfterDictation.value = true
     voiceInput.finish()
@@ -302,6 +317,7 @@ function requestSend() {
     sendAfterDictation.value = true
     return
   }
+  historyState = undefined
   emit('send')
 }
 watch(() => voiceInput.completionRevision, () => {
@@ -419,10 +435,20 @@ watch([() => mention.value?.query, () => props.sessionId, () => props.workingDir
   })
 })
 
+let historyState: { index: number; draft: string } | undefined
+let applyingHistory = false
+
+watch(() => props.sessionId, () => {
+  historyState = undefined
+})
+
 watch(() => props.modelValue, value => {
   slashDismissed.value = false
   mentionDismissed.value = false
   slashIndex.value = 0
+  if (!applyingHistory && historyState && value !== props.promptHistory?.[historyState.index]) {
+    historyState = undefined
+  }
   if (composing.value || value === lastEmittedValue.value) return
   restoreEditorValue(value)
 })
@@ -464,6 +490,13 @@ async function selectMention(path: string) {
 watch(slashMatches, matches => {
   if (slashIndex.value >= matches.length) slashIndex.value = 0
 })
+
+async function completeSlashCommand(command: SlashCommand) {
+  const text = command.kind === 'workbench' ? `/${command.slash} ` : command.content
+  setEditorPlainText(text)
+  await nextTick()
+  focusAtEnd()
+}
 
 async function selectSlashCommand(command: SlashCommand) {
   if (command.kind === 'workbench') {
@@ -564,6 +597,9 @@ function onEditorKeydown(e: KeyboardEvent): boolean {
         slashIndex.value = (slashIndex.value + step + commands.length) % commands.length
       } else if (e.key === 'Escape') {
         slashDismissed.value = true
+      } else if (e.key === 'Tab') {
+        const command = commands[slashIndex.value]
+        if (command) void completeSlashCommand(command)
       } else {
         const command = commands[slashIndex.value]
         if (command) void selectSlashCommand(command)
@@ -601,6 +637,45 @@ function onEditorKeydown(e: KeyboardEvent): boolean {
       e.preventDefault()
       ed.commands.insertContent('  ')
       return true
+    }
+  }
+  if (plainKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && props.promptHistory?.length) {
+    const direction = e.key === 'ArrowUp' ? -1 : 1
+    const sel = ed.state.selection
+    const docSize = ed.state.doc.content.size
+    const isEmpty = !props.modelValue.trim()
+    const isCollapsed = sel.empty
+    const nearBoundary = direction < 0
+      ? (sel.from <= 1 || isEmpty || !props.modelValue.slice(0, sel.from - 1).includes('\n'))
+      : (sel.to >= docSize - 1 || isEmpty || !props.modelValue.slice(Math.max(0, sel.to - 1)).includes('\n'))
+    const canNavigate = direction < 0
+      ? isCollapsed && nearBoundary
+      : isCollapsed && historyState !== undefined && nearBoundary
+    if (canNavigate) {
+      const prompts = props.promptHistory
+      const nextIndex = (historyState?.index ?? prompts.length) + direction
+      if (nextIndex >= 0 && nextIndex <= prompts.length && (historyState || nextIndex < prompts.length)) {
+        e.preventDefault()
+        e.stopPropagation()
+        applyingHistory = true
+        let nextText = ''
+        if (nextIndex === prompts.length && historyState) {
+          nextText = historyState.draft
+          historyState = undefined
+        } else {
+          const prompt = prompts[nextIndex]
+          if (prompt !== undefined) {
+            historyState = { index: nextIndex, draft: historyState?.draft ?? props.modelValue }
+            nextText = prompt
+          }
+        }
+        setEditorPlainText(nextText)
+        void nextTick(() => {
+          applyingHistory = false
+          focusAtEnd()
+        })
+        return true
+      }
     }
   }
   if (e.key === 'Enter') {

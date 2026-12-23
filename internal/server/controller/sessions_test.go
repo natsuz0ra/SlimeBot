@@ -378,6 +378,10 @@ func contextWithRoute(parent context.Context, routeCtx *chi.Context) context.Con
 	return context.WithValue(parent, chi.RouteCtxKey, routeCtx)
 }
 
+func (s sessionServiceStub) FindContent(context.Context, string, string) (domain.SessionContentSearch, error) {
+	return domain.SessionContentSearch{}, nil
+}
+
 func (s sessionServiceStub) Search(ctx context.Context, query, scope string, limit, offset int) (sessionsvc.SearchResult, error) {
 	return sessionsvc.SearchResult{Hits: []domain.ChatSearchHit{}}, nil
 }

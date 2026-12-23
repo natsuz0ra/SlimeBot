@@ -18,6 +18,8 @@ export interface ShortcutContext {
   isDesktop: boolean
   hasModalOpen: boolean
   searchVisible: boolean
+  hasChatSession?: boolean
+  sessionSearchVisible?: boolean
   settingsVisible: boolean
   shortcutsHelpVisible: boolean
   hasPopoverOrMenuOpen: boolean
@@ -35,6 +37,8 @@ export interface ShortcutContext {
 export type ShortcutAction =
   | 'open-search'
   | 'toggle-search'
+  | 'find-in-session'
+  | 'close-session-search'
   | 'new-session'
   | 'toggle-sidebar'
   | 'toggle-terminal'
@@ -49,7 +53,7 @@ export function formatShortcutKeys(isMac: boolean, keys: { mac: string; other: s
 }
 
 export function searchShortcutKeys(isMac: boolean): string {
-  return formatShortcutKeys(isMac, { mac: '⌘F / ⌘K', other: 'Ctrl+F / Ctrl+K' })
+  return formatShortcutKeys(isMac, { mac: '⌘K / ⌘⇧F', other: 'Ctrl+K / Ctrl+Shift+F' })
 }
 
 export interface ShortcutHelpItem {
@@ -64,6 +68,7 @@ export function getShortcutHelpItems(isMac: boolean, isDesktop: boolean, voiceSh
     : formatShortcutKeys(isMac, { mac: '⌘⇧O', other: 'Ctrl+Shift+O' })
   const items: ShortcutHelpItem[] = [
     { action: 'toggle-terminal', labelKey: 'terminalTitle', keys: formatShortcutKeys(isMac, { mac: '⌘`', other: 'Ctrl+`' }) },
+    { action: 'find-in-session', labelKey: 'sessionFind', keys: formatShortcutKeys(isMac, { mac: '⌘F', other: 'Ctrl+F' }) },
     { action: 'toggle-search', labelKey: 'shortcutSearch', keys: searchShortcutKeys(isMac) },
     { action: 'new-session', labelKey: 'shortcutNewChat', keys: newChatKeys },
     { action: 'toggle-sidebar', labelKey: 'shortcutToggleSidebar', keys: formatShortcutKeys(isMac, { mac: '⌘B', other: 'Ctrl+B' }) },
@@ -89,7 +94,7 @@ export function resolveHomeShortcut(event: ShortcutEventLike, context: ShortcutC
   const terminalKey = mod && !alt && !shift && code === 'Backquote'
   if (context.inTerminal) return terminalKey && !context.hasModalOpen && !context.isTasksWorkspace ? 'toggle-terminal' : null
 
-  const isSearchKey = mod && !alt && !shift && key === 'k'
+  const isSearchKey = mod && !alt && ((!shift && key === 'k') || (shift && key === 'f'))
   const isFindKey = mod && !alt && !shift && key === 'f'
   const isSettingsKey = mod && !alt && !shift && (key === ',' || code === 'Comma')
   const isHelpKey = mod && !alt && !shift && (key === '/' || code === 'Slash')
@@ -109,7 +114,8 @@ export function resolveHomeShortcut(event: ShortcutEventLike, context: ShortcutC
   }
   if (terminalKey && !context.isTasksWorkspace) return 'toggle-terminal'
 
-  if (isFindKey) return 'open-search'
+  if (isFindKey) return context.hasChatSession ? 'find-in-session' : 'open-search'
+  if (key === 'escape' && context.sessionSearchVisible) return 'close-session-search'
   if (isSearchKey) return 'toggle-search'
   if (isSettingsKey) return 'toggle-settings'
   if (isHelpKey) return 'toggle-shortcuts-help'

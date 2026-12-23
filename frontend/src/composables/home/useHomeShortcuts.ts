@@ -4,6 +4,8 @@ import { detectMacPlatform, resolveHomeShortcut, type ShortcutAction } from '@/u
 export interface UseHomeShortcutsOptions {
   hasModalOpen: () => boolean
   searchVisible: () => boolean
+  hasChatSession?: () => boolean
+  sessionSearchVisible?: () => boolean
   settingsVisible: () => boolean
   shortcutsHelpVisible: () => boolean
   hasPopoverOrMenuOpen: () => boolean
@@ -50,6 +52,8 @@ export function useHomeShortcuts(options: UseHomeShortcutsOptions) {
       isDesktop,
       hasModalOpen: options.hasModalOpen(),
       searchVisible: options.searchVisible(),
+      hasChatSession: options.hasChatSession?.(),
+      sessionSearchVisible: options.sessionSearchVisible?.(),
       settingsVisible: options.settingsVisible(),
       shortcutsHelpVisible: options.shortcutsHelpVisible(),
       hasPopoverOrMenuOpen: options.hasPopoverOrMenuOpen() || hasOpenDomPopoverOrMenu(),

@@ -8,6 +8,7 @@ import (
 // SessionStore persists sessions: CRUD, message pagination, and tool-call records.
 type SessionStore interface {
 	GetSessionByID(ctx context.Context, id string) (*Session, error)
+	FindSessionContent(ctx context.Context, sessionID, query string) (SessionContentSearch, error)
 	SearchChats(ctx context.Context, query, scope string, limit, offset int) ([]ChatSearchHit, error)
 	ListSessions(ctx context.Context, limit int, offset int, query string) ([]Session, error)
 	CreateSession(ctx context.Context, name string, workingDirectory ...string) (*Session, error)

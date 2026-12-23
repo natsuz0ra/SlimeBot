@@ -6,7 +6,7 @@ import { sessionAPI, type ChatSearchHit, type ChatSearchScope } from '@/api/chat
 import AppDialog from '@/components/ui/AppDialog.vue'
 import { highlightSearchText } from '@/utils/chatSearch'
 
-const props = defineProps<{ visible: boolean; pickResult: (hit: ChatSearchHit) => Promise<void> }>()
+const props = defineProps<{ visible: boolean; initialQuery?: string; pickResult: (hit: ChatSearchHit) => Promise<void> }>()
 const emit = defineEmits<{ close: [] }>()
 const { t, locale } = useI18n()
 const query = ref('')
@@ -61,7 +61,8 @@ watch(() => props.visible, async (visible) => {
   cancelSearch()
   loading.value = false
   if (visible) {
-    if (needle.value) void search()
+    if (props.initialQuery !== undefined && props.initialQuery !== query.value) query.value = props.initialQuery
+    else if (needle.value) void search()
     await nextTick()
     input.value?.focus()
     input.value?.select()

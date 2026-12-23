@@ -156,3 +156,41 @@ func TestForkSessionRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionContentSearchRoute(t *testing.T) {
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "session_content_search"))
+	t.Cleanup(func() { _ = repo.Close() })
+	sessions := sessionsvc.NewSessionService(repo)
+	session, err := sessions.Create(t.Context(), "Search route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	message, err := repo.AddMessageWithInput(t.Context(), domain.AddMessageInput{
+		SessionID: session.ID, Role: "assistant", Content: "部署 ÄPI / äpi",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := controller.NewHTTPController(sessions, nil, nil, nil, nil, nil, nil, nil, nil)
+	handler := New(h, ws.NewController(nil, nil), nil, RouterConfig{Headless: true, CLIToken: "test-token"})
+	request := func(path, token string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := localRequest(http.MethodGet, "/api/sessions/"+path, nil)
+		req.Header.Set("X-CLI-Token", token)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != status {
+			t.Fatalf("search status %d, want %d: %s", res.Code, status, res.Body)
+		}
+		return res
+	}
+	res := request(session.ID+"/messages/search?q=%C3%A4pi", "test-token", http.StatusOK)
+	var found domain.SessionContentSearch
+	if err := json.Unmarshal(res.Body.Bytes(), &found); err != nil || found.Total != 2 || len(found.Matches) != 1 ||
+		found.Matches[0].MessageID != message.ID || found.Matches[0].MatchCount != 2 {
+		t.Fatalf("search payload %s: %v", res.Body, err)
+	}
+	request(session.ID+"/messages/search?q=x", "", http.StatusUnauthorized)
+	request("missing/messages/search?q=x", "test-token", http.StatusNotFound)
+	request(session.ID+"/messages/search?q="+strings.Repeat("a", 101), "test-token", http.StatusBadRequest)
+}

@@ -7,6 +7,10 @@ import { createClientId } from '@/utils/uuid'
 import { isImageFile } from '@/utils/chatAttachments'
 import { withAttachmentPreviews } from '@/utils/attachmentPreviews'
 import { reconcilePersistedUserMessages } from '@/utils/messageEditing'
+import { getToolCallLabel } from '@/composables/chat/useToolCallDisplay'
+import { buildToolCallSummary } from '@/utils/toolDisplay'
+import { renderMarkdown } from '@/utils/markdown'
+import { stripContentMarkers } from '../../../shared/chat-protocol/timeline.js'
 import { markToolApprovalDecision } from '@/utils/toolApprovals'
 import { parseSecretRequest, SECRET_TOOL, type SecretValues } from '../../../shared/chat-protocol/secretRequest.js'
 import { acpAgentIdFromEngine } from '@/utils/acp'
@@ -42,6 +46,16 @@ export const useChatStore = defineStore('chat', () => {
     if (path) window.localStorage.setItem('slimebot:last-working-directory', path)
     else window.localStorage.removeItem('slimebot:last-working-directory')
   }
+  function notifyDesktop(sessionId: string, kind: DesktopFocusSession['kind'], body: string) {
+    const desktop = typeof window !== 'undefined' ? window.slimebotDesktop : undefined
+    if (!desktop?.notify) return
+    const name = sessionMetadata.get(sessionId)?.name || sessions.value.find(session => session.id === sessionId)?.name
+      || i18n.global.t('newSession')
+    const title = i18n.global.t(kind === 'approval' ? 'notifyToolApproval' : 'notifyReplyDone', { name })
+    const summary = [...body.replace(/\s+/g, ' ').trim()]
+    void desktop.notify({ title, body: summary.length > 80 ? summary.slice(0, 80).join('') + '…' : summary.join(''), sessionId, kind }).catch(() => {})
+  }
+
   function createSessionRuntime(id?: string) {
     return createChatSessionRuntime(id, {
       onCompleted: completeSession,
@@ -52,8 +66,18 @@ export const useChatStore = defineStore('chat', () => {
         if (selected) selected.name = title
       },
       onSessionsChanged: loadSessions,
-      onManualApproval: (sessionId, toolCallId) => {
-        if (isSessionVisible(sessionId)) liveManualApproval.value = { sessionId, toolCallId }
+      onManualApproval: (sessionId, tool) => {
+        if (!tool.teamRunId && isSessionVisible(sessionId)) liveManualApproval.value = { sessionId, toolCallId: tool.toolCallId }
+        const label = getToolCallLabel(tool.toolName, key => i18n.global.t(key))
+        const summary = buildToolCallSummary(tool)
+        notifyDesktop(sessionId, 'approval', [label, summary || tool.command].filter(Boolean).join(' · '))
+      },
+      onLiveReply: (sessionId, answer) => {
+        if (typeof window === 'undefined' || !window.slimebotDesktop?.notify) return
+        const html = renderMarkdown(stripContentMarkers(answer))
+        // Parse the renderer output in an inert document to get the visible reply text.
+        const text = new DOMParser().parseFromString(html, 'text/html').body.textContent ?? ''
+        notifyDesktop(sessionId, 'completion', text)
       },
       onBackgroundSnapshot: (id) => {
         if (currentSessionId.value === id) void loadNewMessagesForSession(id, true).catch(() => {})
@@ -739,8 +763,8 @@ export const useChatStore = defineStore('chat', () => {
 
   function approveToolCall(toolCallId: string, approved: boolean) {
     const batch = replyBatches.value.find((group) => group.toolCalls.some((tc) => tc.toolCallId === toolCallId))
-    if (batch) markToolApprovalDecision(batch.toolCalls, toolCallId, approved)
-    activeRuntime.value.ws.sendToolApproval(toolCallId, approved, undefined, currentSessionId.value)
+    if (!batch || !activeRuntime.value.ws.sendToolApproval(toolCallId, approved, undefined, currentSessionId.value)) return
+    markToolApprovalDecision(batch.toolCalls, toolCallId, approved)
   }
 
   function approveAllPendingToolCalls() {

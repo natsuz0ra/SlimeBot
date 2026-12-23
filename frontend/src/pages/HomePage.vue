@@ -14,6 +14,10 @@ import SessionExportDialog from '@/components/chat/SessionExportDialog.vue'
 import WorkspaceDrawer from '@/components/chat/WorkspaceDrawer.vue'
 import ChatCheckpointDialog from '@/components/chat/ChatCheckpointDialog.vue'
 import CooperativePanel from '@/components/chat/CooperativePanel.vue'
+import SessionSearchBar from '@/components/chat/SessionSearchBar.vue'
+import type { SessionContentMatch } from '@/api/chat'
+import type { SessionSearchTarget } from '@/utils/sessionSearchHighlight'
+import { liveTurnMetrics } from '../../../shared/chat-protocol/turnMetrics.js'
 import ChatMessageList from '@/components/chat/ChatMessageList.vue'
 import ToolCallCard from '@/components/chat/ToolCallCard.vue'
 import HomeDialogs from '@/components/home/HomeDialogs.vue'
@@ -69,6 +73,21 @@ const {
 } = useHomeChatPage()
 
 const searchVisible = ref(false)
+const globalSearchQuery = ref<string>()
+const sessionSearchVisible = ref(false)
+const sessionSearchBar = ref<InstanceType<typeof SessionSearchBar>>()
+const sessionSearchTarget = ref<SessionSearchTarget>()
+const latestTurnMetrics = computed(() => {
+  const batches = store.replyBatches
+  for (let i = batches.length - 1; i >= 0; i--) {
+    const batch = batches[i]!
+    if (store.waiting && batch.metricsTracker) return liveTurnMetrics(batch.metricsTracker)
+    if (batch.metrics) return batch.metrics
+  }
+  return null
+})
+const approvalFocus = ref<string>()
+let unsubscribeFocusSession: (() => void) | undefined
 const shortcutsHelpVisible = ref(false)
 const settingsInitialTab = ref<SettingsTabKey>('basic')
 const settingsSkillId = ref('')
@@ -622,6 +641,54 @@ async function pickSearchResult(hit: Parameters<typeof sessions.pickSearchResult
   await sessions.pickSearchResult(hit)
   await router.push(`/chat/${encodeURIComponent(hit.sessionId)}`)
 }
+async function openSessionFind() {
+  if (!store.currentSessionId || isTasksWorkspace.value) return
+  sessionSearchVisible.value = true
+  await nextTick()
+  sessionSearchBar.value?.focus()
+}
+
+function clearSessionFind() {
+  if (sessionSearchTarget.value && store.focusedMessageId === sessionSearchTarget.value.messageId) store.focusedMessageId = ''
+  sessionSearchTarget.value = undefined
+}
+
+function closeSessionFind() {
+  sessionSearchVisible.value = false
+  clearSessionFind()
+}
+
+function closeGlobalSearch() {
+  searchVisible.value = false
+  globalSearchQuery.value = undefined
+}
+
+async function openSessionMatch(hit: SessionContentMatch, query: string, occurrence: number, requested: () => boolean) {
+  const id = store.currentSessionId
+  if (!id) return
+  const stillRequested = () => requested() && sessionSearchVisible.value && store.currentSessionId === id
+  if (!store.messages.some(item => item.id === hit.messageId || item.persistedId === hit.messageId)) {
+    await store.selectSession(id, { ...hit, sessionId: id, sessionName: sessions.currentSession?.name ?? '' }, stillRequested)
+  }
+  if (stillRequested()) sessionSearchTarget.value = { messageId: hit.messageId, query, occurrence }
+}
+
+watch([() => store.currentSessionId, isTasksWorkspace], () => {
+  closeSessionFind()
+  approvalFocus.value = undefined
+}, { flush: 'sync' })
+
+async function focusNotification({ sessionId, kind }: DesktopFocusSession) {
+  try {
+    closeGlobalSearch()
+    closeSessionFind()
+    if (store.currentSessionId !== sessionId || isTasksWorkspace.value) await pickChat(sessionId)
+    if (kind === 'approval' && store.currentSessionId === sessionId) approvalFocus.value = sessionId
+  } catch {
+    toast.error(t('chatSearchOpenFailed'))
+  }
+}
+
 async function jumpToUnloadedHistoryItem(item: HistoryNavItem) {
   const sessionId = store.currentSessionId
   if (!sessionId) return
@@ -826,6 +893,8 @@ const browserObscured = computed(() => hasModalOpen.value || ui.topMenuVisible |
 const { isMac, isDesktop } = useHomeShortcuts({
   hasModalOpen: () => hasModalOpen.value,
   searchVisible: () => searchVisible.value,
+  hasChatSession: () => Boolean(store.currentSessionId) && !isTasksWorkspace.value,
+  sessionSearchVisible: () => sessionSearchVisible.value,
   settingsVisible: () => ui.settingsVisible,
   shortcutsHelpVisible: () => shortcutsHelpVisible.value,
   hasPopoverOrMenuOpen: () => Boolean(ui.topMenuVisible || sessions.activeSessionMenu),
@@ -841,7 +910,14 @@ const { isMac, isDesktop } = useHomeShortcuts({
         searchVisible.value = true
         break
       case 'toggle-search':
-        searchVisible.value = !searchVisible.value
+        if (searchVisible.value) closeGlobalSearch()
+        else searchVisible.value = true
+        break
+      case 'find-in-session':
+        void openSessionFind()
+        break
+      case 'close-session-search':
+        closeSessionFind()
         break
       case 'new-session':
         void createSession()
@@ -870,6 +946,7 @@ const { isMac, isDesktop } = useHomeShortcuts({
 })
 
 onMounted(() => {
+  unsubscribeFocusSession = window.slimebotDesktop?.onFocusSession?.(target => void focusNotification(target))
   window.addEventListener('focus', refreshWorkspace)
   window.addEventListener('focus', refreshPlatformSessions)
   window.addEventListener('focus', refreshEditorAvailability)
@@ -885,6 +962,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  unsubscribeFocusSession?.()
   window.removeEventListener('focus', refreshWorkspace)
   window.removeEventListener('focus', refreshPlatformSessions)
   window.removeEventListener('focus', refreshEditorAvailability)
@@ -900,7 +978,7 @@ onUnmounted(() => {
 
 <template>
   <SessionExportDialog v-if="exportSession" :session="exportSession" @close="exportSession = undefined" />
-  <ChatSearchDialog :visible="searchVisible" :pick-result="pickSearchResult" @close="searchVisible = false" />
+  <ChatSearchDialog :visible="searchVisible" :initial-query="globalSearchQuery" :pick-result="pickSearchResult" @close="closeGlobalSearch" />
   <ChatCheckpointDialog
     v-if="checkpointSession?.workingDirectory"
     :key="checkpointSession.id"
@@ -1055,6 +1133,12 @@ onUnmounted(() => {
               </div>
             </div>
           </Transition>
+          <Transition name="session-find-float">
+            <SessionSearchBar v-if="sessionSearchVisible && store.currentSessionId && !layout.rail" :key="store.currentSessionId" ref="sessionSearchBar"
+              mode="floating"
+              :session-id="store.currentSessionId" :open-match="openSessionMatch"
+              @close="closeSessionFind()" @clear="clearSessionFind" />
+          </Transition>
           <!-- ───── Empty session: welcome + composer ───── -->
           <template v-if="ui.isEmptySession && store.currentSessionId !== rollbackComposerSessionId && store.contextCompactionActivities.length === 0">
           <div class="welcome-stage flex-1 flex flex-col items-center justify-center px-4 pb-8">
@@ -1139,6 +1223,9 @@ onUnmounted(() => {
           <div class="chat-content-scroll relative flex min-h-0 flex-1 flex-col overflow-hidden">
             <ChatMessageList
               :messages="store.messages"
+              :search-target="sessionSearchTarget"
+              :approval-focus="approvalFocus === store.currentSessionId && !!approvalFocus"
+              @approval-located="approvalFocus = undefined"
               :history-nav-items="store.historyNavItems"
               :focused-message-id="store.focusedMessageId"
               :has-newer-history="store.hasNewerHistory"
@@ -1199,6 +1286,7 @@ onUnmounted(() => {
                 :background-task-count="store.backgroundTaskCount"
                 :pending-files="composer.pendingFiles"
                 :context-usage="models.externalEngine || store.messages.length === 0 ? null : store.contextUsage"
+                :turn-metrics="models.externalEngine || store.messages.length === 0 ? null : latestTurnMetrics"
                 :context-compacting="store.contextCompacting"
                 :placeholder="t('inputPlaceholder', { mention: '@' })"
                 :session-id="store.currentSessionId || ''"
@@ -1256,6 +1344,14 @@ onUnmounted(() => {
               @diff="openInspector('diff')" @checkpoints="openCheckpoints" @agents="openInspector('agents', $event)"
               @resize-start="startUtilityRailResize($event)" @resize-reset="resetUtilityRailWidth"
             >
+              <template #top>
+                <Transition name="session-find-rail">
+                  <SessionSearchBar v-if="sessionSearchVisible && store.currentSessionId" :key="store.currentSessionId" ref="sessionSearchBar"
+                    mode="rail"
+                    :session-id="store.currentSessionId" :open-match="openSessionMatch"
+                    @close="closeSessionFind()" @clear="clearSessionFind" />
+                </Transition>
+              </template>
               <template #progress>
                 <TodoPanel :items="store.runtimeTodos" :note="store.runtimeTodoNote" :open="store.todoPanelOpen" @toggle="store.toggleTodoPanel" />
               </template>

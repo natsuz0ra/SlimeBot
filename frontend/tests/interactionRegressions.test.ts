@@ -254,7 +254,7 @@ test('voiceNoSpeech clears pending auto-send while preserving the existing draft
 })
 
 test('shortcut editing leaves Tab and uncapturable Escape chords to the surrounding dialog', async t => {
-  const { mountSFC } = rendererFixture(t)
+  const { mountSFC } = rendererFixture(t, {}, {}, { slimebotDesktop: { platform: 'win32' } })
   const emitted = t.mock.fn()
   const input = await mountSFC<{ capture(event: KeyboardEvent): void }>('settings/VoiceShortcutInput', { modelValue: '' }, emitted)
   for (const [key, shiftKey] of [['Tab', false], ['Tab', true], ['Escape', false], ['Escape', true]] as const) {

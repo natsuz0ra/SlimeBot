@@ -14,10 +14,13 @@ import { openImageLightbox } from '@/composables/useImageLightbox'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { OLDER_HISTORY_SPINNER_GRACE_MS, shouldShowOlderHistorySpinner } from '@/utils/historyPagination'
 import { getAssistantSelection, getMessageSelection, getMessageSelectionTarget, isTextEditingTarget, selectElementContents } from '@/utils/messageSelection'
+import { clearSessionSearchHighlights, highlightSessionSearch, type SessionSearchTarget } from '@/utils/sessionSearchHighlight'
 import { detectMacPlatform, resolveShortcutPlatform } from '@/utils/platform'
 
 const props = defineProps<{
   messages: MessageItem[]
+  searchTarget?: SessionSearchTarget
+  approvalFocus?: boolean
   historyNavItems?: HistoryNavItem[]
   focusedMessageId?: string
   hasNewerHistory?: boolean
@@ -35,13 +38,64 @@ const toast = useToast()
 const emit = defineEmits<{
   scrollToBottom: []
   loadNewer: []
-  jumpToMessage: [target: HTMLElement, smooth?: boolean]
+  jumpToMessage: [target: HTMLElement, smooth?: boolean, range?: Range]
+  approvalLocated: []
   jumpToHistoryItem: [item: HistoryNavItem]
   openSkill: [skillId: string]
 }>()
 
 const scroller = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
+function isSearchTarget(item: MessageItem) {
+  const id = props.searchTarget?.messageId
+  return Boolean(id && (item.id === id || item.persistedId === id))
+}
+
+function findSearchMessage(id: string) {
+  return [...(content.value?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])]
+    .find(el => el.dataset.messageId === id || el.dataset.persistedMessageId === id)
+}
+
+watch(() => props.searchTarget, async (target, _, onCleanup) => {
+  clearSessionSearchHighlights()
+  if (!target) return
+  let cancelled = false
+  let frame: number | undefined
+  let observer: MutationObserver | undefined
+  onCleanup(() => {
+    cancelled = true
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    observer?.disconnect()
+    clearSessionSearchHighlights()
+  })
+  await nextTick()
+  if (cancelled) return
+  const message = findSearchMessage(target.messageId)
+  if (!message) return
+  const update = () => highlightSessionSearch(message, target)
+  const initialActive = update()
+  frame = requestAnimationFrame(() => {
+    frame = undefined
+    if (cancelled) return
+    const active = update() ?? initialActive
+    emit('jumpToMessage', message, true, active)
+    observer = new MutationObserver(update)
+    observer.observe(message, { childList: true, subtree: true, characterData: true })
+  })
+}, { flush: 'post' })
+
+watch([() => props.approvalFocus, () => store.pendingApprovalToolCallIds, content], async ([requested, pending]) => {
+  if (!requested || !pending.length) return
+  await nextTick()
+  if (!props.approvalFocus) return
+  const row = [...(content.value?.querySelectorAll<HTMLElement>('[data-pending-tool-call-id]') ?? [])]
+    .find(el => store.pendingApprovalToolCallIds.includes(el.dataset.pendingToolCallId ?? ''))
+  if (!row) return
+  row.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+  emit('jumpToMessage', row, true)
+  emit('approvalLocated')
+}, { flush: 'post' })
+
 const contextMenu = shallowRef<{ x: number; y: number; items: AppContextMenuItem[] } | null>(null)
 const shortcutPrefix = detectMacPlatform() ? '⌘' : 'Ctrl+'
 const canQuote = computed(() => Boolean(ctx.quoteMessageSelection && !ctx.isMessagePlatformSession?.value))
@@ -431,6 +485,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
         <ChatMessageItem
           v-if="item"
           :item="item"
+          :search-active="isSearchTarget(item)"
           :animate="!prependedMessageIds.has(item.id)"
           :focused="item.id === focusedMessageId || item.id === highlightedMessageId"
         >
@@ -438,6 +493,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
             <div v-if="steeringOwners.get(messageId) === item.id" :data-message-id="messageId" :data-history-message="messageId" class="message-anchor steering-message min-w-0">
               <ChatMessageItem
                 :item="messagesById.get(messageId)!"
+                :search-active="searchTarget?.messageId === messageId"
                 :animate="!prependedMessageIds.has(messageId)"
                 :focused="messageId === focusedMessageId || messageId === highlightedMessageId"
               />
@@ -497,6 +553,11 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
     </div>
   </Transition>
 </template>
+
+<style>
+::highlight(session-search) { background: #fde68a; color: #422006; }
+::highlight(session-search-active) { background: #f59e0b; color: #1c1917; }
+</style>
 
 <style scoped>
 .chat-messages-body { padding-block-end: var(--chat-composer-height, 0px); }

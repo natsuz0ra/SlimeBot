@@ -99,5 +99,7 @@
 @media (prefers-reduced-motion: reduce) {
   .motion-cascade, :where(.floating-session-menu, .slash-options > div) > button { animation: none; }
   .desktop-accordion, .desktop-theme-switch::after, .inspector, .sidebar-enter-active, .sidebar-leave-active,
-  .utility-rail-enter-active, .utility-rail-leave-active { transition: none !important; }
+  .utility-rail-enter-active, .utility-rail-leave-active,
+  .session-find-rail-enter-active, .session-find-rail-leave-active,
+  .session-find-float-enter-active, .session-find-float-leave-active { transition: none !important; }
 }

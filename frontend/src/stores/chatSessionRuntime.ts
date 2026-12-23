@@ -6,7 +6,7 @@ import { isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import type { HistoryNavItem, MessageItem, SessionHistoryPayload } from '@/api/chat'
 import { i18n } from '@/i18n'
 import { buildReplyBatchesFromHistory, type AssistantReplyBatch } from '@/utils/replyBatchBuilder'
-import { describeChatWSDiagnostic, type SkillLearningActivity } from '../../../shared/chat-protocol/events.js'
+import { describeChatWSDiagnostic, type SkillLearningActivity, type TurnMetrics } from '../../../shared/chat-protocol/events.js'
 import { isModelRetryScope } from '../../../shared/chat-protocol/dispatch.js'
 import { getBatchApprovalToolCallIds, isNewManualApproval } from '@/utils/toolApprovals'
 import { materializeStoppedMessages } from '@/utils/chatMessages'
@@ -38,7 +38,8 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   onBackgroundIdle: (id: string) => void
   onReconnect: (id: string) => void
   onSessionSync: (id: string) => void
-  onManualApproval: (sessionId: string, toolCallId: string) => void
+  onManualApproval: (sessionId: string, tool: import('@/api/chat').ToolCallItem) => void
+  onLiveReply?: (sessionId: string, answer: string) => void
 }) {
   const currentSessionId = ref(sessionId)
   const focusedMessageId = ref('')
@@ -52,6 +53,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const backgroundTaskList = computed(() => Object.values(backgroundTasks.value))
   const backgroundTaskCount = computed(() => backgroundTaskList.value.length)
   const turnBatches = new Map<string, string>()
+  const completedMetrics = new Map<string, TurnMetrics>()
   const notifiedApprovals = new Set<string>()
   let approvalTurnId = ''
   const activeTurnId = ref('')
@@ -374,13 +376,19 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     return materializeStoppedMessages(items, getStoppedPlaceholderText())
   }
 
+  function historyBatches(sessionId: string, history: SessionHistoryPayload) {
+    return buildReplyBatchesFromHistory(sessionId, history).map(batch => ({
+      ...batch, metrics: completedMetrics.get(batch.assistantMessageId),
+    }))
+  }
+
   function rebuildReplyBatchesFromHistory(sessionId: string, history: SessionHistoryPayload) {
-    replyBatches.value = buildReplyBatchesFromHistory(sessionId, history)
+    replyBatches.value = historyBatches(sessionId, history)
     currentBatchId.value = ''
   }
 
   function mergeReplyBatchesFromHistory(sessionId: string, history: SessionHistoryPayload, position: 'prepend' | 'append') {
-    const incoming = buildReplyBatchesFromHistory(sessionId, history)
+    const incoming = historyBatches(sessionId, history)
     if (incoming.length === 0) return
     const existingAssistantIDs = new Set(replyBatches.value.map((item) => item.assistantMessageId))
     const filtered = incoming.filter((item) => !existingAssistantIDs.has(item.assistantMessageId))
@@ -494,11 +502,11 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         const prior = previous.replyBatches.find(batch => batch.id === previous.currentBatchId)
           ?.toolCalls.find(tool => tool.toolCallId === toolCallId)
         const current = getCurrentBatch()?.toolCalls.find(tool => tool.toolCallId === toolCallId)
-        if (isNewManualApproval(prior, current)) {
+        if (current && isNewManualApproval(prior, current)) {
           notifiedApprovals.add(toolCallId)
           const stamp = event.type === 'tool_call_start' ? event.data.startedAt : event.data.requiredAt
           // Replayed approval events carry their original server timestamps.
-          if (!stamp || Date.parse(stamp) >= watchedSince) callbacks.onManualApproval(session, toolCallId)
+          if (!stamp || Date.parse(stamp) >= watchedSince) callbacks.onManualApproval(session, current)
         }
       }
     }
@@ -624,7 +632,15 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         if (!sessionId || sessionId !== currentSessionId.value) return
         clearContextCompactionStatus()
         turnBatches.delete(activeTurnId.value)
+        const batchId = currentBatchId.value
         applyRuntimeEvent({ type: 'done', sessionId, answer, meta })
+        const completed = replyBatches.value.find(batch => batch.id === batchId)
+        if (completed && !meta?.isInterrupted && !meta?.isStopPlaceholder &&
+          (!meta?.finishedAt || Date.parse(meta.finishedAt) >= watchedSince)) {
+          const content = messages.value.find(message => message.id === completed.assistantMessageId)?.content
+          callbacks.onLiveReply?.(sessionId, answer || content || '')
+        }
+        if (meta?.assistantMessageId && completed?.metrics) completedMetrics.set(meta.assistantMessageId, completed.metrics)
         if (meta?.skillLearning) {
           const key = meta.skillLearning.status === 'completed' ? 'skillLearningCompleted' : 'skillLearningFailed'
           const message = i18n.global.t(key) as string

@@ -279,3 +279,28 @@ func createSearchFixtureMessages(t *testing.T, repo *Repository, sessionID strin
 		t.Fatal(err)
 	}
 }
+
+func TestFindSessionContentCountsLiteralUnicodeMatchesInOrder(t *testing.T) {
+	repo := New(NewSQLiteDBTest(t, "find_session_content"))
+	createSearchFixtureSession(t, repo, domain.Session{ID: "search", Name: "Search"})
+	createSearchFixtureSession(t, repo, domain.Session{ID: "elsewhere", Name: "Other"})
+	createSearchFixtureMessages(t, repo, "search", []domain.Message{
+		{Role: "user", Content: "Ä中.+ ä中.+"},
+		{Role: "assistant", Content: "<!-- TOOL_CALL:Ä中.+ --> no match"},
+		{Role: "assistant", Content: "Ä中.+", IsStopPlaceholder: true},
+		{Role: "assistant", Content: strings.Repeat("前", 500) + "Ä中.+ 后"},
+	})
+	createSearchFixtureMessages(t, repo, "elsewhere", []domain.Message{{Role: "user", Content: "Ä中.+"}})
+	result, err := repo.FindSessionContent(t.Context(), "search", " ä中.+ ")
+	if err != nil || result.Total != 3 || len(result.Matches) != 2 {
+		t.Fatalf("find content = %+v, %v", result, err)
+	}
+	first, last := result.Matches[0], result.Matches[1]
+	if first.Seq >= last.Seq || first.MatchCount != 2 || last.MatchCount != 1 ||
+		first.MessageID == "" || last.CreatedAt.IsZero() || !strings.Contains(last.Snippet, "Ä中.+") {
+		t.Fatalf("unexpected message order or metadata: %+v", result.Matches)
+	}
+	if _, err := repo.FindSessionContent(t.Context(), "missing", "a"); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("missing session: %v", err)
+	}
+}

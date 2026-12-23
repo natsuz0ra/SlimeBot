@@ -27,6 +27,7 @@ import (
 )
 
 type sessionService interface {
+	FindContent(context.Context, string, string) (domain.SessionContentSearch, error)
 	Get(ctx context.Context, id string) (*domain.Session, error)
 	Search(ctx context.Context, query, scope string, limit, offset int) (sessionsvc.SearchResult, error)
 	List(ctx context.Context, limit int, offset int, query string) (sessionsvc.ListResult, error)

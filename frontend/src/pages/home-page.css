@@ -330,6 +330,39 @@ textarea::placeholder {
 .utility-rail-enter-from,
 .utility-rail-leave-to { transform: translateX(10px); opacity: 0; }
 
+.session-find-rail-enter-active,
+.session-find-rail-leave-active {
+  overflow: hidden;
+  transition:
+    opacity 160ms ease,
+    transform 200ms var(--ease-out-expo),
+    max-height 200ms var(--ease-out-expo),
+    margin-bottom 200ms var(--ease-out-expo),
+    padding-top 200ms var(--ease-out-expo),
+    padding-bottom 200ms var(--ease-out-expo);
+}
+.session-find-rail-enter-to,
+.session-find-rail-leave-from { max-height: 72px; }
+.session-find-rail-enter-from,
+.session-find-rail-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+  max-height: 0;
+  margin-bottom: -10px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.session-find-float-enter-active,
+.session-find-float-leave-active {
+  transition: opacity 150ms ease, transform 190ms var(--ease-out-expo);
+}
+.session-find-float-enter-from,
+.session-find-float-leave-to {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.98);
+}
+
 .overlay-fade-enter-active,
 .overlay-fade-leave-active {
   transition: opacity var(--duration-md) ease-out;

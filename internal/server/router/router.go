@@ -121,6 +121,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Post("/agents/{id}/actions", adapt(httpController.AgentAction))
 			api.Post("/agent-approvals/{id}", adapt(httpController.ApproveCooperative))
 			api.Post("/agent-artifacts/{id}/actions", adapt(httpController.CooperativeArtifact))
+			api.Get("/sessions/{id}/messages/search", adapt(httpController.SearchSessionContent))
 			api.Get("/sessions/{id}/messages", adapt(httpController.ListMessages))
 			api.Post("/sessions/{id}/messages/{messageId}/rollback", adapt(httpController.RollbackSessionMessage))
 			api.Get("/sessions/{id}/history-nav", adapt(httpController.ListHistoryNav))

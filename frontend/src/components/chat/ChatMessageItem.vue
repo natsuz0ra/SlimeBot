@@ -43,6 +43,7 @@ const props = withDefaults(defineProps<{
   item: MessageItem
   animate?: boolean
   focused?: boolean
+  searchActive?: boolean
 }>(), {
   animate: true,
 })
@@ -96,7 +97,7 @@ const isCollapsible = computed(() =>
   props.item.role === 'user' && userMessage.value.body !== ''
   && (measuredCollapsible.value ?? isLikelyLongUserMessage(userMessage.value.body)),
 )
-const isCollapsed = computed(() => isCollapsible.value && !isExpanded.value)
+const isCollapsed = computed(() => isCollapsible.value && !isExpanded.value && !props.searchActive)
 const messageTime = computed(() => formatMessageTime(props.item.createdAt))
 
 function measureUserMessage() {
@@ -225,7 +226,7 @@ function onEditMessage() {
             : 'w-full',
         ]"
       >
-        <AssistantMessageBody v-if="item.role === 'assistant'" :item="item">
+        <AssistantMessageBody :search-active="searchActive" v-if="item.role === 'assistant'" :item="item">
           <template #steering="guidance"><slot name="steering" v-bind="guidance" /></template>
         </AssistantMessageBody>
         <template v-else>
@@ -305,14 +306,14 @@ function onEditMessage() {
                 </div>
               </div>
               <button
-                v-if="isCollapsible"
+                v-if="isCollapsible && !searchActive"
                 type="button"
                 class="user-message-toggle"
-                :aria-expanded="isExpanded"
+                :aria-expanded="!isCollapsed"
                 :aria-controls="userMessageContentId"
                 @click="toggleUserMessage"
               >
-                <span>{{ t(isExpanded ? 'collapseMessage' : 'expandMessage') }}</span>
+                <span>{{ t(isCollapsed ? 'expandMessage' : 'collapseMessage') }}</span>
                 <MdiIcon :path="isExpanded ? mdiChevronUp : mdiChevronDown" :size="16" />
               </button>
             </template>

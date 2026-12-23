@@ -555,3 +555,21 @@ func (h *HTTPController) sweepSessionAttachments(ctx context.Context, sessionID 
 		logging.Warn("session_attachment_sweep_failed", "session", sessionID, "err", err)
 	}
 }
+
+func (h *HTTPController) SearchSessionContent(c WebContext) {
+	query := strings.TrimSpace(c.Query("q"))
+	if len([]rune(query)) > 100 {
+		jsonError(c, http.StatusBadRequest, "Search query must be at most 100 characters.")
+		return
+	}
+	result, err := h.sessions.FindContent(c.Request().Context(), c.Param("id"), query)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		jsonError(c, http.StatusNotFound, "Session not found.")
+		return
+	}
+	if err != nil {
+		jsonInternalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}

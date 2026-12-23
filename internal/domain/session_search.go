@@ -42,3 +42,17 @@ type SessionSearchPage[T any] struct {
 	Total   int
 	HasMore bool
 }
+
+type SessionContentMatch struct {
+	MessageID  string    `json:"messageId"`
+	Seq        int64     `json:"seq"`
+	Role       string    `json:"role"`
+	Snippet    string    `json:"snippet"`
+	CreatedAt  time.Time `json:"createdAt"`
+	MatchCount int       `json:"matchCount"`
+}
+
+type SessionContentSearch struct {
+	Matches []SessionContentMatch `json:"matches"`
+	Total   int                   `json:"total"`
+}

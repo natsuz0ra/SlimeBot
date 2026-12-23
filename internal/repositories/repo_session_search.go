@@ -152,7 +152,7 @@ type sessionSearchQuery struct {
 }
 
 func newSessionSearchQuery(query string) sessionSearchQuery {
-	terms := strings.Fields(strings.ToLower(query))
+	terms := strings.Fields(foldSessionSearchText(query))
 	unique := make([]string, 0, len(terms))
 	seen := make(map[string]struct{}, len(terms))
 	for _, term := range terms {
@@ -167,7 +167,7 @@ func newSessionSearchQuery(query string) sessionSearchQuery {
 // match reports term coverage, earliest match position and a phrase bonus.
 // covered, when supplied, accumulates matches across one session.
 func (q sessionSearchQuery) match(content string, covered []bool) (terms, focus, score int) {
-	lower := strings.ToLower(content)
+	lower := foldSessionSearchText(content)
 	first := len(lower)
 	for i, term := range q.terms {
 		if index := strings.Index(lower, term); index >= 0 {
@@ -451,4 +451,44 @@ func (r *Repository) ScrollSessionMessages(ctx context.Context, sessionID, messa
 		return nil
 	})
 	return page, err
+}
+
+// FindSessionContent searches visible message text in chronological order.
+func (r *Repository) FindSessionContent(ctx context.Context, sessionID, query string) (domain.SessionContentSearch, error) {
+	page := domain.SessionContentSearch{Matches: []domain.SessionContentMatch{}}
+	needle := foldSessionSearchText(strings.TrimSpace(query))
+	err := r.withSearchableSession(ctx, sessionID, func(tx *gorm.DB) error {
+		if needle == "" {
+			return nil
+		}
+		rows, err := sessionSearchMessageRows(tx, sessionID).Select(sessionSearchMessageColumns).
+			Where("is_stop_placeholder = ?", false).Order("seq ASC, id ASC").Rows()
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var hit domain.SessionContentMatch
+			var content string
+			if err := rows.Scan(&hit.MessageID, &hit.Seq, &hit.Role, &hit.CreatedAt, &content); err != nil {
+				return err
+			}
+			content = cleanSessionSearchText(content)
+			folded := foldSessionSearchText(content)
+			first := strings.Index(folded, needle)
+			if first < 0 {
+				continue
+			}
+			hit.MatchCount = strings.Count(folded, needle)
+			hit.Snippet, _ = sessionSearchExcerpt(content, utf8.RuneCountInString(folded[:first]), sessionSearchContextLimit)
+			page.Matches = append(page.Matches, hit)
+			page.Total += hit.MatchCount
+		}
+		return rows.Err()
+	})
+	return page, err
+}
+
+func foldSessionSearchText(content string) string {
+	return strings.ToLower(content)
 }

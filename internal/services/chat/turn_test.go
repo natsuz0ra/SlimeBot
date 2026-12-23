@@ -447,3 +447,49 @@ func recordedAssistant(t *testing.T, repo *repositories.Repository, req ChatTurn
 	}
 	return messages[1]
 }
+
+func TestTurnMetricsAggregateModelCallsAndExcludeToolTime(t *testing.T) {
+	repo := newTestRepo(t)
+	req := turnTestRequest(t, repo)
+	var calls int
+	provider := modelRetryProvider(func(_ []llmsvc.ChatMessage, cb llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error) {
+		calls++
+		if calls == 1 {
+			if err := cb.OnThinkingChunk("first output"); err != nil {
+				return nil, err
+			}
+			time.Sleep(5 * time.Millisecond)
+			return &llmsvc.StreamResult{
+				Type: llmsvc.StreamResultToolCalls, TokenUsage: &llmsvc.TokenUsage{OutputTokens: 16},
+				ToolCalls: []llmsvc.ToolCallInfo{{ID: "todo-1", Name: "todo__list", Arguments: "{}"}},
+			}, nil
+		}
+		if err := cb.OnChunk("answer"); err != nil {
+			return nil, err
+		}
+		time.Sleep(5 * time.Millisecond)
+		return &llmsvc.StreamResult{
+			Type: llmsvc.StreamResultText, TokenUsage: &llmsvc.TokenUsage{OutputTokens: 24},
+		}, nil
+	})
+	service := NewChatService(repo, nil, llmsvc.NewFactory(provider), nil, nil)
+	var toolDelay time.Duration
+	start := time.Now()
+	result, err := service.RunTurn(t.Context(), req, AgentCallbacks{OnToolCallStart: func(ApprovalRequest) error {
+		begin := time.Now()
+		time.Sleep(60 * time.Millisecond)
+		toolDelay = time.Since(begin)
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := result.Metrics
+	if calls != 2 || toolDelay == 0 || metrics == nil || metrics.TTFTMs == nil || metrics.OutputTokens != 40 ||
+		metrics.GenerationMs < 10 || metrics.TokensPerSecond <= 0 {
+		t.Fatalf("calls=%d, delay=%v, metrics=%+v", calls, toolDelay, metrics)
+	}
+	if got := time.Duration(metrics.GenerationMs) * time.Millisecond; got+toolDelay > time.Since(start) {
+		t.Fatalf("generation %v includes tool delay %v", got, toolDelay)
+	}
+}

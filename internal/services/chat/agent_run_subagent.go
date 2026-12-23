@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	maxSubagentTitleRunes      = 80
-	cooperativeModelRetryEvent = "model_retry"
+	maxSubagentTitleRunes          = 80
+	cooperativeModelRetryEvent     = "model_retry"
+	cooperativeApprovalResultEvent = "approval_tool_result"
 )
 
 // SubagentExecutor runs one run_subagent call using the selected execution engine.
@@ -317,27 +318,98 @@ func (e cooperativeSubagentExecutor) ExecuteSubagent(ctx context.Context, r suba
 	})
 }
 
+// relayApproval binds the chat transport controls to the child's durable decision.
+func (e cooperativeSubagentExecutor) relayApproval(ctx context.Context, event domain.AgentEvent, callbacks AgentCallbacks) (string, context.CancelFunc) {
+	var notice domain.AgentApproval
+	if err := json.Unmarshal([]byte(event.Payload), &notice); err != nil {
+		return "", nil
+	}
+	store := e.loop.service.Store
+	approval, err := store.GetAgentApproval(ctx, notice.ID)
+	if err != nil || approval.Status != "pending" || approval.AgentID != event.AgentID || approval.TurnID != event.TurnID || approval.RootID != event.RootID {
+		return "", nil
+	}
+	var req ApprovalRequest
+	if err := json.Unmarshal([]byte(approval.Payload), &req); err != nil {
+		return "", nil
+	}
+	// Dedicated input dialogs own questions and secrets.
+	if req.ToolName == constants.RequestSecretTool || req.ToolName == constants.AskQuestionsTool {
+		return "", nil
+	}
+	req.ToolCallID = approval.ID
+	req.relayed = true
+	if err := callbacks.OnToolCallStart(req); err != nil {
+		return "", nil
+	}
+	wait, cancel := context.WithCancel(ctx)
+	go func() {
+		resp, err := callbacks.WaitApproval(wait, approval.ID)
+		if err != nil || resp == nil {
+			return
+		}
+		status := "rejected"
+		if resp.Approved {
+			status = "approved"
+		}
+		_ = store.ResolveAgentApproval(wait, approval.ID, status)
+	}()
+	return approval.ID, cancel
+}
+
 func (e cooperativeSubagentExecutor) waitForResult(ctx context.Context, agent *domain.AgentDescriptor, callbacks AgentCallbacks) subagentOutcome {
 	runtime := e.loop.service.Runtime
 	var lastEventID int64
+	openApprovals := map[string]context.CancelFunc{}
+	defer func() {
+		for id, cancel := range openApprovals {
+			cancel()
+			_ = callbacks.OnToolCallResult(ToolCallResult{
+				ToolCallID: id, RequiresApproval: true, Status: constants.ToolCallStatusError, Error: "Approval ended.",
+			})
+		}
+	}()
 	for {
 		changed := runtime.Changes()
-		if !runtime.IsLive(agent.SessionID) {
-			break
-		}
+		live := runtime.IsLive(agent.SessionID)
 		events, _ := e.loop.service.Store.ListAgentEvents(ctx, agent.RootID, lastEventID)
 		for _, event := range events {
 			lastEventID = event.ID
-			if event.AgentID != agent.SessionID || event.Kind != cooperativeModelRetryEvent {
+			if event.AgentID != agent.SessionID {
 				continue
 			}
-			var retry ModelRetryEvent
-			if err := json.Unmarshal([]byte(event.Payload), &retry); err == nil {
-				_ = callbacks.OnModelRetry(retry)
+			switch event.Kind {
+			case cooperativeModelRetryEvent:
+				var retry ModelRetryEvent
+				if err := json.Unmarshal([]byte(event.Payload), &retry); err == nil {
+					_ = callbacks.OnModelRetry(retry)
+				}
+			case "approval_required":
+				if live && callbacks.WaitApproval != nil {
+					id, cancel := e.relayApproval(ctx, event, callbacks)
+					if cancel != nil {
+						openApprovals[id] = cancel
+					}
+				}
+			case cooperativeApprovalResultEvent:
+				var result ToolCallResult
+				if err := json.Unmarshal([]byte(event.Payload), &result); err != nil {
+					continue
+				}
+				id := event.TurnID + ":" + result.ToolCallID
+				if cancel, ok := openApprovals[id]; ok {
+					cancel()
+					delete(openApprovals, id)
+					result.ToolCallID = id
+					_ = callbacks.OnToolCallResult(result)
+				}
 			}
 		}
 		if len(events) > 0 {
 			continue
+		}
+		if !live {
+			break
 		}
 		if err := runtime.WaitSignal(ctx, changed, time.Second); err != nil {
 			return subagentOutcome{err: err}

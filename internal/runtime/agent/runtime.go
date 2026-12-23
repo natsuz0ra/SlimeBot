@@ -54,6 +54,15 @@ func (r *Runtime) HasActiveWork() bool {
 }
 
 func (r *Runtime) BeginRoot(ctx context.Context, session, request string) (context.Context, error) {
+	return r.beginRoot(ctx, session, request, 30*time.Minute)
+}
+
+// BeginChatRoot shares the interactive turn's lifetime with its delegated work.
+func (r *Runtime) BeginChatRoot(ctx context.Context, session, request string) (context.Context, error) {
+	return r.beginRoot(ctx, session, request, 0)
+}
+
+func (r *Runtime) beginRoot(ctx context.Context, session, request string, maxDuration time.Duration) (context.Context, error) {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -69,11 +78,18 @@ func (r *Runtime) BeginRoot(ctx context.Context, session, request string) (conte
 			return nil, errors.New("session already has an active request")
 		}
 	}
-	deadline := time.Now().Add(30 * time.Minute)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
+	deadline, hasDeadline := ctx.Deadline()
+	var rootCtx context.Context
+	var cancel context.CancelFunc
+	if maxDuration > 0 {
+		limit := time.Now().Add(maxDuration)
+		if !hasDeadline || limit.Before(deadline) {
+			deadline = limit
+		}
+		rootCtx, cancel = context.WithDeadline(ctx, deadline)
+	} else {
+		rootCtx, cancel = context.WithCancel(ctx)
 	}
-	rootCtx, cancel := context.WithDeadline(ctx, deadline)
 	if err := r.Store.PutAgentRoot(ctx, &domain.AgentRootRequest{ID: request, SessionID: session, Status: "running", Budget: 0, Deadline: deadline}); err != nil {
 		cancel()
 		r.mu.Unlock()
@@ -251,6 +267,13 @@ func (r *Runtime) Wake(ctx context.Context, d domain.AgentDescriptor, request st
 	go r.drive(aCtx, d, a)
 	return nil
 }
+func agentActivationContext(ctx context.Context, mode string) (context.Context, context.CancelFunc) {
+	if _, bounded := ctx.Deadline(); mode == "one-shot" && !bounded {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, 10*time.Minute)
+}
+
 func (r *Runtime) drive(ctx context.Context, d domain.AgentDescriptor, a *activation) {
 	defer func() {
 		a.cancel()
@@ -279,7 +302,7 @@ func (r *Runtime) drive(ctx context.Context, d domain.AgentDescriptor, a *activa
 		r.notifyLocked()
 		r.mu.Unlock()
 		r.Emit(ctx, d.RootID, d.SessionID, turn.ID, "turn_started", turn)
-		runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		runCtx, cancel := agentActivationContext(ctx, d.Mode)
 		result, runErr := r.runSafely(runCtx, d, *turn, *input)
 		cancel()
 		turn.Answer = result.Answer

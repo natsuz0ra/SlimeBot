@@ -506,6 +506,12 @@ func (s *ChatService) runCooperativeTurn(ctx context.Context, d domain.AgentDesc
 			return s.store.UpsertToolCallStart(ctx, domain.ToolCallStartRecordInput{SessionID: d.SessionID, RequestID: t.ID, ToolCallID: req.ToolCallID, ToolName: req.ToolName, Command: req.Command, Params: req.Params, Status: "executing", StartedAt: now})
 		},
 		OnToolCallResult: func(x ToolCallResult) error {
+			if d.Mode == "one-shot" && x.RequiresApproval {
+				s.cooperative.Runtime.Emit(context.WithoutCancel(ctx), d.RootID, d.SessionID, t.ID, cooperativeApprovalResultEvent, ToolCallResult{
+					ToolCallID: x.ToolCallID, ToolName: x.ToolName, Command: x.Command,
+					Status: x.Status, RequiresApproval: true,
+				})
+			}
 			return s.store.UpdateToolCallResult(context.WithoutCancel(ctx), domain.ToolCallResultRecordInput{SessionID: d.SessionID, RequestID: t.ID, ToolCallID: x.ToolCallID, Status: x.Status, Output: x.Output, Error: x.Error, Metadata: x.Metadata, FinishedAt: time.Now()})
 		},
 	}

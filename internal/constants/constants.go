@@ -102,7 +102,6 @@ const (
 	SessionSearchTool = "session_search"
 
 	// WebSocket
-	WSChatTimeout     = 600 * time.Second
 	WSWriteChannelBuf = 128
 	WSChatChannelBuf  = 16
 )

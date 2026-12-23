@@ -70,7 +70,10 @@ func TestClassifyCommandRisk(t *testing.T) {
 }
 
 func TestClassifyFileMutationRisk(t *testing.T) {
-	workspace := t.TempDir()
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	outside := filepath.Join(filepath.Dir(workspace), "outside-secret.txt")
 
 	cases := []struct {

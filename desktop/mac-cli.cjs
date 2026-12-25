@@ -214,4 +214,31 @@ function repairStaleMacCLI(options) {
   } catch {}
 }
 
-module.exports = { inspectMacCLI, installMacCLI, readMacLoginPath, uninstallMacCLI, repairStaleMacCLI }
+function runMacCLIStartup(options, { readPreferences, writePreferences } = {}) {
+  try {
+    const prefs = readPreferences?.() || {}
+    if (prefs.macCliAutoInstallAttempted) {
+      repairStaleMacCLI(options)
+      return { action: 'repaired' }
+    }
+    const current = inspectMacCLI(options)
+    if (!current.supported || current.status === 'relocate_required') {
+      return { action: 'deferred', cli: current }
+    }
+    try {
+      const cli = current.status === 'not_installed' || current.status === 'stale'
+        ? installMacCLI(options)
+        : current
+      writePreferences?.({ macCliAutoInstallAttempted: true })
+      const action = current.status === 'not_installed' ? 'installed' : current.status === 'stale' ? 'repaired' : 'skipped'
+      return { action, cli }
+    } catch (error) {
+      try { writePreferences?.({ macCliAutoInstallAttempted: true }) } catch {}
+      return { action: 'failed', error }
+    }
+  } catch (error) {
+    return { action: 'failed', error }
+  }
+}
+
+module.exports = { inspectMacCLI, installMacCLI, readMacLoginPath, uninstallMacCLI, repairStaleMacCLI, runMacCLIStartup }

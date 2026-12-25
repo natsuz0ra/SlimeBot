@@ -5,7 +5,7 @@ const { startBrowserBridge, isSessionId } = require('./browser-bridge.cjs')
 const { registerSpeech } = require('./speech.cjs')
 const { connectLocalHost } = require('./host-client.cjs')
 const { createBackendDiagnostics, backendFailureDetail } = require('./backend-diagnostics.cjs')
-const { inspectMacCLI, installMacCLI, readMacLoginPath, uninstallMacCLI, repairStaleMacCLI } = require('./mac-cli.cjs')
+const { inspectMacCLI, installMacCLI, readMacLoginPath, uninstallMacCLI, runMacCLIStartup } = require('./mac-cli.cjs')
 const { createMacUpdater, installAndRestart } = require('./mac-updater.cjs')
 const { spawn } = require('node:child_process')
 const path = require('node:path')
@@ -1063,6 +1063,7 @@ function macCLIOptions() {
 }
 
 let macLoginPath
+let macCLIStartupPromise = Promise.resolve()
 async function macCLIOptionsWithLoginPath() {
   const options = macCLIOptions()
   if (options.platform === 'darwin') {
@@ -1077,11 +1078,15 @@ function registerMacCLI() {
   for (const [action, manage] of Object.entries({ status: inspectMacCLI, install: installMacCLI, uninstall: uninstallMacCLI })) {
     ipcMain.handle(`desktop:cli-${action}`, async event => {
       verifySender(event)
+      await macCLIStartupPromise
       const options = await macCLIOptionsWithLoginPath()
       try {
         return manage(options)
       } finally {
-        if (action === 'uninstall') macLoginPath = undefined
+        if (action === 'uninstall') {
+          macLoginPath = undefined
+          try { writePreferences({ macCliAutoInstallAttempted: true }) } catch {}
+        }
       }
     })
   }
@@ -1154,7 +1159,16 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform === 'win32') app.setAppUserModelId('com.natsuzora.slimebot.desktop')
     registerSecurity()
     registerMacCLI()
-    if (process.platform === 'darwin' && app.isPackaged) repairStaleMacCLI(macCLIOptions())
+    if (process.platform === 'darwin' && app.isPackaged) {
+      macCLIStartupPromise = macCLIOptionsWithLoginPath()
+        .then(options => {
+          const result = runMacCLIStartup(options, { readPreferences, writePreferences })
+          if (result?.action === 'failed' && result.error) {
+            console.warn('First-launch macOS CLI auto-install failed:', result.error)
+          }
+        })
+        .catch(() => {})
+    }
     speech = registerSpeech({ app, dialog, ipcMain, verifySender, currentWindow: () => window })
     registerUpdates()
     makeTray()

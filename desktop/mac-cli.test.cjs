@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { posix: path } = require('node:path')
 const { test } = require('node:test')
-const { inspectMacCLI, installMacCLI, readMacLoginPath, uninstallMacCLI, repairStaleMacCLI } = require('./mac-cli.cjs')
+const { inspectMacCLI, installMacCLI, readMacLoginPath, uninstallMacCLI, repairStaleMacCLI, runMacCLIStartup } = require('./mac-cli.cjs')
 
 const home = '/Users/cli tester'
 const local = `${home}/.local/bin`
@@ -219,4 +219,51 @@ test('repairs stale links even if the previous app exists and skips missing or r
   assert.doesNotThrow(() => repairStaleMacCLI(options))
   assert.equal(files.get(`${brew}/slimebot`).value, previous)
   assert.equal([...files.keys()].some(name => name.includes('/.slimebot-')), false)
+})
+
+test('auto-installs CLI only on first launch and respects later uninstalls', () => {
+  const { options, files, dir, binaryPath } = fixture()
+  dir(brew)
+  let prefs = {}
+  const store = {
+    readPreferences: () => prefs,
+    writePreferences: patch => { prefs = { ...prefs, ...patch } },
+  }
+
+  // First launch installs CLI and records one-shot flag.
+  const first = runMacCLIStartup(options, store)
+  assert.equal(first.action, 'installed')
+  assert.equal(first.cli.status, 'installed')
+  assert.equal(files.get(`${brew}/slimebot`).value, binaryPath)
+  assert.equal(prefs.macCliAutoInstallAttempted, true)
+
+  // User uninstalls CLI; second launch must NOT reinstall.
+  uninstallMacCLI(options)
+  assert.equal(inspectMacCLI(options).status, 'not_installed')
+  const second = runMacCLIStartup(options, store)
+  assert.equal(second.action, 'repaired')
+  assert.equal(inspectMacCLI(options).status, 'not_installed')
+})
+
+test('defers first-launch CLI auto-install when running from DMG or App Translocation', () => {
+  let prefs = {}
+  const store = {
+    readPreferences: () => prefs,
+    writePreferences: patch => { prefs = { ...prefs, ...patch } },
+  }
+
+  const dmg = fixture({ app: '/Volumes/SlimeBot/SlimeBot.app' })
+  dmg.dir(brew)
+  const deferred = runMacCLIStartup(dmg.options, store)
+  assert.equal(deferred.action, 'deferred')
+  assert.equal(prefs.macCliAutoInstallAttempted, undefined)
+  assert.equal(dmg.files.has(`${brew}/slimebot`), false)
+
+  // Once moved to /Applications, first real launch auto-installs.
+  const installed = fixture({ app: '/Applications/SlimeBot.app' })
+  installed.dir(brew)
+  const result = runMacCLIStartup(installed.options, store)
+  assert.equal(result.action, 'installed')
+  assert.equal(prefs.macCliAutoInstallAttempted, true)
+  assert.equal(installed.files.get(`${brew}/slimebot`).value, installed.binaryPath)
 })

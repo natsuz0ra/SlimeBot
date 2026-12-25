@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"slimebot/internal/constants"
@@ -94,7 +95,7 @@ func TestDispatcherApprovalPromptByCapability(t *testing.T) {
 }
 
 func TestDispatcherUTF8Limits(t *testing.T) {
-	for _, platform := range []string{"irc", "wecom_callback", "telegram", "discord"} {
+	for _, platform := range []string{"irc", "wecom_callback", "telegram", "discord", "line", "ntfy"} {
 		spec, _ := LookupPlatformSpec(platform)
 		text := strings.Repeat("汉😀", spec.MaxMessageLen)
 		chunks := splitTextForSend(text, spec.MaxMessageLen, spec.MaxMessageUnit)
@@ -105,6 +106,8 @@ func TestDispatcherUTF8Limits(t *testing.T) {
 			length := len(chunk)
 			if spec.MaxMessageUnit == "runes" {
 				length = utf8.RuneCountInString(chunk)
+			} else if spec.MaxMessageUnit == "utf16" {
+				length = len(utf16.Encode([]rune(chunk)))
 			}
 			if !utf8.ValidString(chunk) || length > spec.MaxMessageLen {
 				t.Fatalf("%s sent invalid UTF-8 or length %d", platform, length)

@@ -193,6 +193,14 @@ func (a *adapter) deliver(ctx context.Context, chat string, message any, meta ma
 	if chat == "" {
 		return platforms.PublicConnectionError("LINE chat ID is required.")
 	}
+	h := platforms.Bearer(a.cfg.ChannelAccessToken)
+	push := func() error {
+		return platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.api+"/message/push", h, map[string]any{"to": chat, "messages": []any{message}}, nil)
+	}
+	// Scheduled pushes must not consume a pending inbound reply token.
+	if meta[platforms.ProactiveMetadataKey] == "true" {
+		return push()
+	}
 	expected := meta["replyToken"]
 	token := a.replies.Update(chat, func(t replyToken) replyToken {
 		if expected == "" || t.id == expected {
@@ -200,7 +208,6 @@ func (a *adapter) deliver(ctx context.Context, chat string, message any, meta ma
 		}
 		return t
 	})
-	h := platforms.Bearer(a.cfg.ChannelAccessToken)
 	if token.id != "" && (expected == "" || token.id == expected) && time.Since(token.received) < 55*time.Second {
 		err := platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.api+"/message/reply", h, map[string]any{"replyToken": token.id, "messages": []any{message}}, nil)
 		var status platforms.PlatformHTTPError
@@ -208,5 +215,5 @@ func (a *adapter) deliver(ctx context.Context, chat string, message any, meta ma
 			return err
 		}
 	}
-	return platforms.PlatformJSON(ctx, a.client, http.MethodPost, a.api+"/message/push", h, map[string]any{"to": chat, "messages": []any{message}}, nil)
+	return push()
 }

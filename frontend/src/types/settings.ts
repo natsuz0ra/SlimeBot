@@ -257,7 +257,7 @@ export interface MessagePlatformSpec {
   webhookPath?: string
   supportsButtons: boolean
   maxMessageLen: number
-  maxMessageUnit: 'runes' | 'bytes'
+  maxMessageUnit: 'runes' | 'bytes' | 'utf16'
   fields: MessagePlatformField[]
 }
 

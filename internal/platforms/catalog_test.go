@@ -34,7 +34,10 @@ func TestCatalogPlatformCoverage(t *testing.T) {
 		if limit == 0 {
 			limit = 4000
 		}
-		if spec.ID == "irc" || spec.ID == "wecom_callback" {
+		switch spec.ID {
+		case "telegram", "discord", "line":
+			unit = "utf16"
+		case "irc", "wecom_callback", "ntfy":
 			unit = "bytes"
 		}
 		if spec.WebhookPath != path || spec.SupportsButtons != slices.Contains(buttons, spec.ID) ||

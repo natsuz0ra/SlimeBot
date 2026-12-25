@@ -73,7 +73,7 @@ func TestILinkPollAndRetryExpiredContext(t *testing.T) {
 					}
 					sends <- body.Msg
 					if attempts.Add(1) == 1 {
-						fmt.Fprintf(w, `{%q:%d}`, codeField, code)
+						fmt.Fprintf(w, `{%q:%d,"errmsg":"prepare failed"}`, codeField, code)
 					} else {
 						fmt.Fprint(w, `{"ret":0}`)
 					}
@@ -167,5 +167,13 @@ func TestILinkRateLimitPreservesContextTokenAndVoiceTranscript(t *testing.T) {
 	inboundText = parts[0]
 	if inboundText != "voice transcript" {
 		t.Fatalf("unexpected voice transcript: %q", inboundText)
+	}
+}
+
+func TestILinkAmbiguousRateLimitKeepsSession(t *testing.T) {
+	for _, r := range []result{{Ret: -2}, {Errcode: -2}, {Ret: -2, Msg: "rate limited"}} {
+		if !r.isRateLimit() || r.isStaleSession() {
+			t.Errorf("unexpected token invalidation: %+v", r)
+		}
 	}
 }

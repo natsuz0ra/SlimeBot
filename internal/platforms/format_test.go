@@ -116,3 +116,21 @@ func TestSplitMarkdownTextProtectsInlineCodeAtBoundary(t *testing.T) {
 		t.Fatal("chunking changed the inline code")
 	}
 }
+
+func TestUnicodeMarkdownPayloadLimits(t *testing.T) {
+	for _, platform := range []string{"ntfy", "telegram", "discord", "line"} {
+		spec, _ := LookupPlatformSpec(platform)
+		code := strings.Repeat("汉🚀", 2300)
+		chunks := SplitMarkdownText(platform, "~~~go\n"+code+"\n~~~")
+		var body strings.Builder
+		for _, chunk := range chunks {
+			if !utf8.ValidString(chunk) || textCutoff(chunk, spec.MaxMessageLen, spec.MaxMessageUnit) != len(chunk) {
+				t.Fatalf("%s: invalid chunk", platform)
+			}
+			body.WriteString(strings.TrimSuffix(strings.TrimPrefix(chunk, "~~~go\n"), "\n~~~"))
+		}
+		if body.String() != code {
+			t.Errorf("%s: code changed", platform)
+		}
+	}
+}

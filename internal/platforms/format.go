@@ -90,7 +90,7 @@ func SplitMarkdownText(platform, text string) []string {
 		opening := strings.TrimSpace(lines[i])
 		code := strings.Join(lines[i+1:end], "\n")
 		overhead := len(opening) + len(marker) + 2
-		if overhead >= limit {
+		if limit-overhead < utf8.UTFMax {
 			opening, marker, overhead = "```", "```", 8
 		}
 		block := opening + "\n" + code + "\n" + marker
@@ -231,7 +231,7 @@ func splitMarkdownProse(text string, limit int, unit string) []string {
 			code := spans[0]
 			if code.start > start && strings.TrimSpace(text[start:code.start]) != "" {
 				cut = code.start
-			} else if code.width*2+2 < limit {
+			} else if code.width*2+2+utf8.UTFMax <= limit {
 				marker := text[code.start : code.start+code.width]
 				content := text[code.start+code.width : code.end-code.width]
 				content = inlineCodeContent(content)

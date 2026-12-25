@@ -493,7 +493,9 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 
 	origin := message.deliveryOrigin()
 	turnCtx = constants.WithMessagingPlatform(turnCtx, origin.Platform)
-	if provider, ok := sender.(interface{ ReplyPolicy(string) constants.ReplyPolicy }); ok {
+	if provider, ok := sender.(interface {
+		ReplyPolicy(string) constants.ReplyPolicy
+	}); ok {
 		turnCtx = constants.WithReplyPolicy(turnCtx, provider.ReplyPolicy(chatID))
 	}
 	streamResult, err := d.chat.RunTurn(turnCtx, chatsvc.ChatTurnRequest{
@@ -750,12 +752,14 @@ func textCutoff(text string, limit int, unit string) int {
 		}
 		return limit
 	}
-	runes := 0
-	for index := range text {
-		if runes == limit {
+	for index, r := range text {
+		limit--
+		if unit == "utf16" && r > 0xffff {
+			limit--
+		}
+		if limit < 0 {
 			return index
 		}
-		runes++
 	}
 	return len(text)
 }

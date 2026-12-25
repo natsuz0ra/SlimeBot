@@ -462,3 +462,16 @@ func TestGeminiDiscoverySupportsOpenAIListFormatPageSizeFallbackAndBearerRetry(t
 		}
 	})
 }
+
+func TestMixedGatewayModelDiscovery(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"chat","type":"chat"},{"id":"unknown","type":["text"]},{"id":"other"},{"id":"router","type":"decision"},{"id":"vector","type":"embedding"},{"id":"rank","type":"rerank"}]}`)
+	}))
+	defer server.Close()
+	for _, protocol := range []string{llm.ProviderOpenAI, llm.ProviderDeepSeek, llm.ProviderGemini, llm.ProviderAnthropic} {
+		models, err := discoverRemoteModels(t.Context(), llm.ModelRuntimeConfig{BaseURL: server.URL + "/v1", Provider: protocol, APIKey: "test"})
+		if err != nil || len(models) != 3 || models[0].ID != "chat" || models[1].ID != "unknown" || models[2].ID != "other" {
+			t.Errorf("%s: %+v %v", protocol, models, err)
+		}
+	}
+}

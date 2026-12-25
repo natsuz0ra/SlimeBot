@@ -204,6 +204,50 @@ func (d modelDiscovery) get(ctx context.Context, endpoint string, result any) er
 	return nil
 }
 
+type compatibleModel struct {
+	Type           json.RawMessage `json:"type"`
+	ID             string          `json:"id"`
+	DisplayName    string          `json:"display_name"`
+	MaxInputTokens json.RawMessage `json:"max_input_tokens"`
+	ContextLength  json.RawMessage `json:"context_length"`
+	ContextWindow  json.RawMessage `json:"context_window"`
+	MaxModelLen    json.RawMessage `json:"max_model_len"`
+	Metadata       json.RawMessage `json:"metadata"`
+}
+
+// Gateways can list non-chat endpoints beside chat models. Unknown type
+// metadata is common on compatible servers and does not exclude a model.
+func (m compatibleModel) chatCandidate() bool {
+	var kind string
+	_ = json.Unmarshal(m.Type, &kind)
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "decision", "embedding", "embeddings", "rerank", "reranker", "image_generation", "speech_to_text", "text_to_speech":
+		return false
+	}
+	return true
+}
+
+func appendChatModels(models []DiscoveredModel, data []compatibleModel) []DiscoveredModel {
+	for _, model := range data {
+		if !model.chatCandidate() {
+			continue
+		}
+		id := strings.TrimSpace(model.ID)
+		if id == "" {
+			continue
+		}
+		name := strings.TrimSpace(model.DisplayName)
+		if name == "" {
+			name = id
+		}
+		var metadata map[string]json.RawMessage
+		_ = json.Unmarshal(model.Metadata, &metadata)
+		size := firstContextSize(model.MaxInputTokens, model.ContextLength, model.ContextWindow, model.MaxModelLen, metadata["context_length"], metadata["context_window"])
+		models = append(models, DiscoveredModel{ID: id, Name: name, ContextSize: size})
+	}
+	return models
+}
+
 func (d modelDiscovery) compatibleModels(ctx context.Context, endpoint string, paginated bool) ([]DiscoveredModel, error) {
 	var models []DiscoveredModel
 	query := url.Values{"limit": {"200"}}
@@ -213,35 +257,14 @@ func (d modelDiscovery) compatibleModels(ctx context.Context, endpoint string, p
 			requestURL += "?" + query.Encode()
 		}
 		var result struct {
-			Data []struct {
-				ID             string          `json:"id"`
-				DisplayName    string          `json:"display_name"`
-				MaxInputTokens json.RawMessage `json:"max_input_tokens"`
-				ContextLength  json.RawMessage `json:"context_length"`
-				ContextWindow  json.RawMessage `json:"context_window"`
-				MaxModelLen    json.RawMessage `json:"max_model_len"`
-				Metadata       json.RawMessage `json:"metadata"`
-			} `json:"data"`
-			HasMore bool   `json:"has_more"`
-			LastID  string `json:"last_id"`
+			Data    []compatibleModel `json:"data"`
+			HasMore bool              `json:"has_more"`
+			LastID  string            `json:"last_id"`
 		}
 		if err := d.get(ctx, requestURL, &result); err != nil {
 			return nil, err
 		}
-		for _, model := range result.Data {
-			id := strings.TrimSpace(model.ID)
-			if id == "" {
-				continue
-			}
-			name := strings.TrimSpace(model.DisplayName)
-			if name == "" {
-				name = id
-			}
-			var metadata map[string]json.RawMessage
-			_ = json.Unmarshal(model.Metadata, &metadata)
-			size := firstContextSize(model.MaxInputTokens, model.ContextLength, model.ContextWindow, model.MaxModelLen, metadata["context_length"], metadata["context_window"])
-			models = append(models, DiscoveredModel{ID: id, Name: name, ContextSize: size})
-		}
+		models = appendChatModels(models, result.Data)
 		if !paginated || !result.HasMore || result.LastID == "" {
 			break
 		}
@@ -255,7 +278,6 @@ func (d modelDiscovery) geminiModels(ctx context.Context, endpoint string) ([]Di
 	pageSize := 200
 	nextToken := ""
 	active := d
-	bearerRetried := false
 	for page := 0; page < 10 && len(models) < 2000; page++ {
 		var result struct {
 			Models []struct {
@@ -264,16 +286,8 @@ func (d modelDiscovery) geminiModels(ctx context.Context, endpoint string) ([]Di
 				InputTokenLimit int      `json:"inputTokenLimit"`
 				Methods         []string `json:"supportedGenerationMethods"`
 			} `json:"models"`
-			Data []struct {
-				ID             string          `json:"id"`
-				DisplayName    string          `json:"display_name"`
-				MaxInputTokens json.RawMessage `json:"max_input_tokens"`
-				ContextLength  json.RawMessage `json:"context_length"`
-				ContextWindow  json.RawMessage `json:"context_window"`
-				MaxModelLen    json.RawMessage `json:"max_model_len"`
-				Metadata       json.RawMessage `json:"metadata"`
-			} `json:"data"`
-			NextPageToken string `json:"nextPageToken"`
+			Data          []compatibleModel `json:"data"`
+			NextPageToken string            `json:"nextPageToken"`
 		}
 		for {
 			query := url.Values{}
@@ -293,17 +307,11 @@ func (d modelDiscovery) geminiModels(ctx context.Context, endpoint string) ([]Di
 			}
 			var httpErr *discoveryHTTPError
 			if errors.As(err, &httpErr) {
-				if httpErr.status == http.StatusUnauthorized && !bearerRetried && active.headers["X-Goog-Api-Key"] != "" && active.headers["Authorization"] == "" {
-					bearerRetried = true
-					headers := make(map[string]string, len(active.headers))
-					for k, v := range active.headers {
-						if k != "X-Goog-Api-Key" {
-							headers[k] = v
-						}
+				if httpErr.status == http.StatusUnauthorized {
+					if headers, ok := llm.GeminiBearerFallback(active.headers); ok {
+						active.headers = headers
+						continue
 					}
-					headers["Authorization"] = "Bearer " + active.headers["X-Goog-Api-Key"]
-					active.headers = headers
-					continue
 				}
 				if (httpErr.status == http.StatusBadRequest || httpErr.status == http.StatusUnprocessableEntity) && pageSize > 0 {
 					lower := strings.ToLower(httpErr.body)
@@ -332,20 +340,7 @@ func (d modelDiscovery) geminiModels(ctx context.Context, endpoint string) ([]Di
 				models = append(models, DiscoveredModel{ID: id, Name: name, ContextSize: model.InputTokenLimit})
 			}
 		} else {
-			for _, model := range result.Data {
-				id := strings.TrimSpace(model.ID)
-				if id == "" {
-					continue
-				}
-				name := strings.TrimSpace(model.DisplayName)
-				if name == "" {
-					name = id
-				}
-				var metadata map[string]json.RawMessage
-				_ = json.Unmarshal(model.Metadata, &metadata)
-				size := firstContextSize(model.MaxInputTokens, model.ContextLength, model.ContextWindow, model.MaxModelLen, metadata["context_length"], metadata["context_window"])
-				models = append(models, DiscoveredModel{ID: id, Name: name, ContextSize: size})
-			}
+			models = appendChatModels(models, result.Data)
 		}
 		if result.NextPageToken == "" {
 			break

@@ -51,7 +51,7 @@ func (r result) isStaleSession() bool {
 	}
 	if r.Ret == -2 || r.Errcode == -2 {
 		switch r.errText() {
-		case "", "unknown error", "prepare failed":
+		case "unknown error", "prepare failed":
 			return true
 		}
 	}

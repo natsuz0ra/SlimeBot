@@ -104,6 +104,20 @@ func TestSignedWebhookReplyPushAndApproval(t *testing.T) {
 		t.Fatalf("stale token fallback: %+v", got)
 	}
 
+	a.replies.Put("peer", replyToken{"pending", time.Now()})
+	if err := a.SendTextWithContext(t.Context(), "peer", "scheduled", map[string]string{platforms.ProactiveMetadataKey: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, calls); got.path != "/v2/bot/message/push" || a.replies.Get("peer").id != "pending" {
+		t.Fatalf("push consumed reply: %+v", got)
+	}
+	if err := a.SendTextWithContext(t.Context(), "peer", "reply", map[string]string{"replyToken": "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformtest.Await(t, calls); got.ReplyToken != "pending" {
+		t.Fatalf("pending reply lost: %+v", got)
+	}
+
 	approve, reject, err := broker.RegisterForPlatform("line", "tool", "peer", time.Minute)
 	if err != nil {
 		t.Fatal(err)

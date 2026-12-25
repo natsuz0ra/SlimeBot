@@ -256,3 +256,44 @@ func TestGeminiBareRootAndV1FallbackToV1Beta(t *testing.T) {
 		})
 	}
 }
+
+func TestGeminiRelayAuthRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name, auth string
+		success    bool
+		calls      int
+	}{
+		{"bearer relay", "", true, 2}, {"explicit auth", "Bearer custom", false, 1}, {"both refused", "", false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if calls == 1 {
+					if r.Header.Get("X-Goog-Api-Key") != "relay-key" || r.Header.Get("Authorization") != tc.auth {
+						t.Error("incorrect initial credentials")
+					}
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				if r.Header.Get("X-Goog-Api-Key") != "" || r.Header.Get("Authorization") != "Bearer relay-key" {
+					t.Error("incorrect retry credentials")
+				}
+				if !tc.success {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				writeEvent(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)
+			}))
+			defer server.Close()
+			cfg := llm.ModelRuntimeConfig{BaseURL: server.URL, Model: "gemini-2.5-pro", APIKey: "relay-key"}
+			if tc.auth != "" {
+				cfg.Headers = map[string]string{"Authorization": tc.auth}
+			}
+			res, err := NewGeminiClient().StreamChatWithTools(t.Context(), cfg, []llm.ChatMessage{{Role: "user", Content: "hi"}}, nil, llm.StreamCallbacks{})
+			if calls != tc.calls || (err == nil) != tc.success || (tc.success && res.AssistantMessage.Content != "ok") {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+		})
+	}
+}

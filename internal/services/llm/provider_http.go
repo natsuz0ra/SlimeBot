@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -241,4 +242,17 @@ func endpointHost(baseURL string) string {
 		return ""
 	}
 	return strings.ToLower(endpoint.Hostname())
+}
+
+// GeminiBearerFallback supports compatible relays that reject the native header.
+// Use a fresh map so an alternate credential never leaks into another request.
+func GeminiBearerFallback(headers map[string]string) (map[string]string, bool) {
+	key := headers["X-Goog-Api-Key"]
+	if _, explicit := headers["Authorization"]; explicit || key == "" {
+		return nil, false
+	}
+	next := maps.Clone(headers)
+	delete(next, "X-Goog-Api-Key")
+	next["Authorization"] = "Bearer " + key
+	return next, true
 }

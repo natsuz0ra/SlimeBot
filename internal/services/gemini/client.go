@@ -132,6 +132,12 @@ func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRun
 		if err != nil {
 			return nil, llm.WithRetryStatus(err, resp)
 		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			if headers, ok := llm.GeminiBearerFallback(target.Headers); ok {
+				target.Headers = headers
+				continue
+			}
+		}
 		if resp.StatusCode == http.StatusNotFound && !v1FallbackTried && strings.HasSuffix(baseURL, "/v1") {
 			v1FallbackTried = true
 			baseURL = strings.TrimSuffix(baseURL, "/v1") + "/v1beta"

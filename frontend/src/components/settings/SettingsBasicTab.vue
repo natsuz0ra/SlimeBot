@@ -344,11 +344,10 @@ onMounted(() => {
         <div class="basic-row">
           <span class="basic-label">{{ t('sandboxMode') }}</span>
           <AppSelect
-            class="basic-select"
+            class="basic-select basic-select--compact"
             :model-value="sandboxMode"
             :options="sandboxModeOptions"
             :aria-label="t('sandboxMode')"
-            block
             @update:model-value="emit('sandboxModeChange', $event as SandboxMode)"
           />
         </div>
@@ -629,7 +628,7 @@ onMounted(() => {
 .approval-rule-input {
   min-width: 0;
 }
-.approval-rule-input :deep(.app-input) {
+.approval-rule-row :deep(.app-input) {
   height: 34px;
   padding: 0 10px;
   border-radius: 8px;
@@ -726,6 +725,19 @@ onMounted(() => {
 .basic-select {
   width: min(176px, 54%);
   flex: none;
+}
+.basic-select--compact {
+  width: auto;
+}
+.basic-select--compact :deep(.select-trigger) {
+  height: 34px;
+  min-width: 104px;
+  justify-content: space-between;
+  padding: 1px 10px 0 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1.25;
+  color: var(--text-primary);
 }
 .basic-label {
   color: var(--text-primary);

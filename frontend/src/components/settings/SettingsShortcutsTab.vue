@@ -361,12 +361,12 @@ onUnmounted(() => {
   z-index: 1;
 }
 
-.shortcuts-search-input :deep(.app-input) {
-  padding-left: 30px;
+.shortcuts-search-wrap :deep(.app-input) {
+  padding-left: 32px;
   padding-right: 28px;
-  height: 32px;
-  font-size: 12.5px;
-  border-radius: 8px;
+  height: 34px;
+  font-size: 13px;
+  border-radius: 9px;
 }
 
 .shortcuts-search-clear {

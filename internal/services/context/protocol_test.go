@@ -108,7 +108,7 @@ func TestCompactionProtocolLifecycle(t *testing.T) {
 					}
 					n := requests.Add(1)
 					data, _ := json.Marshal(body)
-					if n == 1 {
+					if n == 1 || (mode == "length" && n == 2) {
 						if tools, ok := body["tools"].([]any); ok && len(tools) > 0 {
 							t.Error("compaction exposed executable tools")
 						}
@@ -190,8 +190,12 @@ func TestCompactionProtocolLifecycle(t *testing.T) {
 				if err := db.Where("scope_id = ?", run.scope).Find(&attempts).Error; err != nil {
 					t.Fatal(err)
 				}
-				if len(attempts) != 1 || requests.Load() != 1 || settled.Load() != 1 {
-					t.Fatalf("unbounded/missing summary: attempts=%d requests=%d settled=%d", len(attempts), requests.Load(), settled.Load())
+				wantRequests := int32(1)
+				if mode == "length" {
+					wantRequests = 2
+				}
+				if len(attempts) != 1 || requests.Load() != wantRequests || settled.Load() != wantRequests {
+					t.Fatalf("unbounded/missing summary: attempts=%d requests=%d settled=%d want=%d", len(attempts), requests.Load(), settled.Load(), wantRequests)
 				}
 				if mode != "success" && mode != "pressure" && mode != "length" {
 					status := "failed"
@@ -231,14 +235,14 @@ func TestCompactionProtocolLifecycle(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if p.Compacted || requests.Load() != 1 || !reflect.DeepEqual(p.Messages, prepared.Messages) {
+				if p.Compacted || requests.Load() != wantRequests || !reflect.DeepEqual(p.Messages, prepared.Messages) {
 					t.Fatal("reload regenerated summary or changed projection")
 				}
 				result, err := factory.GetProvider(protocol).StreamChatWithTools(ctx, c, p.Messages, protocolTools(), llm.StreamCallbacks{})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if result.AssistantMessage.Content != contextAnswer || requests.Load() != 2 || settled.Load() != 2 {
+				if result.AssistantMessage.Content != contextAnswer || requests.Load() != wantRequests+1 || settled.Load() != wantRequests+1 {
 					t.Fatalf("resume failed: %+v", result)
 				}
 			})

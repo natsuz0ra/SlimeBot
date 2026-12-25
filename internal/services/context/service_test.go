@@ -32,12 +32,14 @@ func (p *summaryProvider) StreamChatWithTools(ctx context.Context, c llm.ModelRu
 	p.calls++
 	p.requests = append(p.requests, msgs)
 	p.configs = append(p.configs, c)
-	if len(tools) > 0 || c.Purpose != "compaction" || c.ThinkingLevel != "off" || c.MaxOutputTokens <= 0 || c.UnboundedOutput {
+	if len(tools) > 0 || c.Purpose != "compaction" || c.ThinkingLevel != "off" || (!(p.finish == "length" && p.calls > 1) && (c.MaxOutputTokens <= 0 || c.UnboundedOutput)) {
 		panic("unbounded summary request")
 	}
-	b, _ := RequestBudget(c)
-	if Estimate(msgs, tools) > b.HardInput {
-		panic("summary input overflow")
+	if !c.UnboundedOutput {
+		b, _ := RequestBudget(c)
+		if Estimate(msgs, tools) > b.HardInput {
+			panic("summary input overflow")
+		}
 	}
 	if p.hook != nil {
 		p.hook()
@@ -300,7 +302,7 @@ func TestSummarySizeFallbackDoesNotOmitCurrentTurn(t *testing.T) {
 		{Role: "assistant", Content: strings.Repeat("current step ", 500)},
 		{Role: "assistant", Content: "current latest step"},
 	})
-	if _, err := run.Prepare(context.Background(), config(), nil, true); err == nil || len(run.snapshot.Checkpoints) != 0 || provider.calls != 1 {
+	if _, err := run.Prepare(context.Background(), config(), nil, true); err == nil || len(run.snapshot.Checkpoints) != 0 || provider.calls > 2 {
 		t.Fatalf("current turn was eligible for fallback: checkpoints=%d calls=%d err=%v", len(run.snapshot.Checkpoints), provider.calls, err)
 	}
 }
@@ -342,7 +344,7 @@ func TestSummaryFallbackSurfacesCheckpointPersistenceErrors(t *testing.T) {
 			t.Fatalf("fallback swallowed commit error: %v", err)
 		}
 		snapshot, err := repo.GetContextSnapshot(ctx, scope)
-		if err != nil || len(snapshot.Checkpoints) != 0 || provider.calls != 1 {
+		if err != nil || len(snapshot.Checkpoints) != 0 || provider.calls > 2 {
 			t.Fatalf("fallback committed or retried: checkpoints=%d calls=%d err=%v", len(snapshot.Checkpoints), provider.calls, err)
 		}
 	})
@@ -723,6 +725,48 @@ func TestSummarizeRetriesPartialReasoningLengthTruncationAndRemembersRoute(t *te
 	}
 	if !r.service.needsUnboundedReasoning(r.routeHash) {
 		t.Fatal("expected route to be remembered as requiring unbounded reasoning output")
+	}
+}
+
+func TestSummarizeRetriesUnboundedOnPlainLengthTruncation(t *testing.T) {
+	provider := &scriptedSummaryProvider{
+		steps: []func(int, llm.ModelRuntimeConfig, []llm.ChatMessage, llm.StreamCallbacks) (*llm.StreamResult, error){
+			func(_ int, _ llm.ModelRuntimeConfig, _ []llm.ChatMessage, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+				// Verbose JSON truncated at max_tokens without reasoning metadata.
+				partial := `{"schema_version":1,"brief":"` + strings.Repeat("verbose summary detail ", 30)
+				_ = cb.OnChunk(partial)
+				return &llm.StreamResult{
+					Type:         llm.StreamResultText,
+					FinishReason: "length",
+					TokenUsage:   &llm.TokenUsage{OutputTokens: 200},
+					AssistantMessage: llm.ChatMessage{
+						Role:    "assistant",
+						Content: partial,
+					},
+				}, nil
+			},
+			func(call int, c llm.ModelRuntimeConfig, msgs []llm.ChatMessage, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+				if call == 2 && (!c.UnboundedOutput || c.MaxOutputTokens != 0) {
+					t.Fatalf("expected unbounded retry config on call 2, got %+v", c)
+				}
+				match := sourceNumber.FindStringSubmatch(msgs[len(msgs)-1].Content)
+				id, _ := strconv.ParseInt(match[1], 10, 64)
+				out, _ := json.Marshal(Summary{SchemaVersion: 1, Brief: "recovered concise summary after length truncation", SourceRefs: []int64{id}})
+				_ = cb.OnChunk(string(out))
+				return &llm.StreamResult{Type: llm.StreamResultText, FinishReason: "stop"}, nil
+			},
+		},
+	}
+	r := Ephemeral(llm.NewFactory(provider), longHistory())
+	p, err := r.PrepareWithReason(context.Background(), config(), nil, true, "manual")
+	if err != nil || !p.Compacted {
+		t.Fatalf("expected manual compaction recovery after plain length truncation: %+v err=%v", p, err)
+	}
+	if provider.calls < 2 || !provider.configs[1].UnboundedOutput {
+		t.Fatalf("expected unbounded retry on call 2, calls=%d configs=%+v", provider.calls, provider.configs)
+	}
+	if r.service.needsUnboundedReasoning(r.routeHash) {
+		t.Fatal("plain length truncation should not permanently mark route as unbounded reasoning")
 	}
 }
 

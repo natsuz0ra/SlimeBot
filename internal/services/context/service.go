@@ -905,29 +905,47 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 		}
 		return false
 	}
-	callModel := func(reqMessages []llm.ChatMessage) (*llm.StreamResult, string, error) {
+	isLengthTruncation := func(res *llm.StreamResult, callErr error) bool {
+		if isReasoningLengthFailure(res, callErr) {
+			return true
+		}
+		if res == nil {
+			return false
+		}
+		switch strings.ToLower(strings.TrimSpace(res.FinishReason)) {
+		case "length", "max_tokens", "max_output_tokens":
+			return true
+		}
+		return false
+	}
+	callModel := func(reqMessages []llm.ChatMessage) (*llm.StreamResult, string, bool, error) {
 		reqCfg := c
+		usedUnbounded := false
 		if r.service.needsUnboundedReasoning(r.routeHash) {
 			reqCfg.UnboundedOutput = true
 			reqCfg.MaxOutputTokens = 0
+			usedUnbounded = true
 		}
 		res, callErr := streamOnce(reqCfg, reqMessages)
-		// Models that ignore ThinkingLevel="off" can burn most or all of the compact
-		// output budget on reasoning tokens before finishing JSON; retry once without
-		// an explicit output cap so the provider uses its native limit, while keeping
+		// Models that ignore ThinkingLevel="off" or write a verbose summary can hit
+		// the compact output cap before closing JSON; retry once without an explicit
+		// output cap so the provider uses its native limit, while fitSummary keeps
 		// the saved checkpoint strictly bounded by checkpointBudget.
-		if !reqCfg.UnboundedOutput && isReasoningLengthFailure(res, callErr) && ctx.Err() == nil {
-			r.service.markUnboundedReasoning(r.routeHash)
+		if !reqCfg.UnboundedOutput && isLengthTruncation(res, callErr) && ctx.Err() == nil {
+			if isReasoningLengthFailure(res, callErr) {
+				r.service.markUnboundedReasoning(r.routeHash)
+			}
 			retryCfg := c
 			retryCfg.UnboundedOutput = true
 			retryCfg.MaxOutputTokens = 0
+			usedUnbounded = true
 			res, callErr = streamOnce(retryCfg, reqMessages)
 		}
 		text := strings.TrimSpace(output.String())
 		if text == "" && res != nil {
 			text = strings.TrimSpace(res.AssistantMessage.Content)
 		}
-		return res, text, callErr
+		return res, text, usedUnbounded, callErr
 	}
 	allowed := map[int64]bool{}
 	for _, id := range ids {
@@ -976,14 +994,14 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 		return summary, nil
 	}
 
-	result, text, err := callModel(messages)
+	result, text, usedUnbounded, err := callModel(messages)
 	if err != nil {
 		return "", "", err
 	}
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
-	summary, validationErr := validateResult(result, text, r.service.needsUnboundedReasoning(r.routeHash))
+	summary, validationErr := validateResult(result, text, usedUnbounded)
 	if validationErr != nil {
 		return "", "", validationErr
 	}

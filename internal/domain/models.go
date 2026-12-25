@@ -19,6 +19,8 @@ type Session struct {
 	IsTitleLocked      bool       `gorm:"default:false;not null" json:"isTitleLocked"`
 	IsPinned           bool       `gorm:"default:false;not null;index" json:"isPinned"`
 	PinnedAt           *time.Time `json:"pinnedAt,omitempty"`
+	IsArchived         bool       `gorm:"default:false;not null;index" json:"isArchived"`
+	ArchivedAt         *time.Time `json:"archivedAt,omitempty"`
 	ACPAgentID         *string    `gorm:"size:36;index" json:"acpAgentId,omitempty"`
 	ACPRemoteSessionID string     `gorm:"size:128;not null;default:''" json:"-"`
 	ModelConfigID      *string    `gorm:"size:36" json:"modelConfigId,omitempty"`
@@ -251,6 +253,7 @@ type ChatSearchHit struct {
 	SessionID        string    `json:"sessionId"`
 	SessionName      string    `json:"sessionName"`
 	WorkingDirectory string    `json:"workingDirectory,omitempty"`
+	IsArchived       bool      `json:"isArchived,omitempty"`
 	MessageID        string    `json:"messageId,omitempty"`
 	Role             string    `json:"role,omitempty"`
 	Content          string    `json:"-"`

@@ -371,6 +371,35 @@ func (r *Repository) SetSessionPinned(ctx context.Context, id string, pinned boo
 	return nil
 }
 
+func (r *Repository) SetSessionArchived(ctx context.Context, id string, archived bool) error {
+	var archivedAt *time.Time
+	updates := map[string]any{"is_archived": archived, "archived_at": archivedAt}
+	if archived {
+		now := time.Now().UTC()
+		archivedAt = &now
+		updates["archived_at"] = archivedAt
+		updates["is_pinned"] = false
+		updates["pinned_at"] = nil
+	}
+	result := r.dbWithContext(ctx).Model(&domain.Session{}).
+		Where("id = ? AND kind = ? AND deleted_at IS NULL", id, domain.SessionKindChat).
+		Where("is_archived <> ?", archived).
+		UpdateColumns(updates)
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+	var count int64
+	if err := r.dbWithContext(ctx).Model(&domain.Session{}).
+		Where("id = ? AND kind = ? AND deleted_at IS NULL", id, domain.SessionKindChat).
+		Count(&count).Error; err != nil {
+		return err
+	}
+	if count == 0 {
+		return apperrors.ErrNotFound
+	}
+	return nil
+}
+
 func (r *Repository) ReadSessionExport(ctx context.Context, id string, includeTools, includeThinking bool) (domain.SessionExportSnapshot, error) {
 	var snapshot domain.SessionExportSnapshot
 	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -516,30 +545,58 @@ func (r *Repository) DeleteSession(ctx context.Context, id string) error {
 // SearchChats scans SQL candidates in bounded batches so hidden timeline markers
 // do not produce hits or change the pagination of visible results.
 func (r *Repository) SearchChats(ctx context.Context, query, scope string, limit, offset int) ([]domain.ChatSearchHit, error) {
+	return r.SearchChatsWithFilter(ctx, query, scope, "all", limit, offset)
+}
+
+func (r *Repository) SearchChatsWithFilter(ctx context.Context, query, scope, archivedFilter string, limit, offset int) ([]domain.ChatSearchHit, error) {
 	like := "%" + escapeSQLiteLikePattern(query) + "%"
-	sql := `SELECT s.id AS session_id, s.name AS session_name, s.working_directory, '' AS message_id,
+	includeTitles := scope != "messages" && scope != "code"
+	includeMessages := scope != "titles"
+	archivedClause := ""
+	switch archivedFilter {
+	case "active":
+		archivedClause = " AND s.is_archived = 0"
+	case "archived":
+		archivedClause = " AND s.is_archived = 1"
+	}
+	sql := `SELECT s.id AS session_id, s.name AS session_name, s.working_directory, s.is_archived, '' AS message_id,
  '' AS role, s.name AS content, s.updated_at AS created_at, 0 AS seq, 0 AS kind
- FROM sessions s WHERE s.deleted_at IS NULL AND s.kind = 'chat' AND s.name LIKE ? ESCAPE '\' AND ? <> 'messages'
+ FROM sessions s WHERE s.deleted_at IS NULL AND s.kind = 'chat'` + archivedClause + ` AND s.name LIKE ? ESCAPE '\' AND ? = 1
  UNION ALL
- SELECT s.id, s.name, s.working_directory, m.id, m.role, m.content, m.created_at, m.seq, 1 AS kind
+ SELECT s.id, s.name, s.working_directory, s.is_archived, m.id, m.role, m.content, m.created_at, m.seq, 1 AS kind
  FROM messages m JOIN sessions s ON s.id = m.session_id
- WHERE s.deleted_at IS NULL AND s.kind = 'chat' AND m.role IN ('user', 'assistant')
- AND m.content LIKE ? ESCAPE '\' AND ? <> 'titles'
+ WHERE s.deleted_at IS NULL AND s.kind = 'chat'` + archivedClause + ` AND m.role IN ('user', 'assistant')
+ AND m.content LIKE ? ESCAPE '\' AND ? = 1
  ORDER BY kind ASC, created_at DESC, session_id ASC, seq DESC, message_id ASC
  LIMIT ? OFFSET ?`
+	titlesFlag := 0
+	if includeTitles {
+		titlesFlag = 1
+	}
+	messagesFlag := 0
+	if includeMessages {
+		messagesFlag = 1
+	}
+	lowerQuery := strings.ToLower(query)
 	results := make([]domain.ChatSearchHit, 0, limit)
 	skipped := 0
-	// ponytail: substring search scans SQLite rows; add FTS when archive size makes it measurably slow.
 	for cursor := 0; ; cursor += 100 {
 		var candidates []domain.ChatSearchHit
-		if err := r.dbWithContext(ctx).Raw(sql, like, scope, like, scope, 100, cursor).Scan(&candidates).Error; err != nil {
+		if err := r.dbWithContext(ctx).Raw(sql, like, titlesFlag, like, messagesFlag, 100, cursor).Scan(&candidates).Error; err != nil {
 			return nil, err
 		}
 		for _, hit := range candidates {
 			if hit.MessageID != "" {
 				hit.Content = domain.StripContentMarkers(hit.Content)
+				if scope == "code" {
+					codeMatch, ok := findMatchingCodeBlock(hit.Content, lowerQuery)
+					if !ok {
+						continue
+					}
+					hit.Content = codeMatch
+				}
 			}
-			if !strings.Contains(strings.ToLower(hit.Content), strings.ToLower(query)) {
+			if !strings.Contains(strings.ToLower(hit.Content), lowerQuery) {
 				continue
 			}
 			if skipped < offset {
@@ -555,6 +612,56 @@ func (r *Repository) SearchChats(ctx context.Context, query, scope string, limit
 			return results, nil
 		}
 	}
+}
+
+func findMatchingCodeBlock(content, lowerQuery string) (string, bool) {
+	lines := strings.Split(content, "\n")
+	inFence := false
+	fenceChar := byte(0)
+	fenceLen := 0
+	var block []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !inFence {
+			if len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
+				ch := trimmed[0]
+				n := 0
+				for n < len(trimmed) && trimmed[n] == ch {
+					n++
+				}
+				if n >= 3 {
+					inFence = true
+					fenceChar = ch
+					fenceLen = n
+					block = block[:0]
+					continue
+				}
+			}
+			continue
+		}
+		if len(trimmed) >= fenceLen && trimmed[0] == fenceChar {
+			n := 0
+			for n < len(trimmed) && trimmed[n] == fenceChar {
+				n++
+			}
+			if n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+				joined := strings.TrimSpace(strings.Join(block, "\n"))
+				if strings.Contains(strings.ToLower(joined), lowerQuery) {
+					return joined, true
+				}
+				inFence = false
+				continue
+			}
+		}
+		block = append(block, line)
+	}
+	if inFence {
+		joined := strings.TrimSpace(strings.Join(block, "\n"))
+		if strings.Contains(strings.ToLower(joined), lowerQuery) {
+			return joined, true
+		}
+	}
+	return "", false
 }
 
 // CreateTaskRunContext persists an isolated execution context for the chat engine.

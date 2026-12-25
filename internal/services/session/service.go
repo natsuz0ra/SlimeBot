@@ -510,6 +510,10 @@ type SearchResult struct {
 }
 
 func (s *SessionService) Search(ctx context.Context, query, scope string, limit, offset int) (SearchResult, error) {
+	return s.SearchWithFilter(ctx, query, scope, "all", limit, offset)
+}
+
+func (s *SessionService) SearchWithFilter(ctx context.Context, query, scope, archivedFilter string, limit, offset int) (SearchResult, error) {
 	query = strings.TrimSpace(query)
 	if limit <= 0 || limit > 50 {
 		limit = 30
@@ -520,7 +524,17 @@ func (s *SessionService) Search(ctx context.Context, query, scope string, limit,
 	if query == "" {
 		return SearchResult{Hits: []domain.ChatSearchHit{}}, nil
 	}
-	hits, err := s.store.SearchChats(ctx, query, scope, limit+1, offset)
+	var (
+		hits []domain.ChatSearchHit
+		err  error
+	)
+	if filtered, ok := s.store.(interface {
+		SearchChatsWithFilter(ctx context.Context, query, scope, archivedFilter string, limit, offset int) ([]domain.ChatSearchHit, error)
+	}); ok {
+		hits, err = filtered.SearchChatsWithFilter(ctx, query, scope, archivedFilter, limit+1, offset)
+	} else {
+		hits, err = s.store.SearchChats(ctx, query, scope, limit+1, offset)
+	}
 	if err != nil {
 		return SearchResult{}, err
 	}

@@ -12,6 +12,7 @@ import (
 
 type sessionWorkbenchService interface {
 	SetPinned(context.Context, string, bool) (*domain.Session, error)
+	SetArchived(context.Context, string, bool) (*domain.Session, error)
 	Export(context.Context, string, sessionsvc.ExportOptions) (sessionsvc.ExportFile, error)
 }
 
@@ -31,6 +32,25 @@ func (h *HTTPController) PinSession(c WebContext) {
 		return
 	}
 	value, err := h.sessionWorkbench.SetPinned(c.Request().Context(), c.Param("id"), *req.Pinned)
+	if err != nil {
+		jsonInternalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, value)
+}
+
+func (h *HTTPController) ArchiveSession(c WebContext) {
+	var req struct {
+		Archived *bool `json:"archived"`
+	}
+	if !bindJSONOrBadRequest(c, &req, "Invalid archive request.") {
+		return
+	}
+	if req.Archived == nil {
+		jsonError(c, http.StatusBadRequest, "archived is required.")
+		return
+	}
+	value, err := h.sessionWorkbench.SetArchived(c.Request().Context(), c.Param("id"), *req.Archived)
 	if err != nil {
 		jsonInternalError(c, err)
 		return

@@ -16,6 +16,7 @@ type SessionStore interface {
 	ListSessionHTMLRenderIDs(ctx context.Context, sessionID string) ([]string, error)
 	RenameSessionByUser(ctx context.Context, id, name string) error
 	SetSessionPinned(ctx context.Context, id string, pinned bool) error
+	SetSessionArchived(ctx context.Context, id string, archived bool) error
 	ReadSessionExport(ctx context.Context, id string, includeTools, includeThinking bool) (SessionExportSnapshot, error)
 	DeleteSession(ctx context.Context, id string) error
 	RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*Message, error)

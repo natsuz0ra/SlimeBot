@@ -1,6 +1,10 @@
 export const workbenchMessages = {
   'zh-CN': {
     sessionPinned: '已置顶',
+    sessionArchived: '已归档',
+    sessionArchive: '归档会话',
+    sessionUnarchive: '取消归档',
+    sessionArchiveFailed: '更新会话归档状态失败',
     sessionAllDirectories: '全部目录',
     sessionClearDirectoryFilter: '清除目录筛选',
     sessionPin: '置顶会话',
@@ -76,6 +80,10 @@ export const workbenchMessages = {
   },
   'en-US': {
     sessionPinned: 'Pinned',
+    sessionArchived: 'Archived',
+    sessionArchive: 'Archive conversation',
+    sessionUnarchive: 'Unarchive conversation',
+    sessionArchiveFailed: 'Could not update archive status',
     sessionAllDirectories: 'All directories',
     sessionClearDirectoryFilter: 'Clear directory filter',
     sessionPin: 'Pin conversation',

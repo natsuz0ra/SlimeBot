@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowUpRight, FileSearch, MessageSquareText, Search } from 'lucide-vue-next'
-import { sessionAPI, type ChatSearchHit, type ChatSearchScope } from '@/api/chat'
+import { Archive, ArrowUpRight, Code2, FileSearch, Folder, MessageSquareText, Search } from 'lucide-vue-next'
+import { sessionAPI, type ChatSearchArchiveFilter, type ChatSearchHit, type ChatSearchScope } from '@/api/chat'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import { highlightSearchText } from '@/utils/chatSearch'
+import { workspaceDirectoryName } from '@/utils/sessionGroups'
 
 const props = defineProps<{ visible: boolean; initialQuery?: string; pickResult: (hit: ChatSearchHit) => Promise<void> }>()
 const emit = defineEmits<{ close: [] }>()
 const { t, locale } = useI18n()
 const query = ref('')
 const scope = ref<ChatSearchScope>('all')
+const archiveFilter = ref<ChatSearchArchiveFilter>('all')
 const hits = ref<ChatSearchHit[]>([])
 const hasMore = ref(false)
 const loading = ref(false)
@@ -18,7 +20,8 @@ const error = ref('')
 const opening = ref(false)
 const input = ref<HTMLInputElement>()
 const results = ref<HTMLElement>()
-const scopes = ['all', 'messages', 'titles'] as const
+const scopes = ['all', 'messages', 'code', 'titles'] as const
+const archiveFilters: ChatSearchArchiveFilter[] = ['all', 'active', 'archived']
 const needle = computed(() => query.value.trim())
 const formatter = computed(() => new Intl.DateTimeFormat(locale.value, { month: 'short', day: 'numeric' }))
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -38,7 +41,7 @@ async function search(append = false) {
   loading.value = true
   error.value = ''
   try {
-    const response = await sessionAPI.search(needle.value, scope.value, append ? hits.value.length : 0, controller.signal)
+    const response = await sessionAPI.search(needle.value, scope.value, append ? hits.value.length : 0, controller.signal, archiveFilter.value)
     if (version !== generation) return
     hits.value = append ? [...hits.value, ...response.hits] : response.hits
     hasMore.value = response.hasMore
@@ -49,7 +52,7 @@ async function search(append = false) {
   }
 }
 
-watch([query, scope], () => {
+watch([query, scope, archiveFilter], () => {
   cancelSearch()
   hits.value = []
   hasMore.value = false
@@ -104,7 +107,14 @@ function moveResult(direction: number) {
         <div class="search-scopes" :aria-label="t('chatSearchScope')">
           <button v-for="item in scopes" :key="item" type="button" :aria-pressed="scope === item" :class="{ active: scope === item }" @click="scope = item">{{ t(`chatSearchScope_${item}`) }}</button>
         </div>
-        <span v-if="hits.length" class="search-count">{{ t('chatSearchCount', { count: hits.length }) }}{{ hasMore ? '+' : '' }}</span>
+        <div class="search-toolbar-right">
+          <div class="search-archive-filter" :aria-label="t('chatSearchArchiveFilter')">
+            <button v-for="mode in archiveFilters" :key="mode" type="button" :aria-pressed="archiveFilter === mode" :class="{ active: archiveFilter === mode }" @click="archiveFilter = mode">
+              {{ t(`chatSearchArchive_${mode}`) }}
+            </button>
+          </div>
+          <span v-if="hits.length" class="search-count">{{ t('chatSearchCount', { count: hits.length }) }}{{ hasMore ? '+' : '' }}</span>
+        </div>
       </div>
       <div ref="results" class="search-results scroll-area" :aria-busy="loading || opening">
         <div v-if="error" class="search-status search-error" role="alert">
@@ -119,14 +129,21 @@ function moveResult(direction: number) {
         <div v-else-if="loading && !hits.length" class="search-status" role="status">{{ t('chatSearchLoading') }}</div>
         <template v-else>
           <button v-for="hit in hits" :key="`${hit.sessionId}:${hit.messageId || 'title'}`" type="button" class="search-hit" :disabled="opening" @click="pick(hit)">
-            <span class="search-hit-icon"><MessageSquareText :size="16" :stroke-width="1.75" aria-hidden="true" /></span>
+            <span class="search-hit-icon">
+              <component :is="scope === 'code' ? Code2 : MessageSquareText" :size="16" :stroke-width="1.75" aria-hidden="true" />
+            </span>
             <span class="search-hit-body">
               <span class="search-hit-heading">
                 <span class="search-hit-title"><template v-for="(part, index) in highlightSearchText(hit.sessionName, needle)" :key="index"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+                <span v-if="hit.isArchived" class="search-hit-badge search-hit-badge--archived"><Archive :size="10" aria-hidden="true" />{{ t('sessionArchived') }}</span>
                 <time :datetime="hit.createdAt">{{ formatter.format(new Date(hit.createdAt)) }}</time>
               </span>
-              <span class="search-hit-meta"><span class="search-hit-kind">{{ t(!hit.messageId ? 'chatSearchTitle' : hit.role === 'user' ? 'chatSearchUser' : 'chatSearchAssistant') }}</span><span>{{ t(hit.messageId ? 'chatSearchGoMessage' : 'chatSearchGoSession') }}</span></span>
-              <span v-if="hit.messageId" class="search-snippet"><template v-for="(part, index) in highlightSearchText(hit.snippet, needle)" :key="index"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+              <span class="search-hit-meta">
+                <span class="search-hit-kind">{{ t(!hit.messageId ? 'chatSearchTitle' : hit.role === 'user' ? 'chatSearchUser' : 'chatSearchAssistant') }}</span>
+                <span v-if="hit.workingDirectory" class="search-hit-workspace"><Folder :size="11" aria-hidden="true" />{{ workspaceDirectoryName(hit.workingDirectory) }}</span>
+                <span>{{ t(hit.messageId ? 'chatSearchGoMessage' : 'chatSearchGoSession') }}</span>
+              </span>
+              <span v-if="hit.messageId" class="search-snippet" :class="{ 'search-snippet--code': scope === 'code' }"><template v-for="(part, index) in highlightSearchText(hit.snippet, needle)" :key="index"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
             </span>
             <ArrowUpRight class="search-hit-arrow" :size="16" :stroke-width="1.75" aria-hidden="true" />
           </button>
@@ -144,10 +161,15 @@ function moveResult(direction: number) {
 .search-field:focus-within { border-color: var(--sb-brand); box-shadow: 0 0 0 3px var(--primary-alpha-10); }
 .search-field input { flex: 1; min-width: 0; padding: 12px 0; border: 0; outline: 0; background: transparent; color: var(--text-primary); font-size: 14px; }
 .search-field input::placeholder { color: var(--text-muted); }
-.search-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 16px 0 10px; }
-.search-scopes { display: flex; gap: 4px; padding: 3px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-subtle); }
-.search-scopes button { border: 0; border-radius: 7px; padding: 6px 12px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
-.search-scopes button.active { background: var(--primary-alpha-12); color: var(--sb-brand); font-weight: 600; }
+.search-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 16px 0 10px; }
+.search-toolbar-right { display: inline-flex; align-items: center; gap: 8px; }
+.search-scopes, .search-archive-filter { display: flex; gap: 3px; padding: 3px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-subtle); }
+.search-scopes button, .search-archive-filter button { border: 0; border-radius: 7px; padding: 5px 10px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.search-scopes button.active, .search-archive-filter button.active { background: var(--primary-alpha-12); color: var(--sb-brand); font-weight: 600; }
+.search-hit-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 500; flex-shrink: 0; }
+.search-hit-badge--archived { background: var(--bg-subtle); border: 1px solid var(--border-subtle); color: var(--text-muted); }
+.search-hit-workspace { display: inline-flex; align-items: center; gap: 3px; color: var(--text-muted); }
+.search-snippet--code { font-family: var(--font-mono); font-size: 12px; padding: 6px 8px; border-radius: 7px; background: var(--bg-subtle); border: 1px solid var(--border-subtle); }
 .search-count { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .search-results { height: min(420px, 50vh); min-height: 200px; overflow: auto; padding: 3px; margin: 0 -3px; }
 .search-hit { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px 12px; margin-bottom: 5px; border: 1px solid transparent; border-radius: 12px; text-align: left; color: inherit; cursor: pointer; transition: background .15s, border-color .15s; }

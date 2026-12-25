@@ -15,6 +15,8 @@ export interface SessionItem {
   workingDirectory?: string
   isPinned?: boolean
   pinnedAt?: string
+  isArchived?: boolean
+  archivedAt?: string
   acpAgentId?: string
 }
 
@@ -22,6 +24,7 @@ export interface ChatSearchHit {
   sessionId: string
   sessionName: string
   workingDirectory?: string
+  isArchived?: boolean
   messageId?: string
   role?: 'user' | 'assistant'
   snippet: string
@@ -42,7 +45,8 @@ export interface SessionContentSearch {
   total: number
 }
 
-export type ChatSearchScope = 'all' | 'titles' | 'messages'
+export type ChatSearchScope = 'all' | 'titles' | 'messages' | 'code'
+export type ChatSearchArchiveFilter = 'all' | 'active' | 'archived'
 export interface ChatSearchResponse { hits: ChatSearchHit[]; hasMore: boolean }
 
 export interface MessageItem {
@@ -272,9 +276,10 @@ export const sessionAPI = {
   getHtmlRender: async (sessionId: string, renderId: string): Promise<string> =>
     (await apiClient.get<string>(`/api/sessions/${encodeURIComponent(sessionId)}/html-renders/${encodeURIComponent(renderId)}`, { responseType: 'text' })).data,
   pin: async (id: string, pinned: boolean) => (await apiClient.patch<SessionItem>(`/api/sessions/${encodeURIComponent(id)}/pin`, { pinned })).data,
+  archive: async (id: string, archived: boolean) => (await apiClient.patch<SessionItem>(`/api/sessions/${encodeURIComponent(id)}/archive`, { archived })).data,
   get: async (id: string) => (await apiClient.get<SessionItem>(`/api/sessions/${id}`)).data,
-  search: async (q: string, scope: ChatSearchScope, offset = 0, signal?: AbortSignal) =>
-    (await apiClient.get<ChatSearchResponse>('/api/sessions/search', { params: { q, scope, limit: 30, offset }, signal })).data,
+  search: async (q: string, scope: ChatSearchScope, offset = 0, signal?: AbortSignal, archived: ChatSearchArchiveFilter = 'all') =>
+    (await apiClient.get<ChatSearchResponse>('/api/sessions/search', { params: { q, scope, archived, limit: 30, offset }, signal })).data,
   findContent: async (id: string, q: string, signal?: AbortSignal) =>
     (await apiClient.get<SessionContentSearch>(`/api/sessions/${encodeURIComponent(id)}/messages/search`, { params: { q }, signal })).data,
   list: async (query: SessionListQuery = {}) =>

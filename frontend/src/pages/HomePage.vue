@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, toRef, watch } from 'v
 import { useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { apiClient } from '@/api/client'
-import { CalendarClock, Download, GitFork, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2, TriangleAlert, X } from 'lucide-vue-next'
+import { Archive, ArchiveRestore, CalendarClock, Download, GitFork, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2, TriangleAlert, X } from 'lucide-vue-next'
 
 import QuestionAnswerDrawer from '@/components/chat/QuestionAnswerDrawer.vue'
 import SecretRequestDrawer from '@/components/chat/SecretRequestDrawer.vue'
@@ -130,6 +130,7 @@ const announcePrivacyMappingCleared = ref(false)
 const toast = useToast()
 const exportSession = ref<SessionItem>()
 const pinning = new Set<string>()
+const archiving = new Set<string>()
 const skills = ref<SkillItem[]>([])
 const configuredPlatforms = ref<MessagePlatformConfig[]>([])
 let platformConfigsRequest: AbortController | undefined
@@ -504,6 +505,15 @@ async function toggleSessionPin(session: SessionItem) {
   try { await store.setSessionPinned(session.id, !session.isPinned) }
   catch { toast.error(t('sessionPinFailed')) }
   finally { pinning.delete(session.id) }
+}
+
+async function toggleSessionArchive(session: SessionItem) {
+  sessions.activeSessionMenu = null
+  if (isMessagePlatformSessionId(session.id) || archiving.has(session.id)) return
+  archiving.add(session.id)
+  try { await store.setSessionArchived(session.id, !session.isArchived) }
+  catch { toast.error(t('sessionArchiveFailed')) }
+  finally { archiving.delete(session.id) }
 }
 
 function showSessionExport(session?: SessionItem) {
@@ -1409,12 +1419,20 @@ onUnmounted(() => {
         @click.stop
       >
         <button
-          v-if="!isMessagePlatformSessionId(floatingSession.id)"
+          v-if="!isMessagePlatformSessionId(floatingSession.id) && !floatingSession.isArchived"
           type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm whitespace-nowrap cursor-pointer menu-item"
           @click="toggleSessionPin(floatingSession)"
         >
           <component :is="floatingSession.isPinned ? PinOff : Pin" :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
           {{ t(floatingSession.isPinned ? 'sessionUnpin' : 'sessionPin') }}
+        </button>
+        <button
+          v-if="!isMessagePlatformSessionId(floatingSession.id)"
+          type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm whitespace-nowrap cursor-pointer menu-item"
+          @click="toggleSessionArchive(floatingSession)"
+        >
+          <component :is="floatingSession.isArchived ? ArchiveRestore : Archive" :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+          {{ t(floatingSession.isArchived ? 'sessionUnarchive' : 'sessionArchive') }}
         </button>
         <button
           type="button"

@@ -94,6 +94,7 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 			api.Post("/sessions/{id}/fork", adapt(httpController.ForkSession))
 			api.Patch("/sessions/{id}/name", adapt(httpController.RenameSession))
 			api.Patch("/sessions/{id}/pin", adapt(httpController.PinSession))
+			api.Patch("/sessions/{id}/archive", adapt(httpController.ArchiveSession))
 			api.Get("/sessions/{id}/export", adapt(httpController.ExportSession))
 			api.Post("/sessions/{id}/acp/reset", adapt(httpController.ResetACPSession))
 			api.Get("/sessions/{id}/workspace/git-status", adapt(httpController.WorkspaceGitStatus))

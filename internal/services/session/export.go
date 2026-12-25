@@ -55,6 +55,16 @@ func (s *SessionService) SetPinned(ctx context.Context, id string, pinned bool) 
 	return s.Get(ctx, id)
 }
 
+func (s *SessionService) SetArchived(ctx context.Context, id string, archived bool) (*domain.Session, error) {
+	if constants.IsMessagePlatformSessionID(id) {
+		return nil, apperrors.ErrInvalidInput
+	}
+	if err := s.store.SetSessionArchived(ctx, id, archived); err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, id)
+}
+
 func (s *SessionService) Export(ctx context.Context, id string, opts ExportOptions) (ExportFile, error) {
 	if opts.Format != "json" && opts.Format != "markdown" {
 		return ExportFile{}, apperrors.ErrInvalidInput

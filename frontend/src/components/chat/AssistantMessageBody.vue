@@ -272,7 +272,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="assistant-reply-body min-w-0 text-[14.5px] leading-relaxed w-full">
+  <div class="assistant-reply-body min-w-0 text-sm leading-relaxed w-full">
     <div v-if="renderedRows.length > 0" class="assistant-reply-timeline">
       <Transition v-for="row in renderedRows" :key="row.id" name="reply-segment" :css="!searchActive">
         <div

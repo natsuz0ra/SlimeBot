@@ -103,7 +103,8 @@ jobs:
   desktop-mac:
     name: Build macOS Desktop
     needs: validate
-    runs-on: macos-latest
+    # Use a different hosted pool on rerun if the first one is at capacity.
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15-intel' || 'macos-latest' }}
     env:
       CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
       CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
@@ -139,6 +140,11 @@ jobs:
         run: |
           extracted="$(mktemp -d)"
           ditto -xk "desktop/dist/SlimeBot-${RELEASE_VERSION#v}-macos-universal.zip" "$extracted"
+          for binary in MacOS/SlimeBot Resources/bin/slimebot; do
+            archs=$(lipo -archs "$extracted/SlimeBot.app/Contents/$binary")
+            echo "$binary: $archs"
+            [[ " $archs " == *" x86_64 "* && " $archs " == *" arm64 "* ]] || exit 1
+          done
           codesign --verify --deep --strict "$extracted/SlimeBot.app"
           codesign --verify --strict "$extracted/SlimeBot.app/Contents/Resources/bin/slimebot"
       - name: Verify macOS Desktop assets

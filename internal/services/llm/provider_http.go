@@ -45,6 +45,10 @@ func ResolveProviderEndpoint(cfg ModelRuntimeConfig) ProviderEndpoint {
 
 	switch cfg.Provider {
 	case ProviderGemini:
+		if parsed, err := url.Parse(target.BaseURL); err == nil && (parsed.Path == "" || parsed.Path == "/") {
+			parsed.Path = "/v1beta"
+			target.BaseURL = strings.TrimRight(parsed.String(), "/")
+		}
 		if key != "" {
 			target.Headers["X-Goog-Api-Key"] = key
 		}

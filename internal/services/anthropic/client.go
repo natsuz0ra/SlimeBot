@@ -55,6 +55,7 @@ func (c *AnthropicClient) StreamChatWithTools(
 		}
 		attemptTarget := llmsvc.ResolveInferenceEndpoint(ctx, attemptCfg)
 		attemptOpts := []option.RequestOption{
+			option.WithoutEnvironmentDefaults(),
 			option.WithBaseURL(strings.TrimSuffix(attemptTarget.BaseURL, "/v1")),
 			option.WithHTTPClient(c.Client),
 			option.WithHeaderDel("X-Api-Key"),

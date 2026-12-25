@@ -356,3 +356,43 @@ func TestAnthropicDualAuthRefusalFallsBackToBearerAndCachesWinner(t *testing.T) 
 		t.Fatalf("second call attempts = %v, want [bearer]", attempts)
 	}
 }
+
+func TestAnthropicStreamingWorksWithoutEnvCredentials(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
+	t.Setenv("ANTHROPIC_FEDERATION_RULE_ID", "")
+	t.Setenv("ANTHROPIC_ORGANIZATION_ID", "")
+	t.Setenv("ANTHROPIC_IDENTITY_TOKEN_FILE", "")
+	t.Setenv("HOME", t.TempDir())
+
+	for _, tc := range []struct {
+		name, key, wantKey, wantBearer string
+	}{
+		{"custom-key", "magpie-key", "magpie-key", "Bearer magpie-key"},
+		{"keyless-local", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("X-Api-Key") != tc.wantKey || r.Header.Get("Authorization") != tc.wantBearer {
+					t.Errorf("headers = X-Api-Key:%q Authorization:%q", r.Header.Get("X-Api-Key"), r.Header.Get("Authorization"))
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"test\",\"role\":\"assistant\",\"content\":[]}}\n\n")
+				fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"ok\"}}\n\n")
+				fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+				fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n")
+				fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+			}))
+			defer server.Close()
+			res, err := NewAnthropicClient().StreamChatWithTools(context.Background(), llmsvc.ModelRuntimeConfig{
+				Provider: llmsvc.ProviderAnthropic,
+				BaseURL:  server.URL + "/v1",
+				Model:    "claude-sonnet-4-6",
+				APIKey:   tc.key,
+			}, []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}, nil, llmsvc.StreamCallbacks{DisableSDKRetries: true})
+			if err != nil || res.AssistantMessage.Content != "ok" {
+				t.Fatalf("call failed without env credentials: res=%+v err=%v", res, err)
+			}
+		})
+	}
+}

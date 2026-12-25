@@ -94,9 +94,14 @@ func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRun
 		segments[i] = url.PathEscape(segment)
 	}
 	target := llm.ResolveInferenceEndpoint(ctx, cfg)
-	endpoint := target.BaseURL + "/models/" + strings.Join(segments, "/") + ":streamGenerateContent?alt=sse"
+	baseURL := strings.TrimRight(target.BaseURL, "/")
+	buildEndpoint := func(base string) string {
+		return base + "/models/" + strings.Join(segments, "/") + ":streamGenerateContent?alt=sse"
+	}
+	endpoint := buildEndpoint(baseURL)
+	v1FallbackTried := false
 	cache := &llm.ThinkingRefusals
-	for retries := 0; ; retries++ {
+	for retries := 0; ; {
 		plan := llm.ResolveThinkingPlan(cfg, cache)
 		body.GenerationConfig.ThinkingConfig = nil
 		if plan.GeminiLevel != "" || plan.GeminiBudget != nil {
@@ -127,10 +132,17 @@ func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRun
 		if err != nil {
 			return nil, llm.WithRetryStatus(err, resp)
 		}
+		if resp.StatusCode == http.StatusNotFound && !v1FallbackTried && strings.HasSuffix(baseURL, "/v1") {
+			v1FallbackTried = true
+			baseURL = strings.TrimSuffix(baseURL, "/v1") + "/v1beta"
+			endpoint = buildEndpoint(baseURL)
+			continue
+		}
 		if retries >= llm.MaxThinkingRetries || !cache.Learn(cfg, plan, resp.StatusCode, string(payload)) {
 			err := fmt.Errorf("Gemini HTTP %d: %s", resp.StatusCode, payload)
 			return nil, target.ClassifyError(llm.WithRetryStatus(err, resp))
 		}
+		retries++
 	}
 }
 

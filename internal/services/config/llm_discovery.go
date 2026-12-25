@@ -157,7 +157,15 @@ func discoverRemoteModelsAttempt(ctx context.Context, cfg llm.ModelRuntimeConfig
 			return nil, err
 		}
 	case llm.ProviderGemini:
-		return d.geminiModels(ctx, baseURL+"/models")
+		models, err := d.geminiModels(ctx, baseURL+"/models")
+		if err == nil {
+			return models, nil
+		}
+		var httpErr *discoveryHTTPError
+		if errors.As(err, &httpErr) && httpErr.status == http.StatusNotFound && strings.HasSuffix(baseURL, "/v1") {
+			return d.geminiModels(ctx, strings.TrimSuffix(baseURL, "/v1")+"/v1beta/models")
+		}
+		return nil, err
 	default:
 		if target.Azure {
 			deployments := strings.TrimSuffix(baseURL, "/v1") + "/deployments?api-version=2022-12-01"

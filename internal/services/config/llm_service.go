@@ -237,7 +237,7 @@ func providerEndpoint(baseURL, protocol, presetID string) (*url.URL, error) {
 	if endpoint.RawQuery != "" || endpoint.ForceQuery {
 		return nil, errors.New("invalid provider baseUrl")
 	}
-	if protocol == llm.ProviderGemini && host == "generativelanguage.googleapis.com" && (endpoint.Path == "" || endpoint.Path == "/") {
+	if protocol == llm.ProviderGemini && (endpoint.Path == "" || endpoint.Path == "/") {
 		endpoint.Path = "/v1beta"
 	}
 	return endpoint, nil

@@ -217,3 +217,42 @@ func TestGeminiStreamCompletion(t *testing.T) {
 func writeEvent(w io.Writer, data string) {
 	fmt.Fprintf(w, "data: %s\n\n", data)
 }
+
+func TestGeminiBareRootAndV1FallbackToV1Beta(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		suffix    string
+		wantPaths []string
+	}{
+		{"bare-root-adds-v1beta", "", []string{"/v1beta/models/gemini-2.5-pro:streamGenerateContent"}},
+		{"v1-404-falls-back-to-v1beta", "/v1", []string{"/v1/models/gemini-2.5-pro:streamGenerateContent", "/v1beta/models/gemini-2.5-pro:streamGenerateContent"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				if r.URL.Path != "/v1beta/models/gemini-2.5-pro:streamGenerateContent" {
+					w.WriteHeader(http.StatusNotFound)
+					fmt.Fprint(w, `{"error":{"message":"magpie serves /v1beta/models/*","type":"not_found_error"}}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				writeEvent(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)
+			}))
+			defer server.Close()
+
+			res, err := NewGeminiClient().StreamChatWithTools(context.Background(), llm.ModelRuntimeConfig{
+				Provider: llm.ProviderGemini,
+				BaseURL:  server.URL + tc.suffix,
+				Model:    "gemini-2.5-pro",
+				APIKey:   "magpie-key",
+			}, []llm.ChatMessage{{Role: "user", Content: "hi"}}, nil, llm.StreamCallbacks{})
+			if err != nil || res == nil || res.AssistantMessage.Content != "ok" {
+				t.Fatalf("StreamChatWithTools = %+v, err=%v, paths=%v", res, err, paths)
+			}
+			if strings.Join(paths, ",") != strings.Join(tc.wantPaths, ",") {
+				t.Fatalf("paths = %v, want %v", paths, tc.wantPaths)
+			}
+		})
+	}
+}

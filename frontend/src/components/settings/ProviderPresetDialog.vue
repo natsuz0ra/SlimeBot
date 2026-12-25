@@ -38,6 +38,8 @@ const category = ref<typeof categories[number]>('all')
 const query = ref('')
 const picker = ref<HTMLElement>()
 const connection = ref<HTMLElement>()
+const advancedSectionRef = ref<HTMLElement>()
+const iconPickerRef = ref<HTMLElement>()
 const form = ref(createProviderForm())
 const advancedOpen = ref(false)
 const iconPickerOpen = ref(false)
@@ -129,8 +131,34 @@ function changeConnection(regionId: string, protocol: ModelProvider) {
   Object.assign(form.value, providerConnection(preset.value, regionId, protocol))
 }
 
-function addHeader(name = '') {
+const baseUrlPlaceholder = computed(() => {
+  if (preset.value?.endpointPlaceholder) return preset.value.endpointPlaceholder
+  if (form.value.protocol === 'gemini') return 'https://api.example.com/v1beta'
+  return 'https://api.example.com/v1'
+})
+
+async function scrollElementIntoView(target?: HTMLElement) {
+  await nextTick()
+  target?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+}
+
+async function toggleAdvanced() {
+  advancedOpen.value = !advancedOpen.value
+  if (advancedOpen.value) {
+    await scrollElementIntoView(advancedSectionRef.value)
+  }
+}
+
+async function toggleIconPicker() {
+  iconPickerOpen.value = !iconPickerOpen.value
+  if (iconPickerOpen.value) {
+    await scrollElementIntoView(iconPickerRef.value)
+  }
+}
+
+async function addHeader(name = '') {
   headerRows.value.push({ id: nextHeaderId++, name, value: '' })
+  await scrollElementIntoView(advancedSectionRef.value)
 }
 
 function headerAdded(name: string) {
@@ -292,7 +320,7 @@ function save() {
 
       <div class="provider-field">
         <label for="provider-base-url" class="settings-dialog-label">{{ t('baseUrl') }}</label>
-        <AppTextInput id="provider-base-url" v-model="form.baseUrl" :placeholder="preset?.endpointPlaceholder ?? 'https://api.example.com/v1'" />
+        <AppTextInput id="provider-base-url" v-model="form.baseUrl" :placeholder="baseUrlPlaceholder" />
         <small v-if="preset?.endpointHint" class="field-hint">{{ preset.endpointHint }}</small>
       </div>
 
@@ -310,8 +338,8 @@ function save() {
         </label>
       </div>
 
-      <div class="provider-advanced">
-        <button type="button" class="advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+      <div ref="advancedSectionRef" class="provider-advanced">
+        <button type="button" class="advanced-toggle" :aria-expanded="advancedOpen" @click="toggleAdvanced">
           <SlidersHorizontal :size="14" :stroke-width="1.75" aria-hidden="true" />
           <span>{{ t('providerAdvanced') }}</span>
           <ChevronRight :size="14" :stroke-width="1.75" class="advanced-chevron" :class="{ open: advancedOpen }" aria-hidden="true" />
@@ -320,7 +348,7 @@ function save() {
         <div v-if="advancedOpen" class="provider-advanced-body">
           <div class="provider-field">
             <div class="provider-icon-controls">
-              <button type="button" class="secondary-btn" :aria-expanded="iconPickerOpen" @click="iconPickerOpen = !iconPickerOpen">
+              <button type="button" class="secondary-btn" :aria-expanded="iconPickerOpen" @click="toggleIconPicker">
                 <ProviderIcon :icon="form.icon" :protocol="form.protocol" :size="15" />
                 <span>{{ t('providerChangeIcon') }}</span>
               </button>
@@ -329,7 +357,7 @@ function save() {
                 <span>{{ t('providerResetIcon') }}</span>
               </button>
             </div>
-            <div v-if="iconPickerOpen" class="icon-picker-panel">
+            <div v-if="iconPickerOpen" ref="iconPickerRef" class="icon-picker-panel">
               <AppTextInput v-model="iconQuery" type="search" :placeholder="t('providerSearchIcons')" :aria-label="t('providerSearchIcons')" />
               <div class="provider-icon-grid">
                 <button

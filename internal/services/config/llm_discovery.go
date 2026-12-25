@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -38,7 +39,7 @@ func (s *LLMConfigService) DiscoverModels(ctx context.Context, providerID string
 		defaults = preset.DefaultModels
 	}
 	cfg := llm.ModelRuntimeConfig{
-		Provider: provider.Protocol, PresetID: provider.PresetID, RegionID: region.ID, BaseURL: baseURL,
+		ProviderID: provider.ID, Provider: provider.Protocol, PresetID: provider.PresetID, RegionID: region.ID, BaseURL: baseURL,
 		APIKey: provider.APIKey, AuthHeader: provider.AuthHeader, Headers: provider.Headers,
 	}
 	models := make(map[string]DiscoveredModel)
@@ -86,11 +87,53 @@ type modelDiscovery struct {
 	headers map[string]string
 }
 
+type discoveryHTTPError struct {
+	status int
+	body   string
+}
+
+func (e *discoveryHTTPError) Error() string {
+	return fmt.Sprintf("model discovery failed: HTTP %d", e.status)
+}
+
 func discoverRemoteModels(ctx context.Context, cfg llm.ModelRuntimeConfig) ([]DiscoveredModel, error) {
 	if llm.OpenCodeEndpoint(cfg.BaseURL) == "go" {
 		cfg.BaseURL = "https://opencode.ai/inference/go/v1"
 		cfg.Provider = llm.ProviderOpenAI
 	}
+	if cfg.Provider == llm.ProviderAnthropic && cfg.AuthHeader == "" {
+		if learned := llm.ThinkingRefusals.LearnedAnthropicAuth(cfg); learned != "" {
+			cfg.AuthHeader = learned
+		}
+	}
+	models, err := discoverRemoteModelsAttempt(ctx, cfg)
+	if err == nil || cfg.Provider != llm.ProviderAnthropic || cfg.AuthHeader != "" {
+		return models, err
+	}
+	var httpErr *discoveryHTTPError
+	if !errors.As(err, &httpErr) || !llm.BothAuthRefused(httpErr.status, httpErr.body) {
+		return nil, err
+	}
+	var lastErr error = err
+	for _, mode := range []string{"x-api-key", "bearer"} {
+		retryCfg := cfg
+		retryCfg.AuthHeader = mode
+		retryModels, retryErr := discoverRemoteModelsAttempt(ctx, retryCfg)
+		if retryErr == nil {
+			llm.ThinkingRefusals.RecordAnthropicAuth(cfg, mode)
+			return retryModels, nil
+		}
+		lastErr = retryErr
+		var retryHTTPErr *discoveryHTTPError
+		if !errors.As(retryErr, &retryHTTPErr) || (retryHTTPErr.status != http.StatusUnauthorized && retryHTTPErr.status != http.StatusForbidden) {
+			llm.ThinkingRefusals.RecordAnthropicAuth(cfg, mode)
+			return nil, retryErr
+		}
+	}
+	return nil, lastErr
+}
+
+func discoverRemoteModelsAttempt(ctx context.Context, cfg llm.ModelRuntimeConfig) ([]DiscoveredModel, error) {
 	target := llm.ResolveInferenceEndpoint(ctx, cfg)
 	baseURL := target.BaseURL
 	d := modelDiscovery{
@@ -103,7 +146,15 @@ func discoverRemoteModels(ctx context.Context, cfg llm.ModelRuntimeConfig) ([]Di
 	switch cfg.Provider {
 	case llm.ProviderAnthropic:
 		if !strings.HasSuffix(baseURL, "/v1") {
-			baseURL += "/v1"
+			models, err := d.compatibleModels(ctx, baseURL+"/v1/models", true)
+			if err == nil {
+				return models, nil
+			}
+			var httpErr *discoveryHTTPError
+			if errors.As(err, &httpErr) && httpErr.status == http.StatusNotFound {
+				return d.compatibleModels(ctx, baseURL+"/models", true)
+			}
+			return nil, err
 		}
 	case llm.ProviderGemini:
 		return d.geminiModels(ctx, baseURL+"/models")
@@ -132,7 +183,8 @@ func (d modelDiscovery) get(ctx context.Context, endpoint string, result any) er
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("model discovery failed: HTTP %d", resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return &discoveryHTTPError{status: resp.StatusCode, body: string(body)}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(result); err != nil {
 		return fmt.Errorf("invalid model list response: %w", err)

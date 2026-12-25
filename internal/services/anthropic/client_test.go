@@ -297,3 +297,62 @@ func TestAnthropicStreamingAuthenticationModes(t *testing.T) {
 		})
 	}
 }
+
+func TestAnthropicDualAuthRefusalFallsBackToBearerAndCachesWinner(t *testing.T) {
+	var attempts []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hasKey := r.Header.Get("X-Api-Key") != ""
+		hasBearer := r.Header.Get("Authorization") != ""
+		switch {
+		case hasKey && hasBearer:
+			attempts = append(attempts, "both")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprint(w, `{"error":{"type":"authentication_error","message":"鉴权 header，x-api-key 和 Authorization 不可以同时存在"}}`)
+		case hasKey:
+			attempts = append(attempts, "x-api-key")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprint(w, `{"error":{"type":"authentication_error","message":"missing Authorization bearer token"}}`)
+		case hasBearer:
+			attempts = append(attempts, "bearer")
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"test\",\"role\":\"assistant\",\"content\":[]}}\n\n")
+			fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"ok\"}}\n\n")
+			fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+			fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n")
+			fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer server.Close()
+
+	cfg := llmsvc.ModelRuntimeConfig{
+		ProviderID: "relay-bearer-only-" + t.Name(),
+		Provider:   llmsvc.ProviderAnthropic,
+		BaseURL:    server.URL + "/v1",
+		Model:      "claude-sonnet-4-6",
+		APIKey:     "secret-token",
+	}
+	res, err := NewAnthropicClient().StreamChatWithTools(context.Background(), cfg, []llmsvc.ChatMessage{{Role: "user", Content: "hi"}}, nil, llmsvc.StreamCallbacks{DisableSDKRetries: true})
+	if err != nil || res.AssistantMessage.Content != "ok" {
+		t.Fatalf("first call failed: res=%+v err=%v attempts=%v", res, err, attempts)
+	}
+	if strings.Join(attempts, ",") != "both,x-api-key,bearer" {
+		t.Fatalf("attempts = %v, want [both x-api-key bearer]", attempts)
+	}
+	if got := llmsvc.ThinkingRefusals.LearnedAnthropicAuth(cfg); got != "bearer" {
+		t.Fatalf("learned auth = %q, want bearer", got)
+	}
+
+	// Second request on another model of the same provider should go straight to bearer.
+	attempts = nil
+	cfg.Model = "claude-opus-4-6"
+	if _, err := NewAnthropicClient().StreamChatWithTools(context.Background(), cfg, []llmsvc.ChatMessage{{Role: "user", Content: "hi again"}}, nil, llmsvc.StreamCallbacks{DisableSDKRetries: true}); err != nil {
+		t.Fatalf("second call failed: %v", err)
+	}
+	if strings.Join(attempts, ",") != "bearer" {
+		t.Fatalf("second call attempts = %v, want [bearer]", attempts)
+	}
+}

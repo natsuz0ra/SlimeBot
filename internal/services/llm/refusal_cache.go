@@ -89,17 +89,29 @@ func containsAny(text string, words ...string) bool {
 	return false
 }
 
-// Learn only considers rejected parameters that the current plan actually sent.
-func (r *RefusalCache) Learn(cfg ModelRuntimeConfig, plan ThinkingPlan, status int, body string) bool {
-	if status == 401 && NormalizeProviderName(cfg.Provider) == ProviderAnthropic && BothAuthRefused(status, body) {
-		if !r.Has(cfg, "anthropic_auth:x-api-key") {
-			return r.Record(cfg, "anthropic_auth:x-api-key")
-		}
-		if !r.Has(cfg, "anthropic_auth:bearer") {
-			return r.Record(cfg, "anthropic_auth:bearer")
-		}
+func (r *RefusalCache) LearnedAnthropicAuth(cfg ModelRuntimeConfig) string {
+	scoped := cfg
+	scoped.Model = ""
+	if r.Has(scoped, "anthropic_auth:bearer") {
+		return "bearer"
+	}
+	if r.Has(scoped, "anthropic_auth:x-api-key") {
+		return "x-api-key"
+	}
+	return ""
+}
+
+func (r *RefusalCache) RecordAnthropicAuth(cfg ModelRuntimeConfig, mode string) bool {
+	if mode != "x-api-key" && mode != "bearer" {
 		return false
 	}
+	scoped := cfg
+	scoped.Model = ""
+	return r.Record(scoped, "anthropic_auth:"+mode)
+}
+
+// Learn only considers rejected parameters that the current plan actually sent.
+func (r *RefusalCache) Learn(cfg ModelRuntimeConfig, plan ThinkingPlan, status int, body string) bool {
 	if status != 400 && status != 422 {
 		return false
 	}

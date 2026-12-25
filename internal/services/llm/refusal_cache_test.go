@@ -34,17 +34,21 @@ func TestRefusalCacheLearnsOnlyApplicableClientErrors(t *testing.T) {
 	}
 }
 
-func TestRefusalCacheLearnsAnthropicDualAuthRejection(t *testing.T) {
-	cfg := ModelRuntimeConfig{ProviderID: "relay-1", Provider: ProviderAnthropic, Model: "claude-sonnet-4-6"}
+func TestRefusalCacheStoresAnthropicAuthAcrossModels(t *testing.T) {
+	cfgA := ModelRuntimeConfig{ProviderID: "relay-1", Provider: ProviderAnthropic, Model: "claude-sonnet-4-6"}
+	cfgB := ModelRuntimeConfig{ProviderID: "relay-1", Provider: ProviderAnthropic, Model: "claude-opus-4-6"}
+	other := ModelRuntimeConfig{ProviderID: "relay-2", Provider: ProviderAnthropic, Model: "claude-sonnet-4-6"}
 	var cache RefusalCache
-	body := `{"error":{"message":"鉴权 header，x-api-key 和 Authorization 不可以同时存在"}}`
-	if !cache.Learn(cfg, ThinkingPlan{}, 401, body) || !cache.Has(cfg, "anthropic_auth:x-api-key") {
-		t.Fatal("expected first 401 to learn x-api-key")
+	if got := cache.LearnedAnthropicAuth(cfgA); got != "" {
+		t.Fatalf("initial learned auth = %q, want empty", got)
 	}
-	if !cache.Learn(cfg, ThinkingPlan{}, 401, body) || !cache.Has(cfg, "anthropic_auth:bearer") {
-		t.Fatal("expected second 401 to fall back to bearer")
+	if !cache.RecordAnthropicAuth(cfgA, "bearer") {
+		t.Fatal("expected first RecordAnthropicAuth to return true")
 	}
-	if cache.Learn(cfg, ThinkingPlan{}, 401, body) {
-		t.Fatal("expected third 401 to stop retrying")
+	if got := cache.LearnedAnthropicAuth(cfgB); got != "bearer" {
+		t.Fatalf("expected provider-wide learned auth bearer across models, got %q", got)
+	}
+	if got := cache.LearnedAnthropicAuth(other); got != "" {
+		t.Fatalf("learned auth leaked to other provider: %q", got)
 	}
 }

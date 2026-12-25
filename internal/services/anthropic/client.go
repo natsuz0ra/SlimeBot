@@ -42,13 +42,15 @@ func (c *AnthropicClient) StreamChatWithTools(
 	model := modelConfig.Model
 	cache := &llmsvc.ThinkingRefusals
 	promptCache := llmsvc.PlanPromptCache(ctx, modelConfig, messages, toolDefs)
+	var authProbes []string
+	activeAuthProbe := ""
 	for retries := 0; ; {
 		attemptCfg := modelConfig
-		if attemptCfg.AuthHeader == "" {
-			if cache.Has(modelConfig, "anthropic_auth:bearer") {
-				attemptCfg.AuthHeader = "bearer"
-			} else if cache.Has(modelConfig, "anthropic_auth:x-api-key") {
-				attemptCfg.AuthHeader = "x-api-key"
+		if activeAuthProbe != "" {
+			attemptCfg.AuthHeader = activeAuthProbe
+		} else if attemptCfg.AuthHeader == "" {
+			if learned := cache.LearnedAnthropicAuth(modelConfig); learned != "" {
+				attemptCfg.AuthHeader = learned
 			}
 		}
 		attemptTarget := llmsvc.ResolveInferenceEndpoint(ctx, attemptCfg)
@@ -92,6 +94,9 @@ func (c *AnthropicClient) StreamChatWithTools(
 		var response *http.Response
 		result, err := streamMessages(ctx, client, params, callbacks, &sawStreamEvent, option.WithResponseInto(&response))
 		if err == nil {
+			if activeAuthProbe != "" {
+				cache.RecordAnthropicAuth(modelConfig, activeAuthProbe)
+			}
 			result.PromptCacheTTL = promptCache.TTL
 			return result, nil
 		}
@@ -99,6 +104,23 @@ func (c *AnthropicClient) StreamChatWithTools(
 		var upstream *anthropic.Error
 		if sawStreamEvent || !errors.As(err, &upstream) {
 			return nil, attemptTarget.ClassifyError(err)
+		}
+		if activeAuthProbe != "" {
+			if upstream.StatusCode == http.StatusUnauthorized || upstream.StatusCode == http.StatusForbidden {
+				if len(authProbes) > 0 {
+					activeAuthProbe, authProbes = authProbes[0], authProbes[1:]
+					continue
+				}
+				return nil, attemptTarget.ClassifyError(err)
+			}
+			// Authentication succeeded; keep the working header and continue handling the non-auth error.
+			cache.RecordAnthropicAuth(modelConfig, activeAuthProbe)
+			activeAuthProbe = ""
+			authProbes = nil
+		} else if modelConfig.AuthHeader == "" && cache.LearnedAnthropicAuth(modelConfig) == "" && llmsvc.BothAuthRefused(upstream.StatusCode, upstream.RawJSON()) {
+			activeAuthProbe = "x-api-key"
+			authProbes = []string{"bearer"}
+			continue
 		}
 		if promptCache.Downgrade(upstream.StatusCode, upstream.RawJSON()) {
 			continue

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"slimebot/internal/repositories"
+	"slimebot/internal/services/llm"
 )
 
 func TestDiscoverModelsUsesSavedProviderCredentials(t *testing.T) {
@@ -343,5 +344,57 @@ func TestDiscoveryAndSavedModelProjectCatalogCapabilities(t *testing.T) {
 	}
 	if !slices.Equal(got.Thinking.Levels, wantLevels) {
 		t.Fatalf("saved model thinking levels = %v, want %v", got.Thinking.Levels, wantLevels)
+	}
+}
+
+func TestAnthropicDiscoveryFallsBackOnDualAuthRejectionAndUnversionedModelsPath(t *testing.T) {
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hasKey := r.Header.Get("X-Api-Key") != ""
+		hasBearer := r.Header.Get("Authorization") != ""
+		seen = append(seen, r.URL.Path+fmt.Sprintf("[k=%v,b=%v]", hasKey, hasBearer))
+		if r.URL.Path == "/v1/models" {
+			if hasKey && hasBearer {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":{"message":"x-api-key and Authorization cannot both be present"}}`))
+				return
+			}
+			if hasKey {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":{"message":"Authorization bearer required"}}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.URL.Path == "/models" && hasBearer && !hasKey {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"claude-sonnet-4-6","display_name":"Claude Sonnet 4.6"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "anthropic_discovery_fallback"))
+	svc := NewLLMConfigService(repo)
+	provider, err := svc.CreateProvider(t.Context(), LLMProviderInput{
+		Name:     "Relay Anthropic",
+		Protocol: "anthropic",
+		BaseURL:  server.URL,
+		APIKey:   "relay-key",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models, err := svc.DiscoverModels(t.Context(), provider.ID)
+	if err != nil {
+		t.Fatalf("DiscoverModels failed: %v (seen=%v)", err, seen)
+	}
+	if len(models) != 1 || models[0].ID != "claude-sonnet-4-6" {
+		t.Fatalf("discovered models = %+v", models)
+	}
+	if got := llm.ThinkingRefusals.LearnedAnthropicAuth(llm.ModelRuntimeConfig{ProviderID: provider.ID, Provider: llm.ProviderAnthropic}); got != "bearer" {
+		t.Fatalf("learned auth = %q, want bearer", got)
 	}
 }

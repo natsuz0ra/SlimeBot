@@ -270,7 +270,7 @@ func (e directSubagentExecutor) ExecuteSubagent(ctx context.Context, r subagentE
 		ctx = llmsvc.WithPromptCacheScope(ctx, llmsvc.PromptCacheScope{ScopeID: execution.id, RootScopeID: r.sessionID})
 		callbacks := wrapSubagentCallbacks(r.callbacks, meta)
 		opts := AgentLoopOptions{
-			Depth: r.opts.Depth + 1, ApprovalMode: r.opts.ApprovalMode, PlanMode: r.opts.PlanMode,
+			Depth: r.opts.Depth + 1, ApprovalMode: r.opts.ApprovalMode, ApprovalAllowRules: r.opts.ApprovalAllowRules, PlanMode: r.opts.PlanMode,
 			SandboxPolicy: r.opts.SandboxPolicy,
 		}
 		answer, err := e.agent.RunAgentLoop(ctx, model, r.sessionID, messages, r.mcpConfigs, r.activatedSkills, callbacks, opts)

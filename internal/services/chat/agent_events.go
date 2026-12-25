@@ -223,6 +223,7 @@ type AgentLoopOptions struct {
 	onBackgroundWake     func(backgroundWake) bool
 	Depth                int
 	ApprovalMode         string
+	ApprovalAllowRules   []domain.ApprovalAllowRule
 	PlanMode             bool
 	PlanStarted          *bool
 	PlanComplete         *bool

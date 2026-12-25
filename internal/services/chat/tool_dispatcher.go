@@ -142,7 +142,9 @@ func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc
 	noOSSandbox := policy != nil && policy.Mode() == sandbox.ModeDangerFullAccess
 	resolved = applyWindowsHostApproval(resolved, b.opts.ApprovalMode, sandbox.NeedsWindowsHostFallback(policy))
 	resolved = applyAutoReviewClassification(resolved, b.opts.ApprovalMode, params, workingDir)
-	invocation := toolInvocation{call: call, resolvedToolInvocation: applyParamApprovalPolicyWithMode(resolved, b.opts.ApprovalMode, params, noOSSandbox), params: params}
+	resolved = applyParamApprovalPolicyWithMode(resolved, b.opts.ApprovalMode, params, noOSSandbox)
+	resolved = applyApprovalAllowRules(resolved, b.opts.ApprovalAllowRules, params, workingDir)
+	invocation := toolInvocation{call: call, resolvedToolInvocation: resolved, params: params}
 	switch {
 	case call.Name == constants.ActivateSkillTool && b.runtime.SkillRuntime != nil:
 		return b.runSerial(ctx, invocation, b.handleActivateSkill)

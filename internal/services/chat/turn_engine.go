@@ -239,6 +239,10 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 	var generation time.Duration
 	var outputTokens int
 	usageComplete := true
+	var allowRules []domain.ApprovalAllowRule
+	if rawRules, rulesErr := s.store.GetSetting(ctx, constants.SettingApprovalAllowRules); rulesErr == nil {
+		allowRules = parseApprovalAllowRules(rawRules)
+	}
 	answer, err := s.agent.RunAgentLoop(ctx, state.modelConfig, sessionID, state.contextMessages, state.enabledMCPConfigs, activatedSkills, agentCallbacks, AgentLoopOptions{
 		allowBrowser:   state.session.Kind == domain.SessionKindChat && len(state.backgroundInput) == 0,
 		PlatformOrigin: turn.request.PlatformOrigin,
@@ -247,7 +251,8 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 		onBackgroundWake: func(wake backgroundWake) bool {
 			return s.backgrounds().consumeWakeInTurn(sessionID, wake)
 		},
-		ApprovalMode:    approvalMode,
+		ApprovalMode:       approvalMode,
+		ApprovalAllowRules: allowRules,
 		PlanMode:        planMode,
 		PlanComplete:    &planCompleted,
 		SubagentModelID: subagentModelID,

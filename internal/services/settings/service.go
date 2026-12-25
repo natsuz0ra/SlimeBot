@@ -27,6 +27,7 @@ type AppSettings struct {
 	WebSearchAPIKey                 string
 	ProxyURL                        string
 	ApprovalMode                    string
+	ApprovalAllowRules              []domain.ApprovalAllowRule
 	ThinkingLevel                   string
 	SandboxMode                     string
 	SandboxWritableRoots            []string
@@ -55,6 +56,7 @@ type UpdateSettingsInput struct {
 	WebSearchAPIKey                 *string
 	ProxyURL                        *string
 	ApprovalMode                    *string
+	ApprovalAllowRules              *[]domain.ApprovalAllowRule
 	ThinkingLevel                   *string
 	SandboxMode                     *string
 	SandboxWritableRoots            *[]string
@@ -142,6 +144,10 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 	if strings.TrimSpace(approvalMode) == "" {
 		approvalMode = constants.ApprovalModeStandard
 	}
+	approvalAllowRules, err := s.getApprovalAllowRules(ctx)
+	if err != nil {
+		return nil, err
+	}
 	thinkingLevel, err := s.store.GetSetting(ctx, constants.SettingThinkingLevel)
 	if err != nil {
 		return nil, err
@@ -225,6 +231,7 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 		WebSearchAPIKey:                 webSearchAPIKey,
 		ProxyURL:                        proxyURL,
 		ApprovalMode:                    approvalMode,
+		ApprovalAllowRules:              approvalAllowRules,
 		ThinkingLevel:                   thinkingLevel,
 		SandboxMode:                     sandboxMode,
 		SandboxWritableRoots:            sandboxWritableRoots,
@@ -312,6 +319,11 @@ func (s *SettingsService) Update(ctx context.Context, input UpdateSettingsInput)
 			return fmt.Errorf("invalid approval mode: %s", approvalMode)
 		}
 		if err := s.store.SetSetting(ctx, constants.SettingApprovalMode, approvalMode); err != nil {
+			return err
+		}
+	}
+	if input.ApprovalAllowRules != nil {
+		if err := s.setApprovalAllowRules(ctx, *input.ApprovalAllowRules); err != nil {
 			return err
 		}
 	}
@@ -430,6 +442,60 @@ func isValidSandboxMode(mode string) bool {
 	default:
 		return false
 	}
+}
+
+func (s *SettingsService) getApprovalAllowRules(ctx context.Context) ([]domain.ApprovalAllowRule, error) {
+	raw, err := s.store.GetSetting(ctx, constants.SettingApprovalAllowRules)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(raw) == "" {
+		return []domain.ApprovalAllowRule{}, nil
+	}
+	var rules []domain.ApprovalAllowRule
+	if err := json.Unmarshal([]byte(raw), &rules); err != nil {
+		return []domain.ApprovalAllowRule{}, nil
+	}
+	return normalizeApprovalAllowRules(rules), nil
+}
+
+func (s *SettingsService) setApprovalAllowRules(ctx context.Context, rules []domain.ApprovalAllowRule) error {
+	clean := normalizeApprovalAllowRules(rules)
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	return s.store.SetSetting(ctx, constants.SettingApprovalAllowRules, string(raw))
+}
+
+func normalizeApprovalAllowRules(rules []domain.ApprovalAllowRule) []domain.ApprovalAllowRule {
+	clean := make([]domain.ApprovalAllowRule, 0, len(rules))
+	seen := map[string]bool{}
+	for i, rule := range rules {
+		tool := strings.TrimSpace(rule.Tool)
+		if tool == "" {
+			continue
+		}
+		pattern := strings.TrimSpace(rule.Pattern)
+		workspace := strings.TrimSpace(rule.Workspace)
+		id := strings.TrimSpace(rule.ID)
+		if id == "" {
+			id = fmt.Sprintf("rule-%d", i+1)
+		}
+		dedupeKey := strings.ToLower(tool) + "\x00" + pattern + "\x00" + workspace
+		if seen[dedupeKey] {
+			continue
+		}
+		seen[dedupeKey] = true
+		clean = append(clean, domain.ApprovalAllowRule{
+			ID:        id,
+			Tool:      tool,
+			Pattern:   pattern,
+			Workspace: workspace,
+			Enabled:   rule.Enabled,
+		})
+	}
+	return clean
 }
 
 func (s *SettingsService) getStringSliceSetting(ctx context.Context, key string) ([]string, error) {

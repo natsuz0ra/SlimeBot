@@ -31,7 +31,7 @@ import { settingAPI } from '@/api/settings'
 import { memoryAPI } from '@/api/memory'
 import { agentsInstructionsAPI } from '@/api/agentsInstructions'
 import { skillsAPI } from '@/api/skills'
-import type { AppSettings, ApprovalMode, LLMConfig, LLMProvider, MCPConfig, MemorySnapshot, MemoryTarget, ProxyTestResult, SandboxMode, SettingsTabKey, SkillItem, ThinkingLevel } from '@/types/settings'
+import type { AppSettings, ApprovalAllowRule, ApprovalMode, LLMConfig, LLMProvider, MCPConfig, MemorySnapshot, MemoryTarget, ProxyTestResult, SandboxMode, SettingsTabKey, SkillItem, ThinkingLevel } from '@/types/settings'
 import { useToast } from '@/composables/useToast'
 import { useSettingsLLM } from '@/composables/settings/useSettingsLLM'
 import { useSettingsMCP } from '@/composables/settings/useSettingsMCP'
@@ -119,6 +119,7 @@ const agentsInstructionsPath = ref('')
 const agentsInstructionsSaving = ref(false)
 const sandboxMode = ref<SandboxMode>('workspace-write')
 const sandboxNetworkEnabled = ref(true)
+const approvalAllowRules = ref<ApprovalAllowRule[]>([])
 const proxyUrl = ref('')
 const savedProxyUrl = ref('')
 const savingProxy = ref(false)
@@ -297,6 +298,7 @@ async function loadData() {
     savedProxyUrl.value = proxyUrl.value
     sandboxMode.value = toWebSandboxMode(appSettings.sandboxMode || 'workspace-write')
     sandboxNetworkEnabled.value = appSettings.sandboxNetworkEnabled !== undefined ? appSettings.sandboxNetworkEnabled : true
+    approvalAllowRules.value = appSettings.approvalAllowRules ?? []
     memoryEnabled.value = appSettings.memoryEnabled !== undefined ? appSettings.memoryEnabled : true
     memoryUserProfileEnabled.value = appSettings.memoryUserProfileEnabled !== undefined ? appSettings.memoryUserProfileEnabled : true
     memoryCharLimit.value = appSettings.memoryCharLimit || 2200
@@ -516,6 +518,17 @@ function toggleSkillEnabled(id: string, enabled: boolean) {
   void setSkillEnabled(id, enabled)
 }
 
+async function onApprovalAllowRulesChange(nextRules: ApprovalAllowRule[]) {
+  const previous = approvalAllowRules.value
+  approvalAllowRules.value = nextRules
+  try {
+    await settingAPI.update({ approvalAllowRules: nextRules })
+  } catch {
+    approvalAllowRules.value = previous
+    toast.error(t('approvalRulesSaveFailed'))
+  }
+}
+
 async function saveAgentsInstructions() {
   agentsInstructionsSaving.value = true
   try {
@@ -583,6 +596,7 @@ watch(tab, (nextTab) => {
           :sandbox-mode="sandboxMode"
           :sandbox-mode-options="sandboxModeOptions"
           :sandbox-network-enabled="sandboxNetworkEnabled"
+          :approval-allow-rules="approvalAllowRules"
           :proxy-url="proxyUrl"
           :proxy-dirty="proxyUrl.trim() !== savedProxyUrl"
           :proxy-enabled="Boolean(savedProxyUrl)"
@@ -594,6 +608,7 @@ watch(tab, (nextTab) => {
           @language-change="onLanguageChange"
           @sandbox-mode-change="onSandboxModeChange"
           @sandbox-network-change="onSandboxNetworkChange"
+          @approval-allow-rules-change="onApprovalAllowRulesChange"
           @proxy-url-change="proxyUrl = $event"
           @save-proxy="saveProxy"
           @test-proxy="testProxy"

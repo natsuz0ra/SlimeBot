@@ -65,8 +65,9 @@ const (
 	MCPFuncNameMaxLen              = 64
 	MCPFuncHashLen                 = 8
 
-	SettingApprovalMode    = "approvalMode"
-	ApprovalModeStandard   = "standard"
+	SettingApprovalMode       = "approvalMode"
+	SettingApprovalAllowRules = "approvalAllowRules"
+	ApprovalModeStandard      = "standard"
 	ApprovalModeAutoReview = "auto_review"
 	ApprovalModeAuto       = "auto"
 	// ApprovalModeScheduledAuto is internal-only: scheduled tasks run unattended.

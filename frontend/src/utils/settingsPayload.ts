@@ -1,4 +1,4 @@
-import type { AppSettings, ApprovalMode, SandboxMode, ThinkingLevel } from '../types/settings'
+import type { AppSettings, ApprovalAllowRule, ApprovalMode, SandboxMode, ThinkingLevel } from '../types/settings'
 
 export type SettingsPayload = {
   subagentMaxDepth?: number
@@ -10,6 +10,7 @@ export type SettingsPayload = {
   webSearchApiKey?: string
   proxyUrl?: string
   approvalMode?: ApprovalMode
+  approvalAllowRules?: ApprovalAllowRule[]
   thinkingLevel?: ThinkingLevel
   sandboxMode?: SandboxMode
   sandboxWritableRoots?: string[]
@@ -34,6 +35,7 @@ export function normalizeSettingsPayload(data: Partial<SettingsPayload>): AppSet
     webSearchKey: data.webSearchApiKey,
     proxyUrl: data.proxyUrl || '',
     approvalMode: data.approvalMode || 'standard',
+    approvalAllowRules: Array.isArray(data.approvalAllowRules) ? data.approvalAllowRules : [],
     thinkingLevel: data.thinkingLevel || 'off',
     messagePlatformThinkingLevel: data.messagePlatformThinkingLevel || 'off',
     messagePlatformApprovalMode: data.messagePlatformApprovalMode || 'standard',
@@ -65,6 +67,7 @@ export function buildSettingsPayload(payload: Partial<AppSettings>): Partial<Set
   if (payload.webSearchKey !== undefined) wirePayload.webSearchApiKey = payload.webSearchKey
   if (payload.proxyUrl !== undefined) wirePayload.proxyUrl = payload.proxyUrl
   if (payload.approvalMode !== undefined) wirePayload.approvalMode = payload.approvalMode
+  if (payload.approvalAllowRules !== undefined) wirePayload.approvalAllowRules = payload.approvalAllowRules
   if (payload.thinkingLevel !== undefined) wirePayload.thinkingLevel = payload.thinkingLevel
   if (payload.sandboxMode !== undefined) wirePayload.sandboxMode = payload.sandboxMode
   if (payload.sandboxWritableRoots !== undefined) wirePayload.sandboxWritableRoots = payload.sandboxWritableRoots

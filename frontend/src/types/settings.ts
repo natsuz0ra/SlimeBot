@@ -1,4 +1,12 @@
 export type ApprovalMode = 'standard' | 'auto_review' | 'auto'
+
+export interface ApprovalAllowRule {
+  id: string
+  tool: string
+  pattern?: string
+  workspace?: string
+  enabled: boolean
+}
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access'
 export type SettingsTabKey = 'basic' | 'voice' | 'llm' | 'mcp' | 'acp' | 'computer' | 'skills' | 'agents' | 'memory' | 'privacy' | 'usage' | 'platform' | 'update' | 'about'
@@ -23,6 +31,7 @@ export interface AppSettings {
   webSearchKey?: string
   proxyUrl?: string
   approvalMode?: ApprovalMode
+  approvalAllowRules?: ApprovalAllowRule[]
   thinkingLevel?: ThinkingLevel
   sandboxMode?: SandboxMode
   sandboxWritableRoots?: string[]

@@ -409,11 +409,15 @@ onUnmounted(() => {
 }
 
 .reply-approval-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 28px;
-  padding: 4px 12px;
-  border-radius: 6px;
+  padding: 2px 12px 0;
+  border-radius: 7px;
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1.25;
   cursor: pointer;
   transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease, opacity 130ms ease, transform 90ms ease;
 }
@@ -423,13 +427,14 @@ onUnmounted(() => {
 }
 
 .reply-approval-btn--approve {
-  color: var(--bg-main);
-  background: var(--text-primary);
-  border: 1px solid var(--text-primary);
+  color: #ffffff;
+  background: var(--sb-brand);
+  border: 1px solid var(--sb-brand);
 }
 
 .reply-approval-btn--approve:hover {
-  opacity: 0.88;
+  background: var(--sb-brand-hover);
+  border-color: var(--sb-brand-hover);
 }
 
 .reply-approval-btn--locate {
@@ -445,14 +450,14 @@ onUnmounted(() => {
 
 .reply-approval-btn--reject {
   color: var(--text-secondary);
-  background: transparent;
+  background: var(--input-bg);
   border: 1px solid var(--border-default, var(--border-subtle));
 }
 
 .reply-approval-btn--reject:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-  border-color: var(--border-strong, var(--border-default, var(--border-subtle)));
+  color: var(--color-danger);
+  background: var(--danger-alpha-04);
+  border-color: var(--danger-alpha-24);
 }
 
 .assistant-reply-segment {

@@ -154,16 +154,16 @@ async function alwaysAllowCurrent() {
   margin-top: 6px;
   padding: 10px 12px;
   border-radius: 10px;
-  border: 1px solid var(--border-default, var(--border-subtle));
-  background: var(--bg-elevated, var(--glass-card));
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
+  border: 1px solid var(--primary-alpha-20, var(--border-default));
+  background: var(--glass-card, var(--bg-elevated));
+  box-shadow: var(--glass-rim);
   color: var(--text-primary);
   font-size: 12px;
   transition: border-color 150ms ease;
 }
 
 .approval-dock:hover {
-  border-color: var(--border-strong, var(--border-default, var(--border-subtle)));
+  border-color: var(--primary-alpha-30, var(--border-strong));
 }
 
 .approval-row {
@@ -181,8 +181,9 @@ async function alwaysAllowCurrent() {
   flex-shrink: 0;
   padding: 2px 8px;
   border-radius: 6px;
-  background: rgba(245, 158, 11, 0.14);
-  color: var(--tool-pending-text, #d97706);
+  border: 1px solid var(--primary-alpha-18);
+  background: var(--primary-alpha-08);
+  color: var(--sb-brand);
   font-size: 11.5px;
   font-weight: 600;
   line-height: 1.4;
@@ -268,12 +269,12 @@ async function alwaysAllowCurrent() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 26px;
-  padding: 3px 11px;
-  border-radius: 6px;
+  min-height: 27px;
+  padding: 2px 11px 0;
+  border-radius: 7px;
   font-size: 12px;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 1.25;
   cursor: pointer;
   transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease, opacity 130ms ease, transform 90ms ease;
 }
@@ -283,25 +284,26 @@ async function alwaysAllowCurrent() {
 }
 
 .approval-btn--reject {
-  background: transparent;
+  background: var(--input-bg);
   border: 1px solid var(--border-default, var(--border-subtle));
   color: var(--text-secondary);
 }
 
 .approval-btn--reject:hover {
-  color: var(--text-primary);
-  border-color: var(--border-strong, var(--border-default, var(--border-subtle)));
-  background: var(--bg-hover);
+  color: var(--color-danger);
+  border-color: var(--danger-alpha-24);
+  background: var(--danger-alpha-04);
 }
 
 .approval-btn--approve {
-  background: var(--text-primary);
-  border: 1px solid var(--text-primary);
-  color: var(--bg-main);
+  background: var(--sb-brand);
+  border: 1px solid var(--sb-brand);
+  color: #ffffff;
 }
 
 .approval-btn--approve:hover {
-  opacity: 0.88;
+  background: var(--sb-brand-hover);
+  border-color: var(--sb-brand-hover);
 }
 
 .approval-cmd-bar {
@@ -328,7 +330,8 @@ async function alwaysAllowCurrent() {
 }
 
 .approval-prompt {
-  color: var(--tool-pending-text, #d97706);
+  color: var(--sb-brand);
+  opacity: 0.78;
   font-weight: 700;
   flex-shrink: 0;
   user-select: none;
@@ -413,13 +416,18 @@ async function alwaysAllowCurrent() {
   color: var(--text-secondary);
 }
 
+.approval-batch-btn--rule:hover {
+  color: var(--sb-brand);
+  background: var(--primary-alpha-06);
+}
+
 .approval-batch-btn--approve {
-  color: var(--text-primary);
+  color: var(--sb-brand);
   font-weight: 600;
 }
 
 .approval-batch-btn--approve:hover {
-  background: var(--bg-hover);
+  background: var(--primary-alpha-08);
 }
 
 .approval-dock button:focus-visible {

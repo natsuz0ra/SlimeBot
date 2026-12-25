@@ -667,23 +667,24 @@ function toggleSubagentTimeline() {
 }
 
 .approve-btn {
-  background: var(--text-primary);
-  border: 1px solid var(--text-primary);
-  color: var(--bg-main);
+  background: var(--sb-brand);
+  border: 1px solid var(--sb-brand);
+  color: #ffffff;
 }
 .approve-btn:hover {
-  opacity: 0.88;
+  background: var(--sb-brand-hover);
+  border-color: var(--sb-brand-hover);
 }
 
 .reject-btn {
-  background: transparent;
+  background: var(--input-bg);
   border: 1px solid var(--border-default, var(--border-subtle));
   color: var(--text-secondary);
 }
 .reject-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong, var(--border-default, var(--border-subtle)));
-  color: var(--text-primary);
+  background: var(--danger-alpha-04);
+  border-color: var(--danger-alpha-24);
+  color: var(--color-danger);
 }
 
 .approve-btn:focus-visible,

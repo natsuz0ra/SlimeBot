@@ -101,7 +101,7 @@ const summary = computed(() => {
 .reply-tool-activity { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: min(45%, 220px); flex: 0 1 auto; }
 .reply-tool-state { min-width: 0; max-width: min(45%, 220px); height: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 13px; }
 .reply-tool-activity .reply-tool-state { max-width: 100%; }
-.reply-tool-state--approval { color: var(--tool-pending-text); }
+.reply-tool-state--approval { color: var(--sb-brand); font-weight: 500; }
 .reply-tool-failed { color: var(--tool-error-text); }
 .reply-tool-running { width: 13px; height: 13px; flex: 0 0 13px; color: var(--sb-brand); animation: spin 1s linear infinite; will-change: transform; contain: layout style paint; }
 .reply-tool-segment-chevron { transition: transform 150ms ease; }

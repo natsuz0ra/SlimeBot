@@ -818,11 +818,12 @@ function toggleSubagentTimeline() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 25px;
-  padding: 3px 10px;
-  border-radius: 6px;
+  min-height: 26px;
+  padding: 2px 10px 0;
+  border-radius: 7px;
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.25;
   cursor: pointer;
   transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease, opacity 130ms ease, transform 90ms ease;
 }
@@ -837,25 +838,26 @@ function toggleSubagentTimeline() {
 }
 
 .inline-action-btn--approve {
-  background: var(--text-primary);
-  border: 1px solid var(--text-primary);
-  color: var(--bg-main);
+  background: var(--sb-brand);
+  border: 1px solid var(--sb-brand);
+  color: #ffffff;
 }
 
 .inline-action-btn--approve:hover {
-  opacity: 0.88;
+  background: var(--sb-brand-hover);
+  border-color: var(--sb-brand-hover);
 }
 
 .inline-action-btn--reject {
-  background: transparent;
+  background: var(--input-bg);
   border: 1px solid var(--border-default, var(--border-subtle));
   color: var(--text-secondary);
 }
 
 .inline-action-btn--reject:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong, var(--border-default, var(--border-subtle)));
-  color: var(--text-primary);
+  background: var(--danger-alpha-04);
+  border-color: var(--danger-alpha-24);
+  color: var(--color-danger);
 }
 
 /* --- Transitions --- */

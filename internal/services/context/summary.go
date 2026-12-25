@@ -51,6 +51,27 @@ func fitSummary(summary Summary, budget int) (string, bool) {
 			return text, true
 		}
 	}
+	// Final exact-budget fallback: drop optional lists and fit brief + one anchor ref
+	// so a valid structured summary never fails just because fixed divisors were coarse.
+	minimal := Summary{
+		SchemaVersion: summary.SchemaVersion,
+		SourceRefs:    summary.SourceRefs[:min(1, len(summary.SourceRefs))],
+	}
+	shellTokens := checkpointTokens(func() string {
+		encoded, _ := json.Marshal(minimal)
+		return string(encoded)
+	}())
+	briefBudget := budget - shellTokens
+	for briefBudget >= 4 {
+		minimal.Brief = shortenSummaryText(summary.Brief, briefBudget)
+		if minimal.Brief == "" {
+			break
+		}
+		if text, ok := encodeSummaryWithin(minimal, budget); ok {
+			return text, true
+		}
+		briefBudget = min(briefBudget-4, briefBudget*3/4)
+	}
 	return "", false
 }
 

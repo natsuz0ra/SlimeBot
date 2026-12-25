@@ -653,6 +653,7 @@ func TestSummarizeToleratesFencedJSONMixedSourceRefsAndCaseInsensitiveFinish(t *
 		{"fenced_json", "```json\n{\"schema_version\":1,\"brief\":\"fenced summary\",\"source_refs\":[1]}\n```", "STOP"},
 		{"mixed_source_refs", `{"schema_version":1,"brief":"filtered refs","source_refs":[1,99999,1]}`, "completed"},
 		{"empty_finish_reason", `{"schema_version":1,"brief":"complete without finish reason","source_refs":[1]}`, ""},
+		{"string_source_refs_and_default_version", `Here is the summary: {"brief":"parsed flexibly","source_refs":["source=1","2"]} Note: {ignored}`, "stop"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &summaryProvider{bad: tc.body, finish: tc.finish}
@@ -665,5 +666,147 @@ func TestSummarizeToleratesFencedJSONMixedSourceRefsAndCaseInsensitiveFinish(t *
 				t.Fatalf("expected committed checkpoint: %+v", p)
 			}
 		})
+	}
+}
+
+type scriptedSummaryProvider struct {
+	calls   int
+	configs []llm.ModelRuntimeConfig
+	steps   []func(call int, c llm.ModelRuntimeConfig, msgs []llm.ChatMessage, cb llm.StreamCallbacks) (*llm.StreamResult, error)
+}
+
+func (p *scriptedSummaryProvider) StreamChatWithTools(ctx context.Context, c llm.ModelRuntimeConfig, msgs []llm.ChatMessage, tools []llm.ToolDef, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+	p.calls++
+	p.configs = append(p.configs, c)
+	idx := p.calls - 1
+	if idx >= len(p.steps) {
+		idx = len(p.steps) - 1
+	}
+	return p.steps[idx](p.calls, c, msgs, cb)
+}
+
+func TestSummarizeRetriesPartialReasoningLengthTruncationAndRemembersRoute(t *testing.T) {
+	provider := &scriptedSummaryProvider{
+		steps: []func(int, llm.ModelRuntimeConfig, []llm.ChatMessage, llm.StreamCallbacks) (*llm.StreamResult, error){
+			func(_ int, _ llm.ModelRuntimeConfig, _ []llm.ChatMessage, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+				// Partial JSON emitted after spending most tokens on reasoning before hitting max_tokens.
+				_ = cb.OnChunk(`{"schema_version":1,"brief":"cut off mid`)
+				return &llm.StreamResult{
+					Type:         llm.StreamResultText,
+					FinishReason: "length",
+					AssistantMessage: llm.ChatMessage{
+						Role:             "assistant",
+						Content:          `{"schema_version":1,"brief":"cut off mid`,
+						ReasoningContent: "long internal chain of thought",
+					},
+				}, nil
+			},
+			func(_ int, c llm.ModelRuntimeConfig, msgs []llm.ChatMessage, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+				if !c.UnboundedOutput {
+					t.Fatalf("expected unbounded retry config, got %+v", c)
+				}
+				match := sourceNumber.FindStringSubmatch(msgs[len(msgs)-1].Content)
+				id, _ := strconv.ParseInt(match[1], 10, 64)
+				out, _ := json.Marshal(Summary{SchemaVersion: 1, Brief: "recovered after reasoning truncation", SourceRefs: []int64{id}})
+				_ = cb.OnChunk(string(out))
+				return &llm.StreamResult{Type: llm.StreamResultText, FinishReason: "stop"}, nil
+			},
+		},
+	}
+	r := Ephemeral(llm.NewFactory(provider), longHistory())
+	p, err := r.Prepare(context.Background(), config(), nil, false)
+	if err != nil || !p.Compacted {
+		t.Fatalf("expected recovery after partial reasoning truncation: %+v err=%v", p, err)
+	}
+	if provider.calls < 2 || !provider.configs[1].UnboundedOutput {
+		t.Fatalf("expected unbounded retry call, calls=%d configs=%+v", provider.calls, provider.configs)
+	}
+	if !r.service.needsUnboundedReasoning(r.routeHash) {
+		t.Fatal("expected route to be remembered as requiring unbounded reasoning output")
+	}
+}
+
+func TestSummarizeRetriesTransient429AndIncludesSourceIDHint(t *testing.T) {
+	provider := &scriptedSummaryProvider{
+		steps: []func(int, llm.ModelRuntimeConfig, []llm.ChatMessage, llm.StreamCallbacks) (*llm.StreamResult, error){
+			func(_ int, _ llm.ModelRuntimeConfig, _ []llm.ChatMessage, _ llm.StreamCallbacks) (*llm.StreamResult, error) {
+				return nil, errors.New("429 Too Many Requests: overloaded")
+			},
+			func(_ int, _ llm.ModelRuntimeConfig, msgs []llm.ChatMessage, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+				if !strings.Contains(msgs[len(msgs)-1].Content, "Cite valid source numbers from [") {
+					t.Fatalf("expected valid source ID hint in prompt")
+				}
+				match := sourceNumber.FindStringSubmatch(msgs[len(msgs)-1].Content)
+				id, _ := strconv.ParseInt(match[1], 10, 64)
+				out, _ := json.Marshal(Summary{SchemaVersion: 1, Brief: "recovered after 429", SourceRefs: []int64{id}})
+				_ = cb.OnChunk(string(out))
+				return &llm.StreamResult{Type: llm.StreamResultText, FinishReason: "stop"}, nil
+			},
+		},
+	}
+	r := Ephemeral(llm.NewFactory(provider), longHistory())
+	p, err := r.Prepare(context.Background(), config(), nil, false)
+	if err != nil || !p.Compacted {
+		t.Fatalf("expected transient 429 retry to succeed: %+v err=%v", p, err)
+	}
+}
+
+func TestManualCompactionBypassesNegativeCache(t *testing.T) {
+	provider := &scriptedSummaryProvider{
+		steps: []func(int, llm.ModelRuntimeConfig, []llm.ChatMessage, llm.StreamCallbacks) (*llm.StreamResult, error){
+			func(_ int, _ llm.ModelRuntimeConfig, _ []llm.ChatMessage, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+				_ = cb.OnChunk("not json")
+				return &llm.StreamResult{Type: llm.StreamResultText, FinishReason: "stop"}, nil
+			},
+			func(_ int, _ llm.ModelRuntimeConfig, msgs []llm.ChatMessage, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
+				match := sourceNumber.FindStringSubmatch(msgs[len(msgs)-1].Content)
+				id, _ := strconv.ParseInt(match[1], 10, 64)
+				out, _ := json.Marshal(Summary{SchemaVersion: 1, Brief: "manual retry succeeded", SourceRefs: []int64{id}})
+				_ = cb.OnChunk(string(out))
+				return &llm.StreamResult{Type: llm.StreamResultText, FinishReason: "stop"}, nil
+			},
+		},
+	}
+	r := Ephemeral(llm.NewFactory(provider), longHistory())
+	if _, err := r.PrepareWithReason(context.Background(), config(), nil, true, "manual"); err == nil {
+		t.Fatal("expected first manual attempt to fail")
+	}
+	// Immediate second manual attempt must bypass the 30s negative cache and succeed.
+	p, err := r.PrepareWithReason(context.Background(), config(), nil, true, "manual")
+	if err != nil || !p.Compacted {
+		t.Fatalf("expected immediate manual retry to bypass negative cache: %+v err=%v", p, err)
+	}
+}
+
+func TestCalibrationEMADecaysAfterSpike(t *testing.T) {
+	r := Ephemeral(nil, nil)
+	r.Calibrate(llm.TokenUsage{InputTokens: 200}, llm.ProviderOpenAI, 100)
+	if r.calibration != 2.0 {
+		t.Fatalf("expected initial sample calibration 2.0, got %v", r.calibration)
+	}
+	for i := 0; i < 20; i++ {
+		r.Calibrate(llm.TokenUsage{InputTokens: 100}, llm.ProviderOpenAI, 100)
+	}
+	if r.calibration >= 1.1 {
+		t.Fatalf("expected calibration to decay back toward 1.0 after normal samples, got %v", r.calibration)
+	}
+}
+
+func TestFitSummaryMinimalFallbackFitsTightBudget(t *testing.T) {
+	summary := Summary{
+		SchemaVersion:    1,
+		Brief:            strings.Repeat("详细背景摘要信息 ", 120),
+		Goal:             strings.Repeat("非常长的目标描述 ", 40),
+		Constraints:      []string{strings.Repeat("约束 ", 30)},
+		Decisions:        []string{strings.Repeat("决策 ", 30)},
+		Artifacts:        []string{strings.Repeat("文件 ", 30)},
+		UnresolvedIssues: []string{strings.Repeat("问题 ", 30)},
+		NextSteps:        []string{strings.Repeat("下一步 ", 30)},
+		SourceRefs:       []int64{101, 102, 103},
+	}
+	tightBudget := checkpointTokens("") + 96
+	text, ok := fitSummary(summary, tightBudget)
+	if !ok || checkpointTokens(text) > tightBudget {
+		t.Fatalf("expected minimal fallback to fit tight budget %d: ok=%v tokens=%d", tightBudget, ok, checkpointTokens(text))
 	}
 }

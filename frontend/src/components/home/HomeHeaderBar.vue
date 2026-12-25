@@ -7,6 +7,8 @@ import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import PlatformIcon from '@/components/ui/PlatformIcon.vue'
 import { platformFromSessionId } from '@/utils/messagePlatformSessions'
 import { workspaceDirectoryName } from '@/utils/sessionGroups'
+import { detectMacPlatform, formatActionShortcut, formatTooltipWithShortcut } from '@/utils/shortcuts'
+import { useShortcutSettings } from '@/composables/useShortcutSettings'
 
 const props = defineProps<{
   currentSession?: SessionItem
@@ -32,6 +34,12 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const isMac = detectMacPlatform()
+const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDesktop)
+const { shortcutOverrides } = useShortcutSettings()
+const toggleSidebarTooltip = computed(() =>
+  formatTooltipWithShortcut(t('scheduleToggleSidebar'), formatActionShortcut('toggle-sidebar', isMac, isDesktop, shortcutOverrides.value)),
+)
 const titleButton = ref<HTMLButtonElement>()
 const effectiveWorkingDirectory = computed(() => props.currentSession?.workingDirectory?.trim() || props.workingDirectory?.trim() || '')
 const projectName = computed(() => workspaceDirectoryName(effectiveWorkingDirectory.value))
@@ -75,7 +83,7 @@ function onClearPrivacyClick() {
         class="sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
         :tabindex="sidebarOpen ? -1 : 0"
         :aria-label="t('scheduleToggleSidebar')"
-        v-tooltip="t('scheduleToggleSidebar')"
+        v-tooltip="toggleSidebarTooltip"
         @click.stop="emit('toggleSidebar')"
       >
         <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />

@@ -34,6 +34,8 @@ import AppDialog from '@/components/ui/AppDialog.vue'
 import { provideChatContext, type ToolCallLocation } from '@/composables/chat/useChatContext'
 import { useHomeChatPage } from '@/composables/home/useHomeChatPage'
 import { useHomeShortcuts } from '@/composables/home/useHomeShortcuts'
+import { useShortcutSettings } from '@/composables/useShortcutSettings'
+import { formatActionShortcut, formatTooltipWithShortcut } from '@/utils/shortcuts'
 import { useHomeTransitions } from '@/composables/home/useHomeTransitions'
 import { useResizablePanel } from '@/composables/home/useResizablePanel'
 import { useUpdateNotice } from '@/composables/useUpdateNotice'
@@ -968,6 +970,13 @@ const { isMac, isDesktop } = useHomeShortcuts({
     }
   },
 })
+const { shortcutOverrides } = useShortcutSettings()
+const toggleSidebarTooltip = computed(() =>
+  formatTooltipWithShortcut(t('scheduleToggleSidebar'), formatActionShortcut('toggle-sidebar', isMac, isDesktop, shortcutOverrides.value)),
+)
+const terminalTooltip = computed(() =>
+  formatTooltipWithShortcut(t('terminalTitle'), formatActionShortcut('toggle-terminal', isMac, isDesktop, shortcutOverrides.value)),
+)
 
 onMounted(() => {
   unsubscribeFocusSession = window.slimebotDesktop?.onFocusSession?.(target => void focusNotification(target))
@@ -1085,7 +1094,7 @@ onUnmounted(() => {
               class="sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
               :tabindex="layout.sidebar ? -1 : 0"
               :aria-label="t('scheduleToggleSidebar')"
-              v-tooltip="t('scheduleToggleSidebar')"
+              v-tooltip="toggleSidebarTooltip"
               @click="ui.toggleSidebar"
             >
               <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
@@ -1122,7 +1131,7 @@ onUnmounted(() => {
           <template #right>
             <button type="button" class="desktop-icon" :aria-pressed="layout.rail" :aria-label="t('desktopUtilityRail')"
               v-tooltip="t('desktopUtilityRail')" @click="toggleUtilityRail"><List :size="16" aria-hidden="true" /></button>
-            <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" v-tooltip="t('terminalTitle') + (isMac ? ' (⌘`)' : ' (Ctrl+`)')"
+            <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" v-tooltip="terminalTooltip"
               :aria-label="t('terminalTitle')" @click="toggleTerminal">
               <PanelBottom :size="16" aria-hidden="true" />
               <span v-if="terminal.hasRunning && !terminal.isOpen" class="terminal-header-dot" />

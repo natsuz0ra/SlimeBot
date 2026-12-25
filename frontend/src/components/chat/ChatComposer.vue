@@ -44,7 +44,8 @@ import { filterSlashCommands, slashQuery, type SlashCommand, type WorkspaceComma
 import { composerModelTriggerLabels } from '@/utils/composerModelMenu'
 import { normalizePromptSuggestion, shouldShowPromptSuggestion } from '@/utils/promptSuggestion'
 import { useVoiceInput } from '@/composables/chat/useVoiceInput'
-import { detectMacPlatform } from '@/utils/shortcuts'
+import { detectMacPlatform, formatActionShortcut, formatTooltipWithShortcut } from '@/utils/shortcuts'
+import { useShortcutSettings } from '@/composables/useShortcutSettings'
 import { formatRecordingDuration, formatVoiceShortcut, insertTranscriptAtCursor, matchesVoiceShortcut, voicePressThreshold, voiceShortcutReleased } from '@/utils/voiceInput'
 import type { ComposerReplyReference } from '@/utils/composerReply'
 import { copyTextToClipboard } from '@/utils/clipboard'
@@ -200,6 +201,8 @@ const voiceButtonLabel = computed(() => t(voiceInput.state === 'recording'
   ? 'voiceFinishRecording'
   : voiceUnavailable.value ? 'voiceUnavailable' : 'voiceStartRecording'))
 const isMac = detectMacPlatform()
+const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDesktop)
+const { shortcutOverrides } = useShortcutSettings()
 const shortcutPrefix = isMac ? '⌘' : 'Ctrl+'
 const voiceShortcut = computed(() => voiceInput.voiceStatus?.enabled === false || !window.slimebotDesktop?.speech
   ? ''
@@ -291,6 +294,15 @@ const primaryActionDisabled = computed(() => showStopAction.value ? props.stopDi
 const primaryActionLabel = computed(() => {
   if (showStopAction.value) return t('shortcutStopStream')
   return props.isStreaming ? t('steerSend') : t('send')
+})
+const primaryActionTooltip = computed(() => {
+  if (showStopAction.value) {
+    return formatTooltipWithShortcut(
+      t('shortcutStopStream'),
+      formatActionShortcut('stop-stream', isMac, isDesktop, shortcutOverrides.value),
+    )
+  }
+  return props.isStreaming ? t('steerSend') : undefined
 })
 function matchWorkbenchSlashCommand(text: string): SlashCommand | undefined {
   const match = /^\/([a-z\d_-]+)$/i.exec(text.trim())
@@ -1147,7 +1159,7 @@ onUnmounted(() => {
         </div>
         <button
           type="button"
-          v-tooltip="showStopAction || isStreaming ? primaryActionLabel : undefined"
+          v-tooltip="primaryActionTooltip"
           :aria-label="primaryActionLabel"
           class="composer-primary-action flex size-8 shrink-0 items-center justify-center rounded-full cursor-pointer"
           :class="showStopAction ? 'stop-btn' : 'send-btn'"

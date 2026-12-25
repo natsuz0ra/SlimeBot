@@ -377,6 +377,23 @@ export function searchShortcutKeys(isMac: boolean, overrides?: KeyboardShortcutO
   return formatShortcutKeys(isMac, { mac: '⌘K / ⌘⇧F', other: 'Ctrl+K / Ctrl+Shift+F' })
 }
 
+export function formatActionShortcut(
+  action: CustomizableShortcutAction,
+  isMac: boolean,
+  isDesktop: boolean,
+  overrides?: KeyboardShortcutOverrides,
+): string {
+  if (action === 'toggle-search') {
+    return searchShortcutKeys(isMac, overrides, isDesktop)
+  }
+  const chord = effectiveShortcutForAction(action, isDesktop, overrides)
+  return chord ? formatShortcutChord(chord, isMac) : ''
+}
+
+export function formatTooltipWithShortcut(label: string, shortcut: string): string {
+  return shortcut ? `${label} (${shortcut})` : label
+}
+
 export interface ShortcutHelpItem {
   action: Exclude<ShortcutAction, null> | 'voice-dictation'
   labelKey: string

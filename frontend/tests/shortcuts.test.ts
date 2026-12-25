@@ -4,8 +4,10 @@ import assert from 'node:assert/strict'
 import {
   detectMacPlatform,
   findShortcutConflict,
+  formatActionShortcut,
   formatShortcutChord,
   formatShortcutChordParts,
+  formatTooltipWithShortcut,
   getShortcutHelpItems,
   resolveHomeShortcut,
   shortcutFromKeyboardEvent,
@@ -138,4 +140,12 @@ test('custom shortcut overrides rebind actions, detect conflicts, and format key
   assert.equal(findShortcutConflict(overrides, 'toggle-settings', 'mod+shift+p', true), 'toggle-search')
   assert.deepEqual(formatShortcutChordParts('mod+shift+p', true), ['⌘', '⇧', 'P'])
   assert.equal(formatShortcutChord('mod+shift+p', false), 'Ctrl+Shift+P')
+
+  assert.equal(formatActionShortcut('toggle-terminal', true, true), '⌘`')
+  assert.equal(formatActionShortcut('toggle-terminal', true, true, { 'toggle-terminal': 'mod+j' }), '⌘J')
+  assert.equal(formatActionShortcut('toggle-search', true, true), '⌘K / ⌘⇧F')
+  assert.equal(formatActionShortcut('toggle-search', true, true, overrides), '⌘⇧P')
+  assert.equal(formatActionShortcut('toggle-sidebar', true, true, overrides), '')
+  assert.equal(formatTooltipWithShortcut('终端', formatActionShortcut('toggle-terminal', true, true, { 'toggle-terminal': 'mod+j' })), '终端 (⌘J)')
+  assert.equal(formatTooltipWithShortcut('切换侧边栏', formatActionShortcut('toggle-sidebar', true, true, overrides)), '切换侧边栏')
 })

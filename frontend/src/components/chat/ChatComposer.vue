@@ -492,10 +492,13 @@ watch(slashMatches, matches => {
 })
 
 async function completeSlashCommand(command: SlashCommand) {
-  const text = command.kind === 'workbench' ? `/${command.slash} ` : command.content
+  const raw = command.kind === 'workbench' ? `/${command.slash} ` : command.content
+  const text = raw.endsWith(' ') ? raw : `${raw} `
   setEditorPlainText(text)
+  slashDismissed.value = true
   await nextTick()
   focusAtEnd()
+  slashDismissed.value = true
 }
 
 async function selectSlashCommand(command: SlashCommand) {

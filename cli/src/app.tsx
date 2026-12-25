@@ -44,7 +44,7 @@ import { isTimelineScrollKey, useCliKeyboard } from "./hooks/useCliKeyboard.js";
 import { clampContextSize, formatContextSize, formatContextTokenCount, formatContextUsageStatus } from "./utils/contextSize.js";
 import { useCliSocket } from "./hooks/useCliSocket.js";
 import { reducer, createInitialState } from "./reducer.js";
-import { completeCommand, getCommandMeta, isCommand, matchCommandHints, moveCommandHintCursor, resolveCommandHintEnter } from "./utils/commands.js";
+import { completeCommand, isCommand, matchCommandHints, moveCommandHintCursor, resolveCommandHintEnter } from "./utils/commands.js";
 import { formatTimestamp } from "./utils/format.js";
 import { getAgentTeamRuns } from "./utils/agentTeam.js";
 import { getSessionPromptHistory, mapHistoryMessages } from "./utils/history.js";
@@ -1587,8 +1587,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
             onTab={() => {
               const completed = completeCommand(state.inputValue, selectedCommandHintIndex);
               if (!completed) return undefined;
-              const meta = getCommandMeta(completed);
-              const next = meta?.acceptsArgs ? `${completed} ` : completed;
+              const next = `${completed} `;
               dispatch({
                 type: "SET_INPUT_WITH_KEY",
                 value: next,

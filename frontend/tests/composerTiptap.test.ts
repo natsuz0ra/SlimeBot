@@ -77,3 +77,10 @@ test('transforms bullet list commands cleanly and preserves plain text color', (
     assert.equal(tiptapDocToMarkdown(editor.state.doc), '- Item one')
   })
 })
+
+test('preserves trailing space after Tab-completed slash commands', () => {
+  withEditor('/compact ', (editor) => {
+    assert.equal(tiptapDocToMarkdown(editor.state.doc), '/compact ')
+    assert.equal(editor.state.doc.textContent, '/compact ')
+  })
+})

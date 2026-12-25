@@ -8,6 +8,7 @@ test('slash search activates only for a standalone slash prefix at the caret', (
   assert.equal(slashQuery('/terminal', 1), undefined)
   assert.equal(slashQuery('abc /terminal', 13), undefined)
   assert.equal(slashQuery('/usr/bin', 8), undefined)
+  assert.equal(slashQuery('/compact ', 9), undefined)
   assert.equal(slashQuery('/review details', 15), undefined)
 })
 

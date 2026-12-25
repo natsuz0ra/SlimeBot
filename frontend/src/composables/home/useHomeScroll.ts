@@ -29,6 +29,7 @@ export function useHomeScroll(options: {
   let messagesResizeObserver: ResizeObserver | null = null
   let prependAnchor: { el: HTMLElement; topOffset: number } | null = null
   let prependSettleFrame: number | null = null
+  let sessionBottomSettleFrame: number | null = null
   let olderHistoryBurst: symbol | undefined
   let previousGeometry: ChatScrollGeometry = { top: 0, height: 0, viewport: 0 }
   let scrollInputUntil = 0
@@ -92,6 +93,26 @@ export function useHomeScroll(options: {
       prependSettleFrame = null
     }
     prependAnchor = null
+  }
+
+  function clearSessionBottomSettle() {
+    if (sessionBottomSettleFrame !== null) {
+      cancelAnimationFrame(sessionBottomSettleFrame)
+      sessionBottomSettleFrame = null
+    }
+  }
+
+  // Keep newly mounted / switched sessions pinned across initial layout shifts
+  // (e.g. composer footer height measurement, web fonts, and async media).
+  function scheduleSessionBottomSettle(remainingFrames = 2) {
+    clearSessionBottomSettle()
+    if (remainingFrames <= 0 || !isFollowingLatest() || prependAnchor) return
+    sessionBottomSettleFrame = requestAnimationFrame(() => {
+      sessionBottomSettleFrame = null
+      if (!isFollowingLatest() || prependAnchor) return
+      scrollMessagesToBottom(true)
+      if (remainingFrames > 1) scheduleSessionBottomSettle(remainingFrames - 1)
+    })
   }
 
   function clearProgrammaticJump() {
@@ -161,7 +182,15 @@ export function useHomeScroll(options: {
     })
     messagesResizeObserver.observe(el)
     const content = el.querySelector('.chat-messages-body')
-    if (content) messagesResizeObserver.observe(content)
+    if (content) {
+      // Observe border-box so changes to padding-block-end (--chat-composer-height)
+      // trigger a re-pin when the composer mounts right after startup.
+      try {
+        messagesResizeObserver.observe(content, { box: 'border-box' })
+      } catch {
+        messagesResizeObserver.observe(content)
+      }
+    }
   }
 
   function bindScrollFade(el: HTMLElement | null, onScroll?: () => void) {
@@ -221,6 +250,7 @@ export function useHomeScroll(options: {
 
   async function scrollToMessage(id: string) {
     readingRevision++
+    clearSessionBottomSettle()
     autoStickToBottom.value = false
     await nextTick()
     await waitForAnimationFrame()
@@ -263,6 +293,7 @@ export function useHomeScroll(options: {
     readingRevision++
     olderHistoryBurst = undefined
     clearPrependAnchor()
+    clearSessionBottomSettle()
     clearProgrammaticJump()
     scrollQueued = false
     scrollQueuedForce = false
@@ -409,6 +440,7 @@ export function useHomeScroll(options: {
       if (innerScrollerHandles(target, el, up)) return
       if (up) readingRevision++
       clearPrependAnchor()
+      clearSessionBottomSettle()
       clearProgrammaticJump()
       scrollInputUntil = Math.max(scrollInputUntil, performance.now() + 180)
       if (up && el.scrollTop > 1) autoStickToBottom.value = false
@@ -437,6 +469,7 @@ export function useHomeScroll(options: {
     let scrollbarPointer: number | undefined
     const onPointerDown = (event: PointerEvent) => {
       if (prependAnchor) clearPrependAnchor()
+      clearSessionBottomSettle()
       clearProgrammaticJump()
       if (event.button !== 0 || event.target !== el || el.scrollHeight <= el.clientHeight) return
       const rect = el.getBoundingClientRect()
@@ -488,13 +521,20 @@ export function useHomeScroll(options: {
     messagesResizeObserver?.disconnect()
     messagesResizeObserver = null
     clearPrependAnchor()
+    clearSessionBottomSettle()
     clearProgrammaticJump()
     resetOlderHistoryScroll(el)
     if (el) {
       onCleanup(bindMessageScrollInput(el))
+      const onMediaLoad = () => {
+        if (isFollowingLatest()) scrollMessagesToBottom()
+      }
+      el.addEventListener('load', onMediaLoad, true)
+      onCleanup(() => el.removeEventListener('load', onMediaLoad, true))
       bindScrollFade(el, () => onMessagesScroll(el))
       observeMessagesContentSize(el)
-      queueScrollMessagesToBottom()
+      queueScrollMessagesToBottom(true)
+      scheduleSessionBottomSettle()
       void nextTick(tryFillOlderUntilScrollable)
     }
   }, { flush: 'post' })
@@ -523,10 +563,12 @@ export function useHomeScroll(options: {
       readingRevision++
       cancelQueuedApprovals()
       clearPrependAnchor()
+      clearSessionBottomSettle()
       clearProgrammaticJump()
       autoStickToBottom.value = !store.focusedMessageId && !store.hasNewerHistory
       resetOlderHistoryScroll(messagesRef.value)
       queueScrollMessagesToBottom(true)
+      scheduleSessionBottomSettle()
     },
   )
 
@@ -625,6 +667,7 @@ export function useHomeScroll(options: {
     window.removeEventListener('resize', onWindowResizeForSidebarPageSize)
     olderHistoryBurst = undefined
     clearPrependAnchor()
+    clearSessionBottomSettle()
     clearProgrammaticJump()
     messagesResizeObserver?.disconnect()
     messagesResizeObserver = null

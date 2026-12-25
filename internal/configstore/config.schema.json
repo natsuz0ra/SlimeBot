@@ -141,6 +141,10 @@
           }
         },
         "subagentMaxDepth": { "type": "integer" },
+        "keyboardShortcuts": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
         "messagePlatform": {
           "type": "object",
           "properties": {

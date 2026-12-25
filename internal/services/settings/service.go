@@ -28,6 +28,7 @@ type AppSettings struct {
 	ProxyURL                        string
 	ApprovalMode                    string
 	ApprovalAllowRules              []domain.ApprovalAllowRule
+	KeyboardShortcuts               map[string]string
 	ThinkingLevel                   string
 	SandboxMode                     string
 	SandboxWritableRoots            []string
@@ -57,6 +58,7 @@ type UpdateSettingsInput struct {
 	ProxyURL                        *string
 	ApprovalMode                    *string
 	ApprovalAllowRules              *[]domain.ApprovalAllowRule
+	KeyboardShortcuts               *map[string]string
 	ThinkingLevel                   *string
 	SandboxMode                     *string
 	SandboxWritableRoots            *[]string
@@ -148,6 +150,10 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 	if err != nil {
 		return nil, err
 	}
+	keyboardShortcuts, err := s.getStringMapSetting(ctx, constants.SettingKeyboardShortcuts)
+	if err != nil {
+		return nil, err
+	}
 	thinkingLevel, err := s.store.GetSetting(ctx, constants.SettingThinkingLevel)
 	if err != nil {
 		return nil, err
@@ -232,6 +238,7 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 		ProxyURL:                        proxyURL,
 		ApprovalMode:                    approvalMode,
 		ApprovalAllowRules:              approvalAllowRules,
+		KeyboardShortcuts:               keyboardShortcuts,
 		ThinkingLevel:                   thinkingLevel,
 		SandboxMode:                     sandboxMode,
 		SandboxWritableRoots:            sandboxWritableRoots,
@@ -324,6 +331,11 @@ func (s *SettingsService) Update(ctx context.Context, input UpdateSettingsInput)
 	}
 	if input.ApprovalAllowRules != nil {
 		if err := s.setApprovalAllowRules(ctx, *input.ApprovalAllowRules); err != nil {
+			return err
+		}
+	}
+	if input.KeyboardShortcuts != nil {
+		if err := s.setStringMapSetting(ctx, constants.SettingKeyboardShortcuts, *input.KeyboardShortcuts); err != nil {
 			return err
 		}
 	}
@@ -442,6 +454,45 @@ func isValidSandboxMode(mode string) bool {
 	default:
 		return false
 	}
+}
+
+func (s *SettingsService) getStringMapSetting(ctx context.Context, key string) (map[string]string, error) {
+	raw, err := s.store.GetSetting(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(raw) == "" {
+		return map[string]string{}, nil
+	}
+	var values map[string]string
+	if err := json.Unmarshal([]byte(raw), &values); err != nil {
+		return map[string]string{}, nil
+	}
+	clean := make(map[string]string, len(values))
+	for k, v := range values {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		clean[k] = strings.TrimSpace(v)
+	}
+	return clean, nil
+}
+
+func (s *SettingsService) setStringMapSetting(ctx context.Context, key string, values map[string]string) error {
+	clean := make(map[string]string, len(values))
+	for k, v := range values {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		clean[k] = strings.TrimSpace(v)
+	}
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	return s.store.SetSetting(ctx, key, string(raw))
 }
 
 func (s *SettingsService) getApprovalAllowRules(ctx context.Context) ([]domain.ApprovalAllowRule, error) {

@@ -25,6 +25,7 @@ func (h *HTTPController) GetSettings(c WebContext) {
 		"proxyUrl":                        settings.ProxyURL,
 		"approvalMode":                    settings.ApprovalMode,
 		"approvalAllowRules":              settings.ApprovalAllowRules,
+		"keyboardShortcuts":               settings.KeyboardShortcuts,
 		"thinkingLevel":                   settings.ThinkingLevel,
 		"sandboxMode":                     settings.SandboxMode,
 		"sandboxWritableRoots":            settings.SandboxWritableRoots,
@@ -56,6 +57,7 @@ func (h *HTTPController) UpdateSettings(c WebContext) {
 		ProxyURL                        *string   `json:"proxyUrl"`
 		ApprovalMode                    *string                     `json:"approvalMode"`
 		ApprovalAllowRules              *[]domain.ApprovalAllowRule `json:"approvalAllowRules"`
+		KeyboardShortcuts               *map[string]string          `json:"keyboardShortcuts"`
 		ThinkingLevel                   *string                     `json:"thinkingLevel"`
 		SandboxMode                     *string   `json:"sandboxMode"`
 		SandboxWritableRoots            *[]string `json:"sandboxWritableRoots"`
@@ -85,6 +87,7 @@ func (h *HTTPController) UpdateSettings(c WebContext) {
 		ProxyURL:                        req.ProxyURL,
 		ApprovalMode:                    req.ApprovalMode,
 		ApprovalAllowRules:              req.ApprovalAllowRules,
+		KeyboardShortcuts:               req.KeyboardShortcuts,
 		ThinkingLevel:                   req.ThinkingLevel,
 		SandboxMode:                     req.SandboxMode,
 		SandboxWritableRoots:            req.SandboxWritableRoots,

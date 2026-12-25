@@ -6,6 +6,7 @@ import type { ToolTimelineEntry } from '@/types/chat'
 import ToolExecutionDetailDialog from '@/components/chat/ToolExecutionDetailDialog.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import { getShortcutHelpItems } from '@/utils/shortcuts'
+import { useShortcutSettings } from '@/composables/useShortcutSettings'
 
 const props = defineProps<{
   renameVisible: boolean
@@ -34,7 +35,8 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const shortcutHelpItems = computed(() => getShortcutHelpItems(Boolean(props.isMac), Boolean(props.isDesktop), props.voiceShortcut))
+const { shortcutOverrides } = useShortcutSettings()
+const shortcutHelpItems = computed(() => getShortcutHelpItems(Boolean(props.isMac), Boolean(props.isDesktop), props.voiceShortcut, shortcutOverrides.value))
 
 </script>
 

@@ -9,7 +9,7 @@ export interface ApprovalAllowRule {
 }
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access'
-export type SettingsTabKey = 'basic' | 'voice' | 'llm' | 'mcp' | 'acp' | 'computer' | 'skills' | 'agents' | 'memory' | 'privacy' | 'usage' | 'platform' | 'update' | 'about'
+export type SettingsTabKey = 'basic' | 'shortcuts' | 'voice' | 'llm' | 'mcp' | 'acp' | 'computer' | 'skills' | 'agents' | 'memory' | 'privacy' | 'usage' | 'platform' | 'update' | 'about'
 export type MemoryTarget = 'memory' | 'user'
 
 export interface ProxyTestResult {
@@ -32,6 +32,7 @@ export interface AppSettings {
   proxyUrl?: string
   approvalMode?: ApprovalMode
   approvalAllowRules?: ApprovalAllowRule[]
+  keyboardShortcuts?: Record<string, string>
   thinkingLevel?: ThinkingLevel
   sandboxMode?: SandboxMode
   sandboxWritableRoots?: string[]

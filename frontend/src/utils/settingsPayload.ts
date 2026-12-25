@@ -11,6 +11,7 @@ export type SettingsPayload = {
   proxyUrl?: string
   approvalMode?: ApprovalMode
   approvalAllowRules?: ApprovalAllowRule[]
+  keyboardShortcuts?: Record<string, string>
   thinkingLevel?: ThinkingLevel
   sandboxMode?: SandboxMode
   sandboxWritableRoots?: string[]
@@ -36,6 +37,7 @@ export function normalizeSettingsPayload(data: Partial<SettingsPayload>): AppSet
     proxyUrl: data.proxyUrl || '',
     approvalMode: data.approvalMode || 'standard',
     approvalAllowRules: Array.isArray(data.approvalAllowRules) ? data.approvalAllowRules : [],
+    keyboardShortcuts: data.keyboardShortcuts && typeof data.keyboardShortcuts === 'object' ? { ...data.keyboardShortcuts } : {},
     thinkingLevel: data.thinkingLevel || 'off',
     messagePlatformThinkingLevel: data.messagePlatformThinkingLevel || 'off',
     messagePlatformApprovalMode: data.messagePlatformApprovalMode || 'standard',
@@ -68,6 +70,7 @@ export function buildSettingsPayload(payload: Partial<AppSettings>): Partial<Set
   if (payload.proxyUrl !== undefined) wirePayload.proxyUrl = payload.proxyUrl
   if (payload.approvalMode !== undefined) wirePayload.approvalMode = payload.approvalMode
   if (payload.approvalAllowRules !== undefined) wirePayload.approvalAllowRules = payload.approvalAllowRules
+  if (payload.keyboardShortcuts !== undefined) wirePayload.keyboardShortcuts = payload.keyboardShortcuts
   if (payload.thinkingLevel !== undefined) wirePayload.thinkingLevel = payload.thinkingLevel
   if (payload.sandboxMode !== undefined) wirePayload.sandboxMode = payload.sandboxMode
   if (payload.sandboxWritableRoots !== undefined) wirePayload.sandboxWritableRoots = payload.sandboxWritableRoots

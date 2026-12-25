@@ -32,6 +32,7 @@ var settingFields = map[string]settingField{
 	constants.SettingLanguage:                        {"", "language", settingString},
 	constants.SettingApprovalMode:                    {"", "approvalMode", settingString},
 	constants.SettingApprovalAllowRules:              {"", "approvalAllowRules", settingJSON},
+	constants.SettingKeyboardShortcuts:               {"", "keyboardShortcuts", settingObject},
 	"SUBAGENT_MAX_DEPTH":                             {"", "subagentMaxDepth", settingInt},
 	constants.SettingMessagePlatformDefaultModel:     {"messagePlatform", "defaultModel", settingString},
 	constants.SettingMessagePlatformThinkingLevel:    {"messagePlatform", "thinkingLevel", settingString},

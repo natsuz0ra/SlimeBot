@@ -67,6 +67,7 @@ const (
 
 	SettingApprovalMode       = "approvalMode"
 	SettingApprovalAllowRules = "approvalAllowRules"
+	SettingKeyboardShortcuts  = "keyboardShortcuts"
 	ApprovalModeStandard      = "standard"
 	ApprovalModeAutoReview = "auto_review"
 	ApprovalModeAuto       = "auto"

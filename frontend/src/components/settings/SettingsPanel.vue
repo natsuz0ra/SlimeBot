@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Mic, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
+import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, Keyboard, MessageSquareText, Mic, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
 import CodeMirror from 'vue-codemirror6'
 
 import AppDialog from '@/components/ui/AppDialog.vue'
@@ -11,6 +11,7 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import SettingsBasicTab from '@/components/settings/SettingsBasicTab.vue'
+import SettingsShortcutsTab from '@/components/settings/SettingsShortcutsTab.vue'
 import SettingsVoiceSection from '@/components/settings/SettingsVoiceSection.vue'
 import ProviderPresetDialog from '@/components/settings/ProviderPresetDialog.vue'
 import SettingsLLMTab from '@/components/settings/SettingsLLMTab.vue'
@@ -66,6 +67,7 @@ type SettingsItem = { key: SettingsTabKey; labelKey: string; icon: LucideIcon }
 const settingsGroups: { labelKey: string; items: SettingsItem[] }[] = [
   { labelKey: 'settingsGroupPreferences', items: [
     { key: 'basic', labelKey: 'basicSettings', icon: SlidersHorizontal },
+    { key: 'shortcuts', labelKey: 'shortcutsSettings', icon: Keyboard },
     { key: 'voice', labelKey: 'voiceSetting', icon: Mic },
   ] },
   { labelKey: 'settingsGroupTools', items: [
@@ -613,6 +615,8 @@ watch(tab, (nextTab) => {
           @save-proxy="saveProxy"
           @test-proxy="testProxy"
         />
+
+        <SettingsShortcutsTab v-if="tab === 'shortcuts'" />
 
         <SettingsVoiceSection v-if="tab === 'voice'" :working-directory="workingDirectory" />
 

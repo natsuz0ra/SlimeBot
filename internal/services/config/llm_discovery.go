@@ -158,14 +158,18 @@ func discoverRemoteModelsAttempt(ctx context.Context, cfg llm.ModelRuntimeConfig
 		}
 	case llm.ProviderGemini:
 		models, err := d.geminiModels(ctx, baseURL+"/models")
-		if err == nil {
+		if err == nil && len(models) > 0 {
 			return models, nil
 		}
 		var httpErr *discoveryHTTPError
-		if errors.As(err, &httpErr) && httpErr.status == http.StatusNotFound && strings.HasSuffix(baseURL, "/v1") {
-			return d.geminiModels(ctx, strings.TrimSuffix(baseURL, "/v1")+"/v1beta/models")
+		if strings.HasSuffix(baseURL, "/v1") && (err == nil || (errors.As(err, &httpErr) && httpErr.status == http.StatusNotFound)) {
+			if betaModels, betaErr := d.geminiModels(ctx, strings.TrimSuffix(baseURL, "/v1")+"/v1beta/models"); betaErr == nil && len(betaModels) > 0 {
+				return betaModels, nil
+			} else if err != nil {
+				return nil, betaErr
+			}
 		}
-		return nil, err
+		return models, err
 	default:
 		if target.Azure {
 			deployments := strings.TrimSuffix(baseURL, "/v1") + "/deployments?api-version=2022-12-01"
@@ -248,7 +252,10 @@ func (d modelDiscovery) compatibleModels(ctx context.Context, endpoint string, p
 
 func (d modelDiscovery) geminiModels(ctx context.Context, endpoint string) ([]DiscoveredModel, error) {
 	var models []DiscoveredModel
-	query := url.Values{"pageSize": {"200"}}
+	pageSize := 200
+	nextToken := ""
+	active := d
+	bearerRetried := false
 	for page := 0; page < 10 && len(models) < 2000; page++ {
 		var result struct {
 			Models []struct {
@@ -257,26 +264,93 @@ func (d modelDiscovery) geminiModels(ctx context.Context, endpoint string) ([]Di
 				InputTokenLimit int      `json:"inputTokenLimit"`
 				Methods         []string `json:"supportedGenerationMethods"`
 			} `json:"models"`
+			Data []struct {
+				ID             string          `json:"id"`
+				DisplayName    string          `json:"display_name"`
+				MaxInputTokens json.RawMessage `json:"max_input_tokens"`
+				ContextLength  json.RawMessage `json:"context_length"`
+				ContextWindow  json.RawMessage `json:"context_window"`
+				MaxModelLen    json.RawMessage `json:"max_model_len"`
+				Metadata       json.RawMessage `json:"metadata"`
+			} `json:"data"`
 			NextPageToken string `json:"nextPageToken"`
 		}
-		if err := d.get(ctx, endpoint+"?"+query.Encode(), &result); err != nil {
+		for {
+			query := url.Values{}
+			if pageSize > 0 {
+				query.Set("pageSize", strconv.Itoa(pageSize))
+			}
+			if nextToken != "" {
+				query.Set("pageToken", nextToken)
+			}
+			requestURL := endpoint
+			if len(query) > 0 {
+				requestURL += "?" + query.Encode()
+			}
+			err := active.get(ctx, requestURL, &result)
+			if err == nil {
+				break
+			}
+			var httpErr *discoveryHTTPError
+			if errors.As(err, &httpErr) {
+				if httpErr.status == http.StatusUnauthorized && !bearerRetried && active.headers["X-Goog-Api-Key"] != "" && active.headers["Authorization"] == "" {
+					bearerRetried = true
+					headers := make(map[string]string, len(active.headers))
+					for k, v := range active.headers {
+						if k != "X-Goog-Api-Key" {
+							headers[k] = v
+						}
+					}
+					headers["Authorization"] = "Bearer " + active.headers["X-Goog-Api-Key"]
+					active.headers = headers
+					continue
+				}
+				if (httpErr.status == http.StatusBadRequest || httpErr.status == http.StatusUnprocessableEntity) && pageSize > 0 {
+					lower := strings.ToLower(httpErr.body)
+					if lower == "" || strings.Contains(lower, "page") || strings.Contains(lower, "size") || strings.Contains(lower, "limit") {
+						if pageSize > 100 {
+							pageSize = 100
+						} else {
+							pageSize = 0
+						}
+						continue
+					}
+				}
+			}
 			return nil, err
 		}
-		for _, model := range result.Models {
-			id := strings.TrimPrefix(model.Name, "models/")
-			if id == "" || (model.Methods != nil && !slices.Contains(model.Methods, "generateContent")) {
-				continue
+		if len(result.Models) > 0 {
+			for _, model := range result.Models {
+				id := strings.TrimPrefix(model.Name, "models/")
+				if id == "" || (model.Methods != nil && !slices.Contains(model.Methods, "generateContent")) {
+					continue
+				}
+				name := model.DisplayName
+				if name == "" {
+					name = id
+				}
+				models = append(models, DiscoveredModel{ID: id, Name: name, ContextSize: model.InputTokenLimit})
 			}
-			name := model.DisplayName
-			if name == "" {
-				name = id
+		} else {
+			for _, model := range result.Data {
+				id := strings.TrimSpace(model.ID)
+				if id == "" {
+					continue
+				}
+				name := strings.TrimSpace(model.DisplayName)
+				if name == "" {
+					name = id
+				}
+				var metadata map[string]json.RawMessage
+				_ = json.Unmarshal(model.Metadata, &metadata)
+				size := firstContextSize(model.MaxInputTokens, model.ContextLength, model.ContextWindow, model.MaxModelLen, metadata["context_length"], metadata["context_window"])
+				models = append(models, DiscoveredModel{ID: id, Name: name, ContextSize: size})
 			}
-			models = append(models, DiscoveredModel{ID: id, Name: name, ContextSize: model.InputTokenLimit})
 		}
 		if result.NextPageToken == "" {
 			break
 		}
-		query.Set("pageToken", result.NextPageToken)
+		nextToken = result.NextPageToken
 	}
 	return models, nil
 }

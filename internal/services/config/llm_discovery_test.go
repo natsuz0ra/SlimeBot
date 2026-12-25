@@ -398,3 +398,67 @@ func TestAnthropicDiscoveryFallsBackOnDualAuthRejectionAndUnversionedModelsPath(
 		t.Fatalf("learned auth = %q, want bearer", got)
 	}
 }
+
+func TestGeminiDiscoverySupportsOpenAIListFormatPageSizeFallbackAndBearerRetry(t *testing.T) {
+	t.Run("v1-openai-data-envelope", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/models" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gemini-2.5-pro","display_name":"Gemini 2.5 Pro","context_length":1048576}]}`))
+		}))
+		defer server.Close()
+		repo := repositories.New(repositories.NewSQLiteDBTest(t, "gemini_discovery_v1_data"))
+		svc := NewLLMConfigService(repo)
+		provider, err := svc.CreateProvider(t.Context(), LLMProviderInput{
+			Name:     "Magpie Gemini",
+			Protocol: "gemini",
+			BaseURL:  server.URL + "/v1",
+			APIKey:   "magpie-key",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		models, err := svc.DiscoverModels(t.Context(), provider.ID)
+		if err != nil || len(models) != 1 || models[0].ID != "gemini-2.5-pro" || models[0].ContextSize != 1048576 {
+			t.Fatalf("DiscoverModels = %+v, err=%v", models, err)
+		}
+	})
+
+	t.Run("pagesize-and-bearer-fallback", func(t *testing.T) {
+		var seen []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seen = append(seen, r.URL.RequestURI()+"[goog="+r.Header.Get("X-Goog-Api-Key")+",auth="+r.Header.Get("Authorization")+"]")
+			if r.Header.Get("Authorization") != "Bearer relay-key" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"missing_token"}`))
+				return
+			}
+			if r.URL.Query().Get("pageSize") == "200" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"code":400,"message":"pageSize must be between 1 and 100"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-3-flash-preview","displayName":"Gemini 3 Flash","supportedGenerationMethods":["generateContent"]}]}`))
+		}))
+		defer server.Close()
+		repo := repositories.New(repositories.NewSQLiteDBTest(t, "gemini_discovery_fallback"))
+		svc := NewLLMConfigService(repo)
+		provider, err := svc.CreateProvider(t.Context(), LLMProviderInput{
+			Name:     "Gemini Relay",
+			Protocol: "gemini",
+			BaseURL:  server.URL,
+			APIKey:   "relay-key",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		models, err := svc.DiscoverModels(t.Context(), provider.ID)
+		if err != nil || len(models) != 1 || models[0].ID != "gemini-3-flash-preview" {
+			t.Fatalf("DiscoverModels = %+v, err=%v, seen=%v", models, err, seen)
+		}
+	})
+}

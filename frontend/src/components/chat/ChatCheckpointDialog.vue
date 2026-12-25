@@ -3,7 +3,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isAxiosError } from 'axios'
 import { mdiAlertCircleOutline, mdiHistory, mdiRefresh, mdiRestore, mdiUndoVariant } from '@mdi/js'
-import { checkpointAPI, type Checkpoint, type CheckpointDetail, type CheckpointDiff, type CheckpointRollbackMode } from '@/api/checkpoints'
+import { checkpointAPI, type Checkpoint, type CheckpointDetail, type CheckpointDiff, type CheckpointRollbackMode, type SessionFileChange } from '@/api/checkpoints'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
@@ -21,6 +21,14 @@ const emit = defineEmits<{ close: []; restored: [] }>()
 const { t, locale } = useI18n()
 const dateFormatter = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }))
 const checkpoints = ref<Checkpoint[]>([])
+const viewMode = ref<'session' | 'history'>('session')
+const sessionFiles = ref<SessionFileChange[]>([])
+const sessionSelectedPath = ref('')
+const sessionDiff = ref<CheckpointDiff>()
+const sessionLoading = ref(false)
+const sessionDiffLoading = ref(false)
+const sessionError = ref('')
+const sessionDiffError = ref('')
 const selectedId = ref('')
 const detail = ref<CheckpointDetail>()
 const selectedPath = ref('')
@@ -34,13 +42,20 @@ const diffError = ref('')
 const rollbackError = ref('')
 const rollbackDone = ref(false)
 const rollingBack = ref(false)
-const confirmation = ref<{ id: string; mode: CheckpointRollbackMode; latestId?: string }>()
+const confirmation = ref<{
+  id?: string
+  mode: CheckpointRollbackMode | 'session_file'
+  latestId?: string
+  filePath?: string
+}>()
 const undoButton = ref<HTMLButtonElement>()
 const restoreButton = ref<HTMLButtonElement>()
 const refreshButton = ref<HTMLButtonElement>()
 const cancelButton = ref<HTMLButtonElement>()
 
 let listRequest: AbortController | undefined
+let sessionListRequest: AbortController | undefined
+let sessionDiffRequest: AbortController | undefined
 let detailRequest: AbortController | undefined
 let diffRequest: AbortController | undefined
 let pollTimer: number | undefined
@@ -55,15 +70,73 @@ const actionsReady = computed(() => !!selected.value && !selected.value.unavaila
 const canUndo = computed(() => actionsReady.value && (selected.value?.fileCount ?? 0) > 0)
 const canRestore = computed(() => actionsReady.value && !restoreGap.value && canRestoreChanges.value)
 const isUndo = computed(() => confirmation.value?.mode === 'undo')
+const isSessionFileRevert = computed(() => confirmation.value?.mode === 'session_file')
 const undoLabel = computed(() => t(selected.value?.kind === 'turn' ? 'checkpoints.undo' : 'checkpoints.undoOperation'))
 const confirmationChanged = computed(() => {
   const target = confirmation.value
-  return !!target && (target.id !== selectedId.value || (target.mode === 'restore' && target.latestId !== checkpoints.value[0]?.id))
+  if (!target || target.mode === 'session_file') return false
+  return target.id !== selectedId.value || (target.mode === 'restore' && target.latestId !== checkpoints.value[0]?.id)
 })
-const canConfirm = computed(() => !confirmationChanged.value && (isUndo.value ? canUndo.value : canRestore.value))
-const limitedConfirmation = computed(() => selected.value?.limited || (!isUndo.value && newerCheckpoints.value.some(({ limited }) => limited)))
+const canConfirm = computed(() => {
+  if (!confirmation.value || props.workspaceRunning || rollingBack.value) return false
+  if (isSessionFileRevert.value) return Boolean(confirmation.value.filePath)
+  return !confirmationChanged.value && (isUndo.value ? canUndo.value : canRestore.value)
+})
+const limitedConfirmation = computed(() => !isSessionFileRevert.value && (selected.value?.limited || (!isUndo.value && newerCheckpoints.value.some(({ limited }) => limited))))
 const checkpointIcons = { turn: mdiHistory, undo: mdiUndoVariant, restore: mdiRestore }
 const fileMarks = { added: '+', modified: '±', deleted: '−' }
+
+async function loadSessionFileDiff(path: string) {
+  sessionDiffRequest?.abort()
+  sessionDiff.value = undefined
+  sessionDiffError.value = ''
+  sessionSelectedPath.value = path
+  const request = new AbortController()
+  sessionDiffRequest = request
+  sessionDiffLoading.value = true
+  try {
+    const result = await checkpointAPI.sessionFileDiff(props.sessionId, path, request.signal)
+    if (!request.signal.aborted) sessionDiff.value = result
+  } catch (error) {
+    if (!request.signal.aborted) sessionDiffError.value = requestError(error, 'checkpoints.diffError')
+  } finally {
+    if (!request.signal.aborted) sessionDiffLoading.value = false
+  }
+}
+
+async function refreshSessionSummary(showLoading = true) {
+  if (!props.visible) return
+  sessionListRequest?.abort()
+  const request = new AbortController()
+  sessionListRequest = request
+  if (showLoading) {
+    sessionLoading.value = true
+    sessionError.value = ''
+  }
+  try {
+    const result = await checkpointAPI.sessionSummary(props.sessionId, request.signal)
+    if (request.signal.aborted) return
+    sessionFiles.value = result.files ?? []
+    sessionError.value = ''
+    const nextPath = sessionFiles.value.some(f => f.path === sessionSelectedPath.value)
+      ? sessionSelectedPath.value
+      : (sessionFiles.value[0]?.path ?? '')
+    if (nextPath) void loadSessionFileDiff(nextPath)
+    else {
+      sessionSelectedPath.value = ''
+      sessionDiff.value = undefined
+    }
+  } catch (error) {
+    if (!request.signal.aborted && (showLoading || !sessionFiles.value.length)) {
+      sessionError.value = requestError(error, 'checkpoints.listError')
+    }
+  } finally {
+    if (!request.signal.aborted) {
+      sessionLoading.value = false
+      sessionListRequest = undefined
+    }
+  }
+}
 
 function displayDate(value: string) {
   const date = new Date(value)
@@ -152,10 +225,18 @@ async function refreshHistory(showLoading = true, recovery?: { id: string; mode:
   }
 }
 
-async function openConfirmation(mode: CheckpointRollbackMode) {
+async function openConfirmation(mode: CheckpointRollbackMode, filePath?: string) {
   if (!selected.value || !(mode === 'undo' ? canUndo.value : canRestore.value)) return
   rollbackError.value = ''
-  confirmation.value = { id: selected.value.id, mode, latestId: checkpoints.value[0]?.id }
+  confirmation.value = { id: selected.value.id, mode, latestId: checkpoints.value[0]?.id, filePath }
+  await nextTick()
+  cancelButton.value?.focus()
+}
+
+async function openSessionFileRevertConfirmation(filePath: string) {
+  if (!filePath || props.workspaceRunning || rollingBack.value) return
+  rollbackError.value = ''
+  confirmation.value = { mode: 'session_file', filePath }
   await nextTick()
   cancelButton.value?.focus()
 }
@@ -165,7 +246,7 @@ async function closeConfirmation() {
   const mode = confirmation.value?.mode
   confirmation.value = undefined
   await nextTick()
-  const button = mode === 'undo' ? undoButton.value : restoreButton.value
+  const button = mode === 'undo' ? undoButton.value : mode === 'restore' ? restoreButton.value : refreshButton.value
   if (button && !button.disabled) button.focus()
   else refreshButton.value?.focus()
 }
@@ -179,19 +260,27 @@ async function rollback() {
   rollbackDone.value = false
   rollingBack.value = true
   try {
-    await checkpointAPI.rollback(props.sessionId, target.id, target.mode)
+    if (target.mode === 'session_file' && target.filePath) {
+      await checkpointAPI.rollbackSessionFile(props.sessionId, target.filePath)
+    } else if (target.id && (target.mode === 'undo' || target.mode === 'restore')) {
+      await checkpointAPI.rollback(props.sessionId, target.id, target.mode, target.filePath ? [target.filePath] : undefined)
+    }
     emit('restored')
     if (generation !== viewGeneration) return
     rollbackDone.value = true
     confirmation.value = undefined
-    void refreshHistory(true, { ...target, previousLatest })
+    void refreshHistory(true, target.id && target.mode !== 'session_file' ? { id: target.id, mode: target.mode, previousLatest } : undefined)
+    void refreshSessionSummary(true)
     await nextTick()
     refreshButton.value?.focus()
   } catch (error) {
     if (generation !== viewGeneration) return
     const conflict = isAxiosError(error) && error.response?.status === 409
     rollbackError.value = requestError(error, conflict ? 'checkpoints.rollbackConflict' : 'checkpoints.rollbackError')
-    if (conflict) void refreshHistory()
+    if (conflict) {
+      void refreshHistory()
+      void refreshSessionSummary()
+    }
   } finally {
     if (generation === viewGeneration) rollingBack.value = false
   }
@@ -201,6 +290,10 @@ function clearRequests() {
   viewGeneration++
   listRequest?.abort()
   listRequest = undefined
+  sessionListRequest?.abort()
+  sessionListRequest = undefined
+  sessionDiffRequest?.abort()
+  sessionDiffRequest = undefined
   detailRequest?.abort()
   diffRequest?.abort()
   window.clearInterval(pollTimer)
@@ -209,6 +302,11 @@ function clearRequests() {
 watch(() => props.visible, (visible) => {
   clearRequests()
   checkpoints.value = []
+  sessionFiles.value = []
+  sessionSelectedPath.value = ''
+  sessionDiff.value = undefined
+  sessionError.value = ''
+  sessionDiffError.value = ''
   void selectCheckpoint()
   listError.value = ''
   listLoading.value = false
@@ -218,13 +316,20 @@ watch(() => props.visible, (visible) => {
   confirmation.value = undefined
   if (!visible) return
   void refreshHistory()
+  void refreshSessionSummary()
   pollTimer = window.setInterval(() => {
-    if (!rollingBack.value) void refreshHistory(false)
+    if (!rollingBack.value) {
+      void refreshHistory(false)
+      void refreshSessionSummary(false)
+    }
   }, 5000)
 }, { immediate: true })
 
 watch([() => props.turnRunning, () => props.workspaceRunning], ([turn, workspace], [previousTurn, previousWorkspace]) => {
-  if ((previousTurn && !turn) || (previousWorkspace && !workspace)) void refreshHistory(false)
+  if ((previousTurn && !turn) || (previousWorkspace && !workspace)) {
+    void refreshHistory(false)
+    void refreshSessionSummary(false)
+  }
 })
 
 onUnmounted(clearRequests)
@@ -239,7 +344,7 @@ function onClose() {
 <template>
   <AppDialog
     :visible="visible"
-    :title="confirmation ? t(isUndo ? 'checkpoints.confirmUndo' : 'checkpoints.confirmRestore') : t('checkpoints.title')"
+    :title="confirmation ? t(isSessionFileRevert || confirmation.filePath ? 'checkpoints.confirmRevertFile' : (isUndo ? 'checkpoints.confirmUndo' : 'checkpoints.confirmRestore')) : t('checkpoints.title')"
     width="880px"
     hide-footer
     :show-close="!rollingBack"
@@ -251,8 +356,14 @@ function onClose() {
       <div class="confirm-content">
         <span class="confirm-icon"><MdiIcon :path="mdiAlertCircleOutline" :size="22" /></span>
         <div class="min-w-0 space-y-2">
-          <p class="confirm-description">{{ t(isUndo ? 'checkpoints.undoHint' : 'checkpoints.restoreHint') }}</p>
-          <p v-if="selected && !confirmationChanged" class="text-xs">
+          <p class="confirm-description">
+            {{ isSessionFileRevert
+              ? t('checkpoints.revertFileHint', { path: confirmation.filePath })
+              : confirmation.filePath
+                ? t('checkpoints.undoFileHint', { path: confirmation.filePath })
+                : t(isUndo ? 'checkpoints.undoHint' : 'checkpoints.restoreHint') }}
+          </p>
+          <p v-if="!isSessionFileRevert && selected && !confirmationChanged" class="text-xs">
             {{ t(`checkpoints.kind.${selected.kind}`) }}
             <time class="ml-1" :datetime="selected.createdAt">{{ displayDate(selected.createdAt) }}</time>
           </p>
@@ -270,24 +381,34 @@ function onClose() {
         <button ref="cancelButton" type="button" class="checkpoint-button" :disabled="rollingBack" @click="closeConfirmation">{{ t('cancel') }}</button>
         <button type="button" class="checkpoint-button button-danger" :disabled="!canConfirm" @click="rollback">
           <LoadingSpinner v-if="rollingBack" size-class="size-3.5" tone="current" aria-hidden="true" />
-          {{ isUndo ? undoLabel : t('checkpoints.restore') }}
+          {{ isSessionFileRevert ? t('checkpoints.revertFile') : confirmation.filePath ? t('checkpoints.undoFile') : (isUndo ? undoLabel : t('checkpoints.restore')) }}
         </button>
       </div>
     </section>
 
     <section v-else class="checkpoint-browser">
       <div class="checkpoint-toolbar">
+        <div class="checkpoint-mode-tabs" role="tablist">
+          <button type="button" role="tab" :aria-selected="viewMode === 'session'" :class="{ active: viewMode === 'session' }" @click="viewMode = 'session'">
+            {{ t('checkpoints.modeSession') }}
+            <span v-if="sessionFiles.length" class="checkpoint-tab-count">{{ sessionFiles.length }}</span>
+          </button>
+          <button type="button" role="tab" :aria-selected="viewMode === 'history'" :class="{ active: viewMode === 'history' }" @click="viewMode = 'history'">
+            {{ t('checkpoints.modeHistory') }}
+            <span v-if="checkpoints.length" class="checkpoint-tab-count">{{ checkpoints.length }}</span>
+          </button>
+        </div>
         <code class="checkpoint-path" v-tooltip.truncate="workingDirectory">{{ workingDirectory }}</code>
         <button
           ref="refreshButton"
           type="button"
           class="checkpoint-icon-button"
           :aria-label="t('checkpoints.refresh')"
-          :aria-disabled="listLoading"
+          :aria-disabled="listLoading || sessionLoading"
           v-tooltip="t('checkpoints.refresh')"
-          @click="!listLoading && refreshHistory()"
+          @click="!(listLoading || sessionLoading) && (refreshHistory(), refreshSessionSummary())"
         >
-          <LoadingSpinner v-if="listLoading" size-class="size-4" aria-hidden="true" />
+          <LoadingSpinner v-if="listLoading || sessionLoading" size-class="size-4" aria-hidden="true" />
           <MdiIcon v-else :path="mdiRefresh" :size="18" />
         </button>
       </div>
@@ -295,6 +416,73 @@ function onClose() {
         <span class="running-dot" aria-hidden="true" />{{ t('checkpoints.running') }}
       </p>
       <p v-if="rollbackDone" class="status-message status-success" role="status">{{ t('checkpoints.rollbackDone') }}</p>
+
+      <template v-if="viewMode === 'session'">
+        <div v-if="sessionError" class="checkpoint-error status-message" role="alert">
+          <span>{{ sessionError }}</span>
+          <button type="button" class="checkpoint-button button-text" @click="refreshSessionSummary()">{{ t('checkpoints.retry') }}</button>
+        </div>
+        <div v-if="!sessionFiles.length" class="browser-empty">
+          <p v-if="sessionLoading" role="status">{{ t('checkpoints.loadingFiles') }}</p>
+          <template v-else-if="!sessionError">
+            <MdiIcon :path="mdiHistory" :size="26" />
+            <p class="empty-title">{{ t('checkpoints.sessionSummaryEmpty') }}</p>
+            <p>{{ t('checkpoints.sessionSummaryEmptyHint') }}</p>
+          </template>
+        </div>
+        <div v-else class="checkpoint-layout">
+          <section class="history-panel" :aria-label="t('checkpoints.files')">
+            <h3 class="section-title">{{ t('checkpoints.files') }}</h3>
+            <ul class="file-list file-list--tall sb-scrollbar">
+              <li v-for="file in sessionFiles" :key="file.path">
+                <button
+                  type="button"
+                  class="file-button"
+                  :aria-pressed="file.path === sessionSelectedPath"
+                  v-tooltip.truncate="file.path"
+                  @click="file.path !== sessionSelectedPath && loadSessionFileDiff(file.path)"
+                >
+                  <span class="file-change" :class="`file-change-${file.kind}`" aria-hidden="true">{{ fileMarks[file.kind] }}</span>
+                  <code class="file-path">{{ file.path }}</code>
+                  <span class="file-kind">{{ file.editCount > 1 ? t('checkpoints.editCount', { count: file.editCount }) : t(`checkpoints.change.${file.kind}`) }}</span>
+                </button>
+              </li>
+            </ul>
+          </section>
+          <section class="detail-panel" :aria-label="t('checkpoints.diff')">
+            <div class="diff-header">
+              <div class="flex min-w-0 items-center gap-2">
+                <h4 class="section-title">{{ t('checkpoints.diff') }}</h4>
+                <code v-if="sessionSelectedPath" class="checkpoint-path" v-tooltip.truncate="sessionSelectedPath">{{ sessionSelectedPath }}</code>
+              </div>
+              <button
+                v-if="sessionSelectedPath"
+                type="button"
+                class="checkpoint-button checkpoint-button--compact"
+                :disabled="workspaceRunning || rollingBack"
+                @click="openSessionFileRevertConfirmation(sessionSelectedPath)"
+              >
+                <MdiIcon :path="mdiUndoVariant" :size="14" />{{ t('checkpoints.revertFile') }}
+              </button>
+            </div>
+            <p v-if="sessionDiffLoading" class="files-state" role="status">{{ t('checkpoints.loadingDiff') }}</p>
+            <div v-else-if="sessionDiffError" class="checkpoint-error status-message" role="alert">
+              <span>{{ sessionDiffError }}</span>
+              <button type="button" class="checkpoint-button button-text" @click="loadSessionFileDiff(sessionSelectedPath)">{{ t('checkpoints.retry') }}</button>
+            </div>
+            <template v-else-if="sessionDiff">
+              <p v-if="sessionDiff.truncated" class="checkpoint-warning status-message mb-2">
+                {{ t(sessionDiff.diff ? 'checkpoints.truncated' : 'checkpoints.diffTooLarge') }}
+              </p>
+              <p v-if="sessionDiff.binary" class="files-state">{{ t('checkpoints.binary') }}</p>
+              <CheckpointDiffView v-else-if="sessionDiff.diff" :key="`sess:${sessionSelectedPath}`" :diff="sessionDiff.diff" />
+              <p v-else-if="!sessionDiff.truncated" class="files-state">{{ t('checkpoints.emptyDiff') }}</p>
+            </template>
+          </section>
+        </div>
+      </template>
+
+      <template v-else>
       <div v-if="listError" class="checkpoint-error status-message" role="alert">
         <span>{{ listError }}</span>
         <button type="button" class="checkpoint-button button-text" @click="refreshHistory()">{{ t('checkpoints.retry') }}</button>
@@ -358,8 +546,18 @@ function onClose() {
                 </li>
               </ul>
               <div class="diff-header">
-                <h4 class="section-title">{{ t('checkpoints.diff') }}</h4>
-                <code v-if="selectedPath" class="checkpoint-path" v-tooltip.truncate="selectedPath">{{ selectedPath }}</code>
+                <div class="flex min-w-0 items-center gap-2">
+                  <h4 class="section-title">{{ t('checkpoints.diff') }}</h4>
+                  <code v-if="selectedPath" class="checkpoint-path" v-tooltip.truncate="selectedPath">{{ selectedPath }}</code>
+                </div>
+                <button
+                  v-if="selectedPath && canUndo"
+                  type="button"
+                  class="checkpoint-button checkpoint-button--compact"
+                  @click="openConfirmation('undo', selectedPath)"
+                >
+                  <MdiIcon :path="mdiUndoVariant" :size="14" />{{ t('checkpoints.undoFile') }}
+                </button>
               </div>
               <p v-if="diffLoading" class="files-state" role="status">{{ t('checkpoints.loadingDiff') }}</p>
               <div v-else-if="diffError" class="checkpoint-error status-message" role="alert">
@@ -391,6 +589,7 @@ function onClose() {
           </button>
         </div>
       </div>
+      </template>
     </section>
   </AppDialog>
 </template>
@@ -412,6 +611,57 @@ function onClose() {
 }
 
 .checkpoint-toolbar { margin-bottom: 0.75rem; }
+
+.checkpoint-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  flex-shrink: 0;
+}
+
+.checkpoint-mode-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.checkpoint-mode-tabs button.active {
+  background: var(--bg-main);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.checkpoint-tab-count {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.checkpoint-button--compact {
+  min-height: 26px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.file-list--tall {
+  max-height: min(46vh, 380px);
+}
 
 .checkpoint-path,
 .file-path {

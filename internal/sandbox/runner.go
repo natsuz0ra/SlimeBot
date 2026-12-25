@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	sbruntime "slimebot/internal/runtime"
@@ -72,20 +73,45 @@ func RunCommand(ctx context.Context, policy *Policy, req CommandRequest) (Comman
 }
 
 type cappedOutput struct {
+	mu        sync.Mutex
 	buffer    bytes.Buffer
 	limit     int
 	truncated bool
 }
 
-func (b *cappedOutput) Len() int       { return b.buffer.Len() }
-func (b *cappedOutput) Bytes() []byte  { return b.buffer.Bytes() }
-func (b *cappedOutput) String() string { return b.buffer.String() }
+func (b *cappedOutput) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Len()
+}
+
+func (b *cappedOutput) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]byte, b.buffer.Len())
+	copy(out, b.buffer.Bytes())
+	return out
+}
+
+func (b *cappedOutput) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
+}
+
+func (b *cappedOutput) Truncated() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.truncated
+}
 
 func (b *cappedOutput) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	n := len(p)
 	keep := n
 	if b.limit > 0 {
-		keep = min(keep, max(0, b.limit-b.Len()))
+		keep = min(keep, max(0, b.limit-b.buffer.Len()))
 	}
 	_, _ = b.buffer.Write(p[:keep])
 	if keep < n {
@@ -102,6 +128,7 @@ func runHostCommand(ctx context.Context, commandName string, commandArgs []strin
 	}
 	cmd := commandContext(ctx, commandName, commandArgs...)
 	sbruntime.HideConsoleWindow(cmd)
+	configureCommandTermination(cmd)
 	cmd.Dir = dir
 	if len(env) > 0 {
 		cmd.Env = env
@@ -122,10 +149,14 @@ func runHostCommand(ctx context.Context, commandName string, commandArgs []strin
 		ExitCode:   0,
 		TimedOut:   ctx.Err() == context.DeadlineExceeded,
 		DurationMs: time.Since(start).Milliseconds(),
-		Truncated:  stdout.truncated || stderr.truncated,
+		Truncated:  stdout.Truncated() || stderr.Truncated(),
 	}
 	if result.TimedOut {
 		result.ExitCode = -1
+		return result, nil
+	}
+	if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil && cmd.ProcessState != nil {
+		result.ExitCode = cmd.ProcessState.ExitCode()
 		return result, nil
 	}
 	if err != nil {

@@ -3,11 +3,15 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildSeatbeltNetworkOnlyProfileRejectsNetworkWithoutFileRestrictions(t *testing.T) {
@@ -141,5 +145,78 @@ func TestRunCommandWindowsHostFallback(t *testing.T) {
 				t.Fatalf("host execution failed: %+v, %v", result, err)
 			}
 		})
+	}
+}
+
+func TestRunCommandCancelKillsChildProcessGroup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix process-group test")
+	}
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "should-not-exist")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		cancel()
+	}()
+
+	start := time.Now()
+	result, err := RunCommand(ctx, nil, CommandRequest{
+		CommandName: "sh",
+		CommandArgs: []string{"-c", "sleep 0.6 && touch " + marker},
+		Dir:         dir,
+		Timeout:     5 * time.Second,
+	})
+	elapsed := time.Since(start)
+	if err == nil && result.ExitCode == 0 {
+		t.Fatalf("expected canceled command to fail or return non-zero exit code, got %+v (elapsed=%v)", result, elapsed)
+	}
+	if elapsed >= 550*time.Millisecond {
+		t.Fatalf("canceled command took too long to terminate child process group: %v", elapsed)
+	}
+	// Wait past the original sleep duration to verify the child did not keep running.
+	time.Sleep(700 * time.Millisecond)
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("child process continued executing after cancel and created %s", marker)
+	}
+}
+
+func TestRunCommandDoesNotHangOnInheritedPipeAfterExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix pipe-inheritance test")
+	}
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child.pid")
+	defer func() {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); convErr == nil && pid > 0 {
+				if proc, findErr := os.FindProcess(pid); findErr == nil {
+					_ = proc.Kill()
+				}
+			}
+		}
+	}()
+
+	start := time.Now()
+	result, err := RunCommand(context.Background(), nil, CommandRequest{
+		CommandName: "sh",
+		CommandArgs: []string{"-c", "sleep 15 & echo $! > " + pidFile + "; echo done"},
+		Dir:         dir,
+		Timeout:     10 * time.Second,
+	})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("expected clean completion after WaitDelay, got err=%v (elapsed=%v)", err, elapsed)
+	}
+	if result.ExitCode != 0 {
+		t.Fatalf("exit_code = %d, want 0", result.ExitCode)
+	}
+	if !strings.Contains(string(result.Stdout), "done") {
+		t.Fatalf("stdout = %q, want to contain done", string(result.Stdout))
+	}
+	if elapsed >= 5*time.Second {
+		t.Fatalf("command hung waiting for leaked pipe descriptor: %v", elapsed)
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -751,5 +753,175 @@ func TestBackgroundUnconsumedWakeRequeuesOnTurnError(t *testing.T) {
 	}
 	if len(p.messages) == 0 || p.messages[len(p.messages)-1].Role != "tool" || !strings.Contains(p.messages[len(p.messages)-1].Content, "all tests passed") {
 		t.Fatalf("requeued completion output missing: %+v", p.messages)
+	}
+}
+
+func TestStopBackgroundTaskPreventsWaitingWakeExecution(t *testing.T) {
+	p := &backgroundCaptureProvider{}
+	s, sid, model, ctx, end, delivered := backgroundFixture(t, p)
+	queueSyntheticBackground(t, s, sid, model, ctx)
+
+	taskID := "source-turn:proc-1"
+	// Wait briefly so b.work pops the wake and blocks on source.done / delivered.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		b := s.backgrounds()
+		b.mu.Lock()
+		active := b.activeTaskID[sid]
+		b.mu.Unlock()
+		if active == taskID {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	stopped, err := s.StopBackgroundTask(context.Background(), taskID)
+	if err != nil || stopped.Status != domain.BackgroundStatusStopped {
+		t.Fatalf("StopBackgroundTask = %+v, err=%v", stopped, err)
+	}
+	end()
+	close(delivered)
+	waitBackgroundWorkers(t, s)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.count != 0 {
+		t.Fatalf("stopped background task still executed continuation (%d provider calls)", p.count)
+	}
+	stored, err := s.GetBackgroundTask(context.Background(), taskID)
+	if err != nil || stored.Status != domain.BackgroundStatusStopped {
+		t.Fatalf("persisted status = %+v, err=%v", stored, err)
+	}
+}
+
+func TestStopBackgroundTaskPurgesActiveTurnInbox(t *testing.T) {
+	p := &backgroundCaptureProvider{}
+	s, sid, model, ctx, end, delivered := backgroundFixture(t, p)
+	inbox := ctx.Value(turnInboxKey{}).(*turnInbox)
+	inbox.open()
+	queueSyntheticBackground(t, s, sid, model, ctx)
+
+	taskID := "source-turn:proc-1"
+	stopped, err := s.StopBackgroundTask(context.Background(), taskID)
+	if err != nil || stopped.Status != domain.BackgroundStatusStopped {
+		t.Fatalf("StopBackgroundTask = %+v, err=%v", stopped, err)
+	}
+	_, wakes := inbox.drainTurnInputs(true)
+	if len(wakes) != 0 {
+		t.Fatalf("expected stopped task to be removed from turnInbox, got %d wakes", len(wakes))
+	}
+	end()
+	close(delivered)
+	waitBackgroundWorkers(t, s)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.count != 0 {
+		t.Fatalf("stopped task in turnInbox still executed (%d provider calls)", p.count)
+	}
+}
+
+func TestStopBackgroundTaskBlocksLateCompletionAndResurrection(t *testing.T) {
+	p := &backgroundCaptureProvider{}
+	s, sid, modelID, ctx, end, delivered := backgroundFixture(t, p)
+	session, err := s.store.GetSessionByID(ctx, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := s.ResolveModelRuntimeConfig(ctx, modelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer := s.backgroundObserver(ctx, &chatTurnState{session: session, modelConfig: model}, "", constants.ApprovalModeStandard, false)
+	event := tools.ProcessCompletion{ID: "proc-late", Command: "sleep 60", Status: "running", Output: "done", AutoWake: true}
+	observer.Started(event)
+
+	taskID := "source-turn:proc-late"
+	if _, err := s.StopBackgroundTask(context.Background(), taskID); err != nil {
+		t.Fatalf("StopBackgroundTask failed: %v", err)
+	}
+	// Simulate late completion racing in after user clicked Stop.
+	event.Status = "completed"
+	observer.Completed(event)
+	end()
+	close(delivered)
+	waitBackgroundWorkers(t, s)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.count != 0 {
+		t.Fatalf("late completion after StopBackgroundTask still executed (%d calls)", p.count)
+	}
+	stored, err := s.GetBackgroundTask(context.Background(), taskID)
+	if err != nil || stored.Status != domain.BackgroundStatusStopped {
+		t.Fatalf("persisted status = %+v, err=%v", stored, err)
+	}
+	b := s.backgrounds()
+	b.mu.Lock()
+	remaining := len(b.tasks[sid])
+	b.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("stopped task resurrected in active map: %d", remaining)
+	}
+}
+
+func TestStopBackgroundTaskKillsRunningExecProcessGroup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix process-group integration test")
+	}
+	p := &backgroundCaptureProvider{}
+	s, sid, modelID, ctx, end, delivered := backgroundFixture(t, p)
+	if err := s.settingsStore.SetSetting(context.Background(), constants.SettingSandboxMode, "danger-full-access"); err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.store.GetSessionByID(ctx, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := s.ResolveModelRuntimeConfig(ctx, modelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "executed")
+	execTool, ok := tools.Get(constants.ExecToolName)
+	if !ok {
+		t.Fatal("exec tool unavailable")
+	}
+	runCtx := tools.WithProcessManager(ctx, s.agent.getSessionProcessManager(sid))
+	runCtx = tools.WithBackgroundObserver(runCtx, s.backgroundObserver(ctx, &chatTurnState{session: session, modelConfig: model}, "", constants.ApprovalModeAuto, false))
+	result, err := execTool.Execute(runCtx, "run", map[string]any{
+		"command":           "sleep 0.6 && touch " + marker,
+		"shell":             "sh",
+		"working_directory": dir,
+		"timeout_ms":        "5000",
+		"background":        true,
+		"description":       "test stop kills child process",
+	})
+	if err != nil || result == nil || result.Error != "" {
+		t.Fatalf("exec failed: %+v, err=%v", result, err)
+	}
+	var payload struct {
+		ProcessID string `json:"process_id"`
+	}
+	if err := json.Unmarshal([]byte(result.Output), &payload); err != nil || payload.ProcessID == "" {
+		t.Fatalf("unexpected exec output: %q (%v)", result.Output, err)
+	}
+	taskID := "source-turn:" + payload.ProcessID
+	if _, err := s.StopBackgroundTask(context.Background(), taskID); err != nil {
+		t.Fatalf("StopBackgroundTask failed: %v", err)
+	}
+	end()
+	close(delivered)
+	time.Sleep(800 * time.Millisecond)
+	waitBackgroundWorkers(t, s)
+
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("background child process kept executing after StopBackgroundTask and created %s", marker)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.count != 0 {
+		t.Fatalf("stopped exec task still triggered continuation (%d calls)", p.count)
 	}
 }

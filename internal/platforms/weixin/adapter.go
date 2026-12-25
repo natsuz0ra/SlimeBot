@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,13 +32,40 @@ type adapter struct {
 type result struct {
 	Ret     int
 	Errcode int
+	Errmsg  string
+	Msg     string
 }
 
 func (r result) ok() bool { return r.Ret == 0 && r.Errcode == 0 }
 
+func (r result) errText() string {
+	if s := strings.TrimSpace(r.Errmsg); s != "" {
+		return strings.ToLower(s)
+	}
+	return strings.ToLower(strings.TrimSpace(r.Msg))
+}
+
+func (r result) isStaleSession() bool {
+	if r.Ret == -14 || r.Errcode == -14 {
+		return true
+	}
+	if r.Ret == -2 || r.Errcode == -2 {
+		switch r.errText() {
+		case "", "unknown error", "prepare failed":
+			return true
+		}
+	}
+	return false
+}
+
+func (r result) isRateLimit() bool {
+	return (r.Ret == -2 || r.Errcode == -2) && !r.isStaleSession()
+}
+
 type item struct {
-	Type int
-	Text struct{ Text string } `json:"text_item"`
+	Type  int
+	Text  struct{ Text string } `json:"text_item"`
+	Voice struct{ Text string } `json:"voice_item"`
 }
 
 type update struct {
@@ -109,12 +137,23 @@ func (a *adapter) poll(ctx context.Context) {
 		}
 		request, cancel := context.WithTimeout(ctx, timeout)
 		err := a.post(request, "getupdates", map[string]any{"get_updates_buf": a.cursor}, &updates)
+		requestTimedOut := errors.Is(request.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 		cancel()
+		if requestTimedOut && err != nil {
+			// A normal long-poll timeout without new updates is not a disconnect.
+			a.Connected(nil)
+			backoff.Reset()
+			continue
+		}
 		if err != nil || !updates.ok() {
 			if ctx.Err() != nil {
 				return
 			}
-			a.Connected(platforms.PublicConnectionError("WeChat iLink polling failed. Retrying."))
+			if err == nil && (updates.Ret == -14 || updates.Errcode == -14) {
+				a.Connected(platforms.PublicConnectionError("WeChat iLink session expired. Re-scan the QR code to reconnect."))
+			} else {
+				a.Connected(platforms.PublicConnectionError("WeChat iLink polling failed. Retrying."))
+			}
 			if !backoff.Wait(ctx) {
 				return
 			}
@@ -143,8 +182,15 @@ func (a *adapter) inbound(m update) {
 	}
 	var parts []string
 	for _, i := range m.Items {
-		if i.Type == 1 && strings.TrimSpace(i.Text.Text) != "" {
-			parts = append(parts, i.Text.Text)
+		switch i.Type {
+		case 1:
+			if strings.TrimSpace(i.Text.Text) != "" {
+				parts = append(parts, i.Text.Text)
+			}
+		case 3:
+			if strings.TrimSpace(i.Voice.Text) != "" {
+				parts = append(parts, i.Voice.Text)
+			}
 		}
 	}
 	if len(parts) == 0 {
@@ -173,7 +219,17 @@ func (a *adapter) send(ctx context.Context, chat, text string, _ map[string]stri
 		if err := a.post(ctx, "sendmessage", map[string]any{"msg": message}, &response); err != nil {
 			return err
 		}
-		if token != "" && (response.Ret == -14 || response.Errcode == -14 || response.Ret == -2 || response.Errcode == -2) {
+		if response.isRateLimit() {
+			// Preserve the valid context_token and retry once after a short rate-limit pause.
+			if !platforms.SleepPlatform(ctx, time.Second) {
+				return ctx.Err()
+			}
+			response = result{}
+			if err := a.post(ctx, "sendmessage", map[string]any{"msg": message}, &response); err != nil {
+				return err
+			}
+		}
+		if token != "" && response.isStaleSession() {
 			a.tokens.Update(chat, func(value string) string {
 				if value == token {
 					return ""

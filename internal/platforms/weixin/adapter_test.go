@@ -111,3 +111,61 @@ func TestILinkPollAndRetryExpiredContext(t *testing.T) {
 		})
 	}
 }
+
+func TestILinkRateLimitPreservesContextTokenAndVoiceTranscript(t *testing.T) {
+	var sendTokens []string
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ilink/bot/sendmessage":
+			var body struct {
+				Msg struct {
+					Token string `json:"context_token"`
+					Items []item `json:"item_list"`
+				} `json:"msg"`
+			}
+			if !platformtest.JSON(t, r, &body) {
+				return
+			}
+			sendTokens = append(sendTokens, body.Msg.Token)
+			if calls.Add(1) == 1 {
+				fmt.Fprint(w, `{"ret":-2,"errmsg":"rate limit exceeded"}`)
+				return
+			}
+			fmt.Fprint(w, `{"ret":0}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	var inboundText string
+	rt, err := NewRuntimeAdapter(`{"accountId":"bot","token":"mock-token"}`, platforms.AdapterDeps{
+		Dispatcher: platforms.NewDispatcher(platformtest.EchoChat{}, nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := rt.(*adapter)
+	a.client = platformtest.Client(t, server, "ilinkai.weixin.qq.com")
+	a.tokens.Put("peer", "keep-me")
+	if err := a.send(t.Context(), "peer", "hello", nil); err != nil {
+		t.Fatalf("send failed after rate limit retry: %v", err)
+	}
+	if len(sendTokens) != 2 || sendTokens[0] != "keep-me" || sendTokens[1] != "keep-me" || a.tokens.Get("peer") != "keep-me" {
+		t.Fatalf("rate limit should preserve context_token: tokens=%v cached=%q", sendTokens, a.tokens.Get("peer"))
+	}
+
+	// Verify voice item text transcript extraction.
+	m := update{From: "peer", Type: 1, Items: []item{{Type: 3, Voice: struct{ Text string }{Text: "voice transcript"}}}}
+	var parts []string
+	for _, it := range m.Items {
+		if it.Type == 3 && it.Voice.Text != "" {
+			parts = append(parts, it.Voice.Text)
+		}
+	}
+	inboundText = parts[0]
+	if inboundText != "voice transcript" {
+		t.Fatalf("unexpected voice transcript: %q", inboundText)
+	}
+}

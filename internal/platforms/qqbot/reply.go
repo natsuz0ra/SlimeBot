@@ -300,7 +300,7 @@ func (a *adapter) sendReply(ctx context.Context, route replyRoute, message platf
 			content = addTruncationNotice(content, message.Chinese)
 		}
 
-		payload := replyPayload(content, passive, route.v2)
+		payload := a.replyPayload(content, passive, route.v2)
 		if useMarkdown {
 			delete(payload, "content")
 			payload["msg_type"] = 2
@@ -353,7 +353,7 @@ func (a *adapter) sendReply(ctx context.Context, route replyRoute, message platf
 			}
 			return sent, err
 		}
-		if useMarkdown && canFallbackToText(rejected.Status) {
+		if useMarkdown && canFallbackToText(rejected) {
 			tryMarkdown = false
 			continue
 		}
@@ -411,8 +411,15 @@ func addTruncationNotice(text string, chinese bool) string {
 	return strings.TrimSpace(string(runes[:length])) + notice
 }
 
-// Match explicit reply policy diagnostics. A generic 429 can be an endpoint rate limit.
+// Match explicit reply policy diagnostics by structured QQ error code or message text.
+// A generic 429 can be an endpoint rate limit.
 func passiveRefusal(rejected *platforms.PlatformResponseError) error {
+	switch rejected.Code {
+	case 40034005, 304103, 40034024:
+		return errReplyExpired
+	case 40034128:
+		return errReplyQuota
+	}
 	switch rejected.Status {
 	case 0, http.StatusBadRequest, http.StatusForbidden, http.StatusUnprocessableEntity, http.StatusTooManyRequests:
 	default:

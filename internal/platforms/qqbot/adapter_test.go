@@ -542,3 +542,62 @@ func assertQQTextRequests(t *testing.T, requests []qqTextRequest, msgType int, w
 		}
 	}
 }
+
+func TestQQBotStructuredPassiveRefusalAndPermanentNoFallback(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		want error
+	}{
+		{40034005, errReplyExpired},
+		{304103, errReplyExpired},
+		{40034024, errReplyExpired},
+		{40034128, errReplyQuota},
+	} {
+		err := passiveRefusal(&platforms.PlatformResponseError{Status: http.StatusBadRequest, Code: tc.code, BodySnippet: "opaque error"})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("passiveRefusal(code=%d) = %v, want %v", tc.code, err, tc.want)
+		}
+	}
+
+	// Permanent permission refusal must not trigger a wasted plain-text fallback retry.
+	requests, err := sendMockQQText(t, true, "# Heading\n\nBody", func(_ int) (int, string) {
+		return http.StatusBadRequest, `{"code":40034102,"message":"proactive permission denied"}`
+	})
+	if err == nil {
+		t.Fatal("expected permanent business error to fail")
+	}
+	if len(requests) != 1 {
+		t.Fatalf("permanent refusal retried as plain text: %d requests", len(requests))
+	}
+
+	// Proactive v2 messages must preserve Markdown headings and stay free of passive msg_id/msg_seq.
+	var proactive []qqTextRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			fmt.Fprint(w, `{"access_token":"test-token","expires_in":3600}`)
+		case "/v2/users/u1/messages":
+			var req qqTextRequest
+			if platformtest.JSON(t, r, &req) {
+				proactive = append(proactive, req)
+			}
+			fmt.Fprint(w, `{"id":"sent"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	rt, err := NewRuntimeAdapter(`{"appId":"app","clientSecret":"mock-secret","markdownSupport":true}`, platforms.AdapterDeps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := rt.(*adapter)
+	a.api, a.oauth, a.client = server.URL, server.URL+"/token", platformtest.Client(t, server)
+	meta := map[string]string{platforms.ProactiveMetadataKey: "true"}
+	if err := a.SendTextWithContext(t.Context(), "c2c:u1", "# 每日简报\n\n内容", meta); err != nil {
+		t.Fatalf("first proactive send failed: %v", err)
+	}
+	if len(proactive) != 1 || proactive[0].MsgType != 2 || proactive[0].Markdown == nil || proactive[0].Markdown.Content != "# 每日简报\n\n内容" || proactive[0].MsgID != "" || proactive[0].MsgSeq != 0 {
+		t.Fatalf("unexpected proactive requests: %+v", proactive)
+	}
+}

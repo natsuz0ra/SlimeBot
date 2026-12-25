@@ -175,7 +175,8 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 		if target == "" {
 			return platforms.PublicConnectionError("DingTalk has no active reply webhook for this conversation.")
 		}
-		payload := map[string]any{"msgtype": "markdown", "markdown": map[string]string{"title": "SlimeBot", "text": chunk}}
+		title := dingTalkMarkdownTitle(chunk)
+		payload := map[string]any{"msgtype": "markdown", "markdown": map[string]string{"title": title, "text": chunk}}
 		if err := a.postMessage(ctx, target, payload); err != nil {
 			if route.url == target && a.cfg.WebhookURL != "" && a.cfg.WebhookURL != target {
 				if err := a.postMessage(ctx, a.cfg.WebhookURL, payload); err != nil {
@@ -187,6 +188,26 @@ func (a *adapter) send(ctx context.Context, chat, text string, meta map[string]s
 		}
 		return nil
 	})
+}
+
+func dingTalkMarkdownTitle(chunk string) string {
+	for line := range strings.SplitSeq(chunk, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			if plain := strings.TrimSpace(platforms.StripMarkdown(trimmed, false)); plain != "" {
+				runes := []rune(plain)
+				if len(runes) > 64 {
+					return string(runes[:64])
+				}
+				return plain
+			}
+		}
+		break
+	}
+	return "SlimeBot"
 }
 
 func (a *adapter) postMessage(ctx context.Context, endpoint string, payload any) error {

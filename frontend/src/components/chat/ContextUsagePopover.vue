@@ -276,7 +276,7 @@ onUnmounted(() => {
 .context-usage-section h4 { margin: 0 0 7px; font-size: 12px; font-weight: 650; }
 .context-usage-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
 .context-usage-section-head h4 { margin: 0; }
-.context-usage-live-pill { padding: 1px 5px; border-radius: 999px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--sb-brand); background: var(--primary-alpha-12); }
+.context-usage-live-pill { padding: 1px 5px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--sb-brand); background: var(--primary-alpha-12); }
 .context-usage-grid--compact { margin-top: 0; }
 .context-usage-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .context-usage-speed-val { color: var(--text-primary); font-weight: 600; }

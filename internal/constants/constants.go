@@ -17,6 +17,7 @@ const (
 	SettingLanguage                    = "language"
 	SettingDefaultModel                = "defaultModel"
 	SettingMessagePlatformDefaultModel = "messagePlatformDefaultModel"
+	SettingScheduledTaskDefaultModel   = "scheduledTaskDefaultModel"
 	SettingWebSearchAPIKey             = "WEB_SEARCH_API_KEY"
 	ToolCallStatusPending              = "pending"
 	ToolCallStatusReviewing            = "reviewing"

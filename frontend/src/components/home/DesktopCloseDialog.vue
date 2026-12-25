@@ -82,7 +82,7 @@ function onCancel() {
 
 .close-dialog-message {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.65;
   color: var(--text-secondary);
 }
@@ -125,7 +125,7 @@ function onCancel() {
 }
 
 .close-remember-copy small {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 

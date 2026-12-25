@@ -184,7 +184,7 @@ async function alwaysAllowCurrent() {
   border: 1px solid var(--primary-alpha-18);
   background: var(--primary-alpha-08);
   color: var(--sb-brand);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
 }
@@ -325,7 +325,7 @@ async function alwaysAllowCurrent() {
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-primary);
 }
 
@@ -349,7 +349,7 @@ async function alwaysAllowCurrent() {
   flex: 1;
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .approval-detail-toggle {
@@ -381,7 +381,7 @@ async function alwaysAllowCurrent() {
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--tool-detail-body-text, var(--text-primary));
   white-space: pre-wrap;

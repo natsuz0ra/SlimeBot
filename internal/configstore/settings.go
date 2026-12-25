@@ -37,6 +37,7 @@ var settingFields = map[string]settingField{
 	constants.SettingMessagePlatformDefaultModel:     {"messagePlatform", "defaultModel", settingString},
 	constants.SettingMessagePlatformThinkingLevel:    {"messagePlatform", "thinkingLevel", settingString},
 	constants.SettingMessagePlatformApprovalMode:     {"messagePlatform", "approvalMode", settingString},
+	constants.SettingScheduledTaskDefaultModel:       {"schedule", "defaultModel", settingString},
 	constants.SettingSandboxMode:                     {"sandbox", "mode", settingString},
 	constants.SettingSandboxWritableRoots:            {"sandbox", "writableRoots", settingStrings},
 	constants.SettingSandboxNetworkEnabled:           {"sandbox", "networkEnabled", settingBool},

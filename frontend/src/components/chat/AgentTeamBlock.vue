@@ -213,7 +213,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.25;
   font-weight: 560;
   font-variant-numeric: tabular-nums;
@@ -258,7 +258,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
   margin-left: auto;
   flex-shrink: 0;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

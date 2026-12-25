@@ -19,7 +19,7 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   placeholder?: string
   variant?: 'default' | 'ghost'
-  size?: 'sm' | 'xs'
+  size?: 'md' | 'sm' | 'xs'
   block?: boolean
   ariaLabel?: string
   hideOptionIcons?: boolean
@@ -159,7 +159,11 @@ onUnmounted(() => {
       :aria-controls="open ? listId : undefined"
       class="select-trigger flex items-center gap-1.5 cursor-pointer transition-all duration-150 select-none"
       :class="[
-        block ? 'w-full justify-between rounded-xl px-3.5 py-2.5 text-sm select-trigger-block' : size === 'xs' ? 'rounded-lg text-xs px-2 py-1' : 'rounded-lg text-sm px-3 py-1.5',
+        block
+          ? ['w-full justify-between rounded-xl px-3.5 py-2.5 select-trigger-block', 'text-sm']
+          : size === 'xs'
+            ? 'rounded-lg text-xs px-2 py-1'
+            : 'rounded-lg text-sm px-3 py-1.5',
         variant === 'default' ? 'select-trigger-default' : 'select-trigger-ghost',
         disabled ? 'opacity-50 cursor-not-allowed' : '',
         open && variant === 'default' ? 'select-trigger-focused' : '',
@@ -169,7 +173,7 @@ onUnmounted(() => {
       @keydown.up.prevent="openDropdown(Math.max(0, options.length - 1))"
     >
       <span class="flex items-center gap-1.5 min-w-0 truncate">
-        <ProviderIcon v-if="selectedOption?.icon || selectedOption?.providerProtocol" :icon="selectedOption.icon" :protocol="selectedOption.providerProtocol" :size="14" />
+        <ProviderIcon v-if="selectedOption?.icon || selectedOption?.providerProtocol" :icon="selectedOption.icon" :protocol="selectedOption.providerProtocol" :size="size === 'md' ? 16 : 14" />
         <span class="truncate">{{ selectedLabel }}</span>
       </span>
       <ChevronDown
@@ -196,7 +200,7 @@ onUnmounted(() => {
           @keydown="onOptionKeydown"
         >
           <template v-for="(opt, index) in options" :key="opt.value">
-            <div v-if="opt.group && (index === 0 || options[index - 1]?.group !== opt.group)" class="select-group-label"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="16" /><span>{{ opt.group }}</span></div>
+            <div v-if="opt.group && (index === 0 || options[index - 1]?.group !== opt.group)" class="select-group-label" :class="{ 'select-group-label--md': size === 'md' }"><ProviderIcon v-if="opt.groupIcon || opt.providerProtocol" :icon="opt.groupIcon" :protocol="opt.providerProtocol" :size="size === 'md' ? 18 : 16" /><span>{{ opt.group }}</span></div>
             <button
               type="button"
               role="option"
@@ -204,13 +208,13 @@ onUnmounted(() => {
               :aria-selected="opt.value === modelValue"
               class="select-option w-full text-left px-3 py-2 cursor-pointer transition-all duration-100 flex items-center gap-2"
               :class="[
-                size === 'xs' ? 'text-xs' : 'text-sm',
+                size === 'xs' ? 'text-xs' : size === 'md' ? 'text-[13px]' : 'text-sm',
                 opt.value === modelValue ? 'select-option-active' : 'select-option-default',
               ]"
               @click="select(opt.value)"
             >
               <span class="min-w-0 flex-1">{{ opt.label }}</span>
-              <ProviderIcon v-if="!hideOptionIcons && (opt.icon || opt.providerProtocol)" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
+              <ProviderIcon v-if="!hideOptionIcons && !opt.group && (opt.icon || opt.providerProtocol)" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
               <span v-if="opt.value === modelValue" class="select-option-dot w-1.5 h-1.5 rounded-full flex-shrink-0" aria-hidden="true" />
             </button>
           </template>
@@ -260,6 +264,7 @@ onUnmounted(() => {
   overflow-y: auto;
 }
 .select-group-label { display: flex; align-items: center; gap: 7px; padding: 9px 12px 5px; border-top: 1px solid var(--menu-border); color: var(--text-secondary); font-size: 12px; font-weight: 600; letter-spacing: .01em; }
+.select-group-label--md { font-size: 14px; color: var(--text-primary); }
 .select-group-label:first-child { border-top: 0; }
 
 .select-option-active {

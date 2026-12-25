@@ -166,7 +166,7 @@ function moveResult(direction: number) {
 .search-scopes, .search-archive-filter { display: flex; gap: 3px; padding: 3px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-subtle); }
 .search-scopes button, .search-archive-filter button { border: 0; border-radius: 7px; padding: 5px 10px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
 .search-scopes button.active, .search-archive-filter button.active { background: var(--primary-alpha-12); color: var(--sb-brand); font-weight: 600; }
-.search-hit-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 500; flex-shrink: 0; }
+.search-hit-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 500; flex-shrink: 0; }
 .search-hit-badge--archived { background: var(--bg-subtle); border: 1px solid var(--border-subtle); color: var(--text-muted); }
 .search-hit-workspace { display: inline-flex; align-items: center; gap: 3px; color: var(--text-muted); }
 .search-snippet--code { font-family: var(--font-mono); font-size: 12px; padding: 6px 8px; border-radius: 7px; background: var(--bg-subtle); border: 1px solid var(--border-subtle); }

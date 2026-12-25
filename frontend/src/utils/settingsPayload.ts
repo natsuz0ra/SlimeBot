@@ -7,6 +7,7 @@ export type SettingsPayload = {
   messagePlatformDefaultModel?: string
   messagePlatformThinkingLevel?: ThinkingLevel
   messagePlatformApprovalMode?: ApprovalMode
+  scheduledTaskDefaultModel?: string
   webSearchApiKey?: string
   proxyUrl?: string
   approvalMode?: ApprovalMode
@@ -66,6 +67,7 @@ export function buildSettingsPayload(payload: Partial<AppSettings>): Partial<Set
   if (payload.messagePlatformDefaultModel !== undefined) wirePayload.messagePlatformDefaultModel = payload.messagePlatformDefaultModel
   if (payload.messagePlatformThinkingLevel !== undefined) wirePayload.messagePlatformThinkingLevel = payload.messagePlatformThinkingLevel
   if (payload.messagePlatformApprovalMode !== undefined) wirePayload.messagePlatformApprovalMode = payload.messagePlatformApprovalMode
+  if (payload.scheduledTaskDefaultModel !== undefined) wirePayload.scheduledTaskDefaultModel = payload.scheduledTaskDefaultModel
   if (payload.webSearchKey !== undefined) wirePayload.webSearchApiKey = payload.webSearchKey
   if (payload.proxyUrl !== undefined) wirePayload.proxyUrl = payload.proxyUrl
   if (payload.approvalMode !== undefined) wirePayload.approvalMode = payload.approvalMode

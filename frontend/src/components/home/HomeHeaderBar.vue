@@ -248,7 +248,7 @@ function onClearPrivacyClick() {
   max-width: 180px;
   flex-shrink: 1;
   color: var(--text-secondary);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 1.25;
 }

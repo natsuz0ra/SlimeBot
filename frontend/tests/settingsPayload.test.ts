@@ -16,11 +16,13 @@ test('normalizeSettingsPayload exposes platform runtime settings with defaults',
     messagePlatformDefaultModel: 'model-platform',
     messagePlatformThinkingLevel: 'high',
     messagePlatformApprovalMode: 'auto_review',
+    scheduledTaskDefaultModel: 'model-schedule',
   })
 
   assert.equal(got.messagePlatformDefaultModel, 'model-platform')
   assert.equal(got.messagePlatformThinkingLevel, 'high')
   assert.equal(got.messagePlatformApprovalMode, 'auto_review')
+  assert.equal(got.scheduledTaskDefaultModel, 'model-schedule')
   assert.equal(got.approvalMode, 'standard')
 })
 
@@ -29,12 +31,14 @@ test('buildSettingsPayload sends platform runtime settings and empty default mod
     messagePlatformDefaultModel: '',
     messagePlatformThinkingLevel: 'medium',
     messagePlatformApprovalMode: 'auto',
+    scheduledTaskDefaultModel: '',
   })
 
   assert.deepEqual(got, {
     messagePlatformDefaultModel: '',
     messagePlatformThinkingLevel: 'medium',
     messagePlatformApprovalMode: 'auto',
+    scheduledTaskDefaultModel: '',
   })
 })
 

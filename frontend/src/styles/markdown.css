@@ -322,7 +322,7 @@
   width: max-content;
   max-width: 100%;
   overflow-x: auto;
-  font-size: 13.5px;
+  font-size: 14px;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }

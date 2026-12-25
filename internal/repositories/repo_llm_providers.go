@@ -111,7 +111,7 @@ func (r *Repository) DeleteLLMProvider(ctx context.Context, id string) error {
 	}
 	return r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&domain.AppSetting{}).
-			Where("key = ? AND value IN (SELECT id FROM llm_configs WHERE provider_id = ?)", constants.SettingMessagePlatformDefaultModel, id).
+			Where("key IN ? AND value IN (SELECT id FROM llm_configs WHERE provider_id = ?)", []string{constants.SettingMessagePlatformDefaultModel, constants.SettingScheduledTaskDefaultModel}, id).
 			Update("value", "").Error; err != nil {
 			return err
 		}

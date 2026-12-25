@@ -36,7 +36,7 @@ const lines = computed(() => {
   color: var(--text-primary);
   cursor: text;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 12px;
   line-height: 1.65;
   tab-size: 4;
   white-space: pre;

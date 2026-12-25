@@ -99,7 +99,7 @@ func (r *Repository) DeleteLLMConfig(ctx context.Context, id string) error {
 		return r.configStore.DeleteLLMConfig(ctx, id)
 	}
 	return r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&domain.AppSetting{}).Where("key = ? AND value = ?", constants.SettingMessagePlatformDefaultModel, id).Update("value", "").Error; err != nil {
+		if err := tx.Model(&domain.AppSetting{}).Where("key IN ? AND value = ?", []string{constants.SettingMessagePlatformDefaultModel, constants.SettingScheduledTaskDefaultModel}, id).Update("value", "").Error; err != nil {
 			return err
 		}
 		return tx.Where("id = ?", id).Delete(&domain.LLMConfig{}).Error

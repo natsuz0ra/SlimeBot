@@ -71,7 +71,7 @@ const summary = computed(() => {
     <Transition name="reply-tool-expand" @after-enter="emit('expanded')">
       <div v-if="expanded" class="reply-tool-segment-body">
         <div class="reply-tool-segment-body-inner">
-          <div :id="id" class="reply-tool-segment-steps" role="region" :aria-labelledby="`${id}-label`">
+          <div :id="id" class="reply-tool-segment-steps" :class="{ 'reply-tool-segment-steps--collapsible': steps.length > 1 }" role="region" :aria-labelledby="`${id}-label`">
             <div v-for="step in steps" :key="step.id" class="reply-tool-step">
               <ThinkingBlock v-if="step.kind === 'thinking'" class="reply-tool-segment-thinking" :content="step.entry.content"
                 :done="step.entry.done" :duration-ms="step.entry.durationMs" />
@@ -79,10 +79,10 @@ const summary = computed(() => {
                 :nested-tools="ctx.getSubagentChildTools(messageId, step.item.toolCallId)"
                 @approve="ctx.approveToolCall($event, true)" @reject="ctx.approveToolCall($event, false)" />
             </div>
-            <button v-if="steps.length > 1" type="button" class="reply-tool-collapse" @click="collapseFromEnd">
-              {{ t('replyToolCollapse') }}
-            </button>
           </div>
+          <button v-if="steps.length > 1" type="button" class="reply-tool-collapse" @click="collapseFromEnd">
+            {{ t('replyToolCollapse') }}
+          </button>
         </div>
       </div>
     </Transition>
@@ -108,10 +108,11 @@ const summary = computed(() => {
 .reply-tool-segment--expanded .reply-tool-segment-chevron { transform: rotate(90deg); }
 .reply-tool-segment-body { display: grid; grid-template-rows: 1fr; min-width: 0; overflow: hidden; }
 .reply-tool-segment-body-inner { min-width: 0; min-height: 0; overflow: hidden; }
-.reply-tool-segment-steps { display: flex; flex-direction: column; padding: 2px 6px 6px; }
+.reply-tool-segment-steps { display: flex; flex-direction: column; padding: 2px 6px 5px; }
+.reply-tool-segment-steps--collapsible { padding-bottom: 2px; }
 .reply-tool-step { min-width: 0; padding-block: 3px; }
 .reply-tool-step + .reply-tool-step { border-top: 1px solid var(--border-subtle); }
-.reply-tool-collapse { align-self: flex-start; padding: 4px 8px; border-radius: 6px; font-size: 12px; }
+.reply-tool-collapse { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 26px; padding: 4px 8px; border-radius: 8px; text-align: center; font-size: 12px; line-height: 1.25; cursor: pointer; }
 .reply-tool-collapse:not(:disabled):hover { color: var(--text-primary); background: var(--bg-hover); }
 .reply-tool-expand-enter-active,
 .reply-tool-expand-leave-active { transition: grid-template-rows 200ms var(--ease-out-expo); }
@@ -135,7 +136,7 @@ const summary = computed(() => {
   min-height: 30px;
   padding: 5px 10px;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.25;
 }
 .reply-tool-segment-steps :deep(.reply-tool-segment-thinking .thinking-summary[aria-expanded]:hover) {

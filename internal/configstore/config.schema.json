@@ -153,6 +153,12 @@
             "approvalMode": { "type": "string" }
           }
         },
+        "schedule": {
+          "type": "object",
+          "properties": {
+            "defaultModel": { "type": "string" }
+          }
+        },
         "sandbox": { "$ref": "#/$defs/sandbox" },
         "cliSandbox": { "$ref": "#/$defs/sandbox" },
         "memory": {

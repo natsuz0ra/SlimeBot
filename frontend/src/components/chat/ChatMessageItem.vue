@@ -205,7 +205,7 @@ function onEditMessage() {
     </div>
 
     <div
-      class="min-w-0 flex flex-col text-sm leading-relaxed"
+      class="min-w-0 flex flex-col text-[14.5px] leading-relaxed"
       :class="[
         item.role === 'user'
           ? 'user-message-shell user-message-shell--actions items-end max-w-[calc(100%-52px)]'

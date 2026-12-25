@@ -588,7 +588,7 @@ onMounted(() => {
   background: var(--input-bg);
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
@@ -622,7 +622,7 @@ onMounted(() => {
   height: 34px;
   padding: 1px 10px 0 11px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.25;
 }
 .approval-rule-input {
@@ -632,11 +632,11 @@ onMounted(() => {
   height: 34px;
   padding: 0 10px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .approval-rule-add-btn {
   padding: 2px 12px 0;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 @container (max-width: 500px) {
   .approval-rule-row,
@@ -861,7 +861,7 @@ onMounted(() => {
 }
 .cli-meta code {
   color: var(--text-primary);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .cli-meta p {
   margin: 0;

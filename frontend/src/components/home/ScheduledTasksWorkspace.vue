@@ -10,6 +10,7 @@ import { useToast } from '@/composables/useToast'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import TaskRunTimeline from '@/components/home/TaskRunTimeline.vue'
 import { scheduleAPI, type CreateScheduledTaskInput, type DeliverablePlatformTarget, type ScheduledTask, type ScheduledTaskRun, type TaskRunStatus } from '@/api/schedule'
+import { settingAPI } from '@/api/settings'
 import { deliveryChoice, deliveryFields, recentDeliveryRoutes } from '@/utils/scheduleDelivery'
 import { taskRunDurationSeconds, taskRunPreview } from '@/utils/scheduleHistory'
 import { renderMarkdown } from '@/utils/markdown'
@@ -45,6 +46,8 @@ const detailVisible = ref(false)
 const detail = ref<ScheduledTaskRun | null>(null)
 const detailLoading = ref(false)
 const detailError = ref(false)
+const scheduledTaskDefaultModel = ref('')
+const savingDefaultModel = ref(false)
 const selectedTask = computed(() => tasks.value.find(task => task.id === taskId.value))
 const waitingCount = computed(() => tasks.value.filter(task => task.status === 'scheduled').length)
 const runningCount = computed(() => tasks.value.filter(task => task.status === 'running').length)
@@ -69,6 +72,10 @@ const createModelOptions = computed<SelectOption[]>(() => [
   { value: '', label: t('scheduleDefaultModel') },
   ...props.modelOptions,
 ])
+const defaultModelOptions = computed<SelectOption[]>(() => [
+  { value: '', label: t('scheduleFollowGlobalModel') },
+  ...props.modelOptions,
+])
 const recentRoutes = computed(() => recentDeliveryRoutes(platforms.value))
 const selectedDelivery = computed(() => deliveryOverride.value ?? deliveryChoice(recentRoutes.value, draft.deliveryTarget, draft.deliveryThreadId))
 const selectedPlatform = computed(() => platforms.value.find(platform => platform.platform === draft.deliveryTarget.split(':', 1)[0]))
@@ -90,7 +97,10 @@ const deliveryOptions = computed<SelectOption[]>(() => {
   return options
 })
 
-const thinkingCapability = computed(() => props.models.find(model => model.id === draft.modelConfigId)?.thinking)
+const thinkingCapability = computed(() => {
+  const effectiveModelId = draft.modelConfigId || scheduledTaskDefaultModel.value
+  return props.models.find(model => model.id === effectiveModelId)?.thinking
+})
 const thinkingOptions = computed(() => buildThinkingOptions(thinkingCapability.value, t))
 const thinkingLevel = computed(() => selectThinkingLevel(draft.thinkingLevel, thinkingCapability.value))
 const thinkingStatus = computed(() => fixedThinkingLabel(thinkingCapability.value, t))
@@ -272,8 +282,31 @@ async function taskAction(task: ScheduledTask, action: 'pause' | 'resume' | 'run
 watch([taskId, status], () => { runs.value = []; hasMore.value = false; void load() })
 watch(detailVisible, visible => { if (!visible) detailRequest?.abort() })
 watch(createVisible, visible => { if (!visible) deliveryRequest?.abort() })
+async function loadDefaultModel() {
+  try {
+    const settings = await settingAPI.get()
+    scheduledTaskDefaultModel.value = settings.scheduledTaskDefaultModel || ''
+  } catch {
+    // Keep existing value if settings cannot be fetched.
+  }
+}
+async function saveDefaultModel(modelId: string) {
+  const previous = scheduledTaskDefaultModel.value
+  scheduledTaskDefaultModel.value = modelId
+  savingDefaultModel.value = true
+  try {
+    await settingAPI.update({ scheduledTaskDefaultModel: modelId })
+    toast.success(t('scheduleDefaultModelSaved'))
+  } catch {
+    scheduledTaskDefaultModel.value = previous
+    toast.error(t('scheduleDefaultModelSaveFailed'))
+  } finally {
+    savingDefaultModel.value = false
+  }
+}
 onMounted(() => {
   void load()
+  void loadDefaultModel()
   timer = setInterval(async () => {
     if (document.hidden || loading.value || loadingMore.value || polling) return
     polling = true
@@ -305,6 +338,23 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
       <div><span>{{ t('scheduleTotalTasks') }}</span><strong>{{ tasks.length }}</strong></div>
       <div><span>{{ t('scheduleWaitingTasks') }}</span><strong>{{ waitingCount }}</strong></div>
       <div><span>{{ t('scheduleRunningTasks') }}</span><strong class="schedule-accent">{{ runningCount }}</strong></div>
+    </div>
+
+    <div class="schedule-default-model">
+      <div class="schedule-default-model-copy">
+        <span class="schedule-default-model-label">{{ t('scheduleDefaultModelSetting') }}</span>
+        <span class="schedule-default-model-hint">{{ t('scheduleDefaultModelHint') }}</span>
+      </div>
+      <AppSelect
+        :model-value="scheduledTaskDefaultModel"
+        :options="defaultModelOptions"
+        block
+        size="md"
+        :disabled="!props.modelOptions.length || savingDefaultModel"
+        :aria-label="t('scheduleDefaultModelSetting')"
+        class="schedule-default-model-select"
+        @update:model-value="saveDefaultModel"
+      />
     </div>
 
     <div class="schedule-view-tabs" role="group" :aria-label="t('scheduleViews')">
@@ -467,12 +517,12 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
 }
 h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 650;
 }
 h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
 }
 .schedule-heading p {
@@ -530,13 +580,50 @@ button:focus-visible, select:focus-visible {
   color: var(--schedule-muted);
 }
 .schedule-summary strong {
-  font-size: 25px;
+  font-size: 24px;
   font-weight: 600;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 .schedule-accent {
   color: var(--sb-brand);
+}
+.schedule-default-model {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 14px 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+.schedule-default-model-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.schedule-default-model-label {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-primary);
+}
+.schedule-default-model-hint {
+  font-size: 12px;
+  color: var(--schedule-muted);
+}
+.schedule-default-model-select {
+  flex-shrink: 0;
+  width: 240px;
+}
+.schedule-default-model-select :deep(.select-trigger) {
+  justify-content: space-between;
+}
+.schedule-default-model-select :deep(.select-trigger > span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .schedule-history {
   min-width: 0;
@@ -866,7 +953,7 @@ h4 {
 
 .schedule-page-title { display: flex; align-items: center; gap: 12px; }
 .schedule-page-title > span { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 10px; background: var(--icon-tile-bg); border: 1px solid var(--icon-tile-border); box-shadow: var(--icon-tile-shadow); color: var(--icon-tile-color); }
-.schedule-page-title h2 { font-size: 21px; }
+.schedule-page-title h2 { font-size: 22px; }
 .schedule-header-actions { display: flex; gap: 8px; }
 .schedule-heading p { margin-left: 52px; }
 .schedule-new-task { background: var(--color-primary); border-color: var(--color-primary); color: white; padding: 8px 13px; }

@@ -470,7 +470,7 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
 .cooperative-entry { display: flex; justify-content: flex-end; padding: 0 16px 8px; flex-shrink: 0; }
 .coop-trigger { display: flex; align-items: center; gap: 7px; padding: 5px 10px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-main); color: var(--text-secondary); font-size: 12px; cursor: pointer; transition: background 150ms, border-color 150ms, color 150ms; }
 .coop-trigger:hover { background: var(--bg-hover); color: var(--text-primary); }
-.coop-trigger--header { height: 32px; gap: 6px; padding: 0 10px; border-color: transparent; background: transparent; color: var(--text-muted); font-size: 12.5px; }
+.coop-trigger--header { height: 32px; gap: 6px; padding: 0 10px; border-color: transparent; background: transparent; color: var(--text-muted); font-size: 13px; }
 .coop-trigger--header:hover { background: var(--bg-hover); color: var(--text-primary); }
 .coop-trigger--header.coop-trigger--active { border-color: var(--border-subtle); background: var(--bg-subtle); color: var(--text-primary); }
 .coop-trigger--header.coop-trigger--active:hover { background: var(--bg-hover); border-color: var(--border-default); }
@@ -495,13 +495,13 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
 .coop-header { padding: 22px 26px 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .coop-heading, .coop-header-actions { display: flex; align-items: center; gap: 12px; }
 .coop-brand { width: 42px; height: 42px; border-radius: 10px; background: var(--icon-tile-bg); color: var(--icon-tile-color); display: flex; align-items: center; justify-content: center; border: 1px solid var(--icon-tile-border); box-shadow: var(--icon-tile-shadow); }
-.coop-header h2 { font-size: 19px; font-weight: 650; letter-spacing: -.3px; margin: 0; }
+.coop-header h2 { font-size: 22px; font-weight: 650; letter-spacing: -.3px; margin: 0; }
 .coop-header p, .coop-section-heading p, .coop-artifact-heading p { font-size: 12px; color: var(--text-secondary); margin: 5px 0 0; }
 .coop-overview { margin: 0 26px 20px; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg-subtle); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px 0; }
 .coop-overview > div { padding: 0 22px; border-right: 1px solid var(--card-border); }
 .coop-overview > div:last-child { border: none; }
 .coop-overview-label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); margin-bottom: 8px; }
-.coop-overview strong { font-size: 25px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1; }
+.coop-overview strong { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1; }
 .coop-overview small { font-size: 12px; font-weight: 400; color: var(--text-secondary); margin-left: 9px; }
 .coop-tabs { display: flex; gap: 6px; padding: 0 28px 12px; border-bottom: 1px solid var(--card-border); }
 .coop-tabs button { flex: 1; border-color: transparent; background: transparent; font-weight: 500; }
@@ -529,7 +529,7 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
 .coop-activity { font-size: 11px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .coop-agent-detail { padding: 26px; overflow-y: auto; min-width: 0; }
 .coop-detail-title { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
-.coop-detail-title h3 { font-size: 17px; font-weight: 650; margin: 5px 0 0; overflow-wrap: anywhere; }
+.coop-detail-title h3 { font-size: 16px; font-weight: 650; margin: 5px 0 0; overflow-wrap: anywhere; }
 .coop-eyebrow { display: block; font-size: 11px; font-weight: 500; color: var(--text-secondary); margin-bottom: 5px; }
 .coop-badges { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
 .coop-badges > span:not(.coop-status) { border: 1px solid var(--card-border); padding: 3px 7px; border-radius: 6px; font-size: 11px; color: var(--text-secondary); }

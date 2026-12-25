@@ -137,6 +137,21 @@ export class APIClient {
     return this.request(`/api/sessions/${encodeURIComponent(id)}/context-usage?${params}`);
   }
 
+  findSessionContent(id: string, q: string): Promise<{
+    matches: Array<{
+      messageId: string;
+      seq: number;
+      role: "user" | "assistant";
+      snippet: string;
+      createdAt: string;
+      matchCount: number;
+    }>;
+    total: number;
+  }> {
+    const params = new URLSearchParams({ q });
+    return this.request(`/api/sessions/${encodeURIComponent(id)}/messages/search?${params}`);
+  }
+
   compactContext(id: string, modelId: string): Promise<CompactContextResult> {
     return this.request(`/api/sessions/${encodeURIComponent(id)}/context/compact`, {
       method: "POST",

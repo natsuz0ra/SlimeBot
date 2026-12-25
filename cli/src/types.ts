@@ -570,6 +570,7 @@ export interface CommandMeta {
 export const SUPPORTED_COMMANDS: CommandMeta[] = [
   { command: "/new", description: "Create a new chat session", category: "session" },
   { command: "/session", description: "Switch or delete chat sessions", category: "session" },
+  { command: "/search", description: "Search messages in the current session", category: "session", acceptsArgs: true },
   { command: "/compact", description: "Compact current session context", category: "session" },
   { command: "/context", description: "Inspect context layers and compaction status", category: "session" },
   { command: "/model", description: "Choose the default model", category: "model" },

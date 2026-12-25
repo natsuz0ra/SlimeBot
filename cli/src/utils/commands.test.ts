@@ -93,7 +93,7 @@ test("/team routes to Agent Team detail opener", async () => {
 test("matchCommandHints includes sandbox command", () => {
   assert.deepEqual(
     matchCommandHints("/s").map((hint) => hint.command),
-    ["/session", "/skills", "/sandbox", "/subagent_model"].sort((a, b) =>
+    ["/session", "/search", "/skills", "/sandbox", "/subagent_model"].sort((a, b) =>
       SUPPORTED_COMMANDS.findIndex((c) => c.command === a) - SUPPORTED_COMMANDS.findIndex((c) => c.command === b),
     ),
   );
@@ -138,6 +138,7 @@ test("session and workspace commands separate message editing from file checkpoi
     editMessage: async () => { calls.push("edit"); },
     compactContext: async () => { calls.push("compact"); },
     showContext: async () => { calls.push("context"); },
+    searchSession: async (query) => { calls.push(`search:${query}`); },
     usage: async () => { calls.push("usage"); },
     background: async (args) => { calls.push(`bg:${args}`); },
     unknownCommand: (cmd) => calls.push(`unknown:${cmd}`),
@@ -148,11 +149,12 @@ test("session and workspace commands separate message editing from file checkpoi
   await runCliCommand("/edit", handlers);
   await runCliCommand("/compact", handlers);
   await runCliCommand("/context", handlers);
+  await runCliCommand("/search hello world", handlers);
   await runCliCommand("/usage", handlers);
   await runCliCommand("/usage budget 50000", handlers);
   await runCliCommand("/background list", handlers);
 
-  assert.deepEqual(calls, ["checkpoints", "checkpoints", "edit", "compact", "context", "usage", "unknown:/usage budget 50000", "bg:list"]);
+  assert.deepEqual(calls, ["checkpoints", "checkpoints", "edit", "compact", "context", "search:hello world", "usage", "unknown:/usage budget 50000", "bg:list"]);
 });
 
 test("matchCommandHints ignores completed commands with trailing content", () => {

@@ -42,6 +42,7 @@ import { createUpdateController } from "./controllers/updateController.js";
 import { createWorkspaceConsoleController } from "./controllers/workspaceConsole.js";
 import { isTimelineScrollKey, useCliKeyboard } from "./hooks/useCliKeyboard.js";
 import { clampContextSize, formatContextSize, formatContextTokenCount, formatContextUsageStatus } from "./utils/contextSize.js";
+import { formatSessionSearchResults } from "./utils/sessionSearch.js";
 import { useCliSocket } from "./hooks/useCliSocket.js";
 import { reducer, createInitialState } from "./reducer.js";
 import { completeCommand, isCommand, matchCommandHints, moveCommandHintCursor, resolveCommandHintEnter } from "./utils/commands.js";
@@ -625,11 +626,33 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         appendSystem(result.reason ? `Context compaction skipped: ${result.reason}` : "Context does not need compaction right now.");
       }
     } catch (error) {
-      appendSystem(`Context compaction failed: ${(error as Error).message}`);
+      if (sessionRef.current.id && state.modelId) {
+        void refreshContextUsage(sessionRef.current.id, state.modelId);
+      }
+      appendSystem(`Context compaction failed: ${(error as Error).message}\nRun /compact to retry immediately, or /context to inspect layers and failure details.`);
     } finally {
       setContextCompacting(false);
     }
   }, [appendSystem, contextCompacting, refreshContextUsage, state.modelId, state.streaming]);
+
+  const handleSearchSession = useCallback(async (rawQuery: string) => {
+    const query = rawQuery.trim();
+    if (!query) {
+      appendSystem(formatSessionSearchResults("", { matches: [], total: 0 }));
+      return;
+    }
+    const sid = sessionRef.current.id;
+    if (!sid) {
+      appendSystem("No active session to search.");
+      return;
+    }
+    try {
+      const result = await apiRef.current.findSessionContent(sid, query);
+      appendSystem(formatSessionSearchResults(query, result));
+    } catch (error) {
+      appendSystem(`Search failed: ${(error as Error).message}`);
+    }
+  }, [appendSystem]);
 
   const handleShowContext = useCallback(async () => {
     if (sessionRef.current.id && state.modelId) {
@@ -1339,6 +1362,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       editMessage: openMessageEditMenu,
       compactContext: handleCompactContext,
       showContext: handleShowContext,
+      searchSession: handleSearchSession,
       usage: async () => { dispatch({ type: "SET_VIEW", view: "usage" }); },
       background: async (input) => {
         const socket = socketRef.current;

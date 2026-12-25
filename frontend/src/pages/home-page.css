@@ -19,8 +19,28 @@
   box-shadow: var(--glass-rim);
 }
 .desktop-windows .header-bar { padding-right: max(148px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%) + 6px)); }
+.desktop-mac .header-bar { transition: padding-left 220ms var(--ease-out-expo); }
 .desktop-mac .sidebar-header, .desktop-mac.desktop-sidebar-hidden .header-bar { padding-left: 82px; }
 .desktop-mac .sidebar-brand-name { display: none; }
+.header-sidebar-toggle-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  margin-inline-end: 8px;
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    width 220ms var(--ease-out-expo),
+    margin-inline-end 220ms var(--ease-out-expo),
+    opacity 160ms ease;
+}
+.header-sidebar-toggle-wrap--hidden {
+  width: 0;
+  margin-inline-end: 0;
+  opacity: 0;
+  pointer-events: none;
+}
 .desktop-windows .desktop-drag, .desktop-mac .desktop-drag { -webkit-app-region: drag; user-select: none; }
 .desktop-drag :is(button, input, select, textarea, a, [role="button"], [contenteditable], .top-menu-glass) { -webkit-app-region: no-drag; }
 .desktop-body { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; background: var(--bg-main); }
@@ -36,8 +56,11 @@
 .desktop-body--has-rail .composer-footer,
 .desktop-body--has-rail .welcome-stage { padding-inline-end: calc(var(--utility-rail-width, 206px) + 28px); }
 .desktop-body--has-rail .scroll-bottom-anchor { right: calc(var(--utility-rail-width, 206px) + 28px); }
+@media (min-width: 640px) {
+  .desktop-body .messages-section { padding-inline-start: 34px; }
+}
 @media (min-width: 768px) {
-  .desktop-body:not(.desktop-body--has-rail) .messages-section.has-history-nav { padding-inline-end: 46px; }
+  .desktop-body:not(.desktop-body--has-rail) .messages-section { padding-inline-end: 34px; }
 }
 .desktop-chat-column { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--bg-main); }
 .desktop-direct-agent { padding: 10px; overflow: auto; flex: 1; min-height: 0; }
@@ -442,6 +465,8 @@ textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .desktop-mac .header-bar,
+  .header-sidebar-toggle-wrap,
   .desktop-body .messages-section,
   .desktop-body .composer-footer,
   .desktop-body .welcome-stage,

@@ -304,11 +304,27 @@ func replyPath(chat string) (string, error) {
 	return "", platforms.PublicConnectionError("Invalid QQ Bot conversation type.")
 }
 
-func canFallbackToText(status platforms.PlatformHTTPError) bool {
+func isPermanentBusinessError(err *platforms.PlatformResponseError) bool {
+	if err == nil {
+		return false
+	}
+	switch err.Code {
+	case 40034102, 40034105, 11251, 11253, 40054004, 40054013:
+		return true
+	default:
+		return false
+	}
+}
+
+func canFallbackToText(rejected *platforms.PlatformResponseError) bool {
+	if rejected == nil || isPermanentBusinessError(rejected) {
+		return false
+	}
+	status := rejected.Status
 	return status == 0 || status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusUnprocessableEntity
 }
 
-func replyPayload(content string, r *reply, v2 bool) map[string]any {
+func (a *adapter) replyPayload(content string, r *reply, v2 bool) map[string]any {
 	payload := map[string]any{"content": content}
 	if v2 {
 		payload["msg_type"] = 0

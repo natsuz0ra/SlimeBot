@@ -11,7 +11,8 @@ import SidebarSessionRow from '@/components/home/SidebarSessionRow.vue'
 import { useChatStore } from '@/stores/chat'
 import { buildSidebarSessionGroups, type SessionGroup } from '@/utils/sessionGroups'
 import { groupPlatformSessions, isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
-import { detectMacPlatform, formatShortcutKeys, searchShortcutKeys } from '@/utils/shortcuts'
+import { detectMacPlatform, formatActionShortcut, formatTooltipWithShortcut } from '@/utils/shortcuts'
+import { useShortcutSettings } from '@/composables/useShortcutSettings'
 import { useResizablePanel } from '@/composables/home/useResizablePanel'
 
 const INITIAL_GROUP_SESSION_COUNT = 6
@@ -44,11 +45,19 @@ const { t } = useI18n()
 const store = useChatStore()
 const isMac = detectMacPlatform()
 const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDesktop)
-const newChatShortcut = isDesktop
-  ? formatShortcutKeys(isMac, { mac: '⌘N', other: 'Ctrl+N' })
-  : formatShortcutKeys(isMac, { mac: '⌘⇧O', other: 'Ctrl+Shift+O' })
-const searchShortcut = searchShortcutKeys(isMac)
-const settingsShortcut = formatShortcutKeys(isMac, { mac: '⌘,', other: 'Ctrl+,' })
+const { shortcutOverrides } = useShortcutSettings()
+const toggleSidebarTooltip = computed(() =>
+  formatTooltipWithShortcut(t('scheduleToggleSidebar'), formatActionShortcut('toggle-sidebar', isMac, isDesktop, shortcutOverrides.value)),
+)
+const newChatTooltip = computed(() =>
+  formatTooltipWithShortcut(t('shortcutNewChat'), formatActionShortcut('new-session', isMac, isDesktop, shortcutOverrides.value)),
+)
+const searchTooltip = computed(() =>
+  formatTooltipWithShortcut(t('chatSearch'), formatActionShortcut('toggle-search', isMac, isDesktop, shortcutOverrides.value)),
+)
+const settingsTooltip = computed(() =>
+  formatTooltipWithShortcut(t('settings'), formatActionShortcut('toggle-settings', isMac, isDesktop, shortcutOverrides.value)),
+)
 
 const collapsed = ref<string[]>([])
 const platformCollapsed = ref(true)
@@ -154,7 +163,7 @@ function togglePlatformSessions(platform: string) {
           type="button"
           class="sidebar-header-btn sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg transition-colors duration-150 cursor-pointer"
           :aria-label="t('scheduleToggleSidebar')"
-          v-tooltip="t('scheduleToggleSidebar')"
+          v-tooltip="toggleSidebarTooltip"
           @click="emit('toggleSidebar')"
         >
           <PanelLeftClose :size="17" :stroke-width="1.75" aria-hidden="true" />
@@ -168,7 +177,7 @@ function togglePlatformSessions(platform: string) {
           type="button"
           class="sidebar-header-btn sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
           :aria-label="t('shortcutNewChat')"
-          v-tooltip="`${t('shortcutNewChat')} (${newChatShortcut})`"
+          v-tooltip="newChatTooltip"
           @click="emit('createSession', filteredDirectory || undefined)"
         >
           <Plus :size="18" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
@@ -177,7 +186,7 @@ function togglePlatformSessions(platform: string) {
           type="button"
           class="sidebar-header-btn sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer group"
           :aria-label="t('chatSearch')"
-          v-tooltip="`${t('chatSearch')} (${searchShortcut})`"
+          v-tooltip="searchTooltip"
           @click="emit('openSearch')"
         >
           <Search :size="17" :stroke-width="1.75" class="group-hover:scale-110 transition-transform duration-150" aria-hidden="true" />
@@ -330,7 +339,7 @@ function togglePlatformSessions(platform: string) {
         <button
           type="button"
           class="settings-action-btn flex-1 min-w-0 flex items-center gap-2.5 px-3 h-9 rounded-xl text-sm transition-all duration-150 cursor-pointer"
-          v-tooltip="`${t('settings')} (${settingsShortcut})`"
+          v-tooltip="settingsTooltip"
           @click="emit('openSettings')"
         >
           <SlidersHorizontal :size="19" :stroke-width="1.75" aria-hidden="true" />

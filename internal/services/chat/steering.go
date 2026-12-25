@@ -180,6 +180,41 @@ func (i *turnInbox) enqueueBackground(wake backgroundWake) bool {
 	return true
 }
 
+func (i *turnInbox) removeBackground(taskID string) bool {
+	if i == nil || taskID == "" {
+		return false
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if len(i.pendingBackground) == 0 {
+		return false
+	}
+	removed := false
+	filtered := i.pendingBackground[:0]
+	for _, wake := range i.pendingBackground {
+		if wake.taskID == taskID {
+			removed = true
+			continue
+		}
+		filtered = append(filtered, wake)
+	}
+	if len(filtered) == 0 {
+		i.pendingBackground = nil
+	} else {
+		i.pendingBackground = filtered
+	}
+	return removed
+}
+
+func (i *turnInbox) clearBackground() {
+	if i == nil {
+		return
+	}
+	i.mu.Lock()
+	i.pendingBackground = nil
+	i.mu.Unlock()
+}
+
 // seal and acceptance share the same lock: every acknowledged message or
 // background completion is either consumed by the loop or handled on exit.
 func (i *turnInbox) drainTurnInputs(seal bool) ([]SteeringMessage, []backgroundWake) {

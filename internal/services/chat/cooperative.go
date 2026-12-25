@@ -516,7 +516,11 @@ func (s *ChatService) runCooperativeTurn(ctx context.Context, d domain.AgentDesc
 		},
 	}
 	cb = s.cooperativeApprovals(ctx, loop.caller, t.ID, cb)
-	answer, runErr := s.agent.RunAgentLoop(ctx, model, d.SessionID, nil, mcp, map[string]struct{}{}, cb, AgentLoopOptions{Depth: d.Depth, ApprovalMode: d.ApprovalMode, PlanMode: d.PlanMode, SandboxPolicy: policy, AllowedToolFunctions: allowed, ContextRun: run, Cooperative: loop, OnProviderUsage: func(u llm.TokenUsage) error {
+	var allowRules []domain.ApprovalAllowRule
+	if rawRules, rulesErr := s.store.GetSetting(ctx, constants.SettingApprovalAllowRules); rulesErr == nil {
+		allowRules = parseApprovalAllowRules(rawRules)
+	}
+	answer, runErr := s.agent.RunAgentLoop(ctx, model, d.SessionID, nil, mcp, map[string]struct{}{}, cb, AgentLoopOptions{Depth: d.Depth, ApprovalMode: d.ApprovalMode, ApprovalAllowRules: allowRules, PlanMode: d.PlanMode, SandboxPolicy: policy, AllowedToolFunctions: allowed, ContextRun: run, Cooperative: loop, OnProviderUsage: func(u llm.TokenUsage) error {
 		result.Input += u.InputContextTokens(model.Provider)
 		result.Output += u.OutputTokens
 		return nil

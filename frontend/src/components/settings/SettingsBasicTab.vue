@@ -6,11 +6,12 @@ import AppSelect from '@/components/ui/AppSelect.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
-import { CircleAlert, CircleCheck, Globe, Monitor, Terminal } from 'lucide-vue-next'
+import { CircleAlert, CircleCheck, Globe, Monitor, Plus, Terminal, Trash2 } from 'lucide-vue-next'
 import type { SelectOption } from '@/components/ui/AppSelect.vue'
 import type { LanguageCode } from '@/composables/useLanguagePreference'
 import type { DesktopCLI, MacCLIStatus } from '@/types/desktopCLI'
-import type { ProxyTestResult, SandboxMode } from '@/types/settings'
+import type { ApprovalAllowRule, ProxyTestResult, SandboxMode } from '@/types/settings'
+import { APPROVAL_RULE_PRESETS, appendUniqueAllowRule, formatApprovalRuleSummary } from '@/utils/approvalRules'
 import { getTerminalStatus, updateTerminalSettings, type TerminalStatus } from '@/api/terminal'
 import { useTerminalStore } from '@/stores/terminal'
 import { useToast } from '@/composables/useToast'
@@ -22,6 +23,7 @@ const props = defineProps<{
   sandboxMode: SandboxMode
   sandboxModeOptions: SelectOption[]
   sandboxNetworkEnabled: boolean
+  approvalAllowRules: ApprovalAllowRule[]
   proxyUrl: string
   proxyDirty: boolean
   proxyEnabled: boolean
@@ -36,6 +38,7 @@ const emit = defineEmits<{
   languageChange: [value: LanguageCode]
   sandboxModeChange: [value: SandboxMode]
   sandboxNetworkChange: [value: boolean]
+  approvalAllowRulesChange: [rules: ApprovalAllowRule[]]
   proxyUrlChange: [value: string]
   saveProxy: []
   testProxy: []
@@ -84,6 +87,53 @@ const closeBehaviorOptions = computed<SelectOption[]>(() => [
   { value: 'tray', label: t('desktopCloseToTray') },
   { value: 'quit', label: t('desktopCloseQuit') },
 ])
+
+const ruleToolDraft = ref('exec')
+const rulePatternDraft = ref('')
+const ruleWorkspaceDraft = ref('')
+const ruleToolOptions = computed<SelectOption[]>(() => [
+  { value: 'exec', label: t('approvalRuleToolExec') },
+  { value: 'file_edit', label: t('approvalRuleToolFileEdit') },
+  { value: 'file_write', label: t('approvalRuleToolFileWrite') },
+  { value: 'mcp:*', label: t('approvalRuleToolMCPAll') },
+])
+
+function addCustomAllowRule() {
+  const tool = ruleToolDraft.value.trim()
+  if (!tool) return
+  const next = appendUniqueAllowRule(props.approvalAllowRules, {
+    tool,
+    pattern: rulePatternDraft.value.trim() || undefined,
+    workspace: ruleWorkspaceDraft.value.trim() || undefined,
+    enabled: true,
+  })
+  rulePatternDraft.value = ''
+  ruleWorkspaceDraft.value = ''
+  emit('approvalAllowRulesChange', next)
+}
+
+function addPresetAllowRule(tool: string, pattern?: string) {
+  const next = appendUniqueAllowRule(props.approvalAllowRules, {
+    tool,
+    pattern: pattern || undefined,
+    enabled: true,
+  })
+  emit('approvalAllowRulesChange', next)
+}
+
+function toggleAllowRule(id: string, enabled: boolean) {
+  emit(
+    'approvalAllowRulesChange',
+    props.approvalAllowRules.map(rule => rule.id === id ? { ...rule, enabled } : rule),
+  )
+}
+
+function removeAllowRule(id: string) {
+  emit(
+    'approvalAllowRulesChange',
+    props.approvalAllowRules.filter(rule => rule.id !== id),
+  )
+}
 
 async function loadCloseBehavior() {
   if (!isDesktop) return
@@ -294,11 +344,10 @@ onMounted(() => {
         <div class="basic-row">
           <span class="basic-label">{{ t('sandboxMode') }}</span>
           <AppSelect
-            class="basic-select"
+            class="basic-select basic-select--compact"
             :model-value="sandboxMode"
             :options="sandboxModeOptions"
             :aria-label="t('sandboxMode')"
-            block
             @update:model-value="emit('sandboxModeChange', $event as SandboxMode)"
           />
         </div>
@@ -311,6 +360,88 @@ onMounted(() => {
             :model-value="sandboxNetworkEnabled" role="switch" :aria-checked="sandboxNetworkEnabled"
             aria-labelledby="settings-sandbox-network" @update:model-value="emit('sandboxNetworkChange', $event)"
           />
+        </div>
+        <div class="basic-block approval-rules-block">
+          <div class="basic-row-heading">
+            <div>
+              <div class="basic-label">{{ t('approvalRulesTitle') }}</div>
+              <p class="basic-description">{{ t('approvalRulesDescription') }}</p>
+            </div>
+            <span v-if="approvalAllowRules.length" class="approval-rules-count">
+              {{ approvalAllowRules.length }}
+            </span>
+          </div>
+          <div class="approval-rules-presets">
+            <span class="approval-rules-presets-label">{{ t('approvalRulesQuickAdd') }}</span>
+            <button
+              v-for="preset in APPROVAL_RULE_PRESETS"
+              :key="`${preset.tool}:${preset.pattern || ''}`"
+              type="button"
+              class="approval-rule-preset-chip"
+              @click="addPresetAllowRule(preset.tool, preset.pattern)"
+            >
+              <Plus :size="11" aria-hidden="true" />
+              <span>{{ preset.label }}</span>
+            </button>
+          </div>
+          <div class="approval-rule-composer">
+            <div class="approval-rule-row">
+              <AppSelect
+                class="approval-rule-tool"
+                :model-value="ruleToolDraft"
+                :options="ruleToolOptions"
+                :aria-label="t('approvalRuleToolLabel')"
+                block
+                @update:model-value="ruleToolDraft = String($event)"
+              />
+              <AppTextInput
+                v-model="rulePatternDraft"
+                class="approval-rule-input"
+                :placeholder="t('approvalRulePatternPlaceholder')"
+                spellcheck="false"
+                @keydown.enter="addCustomAllowRule"
+              />
+            </div>
+            <div class="approval-rule-row approval-rule-row--submit">
+              <AppTextInput
+                v-model="ruleWorkspaceDraft"
+                class="approval-rule-input"
+                :placeholder="t('approvalRuleWorkspacePlaceholder')"
+                spellcheck="false"
+                @keydown.enter="addCustomAllowRule"
+              />
+              <button type="button" class="btn-primary basic-button approval-rule-add-btn" @click="addCustomAllowRule">
+                <Plus :size="13" aria-hidden="true" />
+                <span>{{ t('approvalRuleAddAction') }}</span>
+              </button>
+            </div>
+          </div>
+          <div v-if="approvalAllowRules.length" class="approval-rule-list">
+            <div v-for="rule in approvalAllowRules" :key="rule.id" class="approval-rule-item">
+              <div class="approval-rule-info">
+                <code class="approval-rule-summary">{{ formatApprovalRuleSummary(rule) }}</code>
+                <span class="approval-rule-scope">{{ rule.workspace || t('approvalRuleScopeGlobal') }}</span>
+              </div>
+              <div class="approval-rule-controls">
+                <ToggleSwitch
+                  :model-value="rule.enabled"
+                  role="switch"
+                  :aria-checked="rule.enabled"
+                  :aria-label="formatApprovalRuleSummary(rule)"
+                  @update:model-value="toggleAllowRule(rule.id, $event)"
+                />
+                <button
+                  type="button"
+                  class="approval-rule-delete"
+                  :aria-label="t('delete')"
+                  @click="removeAllowRule(rule.id)"
+                >
+                  <Trash2 :size="14" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+          <p v-else class="approval-rules-empty">{{ t('approvalRulesEmpty') }}</p>
         </div>
         <template v-if="terminalSettings">
           <div class="basic-row">
@@ -339,45 +470,47 @@ onMounted(() => {
             </div>
           </div>
         </template>
-        <div v-if="isMacDesktop" class="basic-block" :aria-busy="Boolean(cliAction)">
-          <div class="basic-row-heading">
-            <div>
-              <div class="basic-label">{{ t('basicCliTitle') }}</div>
+        <div v-if="isMacDesktop" class="basic-block cli-block" :aria-busy="Boolean(cliAction)">
+          <div class="cli-header">
+            <div class="cli-heading-copy">
+              <div class="cli-title-line">
+                <span class="basic-label">{{ t('basicCliTitle') }}</span>
+                <span v-if="cliStatus?.supported" class="cli-status" :class="`cli-status-${cliStatus.status}`" role="status">
+                  {{ t(`basicCliStatus_${cliStatus.status}`) }}
+                </span>
+              </div>
               <p class="basic-description">{{ t('basicCliDescription') }}</p>
             </div>
-            <span v-if="cliStatus?.supported" class="cli-status" :class="`cli-status-${cliStatus.status}`" role="status">
-              {{ t(`basicCliStatus_${cliStatus.status}`) }}
-            </span>
+            <div class="basic-actions cli-actions">
+              <button
+                v-if="cliStatus?.supported && ['not_installed', 'stale', 'relocate_required'].includes(cliStatus.status)"
+                type="button" class="btn-primary basic-button"
+                :disabled="Boolean(cliAction) || cliStatus.status === 'relocate_required'" @click="manageCLI('install')"
+              >
+                <LoadingSpinner v-if="cliAction === 'install'" size-class="w-3.5 h-3.5" tone="current" aria-hidden="true" />
+                {{ t(cliStatus.status === 'stale' ? 'basicCliRepair' : 'basicCliInstall') }}
+              </button>
+              <button
+                v-if="cliStatus?.supported && (cliStatus.status === 'installed' || cliStatus.status === 'stale')"
+                type="button" class="account-edit-btn settings-action-text basic-button"
+                :disabled="Boolean(cliAction)" @click="manageCLI('uninstall')"
+              >
+                <LoadingSpinner v-if="cliAction === 'uninstall'" size-class="w-3.5 h-3.5" aria-hidden="true" />
+                {{ t('basicCliUninstall') }}
+              </button>
+              <button
+                v-if="!cliStatus?.supported || cliStatus.status === 'relocate_required' || cliStatus.status === 'conflict'"
+                type="button" class="account-edit-btn settings-action-text basic-button"
+                :disabled="Boolean(cliAction)" @click="manageCLI('status')"
+              >
+                <LoadingSpinner v-if="cliAction === 'status'" size-class="w-3.5 h-3.5" aria-hidden="true" />
+                {{ t('basicCliRecheck') }}
+              </button>
+            </div>
           </div>
-          <div v-if="cliPath || cliHint" class="basic-help" role="status">
+          <div v-if="cliPath || cliHint" class="basic-help cli-meta" role="status">
             <code v-if="cliPath" class="break-all font-mono">{{ cliPath }}</code>
             <p v-if="cliHint" class="break-words">{{ cliHint }}</p>
-          </div>
-          <div class="basic-actions cli-actions">
-            <button
-              v-if="cliStatus?.supported && ['not_installed', 'stale', 'relocate_required'].includes(cliStatus.status)"
-              type="button" class="btn-primary basic-button"
-              :disabled="Boolean(cliAction) || cliStatus.status === 'relocate_required'" @click="manageCLI('install')"
-            >
-              <LoadingSpinner v-if="cliAction === 'install'" size-class="w-3.5 h-3.5" tone="current" aria-hidden="true" />
-              {{ t(cliStatus.status === 'stale' ? 'basicCliRepair' : 'basicCliInstall') }}
-            </button>
-            <button
-              v-if="cliStatus?.supported && (cliStatus.status === 'installed' || cliStatus.status === 'stale')"
-              type="button" class="account-edit-btn settings-action-text basic-button"
-              :disabled="Boolean(cliAction)" @click="manageCLI('uninstall')"
-            >
-              <LoadingSpinner v-if="cliAction === 'uninstall'" size-class="w-3.5 h-3.5" aria-hidden="true" />
-              {{ t('basicCliUninstall') }}
-            </button>
-            <button
-              v-if="!cliStatus?.supported || cliStatus.status === 'relocate_required' || cliStatus.status === 'conflict'"
-              type="button" class="account-edit-btn settings-action-text basic-button"
-              :disabled="Boolean(cliAction)" @click="manageCLI('status')"
-            >
-              <LoadingSpinner v-if="cliAction === 'status'" size-class="w-3.5 h-3.5" aria-hidden="true" />
-              {{ t('basicCliRecheck') }}
-            </button>
           </div>
         </div>
       </div>
@@ -418,6 +551,169 @@ onMounted(() => {
   justify-content: space-between;
   gap: 12px;
 }
+.approval-rules-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.approval-rules-count {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.approval-rules-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.approval-rules-presets-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.approval-rule-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--input-bg);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.approval-rule-preset-chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-default, var(--border-subtle));
+}
+.approval-rule-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+.approval-rule-row {
+  display: grid;
+  grid-template-columns: minmax(156px, max-content) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.approval-rule-row--submit {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.approval-rule-tool {
+  min-width: 0;
+}
+.approval-rule-tool :deep(.select-trigger) {
+  height: 34px;
+  padding: 1px 10px 0 11px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.approval-rule-input {
+  min-width: 0;
+}
+.approval-rule-row :deep(.app-input) {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.approval-rule-add-btn {
+  padding: 2px 12px 0;
+  font-size: 12.5px;
+}
+@container (max-width: 500px) {
+  .approval-rule-row,
+  .approval-rule-row--submit {
+    grid-template-columns: 1fr;
+  }
+}
+.approval-rule-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--input-bg);
+}
+.approval-rule-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+}
+.approval-rule-item + .approval-rule-item {
+  border-top: 1px solid var(--border-subtle);
+}
+.approval-rule-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.approval-rule-summary {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approval-rule-scope {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approval-rules-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.approval-rule-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.approval-rule-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.approval-rule-delete:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
 .basic-row {
   min-height: 55px;
   padding: 10px 16px;
@@ -429,6 +725,19 @@ onMounted(() => {
 .basic-select {
   width: min(176px, 54%);
   flex: none;
+}
+.basic-select--compact {
+  width: auto;
+}
+.basic-select--compact :deep(.select-trigger) {
+  height: 34px;
+  min-width: 104px;
+  justify-content: space-between;
+  padding: 1px 10px 0 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1.25;
+  color: var(--text-primary);
 }
 .basic-label {
   color: var(--text-primary);
@@ -471,10 +780,11 @@ onMounted(() => {
   flex-shrink: 0;
   gap: 6px;
   min-height: 34px;
-  padding: 4px 10px;
+  padding: 2px 10px 0;
   border-radius: 8px;
   font-size: 13px;
   font-weight: 550;
+  line-height: 1.25;
   cursor: pointer;
 }
 .basic-button.btn-primary {
@@ -512,7 +822,51 @@ onMounted(() => {
   color: var(--sb-brand);
   background: var(--primary-alpha-12);
 }
-.cli-actions { margin-top: 10px; }
+.cli-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cli-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cli-heading-copy {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.cli-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cli-actions {
+  margin-top: 0;
+  flex-shrink: 0;
+}
+.cli-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font-size: 12px;
+}
+.cli-meta code {
+  color: var(--text-primary);
+  font-size: 11.5px;
+}
+.cli-meta p {
+  margin: 0;
+  color: var(--text-secondary);
+}
 .cli-status-installed {
   color: var(--color-success);
   background: color-mix(in srgb, var(--color-success) 12%, transparent);

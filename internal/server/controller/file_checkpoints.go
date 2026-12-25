@@ -22,6 +22,13 @@ type fileCheckpointService interface {
 	ReserveWorkspaceBranchSwitch(context.Context, string) (func(), error)
 }
 
+type sessionFileDiffService interface {
+	SessionFileCheckpointSummary(context.Context, string) (workspace.SessionCheckpointSummary, error)
+	SessionFileCheckpointDiff(context.Context, string, string) (workspace.CheckpointDiff, error)
+	RollbackSessionFileCheckpoint(context.Context, string, string) error
+	RollbackFileCheckpointPaths(context.Context, string, string, string, []string) error
+}
+
 func (h *HTTPController) SetFileCheckpointService(service fileCheckpointService) {
 	h.checkpoints = service
 }
@@ -89,13 +96,86 @@ func (h *HTTPController) RollbackFileCheckpoint(c WebContext) {
 		return
 	}
 	var input struct {
-		Mode string `json:"mode"`
+		Mode  string   `json:"mode"`
+		Paths []string `json:"paths,omitempty"`
 	}
-	c.Request().Body = http.MaxBytesReader(c.Writer(), c.Request().Body, 4096)
+	c.Request().Body = http.MaxBytesReader(c.Writer(), c.Request().Body, 16384)
 	if !bindJSONOrBadRequest(c, &input, "Select undo or restore.") {
 		return
 	}
-	if err := h.checkpoints.RollbackFileCheckpoint(c.Request().Context(), c.Param("id"), c.Param("checkpointId"), input.Mode); err != nil {
+	var err error
+	if len(input.Paths) > 0 {
+		svc, ok := h.checkpoints.(sessionFileDiffService)
+		if !ok {
+			jsonError(c, http.StatusNotImplemented, "Per-file rollback is unavailable.")
+			return
+		}
+		err = svc.RollbackFileCheckpointPaths(c.Request().Context(), c.Param("id"), c.Param("checkpointId"), input.Mode, input.Paths)
+	} else {
+		err = h.checkpoints.RollbackFileCheckpoint(c.Request().Context(), c.Param("id"), c.Param("checkpointId"), input.Mode)
+	}
+	if err != nil {
+		fileCheckpointError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *HTTPController) SessionFileCheckpointSummary(c WebContext) {
+	if !h.fileCheckpointsReady(c) {
+		return
+	}
+	svc, ok := h.checkpoints.(sessionFileDiffService)
+	if !ok {
+		jsonError(c, http.StatusNotFound, "File checkpoints are unavailable.")
+		return
+	}
+	summary, err := svc.SessionFileCheckpointSummary(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		fileCheckpointError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, summary)
+}
+
+func (h *HTTPController) SessionFileCheckpointDiff(c WebContext) {
+	if !h.fileCheckpointsReady(c) {
+		return
+	}
+	if c.Query("path") == "" {
+		jsonError(c, http.StatusBadRequest, "A file path is required.")
+		return
+	}
+	svc, ok := h.checkpoints.(sessionFileDiffService)
+	if !ok {
+		jsonError(c, http.StatusNotFound, "File checkpoints are unavailable.")
+		return
+	}
+	item, err := svc.SessionFileCheckpointDiff(c.Request().Context(), c.Param("id"), c.Query("path"))
+	if err != nil {
+		fileCheckpointError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func (h *HTTPController) RollbackSessionFileCheckpoint(c WebContext) {
+	if !h.fileCheckpointsReady(c) {
+		return
+	}
+	var input struct {
+		Path string `json:"path"`
+	}
+	c.Request().Body = http.MaxBytesReader(c.Writer(), c.Request().Body, 4096)
+	if !bindJSONOrBadRequest(c, &input, "A file path is required.") {
+		return
+	}
+	svc, ok := h.checkpoints.(sessionFileDiffService)
+	if !ok {
+		jsonError(c, http.StatusNotFound, "File checkpoints are unavailable.")
+		return
+	}
+	if err := svc.RollbackSessionFileCheckpoint(c.Request().Context(), c.Param("id"), input.Path); err != nil {
 		fileCheckpointError(c, err)
 		return
 	}

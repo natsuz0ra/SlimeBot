@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, MessageSquareText, Mic, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
+import { Archive, ChartNoAxesColumn, CircleArrowDown, FileText, Info, Keyboard, MessageSquareText, Mic, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
 import CodeMirror from 'vue-codemirror6'
 
 import AppDialog from '@/components/ui/AppDialog.vue'
@@ -11,6 +11,7 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
 import SettingsBasicTab from '@/components/settings/SettingsBasicTab.vue'
+import SettingsShortcutsTab from '@/components/settings/SettingsShortcutsTab.vue'
 import SettingsVoiceSection from '@/components/settings/SettingsVoiceSection.vue'
 import ProviderPresetDialog from '@/components/settings/ProviderPresetDialog.vue'
 import SettingsLLMTab from '@/components/settings/SettingsLLMTab.vue'
@@ -19,6 +20,7 @@ import SettingsACPTab from '@/components/settings/SettingsACPTab.vue'
 import SettingsComputerUseTab from '@/components/settings/SettingsComputerUseTab.vue'
 import SettingsSkillsTab from '@/components/settings/SettingsSkillsTab.vue'
 import SettingsAgentsTab from '@/components/settings/SettingsAgentsTab.vue'
+import SettingsArchivedChatsTab from '@/components/settings/SettingsArchivedChatsTab.vue'
 import SettingsMemoryTab from '@/components/settings/SettingsMemoryTab.vue'
 import SettingsPrivacyTab from '@/components/settings/SettingsPrivacyTab.vue'
 import SettingsUsageTab from '@/components/settings/SettingsUsageTab.vue'
@@ -31,7 +33,7 @@ import { settingAPI } from '@/api/settings'
 import { memoryAPI } from '@/api/memory'
 import { agentsInstructionsAPI } from '@/api/agentsInstructions'
 import { skillsAPI } from '@/api/skills'
-import type { AppSettings, ApprovalMode, LLMConfig, LLMProvider, MCPConfig, MemorySnapshot, MemoryTarget, ProxyTestResult, SandboxMode, SettingsTabKey, SkillItem, ThinkingLevel } from '@/types/settings'
+import type { AppSettings, ApprovalAllowRule, ApprovalMode, LLMConfig, LLMProvider, MCPConfig, MemorySnapshot, MemoryTarget, ProxyTestResult, SandboxMode, SettingsTabKey, SkillItem, ThinkingLevel } from '@/types/settings'
 import { useToast } from '@/composables/useToast'
 import { useSettingsLLM } from '@/composables/settings/useSettingsLLM'
 import { useSettingsMCP } from '@/composables/settings/useSettingsMCP'
@@ -66,6 +68,7 @@ type SettingsItem = { key: SettingsTabKey; labelKey: string; icon: LucideIcon }
 const settingsGroups: { labelKey: string; items: SettingsItem[] }[] = [
   { labelKey: 'settingsGroupPreferences', items: [
     { key: 'basic', labelKey: 'basicSettings', icon: SlidersHorizontal },
+    { key: 'shortcuts', labelKey: 'shortcutsSettings', icon: Keyboard },
     { key: 'voice', labelKey: 'voiceSetting', icon: Mic },
   ] },
   { labelKey: 'settingsGroupTools', items: [
@@ -80,6 +83,7 @@ const settingsGroups: { labelKey: string; items: SettingsItem[] }[] = [
     { key: 'platform', labelKey: 'messagePlatformSettings', icon: MessageSquareText },
   ] },
   { labelKey: 'settingsGroupData', items: [
+    { key: 'archived', labelKey: 'archivedChatsSettings', icon: Archive },
     { key: 'memory', labelKey: 'memorySettings', icon: Notebook },
     { key: 'privacy', labelKey: 'privacySettings', icon: Shield },
     { key: 'usage', labelKey: 'usageSettings', icon: ChartNoAxesColumn },
@@ -119,6 +123,7 @@ const agentsInstructionsPath = ref('')
 const agentsInstructionsSaving = ref(false)
 const sandboxMode = ref<SandboxMode>('workspace-write')
 const sandboxNetworkEnabled = ref(true)
+const approvalAllowRules = ref<ApprovalAllowRule[]>([])
 const proxyUrl = ref('')
 const savedProxyUrl = ref('')
 const savingProxy = ref(false)
@@ -297,6 +302,7 @@ async function loadData() {
     savedProxyUrl.value = proxyUrl.value
     sandboxMode.value = toWebSandboxMode(appSettings.sandboxMode || 'workspace-write')
     sandboxNetworkEnabled.value = appSettings.sandboxNetworkEnabled !== undefined ? appSettings.sandboxNetworkEnabled : true
+    approvalAllowRules.value = appSettings.approvalAllowRules ?? []
     memoryEnabled.value = appSettings.memoryEnabled !== undefined ? appSettings.memoryEnabled : true
     memoryUserProfileEnabled.value = appSettings.memoryUserProfileEnabled !== undefined ? appSettings.memoryUserProfileEnabled : true
     memoryCharLimit.value = appSettings.memoryCharLimit || 2200
@@ -516,6 +522,17 @@ function toggleSkillEnabled(id: string, enabled: boolean) {
   void setSkillEnabled(id, enabled)
 }
 
+async function onApprovalAllowRulesChange(nextRules: ApprovalAllowRule[]) {
+  const previous = approvalAllowRules.value
+  approvalAllowRules.value = nextRules
+  try {
+    await settingAPI.update({ approvalAllowRules: nextRules })
+  } catch {
+    approvalAllowRules.value = previous
+    toast.error(t('approvalRulesSaveFailed'))
+  }
+}
+
 async function saveAgentsInstructions() {
   agentsInstructionsSaving.value = true
   try {
@@ -570,7 +587,7 @@ watch(tab, (nextTab) => {
         class="flex-1 min-w-0 overflow-y-auto px-5 py-5 relative settings-content"
         :aria-labelledby="tab === 'voice' ? 'settings-voice-title' : tabTitleId"
       >
-        <h2 v-if="tab !== 'voice'" :id="tabTitleId" class="settings-page-title" :class="{ 'settings-page-title--basic': tab === 'basic' }">{{ tabTitle }}</h2>
+        <h2 v-if="tab !== 'voice' && tab !== 'archived'" :id="tabTitleId" class="settings-page-title" :class="{ 'settings-page-title--basic': tab === 'basic' }">{{ tabTitle }}</h2>
         <div v-if="loading" class="absolute inset-0 flex items-center justify-center z-10" style="background: rgba(var(--bg-main), 0.7)">
           <LoadingSpinner />
         </div>
@@ -583,6 +600,7 @@ watch(tab, (nextTab) => {
           :sandbox-mode="sandboxMode"
           :sandbox-mode-options="sandboxModeOptions"
           :sandbox-network-enabled="sandboxNetworkEnabled"
+          :approval-allow-rules="approvalAllowRules"
           :proxy-url="proxyUrl"
           :proxy-dirty="proxyUrl.trim() !== savedProxyUrl"
           :proxy-enabled="Boolean(savedProxyUrl)"
@@ -594,10 +612,13 @@ watch(tab, (nextTab) => {
           @language-change="onLanguageChange"
           @sandbox-mode-change="onSandboxModeChange"
           @sandbox-network-change="onSandboxNetworkChange"
+          @approval-allow-rules-change="onApprovalAllowRulesChange"
           @proxy-url-change="proxyUrl = $event"
           @save-proxy="saveProxy"
           @test-proxy="testProxy"
         />
+
+        <SettingsShortcutsTab v-if="tab === 'shortcuts'" />
 
         <SettingsVoiceSection v-if="tab === 'voice'" :working-directory="workingDirectory" />
 
@@ -681,6 +702,11 @@ watch(tab, (nextTab) => {
           :path="agentsInstructionsPath"
           :saving="agentsInstructionsSaving"
           @save="saveAgentsInstructions"
+        />
+
+        <SettingsArchivedChatsTab
+          v-if="tab === 'archived'"
+          @open-session="emit('openSession', $event)"
         />
 
         <SettingsMemoryTab

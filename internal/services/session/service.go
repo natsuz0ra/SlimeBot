@@ -249,6 +249,30 @@ func (s *SessionService) List(ctx context.Context, limit, offset int, query stri
 	return ListResult{Sessions: sessions, HasMore: hasMore}, nil
 }
 
+func (s *SessionService) ListArchived(ctx context.Context, limit, offset int, query string) (ListResult, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	lister, ok := s.store.(interface {
+		ListArchivedSessions(ctx context.Context, limit int, offset int, query string) ([]domain.Session, error)
+	})
+	if !ok {
+		return ListResult{Sessions: []domain.Session{}}, nil
+	}
+	sessions, err := lister.ListArchivedSessions(ctx, limit+1, offset, strings.TrimSpace(query))
+	if err != nil {
+		return ListResult{}, err
+	}
+	sessions, hasMore := fetchWindow(sessions, limit)
+	return ListResult{Sessions: sessions, HasMore: hasMore}, nil
+}
+
 func (s *SessionService) Create(ctx context.Context, name string, workingDirectory ...string) (*domain.Session, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
@@ -263,6 +287,32 @@ func (s *SessionService) Create(ctx context.Context, name string, workingDirecto
 		}
 	}
 	return s.store.CreateSession(ctx, trimmed, path)
+}
+
+func (s *SessionService) CreateACPDraft(ctx context.Context, workingDirectory string) (*domain.Session, error) {
+	path := ""
+	if strings.TrimSpace(workingDirectory) != "" {
+		var err error
+		path, err = ValidateWorkingDirectory(workingDirectory)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if store, ok := s.store.(interface {
+		CreateACPDraftSession(ctx context.Context, workingDirectory string) (*domain.Session, error)
+	}); ok {
+		return store.CreateACPDraftSession(ctx, path)
+	}
+	return s.store.CreateSession(ctx, "New Chat", path)
+}
+
+func (s *SessionService) PromoteACPDraft(ctx context.Context, id string) error {
+	if store, ok := s.store.(interface {
+		PromoteACPDraftSession(ctx context.Context, id string) error
+	}); ok {
+		return store.PromoteACPDraftSession(ctx, id)
+	}
+	return nil
 }
 
 func (s *SessionService) Fork(ctx context.Context, sourceSessionID, upToMessageID, name string) (*domain.Session, error) {
@@ -510,6 +560,10 @@ type SearchResult struct {
 }
 
 func (s *SessionService) Search(ctx context.Context, query, scope string, limit, offset int) (SearchResult, error) {
+	return s.SearchWithFilter(ctx, query, scope, "all", limit, offset)
+}
+
+func (s *SessionService) SearchWithFilter(ctx context.Context, query, scope, archivedFilter string, limit, offset int) (SearchResult, error) {
 	query = strings.TrimSpace(query)
 	if limit <= 0 || limit > 50 {
 		limit = 30
@@ -520,7 +574,17 @@ func (s *SessionService) Search(ctx context.Context, query, scope string, limit,
 	if query == "" {
 		return SearchResult{Hits: []domain.ChatSearchHit{}}, nil
 	}
-	hits, err := s.store.SearchChats(ctx, query, scope, limit+1, offset)
+	var (
+		hits []domain.ChatSearchHit
+		err  error
+	)
+	if filtered, ok := s.store.(interface {
+		SearchChatsWithFilter(ctx context.Context, query, scope, archivedFilter string, limit, offset int) ([]domain.ChatSearchHit, error)
+	}); ok {
+		hits, err = filtered.SearchChatsWithFilter(ctx, query, scope, archivedFilter, limit+1, offset)
+	} else {
+		hits, err = s.store.SearchChats(ctx, query, scope, limit+1, offset)
+	}
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -598,7 +662,7 @@ func (s *SessionService) Get(ctx context.Context, id string) (*domain.Session, e
 	if err != nil {
 		return nil, err
 	}
-	if session.Kind != domain.SessionKindChat {
+	if session.Kind != domain.SessionKindChat && session.Kind != domain.SessionKindACPDraft {
 		return nil, apperrors.ErrNotFound
 	}
 	return session, nil

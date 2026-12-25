@@ -39,11 +39,15 @@ export function buildSidebarSessionGroups(
   directoryFilter?: string,
   hasDraft?: (id: string) => boolean,
 ) {
-  const directories = groupSessionsByDirectory(sessions, unclassifiedLabel)
-  const filtered = directoryFilter === undefined ? sessions : sessions.filter(session => (session.workingDirectory ?? '') === directoryFilter)
+  const activeSessions = sessions.filter(session => !session.isArchived)
+  const directories = groupSessionsByDirectory(activeSessions, unclassifiedLabel)
+  const filtered = directoryFilter === undefined ? activeSessions : activeSessions.filter(session => (session.workingDirectory ?? '') === directoryFilter)
   const pinnedSessions = filtered.filter(session => session.isPinned)
     .sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? '') || b.updatedAt.localeCompare(a.updatedAt))
   const directoryGroups = groupSessionsByDirectory(filtered.filter(session => !session.isPinned), unclassifiedLabel)
     .map(group => ({ ...group, sessions: sortDraftsFirst(group.sessions, hasDraft) }))
-  return { directories, pinnedSessions, directoryGroups }
+  const archivedSessions = sessions
+    .filter(session => session.isArchived && (directoryFilter === undefined || (session.workingDirectory ?? '') === directoryFilter))
+    .sort((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? '') || b.updatedAt.localeCompare(a.updatedAt))
+  return { directories, pinnedSessions, directoryGroups, archivedSessions }
 }

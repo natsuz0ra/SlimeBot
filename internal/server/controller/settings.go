@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 
+	"slimebot/internal/domain"
 	settingssvc "slimebot/internal/services/settings"
 )
 
@@ -23,6 +24,8 @@ func (h *HTTPController) GetSettings(c WebContext) {
 		"webSearchApiKey":                 settings.WebSearchAPIKey,
 		"proxyUrl":                        settings.ProxyURL,
 		"approvalMode":                    settings.ApprovalMode,
+		"approvalAllowRules":              settings.ApprovalAllowRules,
+		"keyboardShortcuts":               settings.KeyboardShortcuts,
 		"thinkingLevel":                   settings.ThinkingLevel,
 		"sandboxMode":                     settings.SandboxMode,
 		"sandboxWritableRoots":            settings.SandboxWritableRoots,
@@ -52,8 +55,10 @@ func (h *HTTPController) UpdateSettings(c WebContext) {
 		MessagePlatformApprovalMode     *string   `json:"messagePlatformApprovalMode"`
 		WebSearchAPIKey                 *string   `json:"webSearchApiKey"`
 		ProxyURL                        *string   `json:"proxyUrl"`
-		ApprovalMode                    *string   `json:"approvalMode"`
-		ThinkingLevel                   *string   `json:"thinkingLevel"`
+		ApprovalMode                    *string                     `json:"approvalMode"`
+		ApprovalAllowRules              *[]domain.ApprovalAllowRule `json:"approvalAllowRules"`
+		KeyboardShortcuts               *map[string]string          `json:"keyboardShortcuts"`
+		ThinkingLevel                   *string                     `json:"thinkingLevel"`
 		SandboxMode                     *string   `json:"sandboxMode"`
 		SandboxWritableRoots            *[]string `json:"sandboxWritableRoots"`
 		SandboxNetworkEnabled           *bool     `json:"sandboxNetworkEnabled"`
@@ -81,6 +86,8 @@ func (h *HTTPController) UpdateSettings(c WebContext) {
 		WebSearchAPIKey:                 req.WebSearchAPIKey,
 		ProxyURL:                        req.ProxyURL,
 		ApprovalMode:                    req.ApprovalMode,
+		ApprovalAllowRules:              req.ApprovalAllowRules,
+		KeyboardShortcuts:               req.KeyboardShortcuts,
 		ThinkingLevel:                   req.ThinkingLevel,
 		SandboxMode:                     req.SandboxMode,
 		SandboxWritableRoots:            req.SandboxWritableRoots,

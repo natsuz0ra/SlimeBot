@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { followAfterChatScroll } from '../src/utils/chatBottomFollow'
 
@@ -20,4 +21,10 @@ test('manual scrolling releases the lock and requires reaching the bottom to res
   assert.equal(followAfterChatScroll(false, history, { ...bottom, top: 590 }, true), false)
   assert.equal(followAfterChatScroll(false, history, { ...bottom, top: 599 }, true), true)
   assert.equal(followAfterChatScroll(false, history, { ...bottom, top: 900, height: 1300 }, true), true)
+})
+
+test('home scroll observes border-box composer padding changes and settles on session mount', () => {
+  const source = readFileSync(new URL('../src/composables/home/useHomeScroll.ts', import.meta.url), 'utf8')
+  assert.match(source, /observe\(content,\s*\{\s*box:\s*'border-box'\s*\}\)/)
+  assert.match(source, /queueScrollMessagesToBottom\(true\)\s*scheduleSessionBottomSettle\(\)/)
 })

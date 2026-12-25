@@ -121,7 +121,10 @@ export function ContextView({
                 </Text>
               )}
               {usage.compactionFailure && (
-                <Text color={CLI_THEME.error}>  {usage.compactionFailure}</Text>
+                <Box flexDirection="column">
+                  <Text color={CLI_THEME.error}>  Failed: {usage.compactionFailure}</Text>
+                  <Text color={CLI_THEME.hint}>  {streaming ? "Wait for the active turn to finish, then press C to retry." : "Press C to retry compaction now."}</Text>
+                </Box>
               )}
             </Box>
           )}
@@ -134,7 +137,9 @@ export function ContextView({
           ? "Compacting context..."
           : streaming
             ? "R refresh · Esc close (wait for turn before compacting)"
-            : "C compact context · R refresh · Esc close"}
+            : usage?.compactionFailure
+              ? "C retry compact · R refresh · Esc close"
+              : "C compact context · R refresh · Esc close"}
       </Text>
     </Box>
   );

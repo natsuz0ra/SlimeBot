@@ -138,3 +138,48 @@ func TestBackgroundObserverPreservesDisabledAutomaticWake(t *testing.T) {
 		t.Fatal("manual task automatically resumed the conversation")
 	}
 }
+
+func TestStoppedBackgroundTaskCanStillBeManuallyContinued(t *testing.T) {
+	provider := &backgroundCaptureProvider{}
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	session, err := repo.CreateSession(ctx, "停止后手动继续")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := repo.CreateLLMConfig(ctx, domain.LLMConfig{Name: "fake", Provider: llm.ProviderOpenAI, BaseURL: "http://fake.invalid", APIKey: "synthetic", Model: "fake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewChatService(repo, repo, llm.NewFactory(provider), nil, nil)
+	t.Cleanup(func() {
+		shutdown, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		service.CloseBackground(shutdown)
+	})
+	task := &domain.BackgroundTask{
+		ID: "proc-stopped-manual", ProcessID: "proc-stopped-manual", SessionID: session.ID,
+		Command: "build", ModelID: model.ID, Status: domain.BackgroundStatusRunning,
+		Output: "saved output", StartedAt: time.Now(),
+	}
+	if err := repo.SaveBackgroundTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.StopBackgroundTask(ctx, task.ID); err != nil {
+		t.Fatalf("StopBackgroundTask failed: %v", err)
+	}
+	continued, err := service.ContinueBackgroundTask(ctx, task.ID)
+	if err != nil || continued.Status != domain.BackgroundStatusQueued {
+		t.Fatalf("ContinueBackgroundTask = %+v, err=%v", continued, err)
+	}
+	waitBackgroundWorkers(t, service)
+	finalTask, err := service.GetBackgroundTask(ctx, task.ID)
+	if err != nil || finalTask.Status != domain.BackgroundStatusCompleted {
+		t.Fatalf("final status = %+v, err=%v", finalTask, err)
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if provider.count != 1 {
+		t.Fatalf("expected manual continue to invoke provider once, got %d", provider.count)
+	}
+}

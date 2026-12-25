@@ -59,7 +59,11 @@ func newBackgroundTask(task domain.BackgroundTask) backgroundTask {
 		task.TaskID = task.ID
 	}
 	if task.ProcessID == "" {
-		task.ProcessID = strings.TrimPrefix(task.ID, "background:")
+		if _, after, ok := strings.Cut(task.ID, ":"); ok && after != "" {
+			task.ProcessID = after
+		} else {
+			task.ProcessID = task.ID
+		}
 	}
 	return backgroundTask{task}
 }
@@ -132,6 +136,7 @@ type backgroundRuntime struct {
 	workers      map[string]bool
 	epochs       map[string]uint64
 	tasks        map[string]map[string]backgroundTask
+	stopped      map[string]struct{}
 	replay       map[string]*sessionReplay
 	activeCancel map[string]context.CancelFunc
 	activeTaskID map[string]string
@@ -152,9 +157,30 @@ func backgroundTaskStatus(status string) bool {
 func (s *ChatService) backgrounds() *backgroundRuntime {
 	s.backgroundOnce.Do(func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		s.background = &backgroundRuntime{service: s, ctx: ctx, cancel: cancel, subscribers: map[string]map[chan any]struct{}{}, queued: map[string]int{}, queueDone: map[string]chan struct{}{}, queues: map[string][]backgroundWake{}, workers: map[string]bool{}, epochs: map[string]uint64{}, tasks: map[string]map[string]backgroundTask{}, replay: map[string]*sessionReplay{}, activeCancel: map[string]context.CancelFunc{}, activeTaskID: map[string]string{}}
+		s.background = &backgroundRuntime{service: s, ctx: ctx, cancel: cancel, subscribers: map[string]map[chan any]struct{}{}, queued: map[string]int{}, queueDone: map[string]chan struct{}{}, queues: map[string][]backgroundWake{}, workers: map[string]bool{}, epochs: map[string]uint64{}, tasks: map[string]map[string]backgroundTask{}, stopped: map[string]struct{}{}, replay: map[string]*sessionReplay{}, activeCancel: map[string]context.CancelFunc{}, activeTaskID: map[string]string{}}
 	})
 	return s.background
+}
+
+func (b *backgroundRuntime) isStoppedLocked(taskID string) bool {
+	if taskID == "" {
+		return false
+	}
+	_, ok := b.stopped[taskID]
+	return ok
+}
+
+func (b *backgroundRuntime) isStopped(taskID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.isStoppedLocked(taskID)
+}
+
+func (b *backgroundRuntime) markStoppedLocked(taskID string) {
+	if taskID == "" {
+		return
+	}
+	b.stopped[taskID] = struct{}{}
 }
 
 // start registers work before CloseBackground can begin waiting. Cancellation
@@ -366,21 +392,40 @@ func (b *backgroundRuntime) publishLocked(sessionID, kind string, owned json.Raw
 }
 
 func (b *backgroundRuntime) task(sessionID string, task backgroundTask) {
+	b.saveTask(sessionID, task, false)
+}
+
+func (b *backgroundRuntime) reopenTask(sessionID string, task backgroundTask) {
+	b.saveTask(sessionID, task, true)
+}
+
+func (b *backgroundRuntime) saveTask(sessionID string, task backgroundTask, reopen bool) {
 	task = newBackgroundTask(task.BackgroundTask)
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !reopen && b.isStoppedLocked(task.ID) {
+		task.Status = domain.BackgroundStatusStopped
+	}
 	if b.tasks[sessionID] == nil {
 		b.tasks[sessionID] = map[string]backgroundTask{}
 	}
 	previous := b.tasks[sessionID][task.TaskID]
 	item := previous.BackgroundTask
-	mergeBackgroundTask(&item, task.BackgroundTask)
+	mergeBackgroundTask(&item, task.BackgroundTask, reopen)
 	if store, ok := b.service.store.(domain.BackgroundTaskStore); ok {
 		persisted, err := store.GetBackgroundTask(context.Background(), item.ID)
 		if err == nil {
-			item = *persisted
-			mergeBackgroundTask(&item, task.BackgroundTask)
+			item = newBackgroundTask(*persisted).BackgroundTask
+			mergeBackgroundTask(&item, task.BackgroundTask, reopen)
 		} else if !errors.Is(err, apperrors.ErrNotFound) {
 			logging.Warn("background_task_load_failed", "task", item.ID, "err", err)
+		}
+	}
+	if !reopen && b.isStoppedLocked(item.ID) {
+		item.Status = domain.BackgroundStatusStopped
+		if item.FinishedAt == nil {
+			now := time.Now()
+			item.FinishedAt = &now
 		}
 	}
 	if !backgroundTaskStatus(item.Status) {
@@ -391,23 +436,29 @@ func (b *backgroundRuntime) task(sessionID string, task backgroundTask) {
 	if len(b.tasks[sessionID]) == 0 {
 		delete(b.tasks, sessionID)
 	}
-	b.mu.Unlock()
 	if store, ok := b.service.store.(domain.BackgroundTaskStore); ok {
 		if err := store.SaveBackgroundTask(context.Background(), &item); err != nil {
 			logging.Warn("background_task_persist_failed", "task", item.ID, "err", err)
 		}
 	}
-	b.publish(sessionID, BackgroundTaskEvent{Type: "background_task", SessionID: sessionID, TaskID: task.TaskID, ProcessID: task.ProcessID, Status: item.Status, Command: item.Command})
+	if encoded, err := json.Marshal(BackgroundTaskEvent{Type: "background_task", SessionID: sessionID, TaskID: task.TaskID, ProcessID: task.ProcessID, Status: item.Status, Command: item.Command}); err == nil {
+		b.publishLocked(sessionID, "background_task", encoded)
+	}
 }
 
-func mergeBackgroundTask(target *domain.BackgroundTask, update domain.BackgroundTask) {
+func mergeBackgroundTask(target *domain.BackgroundTask, update domain.BackgroundTask, reopen bool) {
 	if target.ID == "" {
 		*target = update
 		target.AutoWake = update.AutoWake
 		return
 	}
-	if target.Status == domain.BackgroundStatusStopped && update.Status != domain.BackgroundStatusStopped {
-		return
+	if !reopen {
+		if target.Status == domain.BackgroundStatusStopped && update.Status != domain.BackgroundStatusStopped {
+			return
+		}
+		if target.Status != "" && !backgroundTaskStatus(target.Status) && backgroundTaskStatus(update.Status) {
+			return
+		}
 	}
 	if update.TaskID != "" {
 		target.TaskID = update.TaskID
@@ -507,9 +558,16 @@ func (s *ChatService) backgroundObserver(ctx context.Context, state *chatTurnSta
 	return tools.BackgroundObserver{
 		AutoWakeDisabled: depth >= 16,
 		Started: func(event tools.ProcessCompletion) {
+			taskID := identity(event)
+			b.mu.Lock()
+			obsolete := b.ctx.Err() != nil || b.epochs[options.sessionID] != options.epoch || b.isStoppedLocked(taskID)
+			b.mu.Unlock()
+			if obsolete || event.Status == "stopped" {
+				return
+			}
 			approval := s.backgroundApproval(context.Background(), options.approval)
 			options.spec = tools.ProcessSpec{Shell: event.Shell, WorkingDirectory: event.WorkingDirectory, SandboxMode: event.SandboxMode, TimeoutMs: event.TimeoutMs, AutoWake: event.AutoWake}
-			b.task(options.sessionID, backgroundTask{domain.BackgroundTask{ID: identity(event), TaskID: identity(event), ProcessID: event.ID, SessionID: options.sessionID, OriginTurnID: options.originTurnID, Command: event.Command, Shell: event.Shell, WorkingDirectory: event.WorkingDirectory, SandboxMode: event.SandboxMode, TimeoutMs: event.TimeoutMs, ModelID: options.modelID, Thinking: options.thinking, Subagent: options.subagent, Surface: options.surface, Approval: approval, PlanMode: options.plan, AutoWake: event.AutoWake, WakeDepth: options.depth, Status: domain.BackgroundStatusRunning, StartedAt: time.Now()}})
+			b.task(options.sessionID, backgroundTask{domain.BackgroundTask{ID: taskID, TaskID: taskID, ProcessID: event.ID, SessionID: options.sessionID, OriginTurnID: options.originTurnID, Command: event.Command, Shell: event.Shell, WorkingDirectory: event.WorkingDirectory, SandboxMode: event.SandboxMode, TimeoutMs: event.TimeoutMs, ModelID: options.modelID, Thinking: options.thinking, Subagent: options.subagent, Surface: options.surface, Approval: approval, PlanMode: options.plan, AutoWake: event.AutoWake, WakeDepth: options.depth, Status: domain.BackgroundStatusRunning, StartedAt: time.Now()}})
 		},
 		Completed: func(event tools.ProcessCompletion) {
 			taskID := identity(event)
@@ -520,7 +578,7 @@ func (s *ChatService) backgroundObserver(ctx context.Context, state *chatTurnSta
 				return
 			}
 			b.mu.Lock()
-			if b.ctx.Err() != nil || b.epochs[options.sessionID] != options.epoch {
+			if b.ctx.Err() != nil || b.epochs[options.sessionID] != options.epoch || b.isStoppedLocked(taskID) {
 				b.mu.Unlock()
 				record.Status = domain.BackgroundStatusStopped
 				b.task(options.sessionID, backgroundTask{record})
@@ -537,14 +595,10 @@ func (s *ChatService) backgroundObserver(ctx context.Context, state *chatTurnSta
 			b.task(options.sessionID, backgroundTask{record})
 			wake := backgroundWake{options, event, taskID}
 			b.mu.Lock()
-			if b.ctx.Err() != nil || b.epochs[options.sessionID] != options.epoch {
+			if b.ctx.Err() != nil || b.epochs[options.sessionID] != options.epoch || b.isStoppedLocked(taskID) {
 				b.mu.Unlock()
 				record.Status = domain.BackgroundStatusStopped
 				b.task(options.sessionID, backgroundTask{record})
-				return
-			}
-			if task, ok := b.tasks[options.sessionID][taskID]; ok && task.Status == domain.BackgroundStatusStopped {
-				b.mu.Unlock()
 				return
 			}
 			if value, ok := b.service.turnInboxes.Load(options.sessionID); ok {
@@ -592,12 +646,24 @@ func (b *backgroundRuntime) work(sessionID string) {
 		}
 		wake := queue[0]
 		b.queues[sessionID] = queue[1:]
-		if task := b.tasks[sessionID][wake.taskID]; task.Status == domain.BackgroundStatusStopped {
+		if b.isStoppedLocked(wake.taskID) || b.epochs[sessionID] != wake.options.epoch {
 			b.mu.Unlock()
 			continue
 		}
-		b.mu.Unlock()
 		ctx, cancel := context.WithCancel(b.ctx)
+		// Register cancel before waiting so StopBackgroundTask can abort a wake
+		// while it is still waiting behind the originating or foreground turn.
+		b.activeCancel[sessionID] = cancel
+		b.activeTaskID[sessionID] = wake.taskID
+		b.mu.Unlock()
+		clearActive := func() {
+			b.mu.Lock()
+			if b.activeTaskID[sessionID] == wake.taskID {
+				delete(b.activeCancel, sessionID)
+				delete(b.activeTaskID, sessionID)
+			}
+			b.mu.Unlock()
+		}
 		if wake.options.source != nil {
 			_ = waitBackground(ctx, wake.options.source.done)
 		}
@@ -605,7 +671,7 @@ func (b *backgroundRuntime) work(sessionID string) {
 		handled := false
 		for ctx.Err() == nil {
 			b.mu.Lock()
-			obsolete := b.epochs[sessionID] != wake.options.epoch
+			obsolete := b.epochs[sessionID] != wake.options.epoch || b.isStoppedLocked(wake.taskID)
 			b.mu.Unlock()
 			if obsolete {
 				break
@@ -631,13 +697,11 @@ func (b *backgroundRuntime) work(sessionID string) {
 			wakeCtx := constants.WithClientSurface(ctx, wake.options.surface)
 			wakeCtx = context.WithValue(wakeCtx, wakeDepthKey{}, wake.options.depth+1)
 			b.mu.Lock()
-			if b.epochs[sessionID] != wake.options.epoch {
+			if b.epochs[sessionID] != wake.options.epoch || b.isStoppedLocked(wake.taskID) {
 				b.mu.Unlock()
 				break
 			}
 			factory := b.factory
-			b.activeCancel[sessionID] = cancel
-			b.activeTaskID[sessionID] = wake.taskID
 			b.mu.Unlock()
 			callbacks := AgentCallbacks{}
 			releaseCallbacks := func() {}
@@ -653,22 +717,31 @@ func (b *backgroundRuntime) work(sessionID string) {
 				return nil
 			}
 			delivered := make(chan struct{})
+			var closeDeliveredOnce sync.Once
+			closeDelivered := func() { closeDeliveredOnce.Do(func() { close(delivered) }) }
 			result, err := b.service.resumeBackground(WithTurnDelivery(wakeCtx, delivered), wake, callbacks)
 			releaseCallbacks()
-			b.mu.Lock()
-			delete(b.activeCancel, sessionID)
-			delete(b.activeTaskID, sessionID)
-			b.mu.Unlock()
 			if errors.Is(err, ErrTurnBusy) {
-				close(delivered)
+				closeDelivered()
 				select {
 				case <-ctx.Done():
 				case <-time.After(50 * time.Millisecond):
 				}
 				continue
 			}
-			handled = true
 			if err != nil {
+				if errors.Is(err, context.Canceled) || ctx.Err() != nil || b.isStopped(wake.taskID) {
+					if startedRun {
+						b.publish(sessionID, BackgroundDoneEvent{
+							Type: "done", SessionID: sessionID,
+							IsInterrupted: true,
+							FinishedAt:    time.Now().Format(time.RFC3339Nano), DurationMs: time.Since(started).Milliseconds(),
+						})
+					}
+					closeDelivered()
+					break
+				}
+				handled = true
 				kind := "background_error"
 				if startedRun {
 					kind = "error"
@@ -677,17 +750,23 @@ func (b *backgroundRuntime) work(sessionID string) {
 				logging.Warn("background_resume_failed", "session", sessionID)
 				b.task(sessionID, backgroundTask{domain.BackgroundTask{ID: wake.taskID, ProcessID: wake.event.ID, SessionID: sessionID, Status: domain.BackgroundStatusFailed, Error: "自动继续失败，请检查模型配置、权限或手动重试。"}})
 			} else {
+				handled = true
 				b.publish(sessionID, BackgroundDoneEvent{
 					Type: "done", SessionID: sessionID, Answer: result.Answer, AssistantMessageID: result.AssistantMessageID,
 					IsInterrupted: result.IsInterrupted, IsStopPlaceholder: result.IsStopPlaceholder,
 					FinishedAt: time.Now().Format(time.RFC3339Nano), DurationMs: time.Since(started).Milliseconds(),
 					PlanID: result.PlanID, PlanBody: result.PlanBody, Metrics: result.Metrics,
 				})
-				b.task(sessionID, backgroundTask{domain.BackgroundTask{ID: wake.taskID, ProcessID: wake.event.ID, SessionID: sessionID, Status: domain.BackgroundStatusCompleted}})
+				status := domain.BackgroundStatusCompleted
+				if result.IsInterrupted || ctx.Err() != nil || b.isStopped(wake.taskID) {
+					status = domain.BackgroundStatusStopped
+				}
+				b.task(sessionID, backgroundTask{domain.BackgroundTask{ID: wake.taskID, ProcessID: wake.event.ID, SessionID: sessionID, Status: status}})
 			}
-			close(delivered)
+			closeDelivered()
 			break
 		}
+		clearActive()
 		if !handled {
 			b.task(sessionID, backgroundTask{domain.BackgroundTask{ID: wake.taskID, ProcessID: wake.event.ID, SessionID: sessionID, Status: domain.BackgroundStatusStopped}})
 		}
@@ -709,17 +788,25 @@ func (s *ChatService) cancelBackground(sessionID string, notify bool) {
 	b.mu.Lock()
 	b.epochs[sessionID]++
 	cancel := b.activeCancel[sessionID]
+	b.markStoppedLocked(b.activeTaskID[sessionID])
 	if cancel != nil && notify {
 		event, _ := json.Marshal(map[string]string{"type": "stopping", "sessionId": sessionID})
 		b.publishLocked(sessionID, "stopping", event)
 	}
+	for _, wake := range b.queues[sessionID] {
+		b.markStoppedLocked(wake.taskID)
+	}
 	b.queues[sessionID] = nil
 	items := make(map[string]backgroundTask, len(b.tasks[sessionID]))
 	for id, item := range b.tasks[sessionID] {
+		b.markStoppedLocked(item.ID)
 		items[id] = item
 	}
 	delete(b.tasks, sessionID)
 	b.mu.Unlock()
+	if value, ok := s.turnInboxes.Load(sessionID); ok {
+		value.(*turnInbox).clearBackground()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -836,11 +923,7 @@ func buildBackgroundCompletionInput(wake backgroundWake, planMode bool) (string,
 
 func (b *backgroundRuntime) consumeWakeInTurn(sessionID string, wake backgroundWake) bool {
 	b.mu.Lock()
-	if b.ctx.Err() != nil || b.epochs[sessionID] != wake.options.epoch {
-		b.mu.Unlock()
-		return false
-	}
-	if task, ok := b.tasks[sessionID][wake.taskID]; ok && task.Status == domain.BackgroundStatusStopped {
+	if b.ctx.Err() != nil || b.epochs[sessionID] != wake.options.epoch || b.isStoppedLocked(wake.taskID) {
 		b.mu.Unlock()
 		return false
 	}
@@ -855,11 +938,8 @@ func (s *ChatService) requeueBackgroundWakes(sessionID string, wakes []backgroun
 	var stopped []backgroundWake
 	b.mu.Lock()
 	for _, wake := range wakes {
-		if b.ctx.Err() != nil || b.epochs[sessionID] != wake.options.epoch {
+		if b.ctx.Err() != nil || b.epochs[sessionID] != wake.options.epoch || b.isStoppedLocked(wake.taskID) {
 			stopped = append(stopped, wake)
-			continue
-		}
-		if task, ok := b.tasks[sessionID][wake.taskID]; ok && task.Status == domain.BackgroundStatusStopped {
 			continue
 		}
 		b.queues[sessionID] = append(b.queues[sessionID], wake)
@@ -883,7 +963,7 @@ func (s *ChatService) resumeBackground(ctx context.Context, wake backgroundWake,
 	requestID := uuid.NewString()
 	b := s.backgrounds()
 	b.mu.Lock()
-	if b.epochs[sessionID] != wake.options.epoch {
+	if b.epochs[sessionID] != wake.options.epoch || b.isStoppedLocked(wake.taskID) {
 		b.mu.Unlock()
 		return nil, context.Canceled
 	}

@@ -730,9 +730,10 @@ button:focus-visible, select:focus-visible {
   display: flex;
   padding: 14px;
   border-radius: 14px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
+  border: 1px solid var(--icon-tile-border);
+  background: var(--icon-tile-bg);
+  box-shadow: var(--icon-tile-shadow);
+  color: var(--icon-tile-color);
 }
 .schedule-more {
   width: 100%;
@@ -864,7 +865,7 @@ h4 {
 }
 
 .schedule-page-title { display: flex; align-items: center; gap: 12px; }
-.schedule-page-title > span { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 10px; background: var(--bg-subtle); border: 1px solid var(--border-subtle); color: var(--text-secondary); }
+.schedule-page-title > span { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 10px; background: var(--icon-tile-bg); border: 1px solid var(--icon-tile-border); box-shadow: var(--icon-tile-shadow); color: var(--icon-tile-color); }
 .schedule-page-title h2 { font-size: 21px; }
 .schedule-header-actions { display: flex; gap: 8px; }
 .schedule-heading p { margin-left: 52px; }

@@ -57,13 +57,17 @@ func (r *RefusalCache) Record(cfg ModelRuntimeConfig, kind string) bool {
 }
 
 var (
-	unicodeEscape       = regexp.MustCompile(`\\u[0-9a-fA-F]{4}(?:\\u[0-9a-fA-F]{4})?`)
-	betweenToolsError   = regexp.MustCompile(`between_tools.*instead of|use.*thinking[._ ]type.{0,20}between_tools|use.{0,20}between_tools`)
-	thinkingNeededError = regexp.MustCompile(`thinking[._ ]type.{0,35}(?:must|should|has to) be.{0,16}enabled`)
-	noDisplayError      = regexp.MustCompile(`thinking.{0,30}display.{0,100}(?:extra inputs are not permitted|input should be|unknown|unexpected|not supported|unrecognized)`)
-	offError            = regexp.MustCompile(`always engages in thinking|thinking (?:can ?not|can't) be (?:disabled|turned off)|enable_thinking.{0,50}restricted to true|始终.{0,30}思考|思考.{0,30}(?:不可|无法|不能)关闭|thinking.{0,15}type.{0,30}disabled.{0,25}(?:not supported|not allowed)|does not support disabled thinking mode|reasoning is mandatory`)
-	levelError          = regexp.MustCompile(`thinking[ _]?level.{0,80}?(minimal|low|medium|high|xhigh).{0,50}(?:not supported|unsupported|not valid|not allowed)|(?:unsupported|not supported).{0,60}thinking[ _]level[_ ](minimal|low|medium|high|xhigh)`)
-	fieldError          = regexp.MustCompile(`unknown|unexpected|unrecognized|unsupported|not supported|not permitted|not allowed|extra inputs|extra fields|invalid argument|additional propert`)
+	unicodeEscape        = regexp.MustCompile(`\\u[0-9a-fA-F]{4}(?:\\u[0-9a-fA-F]{4})?`)
+	betweenToolsError    = regexp.MustCompile(`between_tools.*instead of|use.*thinking[._ ]type.{0,20}between_tools|use.{0,20}between_tools`)
+	thinkingNeededError  = regexp.MustCompile(`thinking[._ ]type.{0,35}(?:must|should|has to) be.{0,16}enabled`)
+	adaptiveNeededError  = regexp.MustCompile(`thinking\.type\.enabled.{0,30}is not supported|requires adaptive thinking.{0,30}omit thinking|use.{0,20}thinking\.type\W?[=.:]\W?adaptive\b`)
+	thinkingBackError    = regexp.MustCompile(`(?:content\[\]\.thinking|reasoning_content).{0,35}in the thinking mode must be passed back|\breasoning_content\b.{0,40}\b(?:is (?:missing|required)|must be (?:passed|provided|included))|\b(?:missing|required)\b.{0,80}\breasoning_content\b`)
+	noDisplayError       = regexp.MustCompile(`thinking.{0,30}display.{0,100}(?:extra inputs are not permitted|input should be|unknown|unexpected|not supported|unrecognized)`)
+	offError             = regexp.MustCompile(`always engages in thinking|thinking (?:can ?not|can't) be (?:disabled|turned off)|enable_thinking.{0,50}restricted to true|始终.{0,30}思考|思考.{0,30}(?:不可|无法|不能)关闭|thinking.{0,15}type.{0,30}disabled.{0,25}(?:not supported|not allowed)|does not support disabled thinking mode|reasoning is mandatory|requires adaptive thinking`)
+	levelError           = regexp.MustCompile(`thinking[ _]?level.{0,80}?(minimal|low|medium|high|xhigh).{0,50}(?:not supported|unsupported|not valid|not allowed)|(?:unsupported|not supported).{0,60}thinking[ _]level[_ ](minimal|low|medium|high|xhigh)`)
+	maxCompletionError   = regexp.MustCompile(`max_tokens.{0,80}max_completion_tokens|use.{0,15}max_completion_tokens`)
+	maxTokensFallbackErr = regexp.MustCompile(`max_completion_tokens.{0,80}(?:not supported|unsupported|unknown|unexpected|unrecognized|not permitted|extra)`)
+	fieldError           = regexp.MustCompile(`unknown|unexpected|unrecognized|unsupported|not supported|not permitted|not allowed|extra inputs|extra fields|invalid argument|additional propert`)
 )
 
 func refusalWords(body string) string {
@@ -85,6 +89,27 @@ func containsAny(text string, words ...string) bool {
 	return false
 }
 
+func (r *RefusalCache) LearnedAnthropicAuth(cfg ModelRuntimeConfig) string {
+	scoped := cfg
+	scoped.Model = ""
+	if r.Has(scoped, "anthropic_auth:bearer") {
+		return "bearer"
+	}
+	if r.Has(scoped, "anthropic_auth:x-api-key") {
+		return "x-api-key"
+	}
+	return ""
+}
+
+func (r *RefusalCache) RecordAnthropicAuth(cfg ModelRuntimeConfig, mode string) bool {
+	if mode != "x-api-key" && mode != "bearer" {
+		return false
+	}
+	scoped := cfg
+	scoped.Model = ""
+	return r.Record(scoped, "anthropic_auth:"+mode)
+}
+
 // Learn only considers rejected parameters that the current plan actually sent.
 func (r *RefusalCache) Learn(cfg ModelRuntimeConfig, plan ThinkingPlan, status int, body string) bool {
 	if status != 400 && status != 422 {
@@ -99,10 +124,18 @@ func (r *RefusalCache) Learn(cfg ModelRuntimeConfig, plan ThinkingPlan, status i
 	switch {
 	case plan.AnthropicMode == AnthropicThinkingDisabled && betweenToolsError.MatchString(words):
 		kind = "between_tools"
+	case NormalizeProviderName(cfg.Provider) == ProviderAnthropic && plan.AnthropicMode == AnthropicThinkingEnabled && adaptiveNeededError.MatchString(words):
+		kind = "adaptive_needed"
 	case NormalizeProviderName(cfg.Provider) == ProviderAnthropic && plan.AnthropicMode != AnthropicThinkingEnabled && thinkingNeededError.MatchString(words):
 		kind = "thinking_needed"
+	case !plan.ReplayDeepSeek && thinkingBackError.MatchString(words):
+		kind = "thinking_back"
 	case plan.AnthropicDisplay != "" && noDisplayError.MatchString(words):
 		kind = "no_display"
+	case NormalizeProviderName(cfg.Provider) != ProviderAnthropic && NormalizeProviderName(cfg.Provider) != ProviderGemini && maxCompletionError.MatchString(words):
+		kind = "use_max_completion_tokens"
+	case NormalizeProviderName(cfg.Provider) != ProviderAnthropic && NormalizeProviderName(cfg.Provider) != ProviderGemini && maxTokensFallbackErr.MatchString(words):
+		kind = "use_max_tokens"
 	case off && (offError.MatchString(words) ||
 		plan.ReasoningEffort == "none" && containsAny(words, "'none'", "\"none\"", "\\\"none\\\"") && containsAny(words, "'low'", "\"low\"", "\\\"low\\\"", "supported values")):
 		kind = "off_refused"
@@ -126,6 +159,7 @@ func (r *RefusalCache) Learn(cfg ModelRuntimeConfig, plan ThinkingPlan, status i
 				{"enable_thinking", plan.EnableThinking != nil},
 				{"thinking_budget", plan.ChatBudget != nil},
 				{"reasoning_effort", plan.ReasoningEffort != ""},
+				{"reasoning_format", plan.StepFunReasoningFormat != ""},
 				{"thinking", plan.ChatThinking != ""},
 			} {
 				if field.sent && regexp.MustCompile(`\b`+field.name+`\b`).MatchString(words) {

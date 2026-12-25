@@ -818,13 +818,18 @@ function toggleSubagentTimeline() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 24px;
-  padding: 3px 10px;
-  border-radius: 6px;
+  min-height: 26px;
+  padding: 2px 10px 0;
+  border-radius: 7px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 1.25;
   cursor: pointer;
-  transition: background-color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease, opacity 130ms ease, transform 90ms ease;
+}
+
+.inline-action-btn:active {
+  transform: scale(0.98);
 }
 
 .inline-action-btn:focus-visible {
@@ -833,23 +838,26 @@ function toggleSubagentTimeline() {
 }
 
 .inline-action-btn--approve {
-  background: var(--tool-success-bg, rgba(16, 185, 129, 0.12));
-  border: 1px solid var(--tool-success-border, rgba(16, 185, 129, 0.25));
-  color: var(--tool-success-text, #10b981);
+  background: var(--sb-brand);
+  border: 1px solid var(--sb-brand);
+  color: #ffffff;
 }
 
 .inline-action-btn--approve:hover {
-  background: var(--tool-success-bg-hover, rgba(16, 185, 129, 0.2));
+  background: var(--sb-brand-hover);
+  border-color: var(--sb-brand-hover);
 }
 
 .inline-action-btn--reject {
-  background: var(--tool-error-bg, rgba(239, 68, 68, 0.1));
-  border: 1px solid var(--tool-error-border, rgba(239, 68, 68, 0.2));
-  color: var(--tool-error-text, #ef4444);
+  background: var(--input-bg);
+  border: 1px solid var(--border-default, var(--border-subtle));
+  color: var(--text-secondary);
 }
 
 .inline-action-btn--reject:hover {
-  background: var(--tool-error-bg-hover, rgba(239, 68, 68, 0.18));
+  background: var(--danger-alpha-04);
+  border-color: var(--danger-alpha-24);
+  color: var(--color-danger);
 }
 
 /* --- Transitions --- */

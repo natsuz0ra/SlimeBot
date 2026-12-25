@@ -445,6 +445,12 @@ func (c *CheckpointCapture) Finish(ctx context.Context, rootPath string, inconsi
 // It persists a journal before touching the workspace; an interrupted write is
 // compensated with the same preconditions on the next mutation.
 func (m *CheckpointManager) Rollback(ctx context.Context, sessionID, rootPath, id, mode string, checkWrite func(string) error) error {
+	return m.RollbackPaths(ctx, sessionID, rootPath, id, mode, nil, checkWrite)
+}
+
+// RollbackPaths reverses either the entire checkpoint delta (when paths is empty)
+// or only the specified file paths from that delta.
+func (m *CheckpointManager) RollbackPaths(ctx context.Context, sessionID, rootPath, id, mode string, paths []string, checkWrite func(string) error) error {
 	if mode != "undo" && mode != "restore" {
 		return ErrCheckpointInvalid
 	}
@@ -462,16 +468,38 @@ func (m *CheckpointManager) Rollback(ctx context.Context, sessionID, rootPath, i
 	if err != nil || len(changes) == 0 {
 		return err
 	}
+	if len(paths) > 0 {
+		selected := make(map[string]bool, len(paths))
+		for _, p := range paths {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				selected[trimmed] = true
+			}
+		}
+		filtered := make([]changedFile, 0, len(selected))
+		for _, f := range changes {
+			if selected[f.Path] {
+				filtered = append(filtered, f)
+			}
+		}
+		if len(filtered) == 0 {
+			return ErrCheckpointMissing
+		}
+		changes = filtered
+	}
 	if err := validateChanges(changes); err != nil {
 		return fmt.Errorf("%w: %w", ErrCheckpointConflict, err)
 	}
+	return m.applyRollbackChanges(ctx, sessionID, rootPath, target.Identity, id, mode, changes, checkWrite)
+}
+
+func (m *CheckpointManager) applyRollbackChanges(ctx context.Context, sessionID, rootPath, expectedIdentity, sourceID, mode string, changes []changedFile, checkWrite func(string) error) error {
 	root, err := os.OpenRoot(rootPath)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	identity, err := checkpointIdentity(root)
-	if err != nil || target.Identity != identity {
+	if err != nil || expectedIdentity != identity {
 		return fmt.Errorf("%w: the workspace directory was replaced", ErrCheckpointConflict)
 	}
 	for _, f := range changes {
@@ -488,7 +516,7 @@ func (m *CheckpointManager) Rollback(ctx context.Context, sessionID, rootPath, i
 	if err != nil {
 		return err
 	}
-	record.SourceID, record.Identity, record.changes, record.FileCount = id, identity, changes, len(changes)
+	record.SourceID, record.Identity, record.changes, record.FileCount = sourceID, identity, changes, len(changes)
 	path := m.sessionPath(sessionID)
 	pending := m.pendingPath(sessionID)
 	if err := writeCheckpoint(pending, record); err != nil {

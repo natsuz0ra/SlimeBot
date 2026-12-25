@@ -127,7 +127,24 @@
       "properties": {
         "language": { "type": "string" },
         "approvalMode": { "type": "string" },
+        "approvalAllowRules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "tool": { "type": "string" },
+              "pattern": { "type": "string" },
+              "workspace": { "type": "string" },
+              "enabled": { "type": "boolean" }
+            }
+          }
+        },
         "subagentMaxDepth": { "type": "integer" },
+        "keyboardShortcuts": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
         "messagePlatform": {
           "type": "object",
           "properties": {

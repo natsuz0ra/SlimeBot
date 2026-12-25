@@ -51,6 +51,7 @@ export interface CliCommandHandlers {
   editMessage?: () => Promise<void>;
   compactContext?: () => Promise<void>;
   showContext?: () => Promise<void>;
+  searchSession?: (query: string) => Promise<void>;
   usage?: () => Promise<void>;
   privacy?: (input: string) => Promise<void>;
   cua?: (input: string) => Promise<void>;
@@ -83,6 +84,11 @@ export async function runCliCommand(raw: string, handlers: CliCommandHandlers): 
   }
   if (cmd === "/edit") {
     if (handlers.editMessage) await handlers.editMessage();
+    else handlers.unknownCommand(cmd);
+    return;
+  }
+  if (cmd === "/search" || cmd.startsWith("/search ")) {
+    if (handlers.searchSession) await handlers.searchSession(cmd.slice(7).trim());
     else handlers.unknownCommand(cmd);
     return;
   }

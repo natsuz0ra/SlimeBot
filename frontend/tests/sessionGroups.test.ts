@@ -28,3 +28,15 @@ test('pinned chats are sorted independently and directory filters also apply to 
   assert.deepEqual(buildSidebarSessionGroups(sessions, 'Other', '/a').pinnedSessions.map(session => session.id), ['a'])
   assert.deepEqual(buildSidebarSessionGroups(sessions, 'Other', '').directoryGroups[0]?.sessions.map(session => session.id), ['d'])
 })
+
+test('archived sessions are separated from active directory groups and sorted by archivedAt', () => {
+  const sessions = [
+    { id: 'active', name: 'active chat', updatedAt: '2026-12-24', workingDirectory: '/a' },
+    { id: 'arch-old', name: 'old archive', updatedAt: '2026-12-20', isArchived: true, archivedAt: '2026-12-21', workingDirectory: '/a' },
+    { id: 'arch-new', name: 'new archive', updatedAt: '2026-12-19', isArchived: true, archivedAt: '2026-12-25', workingDirectory: '/b' },
+  ]
+  const grouped = buildSidebarSessionGroups(sessions, 'Other')
+  assert.deepEqual(grouped.directoryGroups.flatMap(g => g.sessions.map(s => s.id)), ['active'])
+  assert.deepEqual(grouped.archivedSessions.map(s => s.id), ['arch-new', 'arch-old'])
+  assert.deepEqual(buildSidebarSessionGroups(sessions, 'Other', '/a').archivedSessions.map(s => s.id), ['arch-old'])
+})

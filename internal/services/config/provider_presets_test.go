@@ -32,7 +32,7 @@ func TestProviderPresetRequestTargets(t *testing.T) {
 					case llm.ProviderAnthropic:
 						wantKey := "test-key"
 						switch preset.ID {
-						case "minimax", "minimax-cn", "commandcode", "nous":
+						case "minimax", "minimax-cn", "commandcode", "nous", "longcat", "teleai", "aiand":
 							wantKey = ""
 							if target.Headers["Authorization"] != "Bearer test-key" {
 								t.Fatalf("Anthropic bearer authorization = %v", target.Headers)
@@ -106,7 +106,7 @@ func TestProviderPresetsAndBundledIcons(t *testing.T) {
 			checkLink(region.KeysURL)
 		}
 	}
-	for kind, want := range map[string]int{"vendor": 36, "relay": 21, "local": 5} {
+	for kind, want := range map[string]int{"vendor": 39, "relay": 24, "local": 8} {
 		if counts[kind] != want {
 			t.Errorf("%s count = %d, want %d", kind, counts[kind], want)
 		}

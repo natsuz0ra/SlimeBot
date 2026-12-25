@@ -3,8 +3,14 @@ import assert from 'node:assert/strict'
 
 import {
   detectMacPlatform,
+  findShortcutConflict,
+  formatActionShortcut,
+  formatShortcutChord,
+  formatShortcutChordParts,
+  formatTooltipWithShortcut,
   getShortcutHelpItems,
   resolveHomeShortcut,
+  shortcutFromKeyboardEvent,
   type ShortcutContext,
 } from '../src/utils/shortcuts'
 
@@ -121,4 +127,25 @@ test('macOS Shift+Tab and Escape ignore unrelated control chords', () => {
   const context = baseContext({ isMac: true, inComposerTextarea: true, isStreaming: true, stopDisabled: false })
   assert.equal(resolveHomeShortcut({ key: 'Tab', shiftKey: true, ctrlKey: true }, context), null)
   assert.equal(resolveHomeShortcut({ key: 'Escape', ctrlKey: true }, context), null)
+})
+
+test('custom shortcut overrides rebind actions, detect conflicts, and format keycaps', () => {
+  const overrides = { 'toggle-search': 'mod+shift+p', 'toggle-sidebar': '' }
+  assert.equal(resolveHomeShortcut({ key: 'k', metaKey: true }, baseContext({ isMac: true }), overrides), null)
+  assert.equal(resolveHomeShortcut({ key: 'P', code: 'KeyP', metaKey: true, shiftKey: true }, baseContext({ isMac: true }), overrides), 'toggle-search')
+  assert.equal(resolveHomeShortcut({ key: 'b', metaKey: true }, baseContext({ isMac: true }), overrides), null)
+
+  assert.equal(shortcutFromKeyboardEvent({ key: 'p', code: 'KeyP', metaKey: true, shiftKey: true }, true), 'mod+shift+p')
+  assert.equal(shortcutFromKeyboardEvent({ key: 'a', code: 'KeyA' }, true), null)
+  assert.equal(findShortcutConflict(overrides, 'toggle-settings', 'mod+shift+p', true), 'toggle-search')
+  assert.deepEqual(formatShortcutChordParts('mod+shift+p', true), ['⌘', '⇧', 'P'])
+  assert.equal(formatShortcutChord('mod+shift+p', false), 'Ctrl+Shift+P')
+
+  assert.equal(formatActionShortcut('toggle-terminal', true, true), '⌘`')
+  assert.equal(formatActionShortcut('toggle-terminal', true, true, { 'toggle-terminal': 'mod+j' }), '⌘J')
+  assert.equal(formatActionShortcut('toggle-search', true, true), '⌘K / ⌘⇧F')
+  assert.equal(formatActionShortcut('toggle-search', true, true, overrides), '⌘⇧P')
+  assert.equal(formatActionShortcut('toggle-sidebar', true, true, overrides), '')
+  assert.equal(formatTooltipWithShortcut('终端', formatActionShortcut('toggle-terminal', true, true, { 'toggle-terminal': 'mod+j' })), '终端 (⌘J)')
+  assert.equal(formatTooltipWithShortcut('切换侧边栏', formatActionShortcut('toggle-sidebar', true, true, overrides)), '切换侧边栏')
 })

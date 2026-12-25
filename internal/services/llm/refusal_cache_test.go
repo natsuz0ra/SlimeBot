@@ -13,6 +13,10 @@ func TestRefusalCacheLearnsOnlyApplicableClientErrors(t *testing.T) {
 		{"gemini-3.5-flash", "gemini", "", "minimal", "Thinking level is unsupported: THINKING_LEVEL_MINIMAL", "gemini_level:minimal"},
 		{"gemini-3.5-flash", "openai", "google", "high", "Unknown argument: extra_body.google.thinking_config", "no_gemini_thinking_config"},
 		{"qwen3.8-max", "openai", "qwen", "high", "Unrecognized request argument supplied: enable_thinking", "no_extra_field:enable_thinking"},
+		{"claude-opus-4-5", "anthropic", "", "high", `thinking.type.enabled is not supported for this model`, "adaptive_needed"},
+		{"custom-reasoning", "openai", "openrouter", "high", `Missing required parameter: 'messages[1].reasoning_content'`, "thinking_back"},
+		{"gpt-5-relay", "openai", "openrouter", "high", `Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.`, "use_max_completion_tokens"},
+		{"gpt-oss-20b", "openai", "ollama", "high", `Unknown field: max_completion_tokens is not supported`, "use_max_tokens"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -27,5 +31,24 @@ func TestRefusalCacheLearnsOnlyApplicableClientErrors(t *testing.T) {
 				t.Fatal("refusal leaked to another provider")
 			}
 		})
+	}
+}
+
+func TestRefusalCacheStoresAnthropicAuthAcrossModels(t *testing.T) {
+	cfgA := ModelRuntimeConfig{ProviderID: "relay-1", Provider: ProviderAnthropic, Model: "claude-sonnet-4-6"}
+	cfgB := ModelRuntimeConfig{ProviderID: "relay-1", Provider: ProviderAnthropic, Model: "claude-opus-4-6"}
+	other := ModelRuntimeConfig{ProviderID: "relay-2", Provider: ProviderAnthropic, Model: "claude-sonnet-4-6"}
+	var cache RefusalCache
+	if got := cache.LearnedAnthropicAuth(cfgA); got != "" {
+		t.Fatalf("initial learned auth = %q, want empty", got)
+	}
+	if !cache.RecordAnthropicAuth(cfgA, "bearer") {
+		t.Fatal("expected first RecordAnthropicAuth to return true")
+	}
+	if got := cache.LearnedAnthropicAuth(cfgB); got != "bearer" {
+		t.Fatalf("expected provider-wide learned auth bearer across models, got %q", got)
+	}
+	if got := cache.LearnedAnthropicAuth(other); got != "" {
+		t.Fatalf("learned auth leaked to other provider: %q", got)
 	}
 }

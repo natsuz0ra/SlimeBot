@@ -471,7 +471,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 
 <template>
   <section :ref="setScroller" class="messages-section scroll-area min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6"
-    :class="{ 'has-history-nav': history.length > 1 }" @contextmenu="openMessageContextMenu">
+    @contextmenu="openMessageContextMenu">
     <div ref="content" class="chat-messages-body flex min-w-0 flex-col gap-5 max-w-[760px] mx-auto">
       <div
         v-for="{ item, activities } in messageRows"
@@ -538,7 +538,9 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
     </svg>
   </div>
 
-  <ChatHistoryNav v-if="history.length > 1" :messages="history" :active-id="activeId" @jump="jumpToMessage" />
+  <Transition name="history-nav-fade">
+    <ChatHistoryNav v-if="history.length > 1" :messages="history" :active-id="activeId" @jump="jumpToMessage" />
+  </Transition>
 
   <Transition name="scroll-bottom-fade">
     <div v-if="showScrollToBottom" class="scroll-bottom-anchor pointer-events-none absolute right-6 bottom-3 z-20">
@@ -611,7 +613,19 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 }
 .search-latest-link { align-self: center; color: var(--sb-brand); font-size: 13px; padding: 8px 16px; border-radius: 999px; background: var(--primary-alpha-10); cursor: pointer; }
 .search-latest-link:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
-.has-history-nav { padding-inline-start: 46px; }
+.history-nav-fade-enter-active,
+.history-nav-fade-leave-active {
+  transition: opacity 160ms ease, transform 180ms var(--ease-out-smooth, ease-out);
+}
+.history-nav-fade-enter-from,
+.history-nav-fade-leave-to {
+  opacity: 0;
+  transform: translateX(-4px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-nav-fade-enter-active,
+  .history-nav-fade-leave-active { transition: none; }
+}
 .older-history-spinner {
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);

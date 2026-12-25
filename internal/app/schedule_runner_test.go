@@ -136,7 +136,7 @@ func TestScheduledDeliveryMirrorsIntoPlatformContext(t *testing.T) {
 				}
 				return
 			}
-			if deliveredText != "**Reminder**\n\nReport" || len(history) != 2 || history[1].Role != "assistant" || history[1].Content != deliveredText || history[1].Seq != prior.Seq+1 || history[1].CreatedAt.IsZero() {
+			if deliveredText != "# Reminder\n\nReport" || len(history) != 2 || history[1].Role != "assistant" || history[1].Content != deliveredText || history[1].Seq != prior.Seq+1 || history[1].CreatedAt.IsZero() {
 				t.Fatalf("delivery %q, history = %+v", deliveredText, history)
 			}
 			after, err := repo.GetSessionByID(ctx, entry.SessionID)
@@ -194,9 +194,9 @@ func TestScheduledRunPersistsDeliveryWithoutChangingExecutionStatus(t *testing.T
 		success                            bool
 	}{
 		{"silent", "  <!-- PLAN_START -->\n[SILENT]\n<!-- PLAN_END -->  ", "origin", "skipped_silent", "", true},
-		{"delivery failed", "  <!-- PLAN_START -->\nReport\n<!-- PLAN_END -->  ", "origin", "failed", "**Reminder**\n\nReport", true},
+		{"delivery failed", "  <!-- PLAN_START -->\nReport\n<!-- PLAN_END -->  ", "origin", "failed", "# Reminder\n\nReport", true},
 		{"local", "Report", "local", "", "", true},
-		{"execution failed", "", "qqbot:c2c:compound:id", "delivered", "**[定时任务失败] Reminder**\n", false},
+		{"execution failed", "", "qqbot:c2c:compound:id", "delivered", "# [定时任务失败] Reminder\n\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			service := schedulesvc.NewService(repo, nil, schedulesvc.Options{
@@ -297,7 +297,7 @@ func TestScheduledDeliveryRetriesTransientFailureOnce(t *testing.T) {
 	attempts := 0
 	runner := scheduleChatRunner{deliverer: scheduledDeliverFunc(func(ctx context.Context, req platforms.ProactiveSendRequest) (string, error) {
 		attempts++
-		if ctx.Err() != nil || req.Text != "**Empty report**\n\nTask completed with no output." || req.ChatID != "19:room@thread.tacv2" {
+		if ctx.Err() != nil || req.Text != "# Empty report\n\nTask completed with no output." || req.ChatID != "19:room@thread.tacv2" {
 			t.Fatalf("attempt %d = %+v, %v", attempts, req, ctx.Err())
 		}
 		if attempts == 1 {

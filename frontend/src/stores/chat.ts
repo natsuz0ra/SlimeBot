@@ -365,6 +365,14 @@ export const useChatStore = defineStore('chat', () => {
     await loadSessions()
   }
 
+  async function setSessionArchived(id: string, archived: boolean) {
+    const value = await sessionAPI.archive(id, archived)
+    sessionMetadata.set(id, value)
+    if (searchSelection.value?.id === id) searchSelection.value = value
+    sessions.value = sessions.value.map(session => session.id === id ? value : session)
+    await loadSessions()
+  }
+
   async function loadMoreSessions() {
     if (loadingMoreSessions.value || !hasMoreSessions.value) return
     loadingMoreSessions.value = true
@@ -658,6 +666,11 @@ export const useChatStore = defineStore('chat', () => {
       activeRuntime.value.pushFailedUserMessage(trimmed)
       return false
     }
+    if (!currentSessionId.value && !draftRuntime.value.isSocketReady.value) {
+      draftRuntime.value.connectionError.value = 'socket is not connected'
+      draftRuntime.value.pushFailedUserMessage(trimmed)
+      return false
+    }
     const sessionId = await ensureSessionReady()
     if (!sessionId) return false
     const runtime = sessionRuntimes.get(sessionId)
@@ -899,6 +912,7 @@ export const useChatStore = defineStore('chat', () => {
     currentBatchId,
     loadSessions,
     setSessionPinned,
+    setSessionArchived,
     loadMoreSessions,
     hasMoreSessions,
     loadingMoreSessions,

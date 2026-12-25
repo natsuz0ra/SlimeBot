@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, toRef, watch } from 'v
 import { useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { apiClient } from '@/api/client'
-import { CalendarClock, Download, GitFork, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2, TriangleAlert, X } from 'lucide-vue-next'
+import { Archive, ArchiveRestore, CalendarClock, Download, GitFork, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2, TriangleAlert, X } from 'lucide-vue-next'
 
 import QuestionAnswerDrawer from '@/components/chat/QuestionAnswerDrawer.vue'
 import SecretRequestDrawer from '@/components/chat/SecretRequestDrawer.vue'
@@ -34,6 +34,8 @@ import AppDialog from '@/components/ui/AppDialog.vue'
 import { provideChatContext, type ToolCallLocation } from '@/composables/chat/useChatContext'
 import { useHomeChatPage } from '@/composables/home/useHomeChatPage'
 import { useHomeShortcuts } from '@/composables/home/useHomeShortcuts'
+import { useShortcutSettings } from '@/composables/useShortcutSettings'
+import { formatActionShortcut, formatTooltipWithShortcut } from '@/utils/shortcuts'
 import { useHomeTransitions } from '@/composables/home/useHomeTransitions'
 import { useResizablePanel } from '@/composables/home/useResizablePanel'
 import { useUpdateNotice } from '@/composables/useUpdateNotice'
@@ -130,6 +132,7 @@ const announcePrivacyMappingCleared = ref(false)
 const toast = useToast()
 const exportSession = ref<SessionItem>()
 const pinning = new Set<string>()
+const archiving = new Set<string>()
 const skills = ref<SkillItem[]>([])
 const configuredPlatforms = ref<MessagePlatformConfig[]>([])
 let platformConfigsRequest: AbortController | undefined
@@ -504,6 +507,24 @@ async function toggleSessionPin(session: SessionItem) {
   try { await store.setSessionPinned(session.id, !session.isPinned) }
   catch { toast.error(t('sessionPinFailed')) }
   finally { pinning.delete(session.id) }
+}
+
+async function toggleSessionArchive(session: SessionItem) {
+  sessions.activeSessionMenu = null
+  if (isMessagePlatformSessionId(session.id) || archiving.has(session.id)) return
+  archiving.add(session.id)
+  const nextArchived = !session.isArchived
+  try {
+    await store.setSessionArchived(session.id, nextArchived)
+    if (nextArchived) {
+      if (store.currentSessionId === session.id) {
+        await sessions.createSession()
+      }
+      toast.success(t('sessionArchivedMovedHint'))
+    }
+  }
+  catch { toast.error(t('sessionArchiveFailed')) }
+  finally { archiving.delete(session.id) }
 }
 
 function showSessionExport(session?: SessionItem) {
@@ -949,6 +970,13 @@ const { isMac, isDesktop } = useHomeShortcuts({
     }
   },
 })
+const { shortcutOverrides } = useShortcutSettings()
+const toggleSidebarTooltip = computed(() =>
+  formatTooltipWithShortcut(t('scheduleToggleSidebar'), formatActionShortcut('toggle-sidebar', isMac, isDesktop, shortcutOverrides.value)),
+)
+const terminalTooltip = computed(() =>
+  formatTooltipWithShortcut(t('terminalTitle'), formatActionShortcut('toggle-terminal', isMac, isDesktop, shortcutOverrides.value)),
+)
 
 onMounted(() => {
   unsubscribeFocusSession = window.slimebotDesktop?.onFocusSession?.(target => void focusNotification(target))
@@ -1055,19 +1083,27 @@ onUnmounted(() => {
       </Transition>
 
       <main class="relative z-0 flex-1 flex flex-col min-w-0">
-        <header v-if="isTasksWorkspace" class="header-bar desktop-drag flex items-center gap-2.5 h-10 shrink-0 px-3">
-          <button
-            v-if="!layout.sidebar"
-            type="button"
-            class="sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
-            :aria-label="t('scheduleToggleSidebar')"
-            v-tooltip="t('scheduleToggleSidebar')"
-            @click="ui.toggleSidebar"
+        <header v-if="isTasksWorkspace" class="header-bar desktop-drag flex items-center h-10 shrink-0 px-3">
+          <span
+            class="header-sidebar-toggle-wrap"
+            :class="{ 'header-sidebar-toggle-wrap--hidden': layout.sidebar }"
+            :aria-hidden="layout.sidebar ? 'true' : undefined"
           >
-            <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
-          </button>
-          <CalendarClock :size="17" :stroke-width="1.75" class="sb-text-muted" aria-hidden="true" />
-          <span class="sb-text-primary text-sm font-semibold">{{ t('scheduleSettings') }}</span>
+            <button
+              type="button"
+              class="sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+              :tabindex="layout.sidebar ? -1 : 0"
+              :aria-label="t('scheduleToggleSidebar')"
+              v-tooltip="toggleSidebarTooltip"
+              @click="ui.toggleSidebar"
+            >
+              <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+          </span>
+          <span class="inline-flex items-center gap-2.5 min-w-0">
+            <CalendarClock :size="17" :stroke-width="1.75" class="sb-text-muted shrink-0" aria-hidden="true" />
+            <span class="sb-text-primary text-sm font-semibold truncate">{{ t('scheduleSettings') }}</span>
+          </span>
         </header>
         <div v-if="isTasksWorkspace" class="tasks-workspace-scroll sb-scrollbar flex-1 min-h-0 overflow-y-auto">
           <ScheduledTasksWorkspace :model-options="models.modelSelectOptions" :models="models.modelOptions" :initial-working-directory="store.currentWorkingDirectory" />
@@ -1095,7 +1131,7 @@ onUnmounted(() => {
           <template #right>
             <button type="button" class="desktop-icon" :aria-pressed="layout.rail" :aria-label="t('desktopUtilityRail')"
               v-tooltip="t('desktopUtilityRail')" @click="toggleUtilityRail"><List :size="16" aria-hidden="true" /></button>
-            <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" v-tooltip="t('terminalTitle') + (isMac ? ' (⌘`)' : ' (Ctrl+`)')"
+            <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" v-tooltip="terminalTooltip"
               :aria-label="t('terminalTitle')" @click="toggleTerminal">
               <PanelBottom :size="16" aria-hidden="true" />
               <span v-if="terminal.hasRunning && !terminal.isOpen" class="terminal-header-dot" />
@@ -1409,12 +1445,20 @@ onUnmounted(() => {
         @click.stop
       >
         <button
-          v-if="!isMessagePlatformSessionId(floatingSession.id)"
+          v-if="!isMessagePlatformSessionId(floatingSession.id) && !floatingSession.isArchived"
           type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm whitespace-nowrap cursor-pointer menu-item"
           @click="toggleSessionPin(floatingSession)"
         >
           <component :is="floatingSession.isPinned ? PinOff : Pin" :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
           {{ t(floatingSession.isPinned ? 'sessionUnpin' : 'sessionPin') }}
+        </button>
+        <button
+          v-if="!isMessagePlatformSessionId(floatingSession.id)"
+          type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm whitespace-nowrap cursor-pointer menu-item"
+          @click="toggleSessionArchive(floatingSession)"
+        >
+          <component :is="floatingSession.isArchived ? ArchiveRestore : Archive" :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+          {{ t(floatingSession.isArchived ? 'sessionUnarchive' : 'sessionArchive') }}
         </button>
         <button
           type="button"

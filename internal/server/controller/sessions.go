@@ -71,7 +71,22 @@ func (h *HTTPController) ListSessions(c WebContext) {
 		offset = parsed
 	}
 	q := strings.TrimSpace(c.Query("q"))
-	result, err := h.sessions.List(c.Request().Context(), limit, offset, q)
+	archived := strings.EqualFold(strings.TrimSpace(c.Query("archived")), "true")
+	var (
+		result sessionsvc.ListResult
+		err    error
+	)
+	if archived {
+		if lister, ok := h.sessions.(interface {
+			ListArchived(ctx context.Context, limit, offset int, query string) (sessionsvc.ListResult, error)
+		}); ok {
+			result, err = lister.ListArchived(c.Request().Context(), limit, offset, q)
+		} else {
+			result = sessionsvc.ListResult{Sessions: []domain.Session{}}
+		}
+	} else {
+		result, err = h.sessions.List(c.Request().Context(), limit, offset, q)
+	}
 	if err != nil {
 		jsonInternalError(c, err)
 		return
@@ -506,8 +521,16 @@ func (h *HTTPController) SearchChats(c WebContext) {
 	if scope == "" {
 		scope = "all"
 	}
-	if scope != "all" && scope != "titles" && scope != "messages" {
+	if scope != "all" && scope != "titles" && scope != "messages" && scope != "code" {
 		jsonError(c, http.StatusBadRequest, "Invalid search scope.")
+		return
+	}
+	archivedFilter := c.Query("archived")
+	if archivedFilter == "" {
+		archivedFilter = "all"
+	}
+	if archivedFilter != "all" && archivedFilter != "active" && archivedFilter != "archived" {
+		jsonError(c, http.StatusBadRequest, "Invalid archive filter.")
 		return
 	}
 	limit, offset := 30, 0
@@ -524,7 +547,17 @@ func (h *HTTPController) SearchChats(c WebContext) {
 	if limit > 50 {
 		limit = 50
 	}
-	result, err := h.sessions.Search(c.Request().Context(), query, scope, limit, offset)
+	var (
+		result sessionsvc.SearchResult
+		err    error
+	)
+	if filtered, ok := h.sessions.(interface {
+		SearchWithFilter(ctx context.Context, query, scope, archivedFilter string, limit, offset int) (sessionsvc.SearchResult, error)
+	}); ok {
+		result, err = filtered.SearchWithFilter(c.Request().Context(), query, scope, archivedFilter, limit, offset)
+	} else {
+		result, err = h.sessions.Search(c.Request().Context(), query, scope, limit, offset)
+	}
 	if err != nil {
 		jsonInternalError(c, err)
 		return

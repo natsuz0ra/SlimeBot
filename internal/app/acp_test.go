@@ -113,9 +113,27 @@ func TestRunACPAttachesToRunningLocalHostConcurrently(t *testing.T) {
 		t.Fatalf("expected two distinct ACP session IDs, got %v", ids)
 	}
 	for _, id := range ids {
-		if _, err := hostApp.core.SessionService.Get(context.Background(), id); err != nil {
+		session, err := hostApp.core.SessionService.Get(context.Background(), id)
+		if err != nil {
 			t.Fatalf("ACP session %s not persisted in shared host DB: %v", id, err)
 		}
+		if session.Kind != "acp_draft" {
+			t.Fatalf("expected unprompted ACP session %s to stay acp_draft, got %q", id, session.Kind)
+		}
+	}
+	listed, err := hostApp.core.SessionService.List(context.Background(), 50, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Sessions) != 0 {
+		t.Fatalf("unprompted ACP sessions must not pollute chat list: %+v", listed.Sessions)
+	}
+	if err := hostApp.core.SessionService.PromoteACPDraft(context.Background(), ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = hostApp.core.SessionService.List(context.Background(), 50, 0, "")
+	if err != nil || len(listed.Sessions) != 1 || listed.Sessions[0].ID != ids[0] {
+		t.Fatalf("promoted ACP session missing from chat list: %+v err=%v", listed, err)
 	}
 }
 

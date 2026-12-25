@@ -269,6 +269,23 @@ export function markdownToTiptapDoc(value: string): JSONContent {
   if (!value) return { type: 'doc', content: [{ type: 'paragraph' }] }
   const tokens = md.parse(value, {})
   const { nodes } = parseBlockTokens(tokens, 0)
+  // markdown-it trims trailing spaces on paragraph lines; preserve them so
+  // interactive completions like "/compact " keep their trailing space and caret.
+  const trailingSpaces = / +$/.exec(value)?.[0] ?? ''
+  if (trailingSpaces && nodes.length > 0) {
+    const last = nodes[nodes.length - 1]!
+    if (last.type === 'paragraph') {
+      const content = last.content ?? (last.content = [])
+      const tail = content[content.length - 1]
+      if (tail?.type === 'text' && !tail.marks?.length) {
+        if (!(tail.text ?? '').endsWith(trailingSpaces)) {
+          tail.text = `${tail.text ?? ''}${trailingSpaces}`
+        }
+      } else {
+        content.push({ type: 'text', text: trailingSpaces })
+      }
+    }
+  }
   return { type: 'doc', content: nodes.length ? nodes : [{ type: 'paragraph' }] }
 }
 

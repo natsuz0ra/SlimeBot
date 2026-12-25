@@ -367,6 +367,10 @@ func (s *storeStub) SetSessionPinned(context.Context, string, bool) error {
 	return nil
 }
 
+func (s *storeStub) SetSessionArchived(context.Context, string, bool) error {
+	return nil
+}
+
 func (s *storeStub) ReadSessionExport(context.Context, string, bool, bool) (domain.SessionExportSnapshot, error) {
 	return domain.SessionExportSnapshot{}, nil
 }

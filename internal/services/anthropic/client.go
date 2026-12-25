@@ -39,25 +39,35 @@ func (c *AnthropicClient) StreamChatWithTools(
 	if configErr != nil {
 		return nil, configErr
 	}
-	target := llmsvc.ResolveInferenceEndpoint(ctx, modelConfig)
 	model := modelConfig.Model
-	opts := []option.RequestOption{
-		option.WithBaseURL(strings.TrimSuffix(target.BaseURL, "/v1")),
-		option.WithHTTPClient(c.Client),
-		option.WithHeaderDel("X-Api-Key"),
-		option.WithHeaderDel("Authorization"),
-	}
-	if callbacks.DisableSDKRetries {
-		opts = append(opts, option.WithMaxRetries(0))
-	}
-	for name, value := range target.Headers {
-		opts = append(opts, option.WithHeader(name, value))
-	}
-	client := anthropic.NewClient(opts...)
-
 	cache := &llmsvc.ThinkingRefusals
 	promptCache := llmsvc.PlanPromptCache(ctx, modelConfig, messages, toolDefs)
+	var authProbes []string
+	activeAuthProbe := ""
 	for retries := 0; ; {
+		attemptCfg := modelConfig
+		if activeAuthProbe != "" {
+			attemptCfg.AuthHeader = activeAuthProbe
+		} else if attemptCfg.AuthHeader == "" {
+			if learned := cache.LearnedAnthropicAuth(modelConfig); learned != "" {
+				attemptCfg.AuthHeader = learned
+			}
+		}
+		attemptTarget := llmsvc.ResolveInferenceEndpoint(ctx, attemptCfg)
+		attemptOpts := []option.RequestOption{
+			option.WithoutEnvironmentDefaults(),
+			option.WithBaseURL(strings.TrimSuffix(attemptTarget.BaseURL, "/v1")),
+			option.WithHTTPClient(c.Client),
+			option.WithHeaderDel("X-Api-Key"),
+			option.WithHeaderDel("Authorization"),
+		}
+		if callbacks.DisableSDKRetries {
+			attemptOpts = append(attemptOpts, option.WithMaxRetries(0))
+		}
+		for name, value := range attemptTarget.Headers {
+			attemptOpts = append(attemptOpts, option.WithHeader(name, value))
+		}
+		client := anthropic.NewClient(attemptOpts...)
 		plan := llmsvc.ResolveThinkingPlan(modelConfig, cache)
 		maxTokens := max(modelConfig.MaxOutputTokens, plan.BudgetTokens+1)
 		if modelConfig.UnboundedOutput {
@@ -85,20 +95,40 @@ func (c *AnthropicClient) StreamChatWithTools(
 		var response *http.Response
 		result, err := streamMessages(ctx, client, params, callbacks, &sawStreamEvent, option.WithResponseInto(&response))
 		if err == nil {
+			if activeAuthProbe != "" {
+				cache.RecordAnthropicAuth(modelConfig, activeAuthProbe)
+			}
 			result.PromptCacheTTL = promptCache.TTL
 			return result, nil
 		}
 		err = llmsvc.WithRetryStatus(err, response)
 		var upstream *anthropic.Error
 		if sawStreamEvent || !errors.As(err, &upstream) {
-			return nil, target.ClassifyError(err)
+			return nil, attemptTarget.ClassifyError(err)
+		}
+		if activeAuthProbe != "" {
+			if upstream.StatusCode == http.StatusUnauthorized || upstream.StatusCode == http.StatusForbidden {
+				if len(authProbes) > 0 {
+					activeAuthProbe, authProbes = authProbes[0], authProbes[1:]
+					continue
+				}
+				return nil, attemptTarget.ClassifyError(err)
+			}
+			// Authentication succeeded; keep the working header and continue handling the non-auth error.
+			cache.RecordAnthropicAuth(modelConfig, activeAuthProbe)
+			activeAuthProbe = ""
+			authProbes = nil
+		} else if modelConfig.AuthHeader == "" && cache.LearnedAnthropicAuth(modelConfig) == "" && llmsvc.BothAuthRefused(upstream.StatusCode, upstream.RawJSON()) {
+			activeAuthProbe = "x-api-key"
+			authProbes = []string{"bearer"}
+			continue
 		}
 		if promptCache.Downgrade(upstream.StatusCode, upstream.RawJSON()) {
 			continue
 		}
 		if retries >= llmsvc.MaxThinkingRetries ||
 			!cache.Learn(modelConfig, plan, upstream.StatusCode, upstream.RawJSON()) {
-			return nil, target.ClassifyError(err)
+			return nil, attemptTarget.ClassifyError(err)
 		}
 		retries++
 	}

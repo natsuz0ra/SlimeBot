@@ -400,3 +400,41 @@ func TestSearchChatsRejectsInvalidQuery(t *testing.T) {
 func (s sessionServiceStub) Get(ctx context.Context, id string) (*domain.Session, error) {
 	return &domain.Session{ID: id}, nil
 }
+
+func TestListSessionsSeparatesActiveAndArchived(t *testing.T) {
+	ctx := t.Context()
+	repo := repositories.New(repositories.NewSQLiteDBTest(t, "controller_list_archived"))
+	t.Cleanup(func() { _ = repo.Close() })
+
+	active, err := repo.CreateSession(ctx, "Active Session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := repo.CreateSession(ctx, "Archived Session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetSessionArchived(ctx, archived.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	ctrl := NewHTTPController(sessionsvc.NewSessionService(repo), nil, nil, nil, nil, nil, nil, nil, nil)
+
+	activeResp := httptest.NewRecorder()
+	ctrl.ListSessions(NewChiContext(activeResp, httptest.NewRequest(http.MethodGet, "/sessions?limit=50", nil)))
+	if activeResp.Code != http.StatusOK {
+		t.Fatalf("active status = %d body=%s", activeResp.Code, activeResp.Body.String())
+	}
+	if !strings.Contains(activeResp.Body.String(), active.ID) || strings.Contains(activeResp.Body.String(), archived.ID) {
+		t.Fatalf("expected only active session %s, got %s", active.ID, activeResp.Body.String())
+	}
+
+	archivedResp := httptest.NewRecorder()
+	ctrl.ListSessions(NewChiContext(archivedResp, httptest.NewRequest(http.MethodGet, "/sessions?limit=50&archived=true", nil)))
+	if archivedResp.Code != http.StatusOK {
+		t.Fatalf("archived status = %d body=%s", archivedResp.Code, archivedResp.Body.String())
+	}
+	if !strings.Contains(archivedResp.Body.String(), archived.ID) || strings.Contains(archivedResp.Body.String(), active.ID) {
+		t.Fatalf("expected only archived session %s, got %s", archived.ID, archivedResp.Body.String())
+	}
+}

@@ -253,12 +253,17 @@ onUnmounted(() => {
   width: min(340px, calc(100vw - 24px));
   max-height: min(560px, 70vh);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   padding: 14px;
   border: 1px solid var(--menu-border);
   border-radius: 10px;
   color: var(--text-primary);
   background: var(--menu-bg);
   box-shadow: var(--menu-shadow);
+}
+.context-usage-panel::-webkit-scrollbar {
+  display: none;
 }
 .context-usage-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .context-usage-header h3 { margin: 0; font-size: 14px; font-weight: 650; }

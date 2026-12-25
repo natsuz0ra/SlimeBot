@@ -134,7 +134,31 @@ func (s *ChatService) DiffFileCheckpoint(ctx context.Context, sessionID, id, pat
 	return s.checkpoints.Diff(sessionID, id, path)
 }
 
-func (s *ChatService) RollbackFileCheckpoint(ctx context.Context, sessionID, id, mode string) error {
+func (s *ChatService) SessionFileCheckpointSummary(ctx context.Context, sessionID string) (workspace.SessionCheckpointSummary, error) {
+	session, err := s.checkpointSession(ctx, sessionID)
+	if err != nil {
+		return workspace.SessionCheckpointSummary{}, err
+	}
+	root, err := workspace.ResolveCheckpointRoot(session.WorkingDirectory)
+	if err != nil {
+		return workspace.SessionCheckpointSummary{}, fmt.Errorf("%w: workspace directory is unavailable", workspace.ErrCheckpointConflict)
+	}
+	return s.checkpoints.SessionSummary(sessionID, root)
+}
+
+func (s *ChatService) SessionFileCheckpointDiff(ctx context.Context, sessionID, path string) (workspace.CheckpointDiff, error) {
+	session, err := s.checkpointSession(ctx, sessionID)
+	if err != nil {
+		return workspace.CheckpointDiff{}, err
+	}
+	root, err := workspace.ResolveCheckpointRoot(session.WorkingDirectory)
+	if err != nil {
+		return workspace.CheckpointDiff{}, fmt.Errorf("%w: workspace directory is unavailable", workspace.ErrCheckpointConflict)
+	}
+	return s.checkpoints.SessionFileDiff(sessionID, root, path)
+}
+
+func (s *ChatService) RollbackSessionFileCheckpoint(ctx context.Context, sessionID, path string) error {
 	releaseSession, err := s.ReserveSessionMaintenance(sessionID)
 	if err != nil {
 		return err
@@ -160,7 +184,40 @@ func (s *ChatService) RollbackFileCheckpoint(ctx context.Context, sessionID, id,
 	if err != nil {
 		return err
 	}
-	return s.checkpoints.Rollback(ctx, sessionID, root, id, mode, policy.CheckWrite)
+	return s.checkpoints.RollbackSessionFile(ctx, sessionID, root, path, policy.CheckWrite)
+}
+
+func (s *ChatService) RollbackFileCheckpoint(ctx context.Context, sessionID, id, mode string) error {
+	return s.RollbackFileCheckpointPaths(ctx, sessionID, id, mode, nil)
+}
+
+func (s *ChatService) RollbackFileCheckpointPaths(ctx context.Context, sessionID, id, mode string, paths []string) error {
+	releaseSession, err := s.ReserveSessionMaintenance(sessionID)
+	if err != nil {
+		return err
+	}
+	defer releaseSession()
+	session, err := s.checkpointSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	root, err := workspace.ResolveCheckpointRoot(session.WorkingDirectory)
+	if err != nil {
+		return fmt.Errorf("%w: workspace directory is unavailable", workspace.ErrCheckpointConflict)
+	}
+	release, err := s.checkpoints.ReserveRoots(ctx, []string{root}, false, false, sessionID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if s.workspaceHasCommands(root) {
+		return workspace.ErrCheckpointBusy
+	}
+	policy, err := s.resolveSandboxPolicy(ctx, root)
+	if err != nil {
+		return err
+	}
+	return s.checkpoints.RollbackPaths(ctx, sessionID, root, id, mode, paths, policy.CheckWrite)
 }
 
 func (s *ChatService) ReserveSessionMaintenance(sessionID string) (func(), error) {

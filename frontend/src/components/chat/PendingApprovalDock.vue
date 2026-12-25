@@ -6,6 +6,8 @@ import MdiIcon from '@/components/ui/MdiIcon.vue'
 import ToolApprovalWarning from '@/components/chat/ToolApprovalWarning.vue'
 import { useToolCallDisplay } from '@/composables/chat/useToolCallDisplay'
 import { formatToolParams } from '@/utils/toolDisplay'
+import { appendUniqueAllowRule, formatApprovalRuleSummary, suggestAllowRuleFromToolCall } from '@/utils/approvalRules'
+import { settingAPI } from '@/api/settings'
 import type { SegmentApproval } from '@/utils/toolApprovals'
 
 const props = defineProps<{ approvals: SegmentApproval[] }>()
@@ -13,6 +15,7 @@ const emit = defineEmits<{ decision: [ids: string[], approved: boolean] }>()
 const { t } = useI18n()
 const index = ref(0)
 const expanded = ref(false)
+const savingRule = ref(false)
 
 const current = computed(() => props.approvals[index.value] ?? props.approvals[0]!)
 const item = computed(() => current.value.item)
@@ -31,6 +34,8 @@ const rawArgs = computed(() =>
 )
 
 const hasExtraArgs = computed(() => Boolean(rawArgs.value))
+const suggestedRule = computed(() => suggestAllowRuleFromToolCall(item.value))
+const suggestedRuleLabel = computed(() => suggestedRule.value ? formatApprovalRuleSummary(suggestedRule.value) : '')
 
 watch(() => props.approvals.length, count => {
   index.value = Math.min(index.value, Math.max(count - 1, 0))
@@ -45,6 +50,22 @@ function decide(approved: boolean, all = false) {
     all ? props.approvals.map(approval => approval.item.toolCallId) : [item.value.toolCallId],
     approved,
   )
+}
+
+async function alwaysAllowCurrent() {
+  const rule = suggestedRule.value
+  if (!rule || savingRule.value) return
+  savingRule.value = true
+  try {
+    const currentSettings = await settingAPI.get()
+    const nextRules = appendUniqueAllowRule(currentSettings.approvalAllowRules ?? [], rule)
+    await settingAPI.update({ approvalAllowRules: nextRules })
+  } catch {
+    // Still honor the user's approval for this turn even if persistence failed.
+  } finally {
+    savingRule.value = false
+    decide(true)
+  }
 }
 </script>
 
@@ -106,9 +127,21 @@ function decide(approved: boolean, all = false) {
 
     <ToolApprovalWarning :item="item" />
 
-    <div v-if="approvals.length > 1" class="approval-batch-row">
-      <button type="button" class="approval-batch-btn" @click="decide(false, true)">{{ t('toolCallRejectAll') }}</button>
-      <button type="button" class="approval-batch-btn approval-batch-btn--approve" @click="decide(true, true)">{{ t('toolCallApproveAll') }}</button>
+    <div v-if="approvals.length > 1 || suggestedRule" class="approval-batch-row">
+      <button
+        v-if="suggestedRule"
+        type="button"
+        class="approval-batch-btn approval-batch-btn--rule"
+        :disabled="savingRule"
+        v-tooltip="t('approvalAlwaysAllowHint', { rule: suggestedRuleLabel })"
+        @click="alwaysAllowCurrent"
+      >
+        {{ t('approvalAlwaysAllow') }}
+      </button>
+      <template v-if="approvals.length > 1">
+        <button type="button" class="approval-batch-btn" @click="decide(false, true)">{{ t('toolCallRejectAll') }}</button>
+        <button type="button" class="approval-batch-btn approval-batch-btn--approve" @click="decide(true, true)">{{ t('toolCallApproveAll') }}</button>
+      </template>
     </div>
   </aside>
 </template>
@@ -119,20 +152,18 @@ function decide(approved: boolean, all = false) {
   flex-direction: column;
   gap: 8px;
   margin-top: 6px;
-  padding: 10px 11px 10px 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  background:
-    linear-gradient(180deg, rgba(245, 158, 11, 0.08) 0%, rgba(245, 158, 11, 0.02) 72%),
-    var(--glass-card);
-  box-shadow: 0 4px 16px rgba(245, 158, 11, 0.07), var(--glass-rim);
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--primary-alpha-20, var(--border-default));
+  background: var(--glass-card, var(--bg-elevated));
+  box-shadow: var(--glass-rim);
   color: var(--text-primary);
   font-size: 12px;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  transition: border-color 150ms ease;
 }
 
 .approval-dock:hover {
-  border-color: rgba(245, 158, 11, 0.42);
+  border-color: var(--primary-alpha-30, var(--border-strong));
 }
 
 .approval-row {
@@ -150,8 +181,9 @@ function decide(approved: boolean, all = false) {
   flex-shrink: 0;
   padding: 2px 8px;
   border-radius: 6px;
-  background: rgba(245, 158, 11, 0.14);
-  color: var(--tool-pending-text, #d97706);
+  border: 1px solid var(--primary-alpha-18);
+  background: var(--primary-alpha-08);
+  color: var(--sb-brand);
   font-size: 11.5px;
   font-weight: 600;
   line-height: 1.4;
@@ -237,36 +269,41 @@ function decide(approved: boolean, all = false) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 26px;
-  padding: 3px 11px;
+  min-height: 27px;
+  padding: 2px 11px 0;
   border-radius: 7px;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease, opacity 130ms ease, transform 90ms ease;
+}
+
+.approval-btn:active {
+  transform: scale(0.98);
 }
 
 .approval-btn--reject {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
+  background: var(--input-bg);
+  border: 1px solid var(--border-default, var(--border-subtle));
   color: var(--text-secondary);
 }
 
 .approval-btn--reject:hover {
-  color: var(--tool-error-text, #ef4444);
-  border-color: var(--tool-error-border, rgba(239, 68, 68, 0.28));
-  background: var(--tool-error-bg, rgba(239, 68, 68, 0.08));
+  color: var(--color-danger);
+  border-color: var(--danger-alpha-24);
+  background: var(--danger-alpha-04);
 }
 
 .approval-btn--approve {
-  background: #10b981;
-  border: 1px solid transparent;
+  background: var(--sb-brand);
+  border: 1px solid var(--sb-brand);
   color: #ffffff;
-  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.26);
 }
 
 .approval-btn--approve:hover {
-  background: #059669;
+  background: var(--sb-brand-hover);
+  border-color: var(--sb-brand-hover);
 }
 
 .approval-cmd-bar {
@@ -293,7 +330,8 @@ function decide(approved: boolean, all = false) {
 }
 
 .approval-prompt {
-  color: var(--tool-pending-text, #d97706);
+  color: var(--sb-brand);
+  opacity: 0.78;
   font-weight: 700;
   flex-shrink: 0;
   user-select: none;
@@ -373,12 +411,23 @@ function decide(approved: boolean, all = false) {
   background: var(--bg-hover);
 }
 
+.approval-batch-btn--rule {
+  margin-inline-end: auto;
+  color: var(--text-secondary);
+}
+
+.approval-batch-btn--rule:hover {
+  color: var(--sb-brand);
+  background: var(--primary-alpha-06);
+}
+
 .approval-batch-btn--approve {
-  color: var(--tool-success-text, #10b981);
+  color: var(--sb-brand);
+  font-weight: 600;
 }
 
 .approval-batch-btn--approve:hover {
-  background: var(--tool-success-bg, rgba(16, 185, 129, 0.1));
+  background: var(--primary-alpha-08);
 }
 
 .approval-dock button:focus-visible {

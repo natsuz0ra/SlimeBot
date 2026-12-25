@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted } from 'vue'
-import { detectMacPlatform, resolveHomeShortcut, type ShortcutAction } from '@/utils/shortcuts'
+import { detectMacPlatform, effectiveShortcutForAction, matchesShortcutChord, resolveHomeShortcut, type ShortcutAction } from '@/utils/shortcuts'
+import { useShortcutSettings } from '@/composables/useShortcutSettings'
 
 export interface UseHomeShortcutsOptions {
   hasModalOpen: () => boolean
@@ -27,7 +28,8 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 function isComposerTextarea(target: EventTarget | null): boolean {
-  return target instanceof HTMLTextAreaElement && target.dataset.chatComposerInput === 'true'
+  if (target instanceof HTMLTextAreaElement && target.dataset.chatComposerInput === 'true') return true
+  return target instanceof HTMLElement && Boolean(target.closest('.ProseMirror, [data-chat-composer-input="true"]'))
 }
 
 function hasOpenDomPopoverOrMenu(): boolean {
@@ -43,6 +45,7 @@ function hasActiveMessageEditor(): boolean {
 export function useHomeShortcuts(options: UseHomeShortcutsOptions) {
   const isMac = detectMacPlatform()
   const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDesktop)
+  const { shortcutOverrides, loadShortcutSettings } = useShortcutSettings()
 
   function onKeydown(event: KeyboardEvent) {
     const inTerminal = event.target instanceof Element && Boolean(event.target.closest('.xterm'))
@@ -65,7 +68,7 @@ export function useHomeShortcuts(options: UseHomeShortcutsOptions) {
       isMessagePlatformSession: options.isMessagePlatformSession(),
       inComposerTextarea: isComposerTextarea(event.target),
       inEditableElement: isEditableElement(event.target),
-    })
+    }, shortcutOverrides.value)
     if (!action) return
     event.preventDefault()
     event.stopPropagation()
@@ -74,8 +77,9 @@ export function useHomeShortcuts(options: UseHomeShortcutsOptions) {
 
   function onTerminalKeydown(event: KeyboardEvent) {
     if (!(event.target instanceof Element) || !event.target.closest('.xterm')) return
-    if (event.isComposing || event.keyCode === 229 || event.code !== 'Backquote' || event.altKey || event.shiftKey) return
-    if (!(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return
+    if (event.isComposing || event.keyCode === 229) return
+    const chord = effectiveShortcutForAction('toggle-terminal', isDesktop, shortcutOverrides.value)
+    if (!chord || !matchesShortcutChord(chord, event, isMac)) return
     if (options.hasModalOpen() || options.isTasksWorkspace()) return
     event.preventDefault()
     event.stopPropagation()
@@ -83,6 +87,7 @@ export function useHomeShortcuts(options: UseHomeShortcutsOptions) {
   }
 
   onMounted(() => {
+    void loadShortcutSettings()
     window.addEventListener('keydown', onKeydown)
     window.addEventListener('keydown', onTerminalKeydown, true)
   })

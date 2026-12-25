@@ -19,6 +19,7 @@ const (
 	settingInt
 	settingStrings
 	settingObject
+	settingJSON
 )
 
 type settingField struct {
@@ -30,6 +31,8 @@ type settingField struct {
 var settingFields = map[string]settingField{
 	constants.SettingLanguage:                        {"", "language", settingString},
 	constants.SettingApprovalMode:                    {"", "approvalMode", settingString},
+	constants.SettingApprovalAllowRules:              {"", "approvalAllowRules", settingJSON},
+	constants.SettingKeyboardShortcuts:               {"", "keyboardShortcuts", settingObject},
 	"SUBAGENT_MAX_DEPTH":                             {"", "subagentMaxDepth", settingInt},
 	constants.SettingMessagePlatformDefaultModel:     {"messagePlatform", "defaultModel", settingString},
 	constants.SettingMessagePlatformThinkingLevel:    {"messagePlatform", "thinkingLevel", settingString},
@@ -131,6 +134,10 @@ func (f settingField) encode(value string) (json.RawMessage, error) {
 		return jsonValue(v), err
 	case settingObject:
 		var v object
+		err := json.Unmarshal([]byte(value), &v)
+		return jsonValue(v), err
+	case settingJSON:
+		var v any
 		err := json.Unmarshal([]byte(value), &v)
 		return jsonValue(v), err
 	default:

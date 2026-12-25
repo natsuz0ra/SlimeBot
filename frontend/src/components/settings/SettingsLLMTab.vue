@@ -203,7 +203,7 @@ function backToProviders() {
 .llm-model-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sb-brand); }
 .llm-no-models { color: var(--text-secondary); font-size: 12px; }
 .llm-card-actions { border-top: 1px solid var(--card-border); }
-.llm-secondary-button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--input-border); border-radius: 8px; color: var(--text-secondary); background: var(--input-bg); font-size: 12px; cursor: pointer; transition: border-color .15s, color .15s; }
+.llm-secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 2px 10px 0; border: 1px solid var(--input-border); border-radius: 8px; color: var(--text-secondary); background: var(--input-bg); font-size: 12px; line-height: 1.25; cursor: pointer; transition: border-color .15s, color .15s; }
 .llm-secondary-button:hover { border-color: var(--sb-brand); color: var(--sb-brand); }
 .llm-secondary-button:disabled { opacity: .5; cursor: default; }
 .llm-discovery { border-top: 1px solid var(--card-border); background: var(--input-bg); }

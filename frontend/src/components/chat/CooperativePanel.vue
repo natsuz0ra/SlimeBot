@@ -494,7 +494,7 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
 .coop-panel .coop-stop { color: var(--color-danger); background: var(--danger-alpha-04); border-color: var(--danger-alpha-12); }
 .coop-header { padding: 22px 26px 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .coop-heading, .coop-header-actions { display: flex; align-items: center; gap: 12px; }
-.coop-brand { width: 42px; height: 42px; border-radius: 10px; background: var(--bg-subtle); color: var(--text-secondary); display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-subtle); }
+.coop-brand { width: 42px; height: 42px; border-radius: 10px; background: var(--icon-tile-bg); color: var(--icon-tile-color); display: flex; align-items: center; justify-content: center; border: 1px solid var(--icon-tile-border); box-shadow: var(--icon-tile-shadow); }
 .coop-header h2 { font-size: 19px; font-weight: 650; letter-spacing: -.3px; margin: 0; }
 .coop-header p, .coop-section-heading p, .coop-artifact-heading p { font-size: 12px; color: var(--text-secondary); margin: 5px 0 0; }
 .coop-overview { margin: 0 26px 20px; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg-subtle); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px 0; }
@@ -591,7 +591,7 @@ function approvalLabel(payload: string) { try { const p = JSON.parse(payload); r
 .coop-validation-ok { color: var(--tool-success-text); margin-left: 10px; }
 .coop-diff { padding: 14px; margin-top: 12px; border: 1px solid var(--card-border); border-radius: 9px; font-family: var(--font-mono); font-size: 11px; line-height: 1.7; background: var(--primary-alpha-04); color: var(--text-primary); overflow: auto; max-height: 380px; tab-size: 2; }
 .coop-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 50px 25px; min-height: 250px; text-align: center; }
-.coop-empty-icon { display: flex; align-items: center; justify-content: center; width: 68px; height: 68px; border-radius: 22px; background: var(--primary-alpha-08); color: var(--color-primary); margin-bottom: 18px; }
+.coop-empty-icon { display: flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 16px; border: 1px solid var(--icon-tile-border); background: var(--icon-tile-bg); box-shadow: var(--icon-tile-shadow); color: var(--icon-tile-color); margin-bottom: 18px; }
 .coop-empty h3 { font-size: 16px; font-weight: 600; margin: 0 0 10px; }
 .coop-empty p { font-size: 13px; color: var(--text-secondary); line-height: 1.8; max-width: 320px; margin: 0; }
 .coop-approvals { max-height: 30%; overflow: auto; padding: 14px 28px 0; flex-shrink: 0; }

@@ -42,9 +42,10 @@ import { createUpdateController } from "./controllers/updateController.js";
 import { createWorkspaceConsoleController } from "./controllers/workspaceConsole.js";
 import { isTimelineScrollKey, useCliKeyboard } from "./hooks/useCliKeyboard.js";
 import { clampContextSize, formatContextSize, formatContextTokenCount, formatContextUsageStatus } from "./utils/contextSize.js";
+import { formatSessionSearchResults } from "./utils/sessionSearch.js";
 import { useCliSocket } from "./hooks/useCliSocket.js";
 import { reducer, createInitialState } from "./reducer.js";
-import { completeCommand, getCommandMeta, isCommand, matchCommandHints, moveCommandHintCursor, resolveCommandHintEnter } from "./utils/commands.js";
+import { completeCommand, isCommand, matchCommandHints, moveCommandHintCursor, resolveCommandHintEnter } from "./utils/commands.js";
 import { formatTimestamp } from "./utils/format.js";
 import { getAgentTeamRuns } from "./utils/agentTeam.js";
 import { getSessionPromptHistory, mapHistoryMessages } from "./utils/history.js";
@@ -625,11 +626,33 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         appendSystem(result.reason ? `Context compaction skipped: ${result.reason}` : "Context does not need compaction right now.");
       }
     } catch (error) {
-      appendSystem(`Context compaction failed: ${(error as Error).message}`);
+      if (sessionRef.current.id && state.modelId) {
+        void refreshContextUsage(sessionRef.current.id, state.modelId);
+      }
+      appendSystem(`Context compaction failed: ${(error as Error).message}\nRun /compact to retry immediately, or /context to inspect layers and failure details.`);
     } finally {
       setContextCompacting(false);
     }
   }, [appendSystem, contextCompacting, refreshContextUsage, state.modelId, state.streaming]);
+
+  const handleSearchSession = useCallback(async (rawQuery: string) => {
+    const query = rawQuery.trim();
+    if (!query) {
+      appendSystem(formatSessionSearchResults("", { matches: [], total: 0 }));
+      return;
+    }
+    const sid = sessionRef.current.id;
+    if (!sid) {
+      appendSystem("No active session to search.");
+      return;
+    }
+    try {
+      const result = await apiRef.current.findSessionContent(sid, query);
+      appendSystem(formatSessionSearchResults(query, result));
+    } catch (error) {
+      appendSystem(`Search failed: ${(error as Error).message}`);
+    }
+  }, [appendSystem]);
 
   const handleShowContext = useCallback(async () => {
     if (sessionRef.current.id && state.modelId) {
@@ -1217,6 +1240,9 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         dispatch({ type: "SET_SESSION", sessionId: session.id, sessionName: session.name } as AppAction);
         applyTerminalTitle(session.name);
         if (!sendToSocket(session.id)) {
+          void apiRef.current.deleteSession(session.id).catch(() => {});
+          setCurrentSession("", "New Chat");
+          dispatch({ type: "SET_SESSION", sessionId: "", sessionName: "New Chat" } as AppAction);
           dispatch({ type: "STREAM_DONE", error: "WebSocket is not connected." } as AppAction);
         }
       } catch (error) {
@@ -1339,6 +1365,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
       editMessage: openMessageEditMenu,
       compactContext: handleCompactContext,
       showContext: handleShowContext,
+      searchSession: handleSearchSession,
       usage: async () => { dispatch({ type: "SET_VIEW", view: "usage" }); },
       background: async (input) => {
         const socket = socketRef.current;
@@ -1587,8 +1614,7 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
             onTab={() => {
               const completed = completeCommand(state.inputValue, selectedCommandHintIndex);
               if (!completed) return undefined;
-              const meta = getCommandMeta(completed);
-              const next = meta?.acceptsArgs ? `${completed} ` : completed;
+              const next = `${completed} `;
               dispatch({
                 type: "SET_INPUT_WITH_KEY",
                 value: next,

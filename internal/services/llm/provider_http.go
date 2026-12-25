@@ -45,6 +45,10 @@ func ResolveProviderEndpoint(cfg ModelRuntimeConfig) ProviderEndpoint {
 
 	switch cfg.Provider {
 	case ProviderGemini:
+		if parsed, err := url.Parse(target.BaseURL); err == nil && (parsed.Path == "" || parsed.Path == "/") {
+			parsed.Path = "/v1beta"
+			target.BaseURL = strings.TrimRight(parsed.String(), "/")
+		}
 		if key != "" {
 			target.Headers["X-Goog-Api-Key"] = key
 		}
@@ -190,17 +194,36 @@ func anthropicAPIKeyOnly(presetID, host string) bool {
 
 func anthropicBearerOnly(cfg ModelRuntimeConfig) bool {
 	switch cfg.PresetID {
-	case "minimax", "minimax-cn", "commandcode", "nous":
+	case "minimax", "minimax-cn", "commandcode", "nous", "longcat", "teleai", "aiand":
 		return true
 	}
 	switch endpointHost(cfg.BaseURL) {
-	case "api.commandcode.ai", "inference-api.nousresearch.com":
+	case "api.commandcode.ai", "inference-api.nousresearch.com", "api.longcat.chat", "api-maas.teleai.com.cn", "api.aiand.com":
 		return true
 	case "api.minimax.io", "api.minimaxi.com":
 		return endpointHasPath(cfg.BaseURL, "/anthropic")
 	default:
 		return false
 	}
+}
+
+// BothAuthRefused reports whether an HTTP 401 body indicates the upstream
+// rejected receiving both x-api-key and Authorization headers together.
+func BothAuthRefused(status int, body string) bool {
+	if status != http.StatusUnauthorized {
+		return false
+	}
+	lower := strings.ToLower(body)
+	if !strings.Contains(lower, "x-api-key") || !strings.Contains(lower, "authorization") {
+		return false
+	}
+	return containsAny(lower,
+		"同时", "并存", "共存", "只能使用一个", "只能选择一个", "只能有一个",
+		"cannot both", "can't both", "can not both", "cannot be both", "not both",
+		"together", "at the same time", "simultaneous", "mutually exclusive",
+		"only one of", "only one auth", "only one header",
+		"both present", "both be present", "both provided", "both be provided",
+	)
 }
 
 func hostMatches(host, domain string) bool {

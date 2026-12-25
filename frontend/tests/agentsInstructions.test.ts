@@ -34,3 +34,13 @@ test('custom instructions copy describes the global prompt and project instructi
   assert.match(chinese.agentsDescription, /每次对话的系统提示词.*AGENTS\.md.*项目指令/)
   assert.match(english.agentsDescription, /system prompt for every conversation.*AGENTS\.md.*project instructions/)
 })
+
+test('custom instructions save button centers label optically with CJK baseline compensation', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../src/components/settings/SettingsAgentsTab.vue'), 'utf8')
+  const rule = source.match(/\.agents-save-btn\s*\{([^}]+)\}/)?.[1] ?? ''
+  assert.match(rule, /display:\s*inline-flex/)
+  assert.match(rule, /align-items:\s*center/)
+  assert.match(rule, /justify-content:\s*center/)
+  assert.match(rule, /min-height:\s*30px/)
+  assert.match(rule, /padding:\s*2px 12px 0/)
+})

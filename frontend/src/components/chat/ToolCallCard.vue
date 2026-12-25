@@ -652,34 +652,39 @@ function toggleSubagentTimeline() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 6px 12px;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 600;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
-  transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease, transform 90ms ease;
+}
+
+.tool-action-btn:active {
+  transform: scale(0.98);
 }
 
 .approve-btn {
-  background: var(--tool-success-bg);
-  border: 1px solid var(--tool-success-border);
-  color: var(--tool-success-text);
+  background: var(--sb-brand);
+  border: 1px solid var(--sb-brand);
+  color: #ffffff;
 }
 .approve-btn:hover {
-  background: var(--tool-success-bg-hover);
-  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.22);
+  background: var(--sb-brand-hover);
+  border-color: var(--sb-brand-hover);
 }
 
 .reject-btn {
-  background: var(--tool-error-bg);
-  border: 1px solid var(--tool-error-border);
-  color: var(--tool-error-text);
+  background: var(--input-bg);
+  border: 1px solid var(--border-default, var(--border-subtle));
+  color: var(--text-secondary);
 }
 .reject-btn:hover {
-  background: var(--tool-error-bg-hover);
-  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.18);
+  background: var(--danger-alpha-04);
+  border-color: var(--danger-alpha-24);
+  color: var(--color-danger);
 }
 
 .approve-btn:focus-visible,

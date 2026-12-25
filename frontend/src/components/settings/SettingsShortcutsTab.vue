@@ -285,7 +285,7 @@ onUnmounted(() => {
           <div class="shortcut-item-meta">
             <div class="shortcut-item-title">
               <span>{{ t(item.labelKey) }}</span>
-              <span v-if="isCustomized(item.action)" class="shortcut-modified-dot" :title="t('shortcutsCustomizedTag')" />
+              <span v-if="isCustomized(item.action)" class="shortcut-modified-dot" v-tooltip="t('shortcutsCustomizedTag')" />
             </div>
             <p class="shortcut-item-desc">{{ t(item.descriptionKey) }}</p>
           </div>

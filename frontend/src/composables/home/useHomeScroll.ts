@@ -97,7 +97,7 @@ export function useHomeScroll(options: {
 
   function clearSessionBottomSettle() {
     if (sessionBottomSettleFrame !== null) {
-      cancelAnimationFrame(sessionBottomSettleFrame)
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(sessionBottomSettleFrame)
       sessionBottomSettleFrame = null
     }
   }
@@ -106,7 +106,7 @@ export function useHomeScroll(options: {
   // (e.g. composer footer height measurement, web fonts, and async media).
   function scheduleSessionBottomSettle(remainingFrames = 2) {
     clearSessionBottomSettle()
-    if (remainingFrames <= 0 || !isFollowingLatest() || prependAnchor) return
+    if (remainingFrames <= 0 || !isFollowingLatest() || prependAnchor || typeof requestAnimationFrame !== 'function') return
     sessionBottomSettleFrame = requestAnimationFrame(() => {
       sessionBottomSettleFrame = null
       if (!isFollowingLatest() || prependAnchor) return
@@ -533,8 +533,10 @@ export function useHomeScroll(options: {
       onCleanup(() => el.removeEventListener('load', onMediaLoad, true))
       bindScrollFade(el, () => onMessagesScroll(el))
       observeMessagesContentSize(el)
-      queueScrollMessagesToBottom(true)
-      scheduleSessionBottomSettle()
+      if (isFollowingLatest()) {
+        queueScrollMessagesToBottom(true)
+        scheduleSessionBottomSettle()
+      }
       void nextTick(tryFillOlderUntilScrollable)
     }
   }, { flush: 'post' })
@@ -567,8 +569,10 @@ export function useHomeScroll(options: {
       clearProgrammaticJump()
       autoStickToBottom.value = !store.focusedMessageId && !store.hasNewerHistory
       resetOlderHistoryScroll(messagesRef.value)
-      queueScrollMessagesToBottom(true)
-      scheduleSessionBottomSettle()
+      if (isFollowingLatest()) {
+        queueScrollMessagesToBottom(true)
+        scheduleSessionBottomSettle()
+      }
     },
   )
 

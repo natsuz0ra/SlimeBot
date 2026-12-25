@@ -318,7 +318,7 @@ test('assistant reply rows collapse with their spacing and never animate history
   const source = readFileSync(resolve(import.meta.dirname, '../src/components/chat/AssistantMessageBody.vue'), 'utf8')
 
   assert.doesNotMatch(source, /\bTransitionGroup\b|\.reply-segment-move\b/)
-  assert.match(source, /<Transition v-for="row in renderedRows" :key="row\.id" name="reply-segment">\s*<div\s+v-if="row\.visible"/)
+  assert.match(source, /<Transition v-for="row in renderedRows" :key="row\.id" name="reply-segment"(?: :css="!searchActive")?>\s*<div\s+v-if="row\.visible"/)
   assert.match(source, /\.assistant-reply-segment\s*\{[^}]*grid-template-rows:\s*1fr;[^}]*margin-top:\s*var\(--reply-segment-spacing\);/)
   assert.match(source, /\.assistant-reply-segment-inner\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/)
   assert.match(source, /\.reply-segment-enter-active,\s*\.reply-segment-leave-active\s*\{[^}]*grid-template-rows ([^,]+),\s*margin-top \1;/)

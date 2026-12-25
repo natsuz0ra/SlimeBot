@@ -1240,6 +1240,9 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
         dispatch({ type: "SET_SESSION", sessionId: session.id, sessionName: session.name } as AppAction);
         applyTerminalTitle(session.name);
         if (!sendToSocket(session.id)) {
+          void apiRef.current.deleteSession(session.id).catch(() => {});
+          setCurrentSession("", "New Chat");
+          dispatch({ type: "SET_SESSION", sessionId: "", sessionName: "New Chat" } as AppAction);
           dispatch({ type: "STREAM_DONE", error: "WebSocket is not connected." } as AppAction);
         }
       } catch (error) {

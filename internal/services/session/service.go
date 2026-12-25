@@ -265,6 +265,32 @@ func (s *SessionService) Create(ctx context.Context, name string, workingDirecto
 	return s.store.CreateSession(ctx, trimmed, path)
 }
 
+func (s *SessionService) CreateACPDraft(ctx context.Context, workingDirectory string) (*domain.Session, error) {
+	path := ""
+	if strings.TrimSpace(workingDirectory) != "" {
+		var err error
+		path, err = ValidateWorkingDirectory(workingDirectory)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if store, ok := s.store.(interface {
+		CreateACPDraftSession(ctx context.Context, workingDirectory string) (*domain.Session, error)
+	}); ok {
+		return store.CreateACPDraftSession(ctx, path)
+	}
+	return s.store.CreateSession(ctx, "New Chat", path)
+}
+
+func (s *SessionService) PromoteACPDraft(ctx context.Context, id string) error {
+	if store, ok := s.store.(interface {
+		PromoteACPDraftSession(ctx context.Context, id string) error
+	}); ok {
+		return store.PromoteACPDraftSession(ctx, id)
+	}
+	return nil
+}
+
 func (s *SessionService) Fork(ctx context.Context, sourceSessionID, upToMessageID, name string) (*domain.Session, error) {
 	return s.store.ForkSession(ctx, sourceSessionID, upToMessageID, name)
 }
@@ -612,7 +638,7 @@ func (s *SessionService) Get(ctx context.Context, id string) (*domain.Session, e
 	if err != nil {
 		return nil, err
 	}
-	if session.Kind != domain.SessionKindChat {
+	if session.Kind != domain.SessionKindChat && session.Kind != domain.SessionKindACPDraft {
 		return nil, apperrors.ErrNotFound
 	}
 	return session, nil

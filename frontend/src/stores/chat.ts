@@ -666,6 +666,11 @@ export const useChatStore = defineStore('chat', () => {
       activeRuntime.value.pushFailedUserMessage(trimmed)
       return false
     }
+    if (!currentSessionId.value && !draftRuntime.value.isSocketReady.value) {
+      draftRuntime.value.connectionError.value = 'socket is not connected'
+      draftRuntime.value.pushFailedUserMessage(trimmed)
+      return false
+    }
     const sessionId = await ensureSessionReady()
     if (!sessionId) return false
     const runtime = sessionRuntimes.get(sessionId)

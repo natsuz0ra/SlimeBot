@@ -403,7 +403,7 @@ func (r *Repository) SetSessionArchived(ctx context.Context, id string, archived
 func (r *Repository) ReadSessionExport(ctx context.Context, id string, includeTools, includeThinking bool) (domain.SessionExportSnapshot, error) {
 	var snapshot domain.SessionExportSnapshot
 	err := r.dbWithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND kind = ? AND deleted_at IS NULL", id, domain.SessionKindChat).Take(&snapshot.Session).Error; err != nil {
+		if err := tx.Where("id = ? AND kind IN ? AND deleted_at IS NULL", id, []string{domain.SessionKindChat, domain.SessionKindACPDraft}).Take(&snapshot.Session).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperrors.ErrNotFound
 			}
@@ -447,6 +447,24 @@ func (r *Repository) CreateSession(ctx context.Context, name string, workingDire
 	}
 	err := r.dbWithContext(ctx).Create(session).Error
 	return session, err
+}
+
+func (r *Repository) CreateACPDraftSession(ctx context.Context, workingDirectory string) (*domain.Session, error) {
+	session := &domain.Session{
+		ID:               uuid.NewString(),
+		Kind:             domain.SessionKindACPDraft,
+		Name:             "New Chat",
+		WorkingDirectory: workingDirectory,
+	}
+	err := r.dbWithContext(ctx).Create(session).Error
+	return session, err
+}
+
+func (r *Repository) PromoteACPDraftSession(ctx context.Context, id string) error {
+	return r.dbWithContext(ctx).Model(&domain.Session{}).
+		Where("id = ? AND kind = ? AND deleted_at IS NULL", id, domain.SessionKindACPDraft).
+		UpdateColumns(map[string]any{"kind": domain.SessionKindChat, "updated_at": time.Now()}).
+		Error
 }
 
 func (r *Repository) CreateSessionWithID(ctx context.Context, id, name string) (*domain.Session, error) {

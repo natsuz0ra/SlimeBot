@@ -162,6 +162,11 @@ func fitThinking(level string, capability *domain.ThinkingCapability) string {
 	return llmsvc.NearestEffort(level, capability.Levels)
 }
 
+type acpDraftSessionStore interface {
+	CreateACPDraft(ctx context.Context, workingDirectory string) (*domain.Session, error)
+	PromoteACPDraft(ctx context.Context, id string) error
+}
+
 func (b *bridge) NewSession(ctx context.Context, req sdk.NewSessionRequest) (sdk.NewSessionResponse, error) {
 	ctx, finish, err := b.request(ctx)
 	if err != nil {
@@ -176,7 +181,12 @@ func (b *bridge) NewSession(ctx context.Context, req sdk.NewSessionRequest) (sdk
 	if err != nil {
 		return sdk.NewSessionResponse{}, err
 	}
-	session, err := b.Sessions.Create(ctx, "", state.cwd)
+	var session *domain.Session
+	if drafts, ok := b.Sessions.(acpDraftSessionStore); ok {
+		session, err = drafts.CreateACPDraft(ctx, state.cwd)
+	} else {
+		session, err = b.Sessions.Create(ctx, "", state.cwd)
+	}
 	if err != nil {
 		return sdk.NewSessionResponse{}, err
 	}
@@ -328,6 +338,11 @@ func (b *bridge) Prompt(ctx context.Context, req sdk.PromptRequest) (sdk.PromptR
 		return sdk.PromptResponse{}, sdk.NewInvalidParams(err.Error())
 	}
 	id := string(req.SessionId)
+	if drafts, ok := b.Sessions.(acpDraftSessionStore); ok {
+		if err := drafts.PromoteACPDraft(ctx, id); err != nil {
+			return sdk.PromptResponse{}, err
+		}
+	}
 	uploads, err := b.Uploads.RegisterLocalFiles(id, images)
 	if err != nil {
 		return sdk.PromptResponse{}, err

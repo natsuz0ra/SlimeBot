@@ -7,6 +7,7 @@ import (
 
 const (
 	SessionKindChat     = "chat"
+	SessionKindACPDraft = "acp_draft"
 	SessionKindTaskRun  = "task_run"
 	SessionKindSubagent = "subagent"
 )

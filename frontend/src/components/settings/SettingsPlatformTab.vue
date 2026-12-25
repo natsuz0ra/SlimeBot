@@ -175,7 +175,7 @@ const rows = computed(() => props.platforms.map(config => {
 .status-dot[data-state="connecting"] { background: var(--color-warning); }
 .status-dot[data-state="error"] { background: var(--color-danger); }
 .platform-row-actions { flex-wrap: wrap; }
-.platform-action { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 8px; font-size: 12px; font-weight: 500; cursor: pointer; }
+.platform-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 2px 10px 0; border-radius: 8px; font-size: 12px; font-weight: 500; line-height: 1.25; cursor: pointer; }
 .platform-action:disabled { opacity: .55; cursor: default; }
 .platform-delete { color: var(--text-muted); }
 .platform-delete:hover:not(:disabled) { color: var(--color-danger); background: var(--bg-hover); }

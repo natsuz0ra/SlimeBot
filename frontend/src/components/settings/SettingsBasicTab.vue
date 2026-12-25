@@ -700,10 +700,11 @@ onMounted(() => {
   flex-shrink: 0;
   gap: 6px;
   min-height: 34px;
-  padding: 4px 10px;
+  padding: 2px 10px 0;
   border-radius: 8px;
   font-size: 13px;
   font-weight: 550;
+  line-height: 1.25;
   cursor: pointer;
 }
 .basic-button.btn-primary {

@@ -1074,19 +1074,27 @@ onUnmounted(() => {
       </Transition>
 
       <main class="relative z-0 flex-1 flex flex-col min-w-0">
-        <header v-if="isTasksWorkspace" class="header-bar desktop-drag flex items-center gap-2.5 h-10 shrink-0 px-3">
-          <button
-            v-if="!layout.sidebar"
-            type="button"
-            class="sb-text-muted w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
-            :aria-label="t('scheduleToggleSidebar')"
-            v-tooltip="t('scheduleToggleSidebar')"
-            @click="ui.toggleSidebar"
+        <header v-if="isTasksWorkspace" class="header-bar desktop-drag flex items-center h-10 shrink-0 px-3">
+          <span
+            class="header-sidebar-toggle-wrap"
+            :class="{ 'header-sidebar-toggle-wrap--hidden': layout.sidebar }"
+            :aria-hidden="layout.sidebar ? 'true' : undefined"
           >
-            <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
-          </button>
-          <CalendarClock :size="17" :stroke-width="1.75" class="sb-text-muted" aria-hidden="true" />
-          <span class="sb-text-primary text-sm font-semibold">{{ t('scheduleSettings') }}</span>
+            <button
+              type="button"
+              class="sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+              :tabindex="layout.sidebar ? -1 : 0"
+              :aria-label="t('scheduleToggleSidebar')"
+              v-tooltip="t('scheduleToggleSidebar')"
+              @click="ui.toggleSidebar"
+            >
+              <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+          </span>
+          <span class="inline-flex items-center gap-2.5 min-w-0">
+            <CalendarClock :size="17" :stroke-width="1.75" class="sb-text-muted shrink-0" aria-hidden="true" />
+            <span class="sb-text-primary text-sm font-semibold truncate">{{ t('scheduleSettings') }}</span>
+          </span>
         </header>
         <div v-if="isTasksWorkspace" class="tasks-workspace-scroll sb-scrollbar flex-1 min-h-0 overflow-y-auto">
           <ScheduledTasksWorkspace :model-options="models.modelSelectOptions" :models="models.modelOptions" :initial-working-directory="store.currentWorkingDirectory" />

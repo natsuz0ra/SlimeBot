@@ -410,15 +410,17 @@ onUnmounted(() => {
 .shortcuts-reset-all {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   height: 30px;
-  padding: 0 10px;
+  padding: 2px 10px 0;
   border-radius: 7px;
   border: 1px solid var(--border-default, var(--border-subtle));
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.25;
   cursor: pointer;
   transition: background-color 130ms ease, color 130ms ease, opacity 130ms ease;
 }
@@ -478,13 +480,18 @@ onUnmounted(() => {
 }
 
 .shortcuts-conflict-btn {
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 2px 10px 0;
   border-radius: 6px;
   border: 1px solid var(--border-default, var(--border-subtle));
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.25;
   cursor: pointer;
 }
 

@@ -132,7 +132,7 @@ onUnmounted(() => {
 
 <style scoped>
 .microphone-test { display: grid; gap: 10px; margin-top: 10px; }
-.voice-button { min-height: 32px; border: 1px solid var(--border-default); border-radius: 8px; padding: 0 12px; font-size: 13px; color: var(--text-primary); transition: background-color 150ms ease, opacity 150ms ease; }
+.voice-button { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; border: 1px solid var(--border-default); border-radius: 8px; padding: 2px 12px 0; font-size: 13px; line-height: 1.25; color: var(--text-primary); transition: background-color 150ms ease, opacity 150ms ease; }
 .voice-button:hover:not(:disabled) { background: var(--bg-hover); }
 .voice-button:disabled { opacity: .45; }
 .microphone-playback { width: 100%; height: 40px; }

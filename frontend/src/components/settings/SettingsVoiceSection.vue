@@ -580,7 +580,7 @@ onBeforeUnmount(() => {
 .voice-card + h3 { margin-top: 24px; }
 .voice-card { overflow: hidden; border: 1px solid var(--card-border); border-radius: 12px; background: var(--glass-card); box-shadow: var(--glass-rim); }
 .voice-model-row { display: flex; align-items: center; gap: 12px; padding: 16px; background: var(--bg-subtle); }
-.voice-model-icon { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--border-subtle); border-radius: 9px; color: var(--sb-brand); background: var(--card-bg); flex-shrink: 0; }
+.voice-model-icon { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--icon-tile-border); border-radius: 9px; color: var(--icon-tile-color); background: var(--icon-tile-bg); box-shadow: var(--icon-tile-shadow); flex-shrink: 0; }
 .voice-model-ready { display: flex; align-items: center; gap: 6px; color: var(--color-success); }
 .voice-model-ready::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .voice-setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; min-height: 56px; padding: 13px 16px; }
@@ -595,7 +595,7 @@ onBeforeUnmount(() => {
 .voice-field { display: grid; gap: 7px; font-size: 14px; line-height: 20px; }
 .voice-field textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: var(--text-primary); font-size: 13px; line-height: 20px; resize: vertical; transition: border-color 150ms ease, box-shadow 150ms ease; }
 .voice-field textarea:focus { outline: none; border-color: var(--sb-brand); box-shadow: var(--focus-ring-shadow); }
-.voice-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; border: 1px solid var(--border-default); border-radius: 8px; padding: 0 12px; font-size: 13px; line-height: 18px; color: var(--text-primary); transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease; }
+.voice-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; border: 1px solid var(--border-default); border-radius: 8px; padding: 2px 12px 0; font-size: 13px; line-height: 1.25; color: var(--text-primary); transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease; }
 .voice-button:hover:not(:disabled) { background: var(--bg-hover); }
 .voice-button:disabled { opacity: .45; }
 .voice-chevron { flex-shrink: 0; transition: transform 220ms var(--ease-out-expo, ease-out); }

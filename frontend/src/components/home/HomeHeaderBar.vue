@@ -64,19 +64,25 @@ function onClearPrivacyClick() {
 </script>
 
 <template>
-  <header class="header-bar desktop-drag relative z-30 flex items-center h-10 flex-shrink-0 px-3 gap-2" @keydown.esc="dismissTopMenu">
-    <button
-      v-if="!sidebarOpen"
-      type="button"
-      class="sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
-      :aria-label="t('scheduleToggleSidebar')"
-      v-tooltip="t('scheduleToggleSidebar')"
-      @click.stop="emit('toggleSidebar')"
+  <header class="header-bar desktop-drag relative z-30 flex items-center h-10 flex-shrink-0 px-3" @keydown.esc="dismissTopMenu">
+    <span
+      class="header-sidebar-toggle-wrap"
+      :class="{ 'header-sidebar-toggle-wrap--hidden': sidebarOpen }"
+      :aria-hidden="sidebarOpen ? 'true' : undefined"
     >
-      <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
-    </button>
+      <button
+        type="button"
+        class="sb-text-muted w-7 h-7 flex shrink-0 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+        :tabindex="sidebarOpen ? -1 : 0"
+        :aria-label="t('scheduleToggleSidebar')"
+        v-tooltip="t('scheduleToggleSidebar')"
+        @click.stop="emit('toggleSidebar')"
+      >
+        <PanelLeftOpen :size="17" :stroke-width="1.75" aria-hidden="true" />
+      </button>
+    </span>
 
-    <div class="min-w-0 flex flex-1 items-center gap-1.5">
+    <div class="min-w-0 flex flex-1 items-center gap-1.5 mr-2">
       <template v-if="projectName">
         <span class="header-project-crumb" v-tooltip="{ text: effectiveWorkingDirectory, truncate: effectiveWorkingDirectory === projectName }">
           <Folder :size="14" :stroke-width="1.75" class="header-project-icon" aria-hidden="true" />

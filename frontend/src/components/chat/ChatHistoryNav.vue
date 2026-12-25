@@ -143,7 +143,7 @@ watch(() => props.activeId, () => {
   inset-block: 0 var(--chat-composer-height, 0px);
   height: max-content;
   margin-block: auto;
-  width: 36px;
+  width: 26px;
   max-height: calc(100% - 24px);
 }
 
@@ -160,14 +160,14 @@ watch(() => props.activeId, () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
+  width: 26px;
   height: 24px;
   border-radius: 6px;
   cursor: pointer;
 }
 
 .history-marker span {
-  width: 12px;
+  width: 10px;
   height: 3px;
   border-radius: 999px;
   background: var(--history-muted, var(--text-muted));
@@ -191,23 +191,23 @@ watch(() => props.activeId, () => {
   .history-marker {
     --history-offset: calc(var(--history-index) - var(--history-highlight, -999));
     --history-distance: max(var(--history-offset), calc(-1 * var(--history-offset)));
-    --history-emphasis: max(0, calc(1 - var(--history-distance) / 4));
+    --history-emphasis: max(0, calc(1 - var(--history-distance) / 3));
     justify-content: flex-start;
     height: var(--history-step);
-    padding-inline-start: 5px;
+    padding-inline-start: 4px;
   }
 
   .history-marker span {
     /* Snap the painted bar to the screen, leaving its button in the original row. */
     --history-stroke-top: calc(var(--history-first-center, 0px) + var(--history-index) * var(--history-step) - var(--history-stroke, 2px) / 2);
     translate: 0 calc(round(nearest, var(--history-stroke-top), var(--history-device-pixel, 1px)) - var(--history-stroke-top));
-    width: calc(8px + 22px * var(--history-emphasis));
+    width: calc(7px + 10px * var(--history-emphasis));
     height: var(--history-stroke, 2px);
     border-radius: 0;
     transition: width 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  .history-markers:not(:hover) .history-marker[aria-current] span { width: 16px; }
+  .history-markers:not(:hover) .history-marker[aria-current] span { width: 13px; }
   .history-markers:hover .history-marker[aria-current] span { background: var(--history-muted, var(--text-muted)); }
   .history-markers:hover .history-marker:hover span { background: var(--sb-brand); }
 }

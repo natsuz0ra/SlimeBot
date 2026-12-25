@@ -62,7 +62,7 @@ function onContentChange(value: unknown) {
       </div>
       <button
         type="button"
-        class="px-3 py-1.5 rounded-lg cursor-pointer account-edit-btn settings-action-text"
+        class="agents-save-btn rounded-lg cursor-pointer account-edit-btn settings-action-text"
         :disabled="saving"
         @click="emit('save')"
       >
@@ -82,3 +82,15 @@ function onContentChange(value: unknown) {
     </div>
   </div>
 </template>
+
+<style scoped>
+.agents-save-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 30px;
+  padding: 2px 12px 0;
+  line-height: 1.25;
+}
+</style>

@@ -175,7 +175,7 @@ function moveResult(direction: number) {
 .search-hit { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px 12px; margin-bottom: 5px; border: 1px solid transparent; border-radius: 12px; text-align: left; color: inherit; cursor: pointer; transition: background .15s, border-color .15s; }
 .search-hit:hover, .search-hit:focus-visible { background: var(--bg-hover); border-color: var(--border-subtle); }
 .search-hit:focus-visible, .search-scopes button:focus-visible, .search-load-more:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 1px; }
-.search-hit-icon { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-subtle); color: var(--text-secondary); transition: color .15s, border-color .15s; }
+.search-hit-icon { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--icon-tile-border); border-radius: 8px; background: var(--icon-tile-bg); box-shadow: var(--icon-tile-shadow); color: var(--icon-tile-color); transition: color .15s, border-color .15s; }
 .search-hit:hover .search-hit-icon, .search-hit:focus-visible .search-hit-icon { color: var(--sb-brand); border-color: var(--primary-alpha-22); }
 .search-hit-body { flex: 1; min-width: 0; }
 .search-hit-heading { display: flex; align-items: center; gap: 12px; }
@@ -189,7 +189,7 @@ mark { color: var(--text-primary); background: var(--primary-alpha-20); border-r
 .search-hit:hover .search-hit-arrow, .search-hit:focus-visible .search-hit-arrow { opacity: 1; }
 .search-status { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; height: 100%; text-align: center; color: var(--text-muted); font-size: 13px; padding: 24px; }
 .search-status strong { color: var(--text-secondary); font-size: 14px; font-weight: 500; }
-.search-empty-icon { display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; margin-bottom: 4px; border: 1px solid var(--border-subtle); border-radius: 12px; color: var(--text-secondary); background: var(--bg-subtle); }
+.search-empty-icon { display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; margin-bottom: 4px; border: 1px solid var(--icon-tile-border); border-radius: 12px; color: var(--icon-tile-color); background: var(--icon-tile-bg); box-shadow: var(--icon-tile-shadow); }
 .search-error button, .search-load-more { color: var(--sb-brand); padding: 10px; cursor: pointer; font-size: 13px; }
 .search-load-more { width: 100%; border-radius: 8px; }
 .search-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--input-border); color: var(--text-muted); font-size: 11px; }

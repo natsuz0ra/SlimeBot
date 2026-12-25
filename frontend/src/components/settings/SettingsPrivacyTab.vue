@@ -352,7 +352,7 @@ onUnmounted(() => {
 .privacy-card { border-radius: 14px; padding: 20px; }
 .privacy-card h3 { font-size: 14px; line-height: 22px; font-weight: 600; margin: 0; }
 .privacy-card .privacy-row + .privacy-row { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--card-border); }
-.privacy-button { border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text-primary); padding: 7px 12px; min-height: 34px; border-radius: 8px; font-size: 13px; cursor: pointer; white-space: nowrap; transition: background .15s; }
+.privacy-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text-primary); padding: 2px 12px 0; min-height: 34px; border-radius: 8px; font-size: 13px; line-height: 1.25; cursor: pointer; white-space: nowrap; transition: background .15s; }
 .privacy-button:hover:not(:disabled) { background: var(--primary-alpha-08); }
 .privacy-primary { background: var(--sb-brand); border-color: var(--sb-brand); color: #fff; }
 .privacy-primary:hover:not(:disabled) { background: var(--sb-brand); filter: brightness(.95); }

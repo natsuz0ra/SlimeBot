@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -32,7 +33,8 @@ func (p *summaryProvider) StreamChatWithTools(ctx context.Context, c llm.ModelRu
 	p.calls++
 	p.requests = append(p.requests, msgs)
 	p.configs = append(p.configs, c)
-	if len(tools) > 0 || c.Purpose != "compaction" || c.ThinkingLevel != "off" || (!(p.finish == "length" && p.calls > 1) && (c.MaxOutputTokens <= 0 || c.UnboundedOutput)) {
+	retry := p.calls > 1 && (p.finish == "length" || len(p.bad) > 64*1024)
+	if len(tools) > 0 || c.Purpose != "compaction" || c.ThinkingLevel != "off" || c.UnboundedOutput != retry || (c.MaxOutputTokens > 0) == retry {
 		panic("unbounded summary request")
 	}
 	if !c.UnboundedOutput {
@@ -258,7 +260,7 @@ func TestOversizedStructuredSummaryFitsCheckpointBudget(t *testing.T) {
 
 func TestSummaryAboveStreamLimitFallsBackWithOriginalHistory(t *testing.T) {
 	ctx := context.Background()
-	provider := &summaryProvider{bad: strings.Repeat("巨大输出", 2000)}
+	provider := &summaryProvider{bad: strings.Repeat("巨大输出", 6000)}
 	repo, run, scope, _ := persistentRun(t, provider)
 	before, err := repo.GetContextSnapshot(ctx, scope)
 	if err != nil {
@@ -268,7 +270,7 @@ func TestSummaryAboveStreamLimitFallsBackWithOriginalHistory(t *testing.T) {
 	cfg.ContextSize = 16384
 	cfg.MaxOutputTokens = 2048
 	p, err := run.Prepare(ctx, cfg, nil, false)
-	if err != nil || !p.Compacted || p.InputTokens > p.Budget.HardInput || provider.calls != 1 {
+	if err != nil || !p.Compacted || p.InputTokens > p.Budget.HardInput || provider.calls != 2 {
 		t.Fatalf("fallback compacted=%v calls=%d err=%v", p.Compacted, provider.calls, err)
 	}
 	after, err := repo.GetContextSnapshot(ctx, scope)
@@ -723,7 +725,7 @@ func TestSummarizeRetriesPartialReasoningLengthTruncationAndRemembersRoute(t *te
 	if provider.calls < 2 || !provider.configs[1].UnboundedOutput {
 		t.Fatalf("expected unbounded retry call, calls=%d configs=%+v", provider.calls, provider.configs)
 	}
-	if !r.service.needsUnboundedReasoning(r.routeHash) {
+	if !r.service.needsUnboundedSummary(r.routeHash) {
 		t.Fatal("expected route to be remembered as requiring unbounded reasoning output")
 	}
 }
@@ -765,8 +767,17 @@ func TestSummarizeRetriesUnboundedOnPlainLengthTruncation(t *testing.T) {
 	if provider.calls < 2 || !provider.configs[1].UnboundedOutput {
 		t.Fatalf("expected unbounded retry on call 2, calls=%d configs=%+v", provider.calls, provider.configs)
 	}
-	if r.service.needsUnboundedReasoning(r.routeHash) {
-		t.Fatal("plain length truncation should not permanently mark route as unbounded reasoning")
+	if !r.service.needsUnboundedSummary(r.routeHash) {
+		t.Fatal("successful plain truncation retry should be remembered")
+	}
+	before := provider.calls
+	items := []item{{ids: []int64{42}, message: llm.ChatMessage{Role: "user", Content: "new history"}}}
+	if _, _, err := r.summarize(t.Context(), config(), items, 512); err != nil || provider.calls != before+1 || !provider.configs[before].UnboundedOutput {
+		t.Fatalf("cached route repeated capped request: calls=%d err=%v", provider.calls-before, err)
+	}
+	r.service.summaryUnbounded[r.routeHash] = time.Now().Add(-time.Second)
+	if r.service.needsUnboundedSummary(r.routeHash) {
+		t.Fatal("expired route retained")
 	}
 }
 
@@ -852,5 +863,29 @@ func TestFitSummaryMinimalFallbackFitsTightBudget(t *testing.T) {
 	text, ok := fitSummary(summary, tightBudget)
 	if !ok || checkpointTokens(text) > tightBudget {
 		t.Fatalf("expected minimal fallback to fit tight budget %d: ok=%v tokens=%d", tightBudget, ok, checkpointTokens(text))
+	}
+}
+
+func TestManualRepeatedTruncationUsesOnlyOriginalHistory(t *testing.T) {
+	provider := &summaryProvider{finish: "length", bad: "partial model output"}
+	repo, run, scope, _ := persistentRun(t, provider)
+	ctx := t.Context()
+	before, err := repo.GetContextSnapshot(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config()
+	cfg.ContextSize = 16384
+	p, err := run.PrepareWithReason(ctx, cfg, nil, true, "manual")
+	if err != nil || !p.Compacted || provider.calls != 2 || run.service.needsUnboundedSummary(run.routeHash) {
+		t.Fatalf("unexpected fallback: compacted=%v calls=%d err=%v", p.Compacted, provider.calls, err)
+	}
+	after, err := repo.GetContextSnapshot(ctx, scope)
+	if err != nil || len(after.Checkpoints) != 1 || !slices.Equal(before.Entries, after.Entries) {
+		t.Fatalf("history lost: %v", err)
+	}
+	cp := after.Checkpoints[0]
+	if !strings.Contains(cp.Summary, "history ") || !strings.Contains(cp.Summary, "(excerpt)") || !strings.Contains(cp.Summary, "context_read") || strings.Contains(cp.Summary, "partial model output") || cp.AfterTokens >= cp.BeforeTokens {
+		t.Fatalf("unsafe excerpt: %s", cp.Summary)
 	}
 }

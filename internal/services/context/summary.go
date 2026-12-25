@@ -97,7 +97,7 @@ func boundedSummaryEntries(entries []string, count, limit int) []string {
 	return out
 }
 
-func omittedHistorySummary(ids []int64, budget int) (string, bool) {
+func historyExcerpt(items []item, ids []int64, budget int) (string, bool) {
 	summary := Summary{
 		SchemaVersion: 1,
 		Brief:         "Older history was omitted to fit the context budget. Use context_read to recover original entries by source reference.",
@@ -106,9 +106,27 @@ func omittedHistorySummary(ids []int64, budget int) (string, bool) {
 	if len(ids) > 16 {
 		summary.SourceRefs = append(append([]int64(nil), ids[:15]...), ids[len(ids)-1])
 	}
-	if text, ok := encodeSummaryWithin(summary, budget); ok || len(ids) == 1 {
-		return text, ok
+	// Include recent dialogue from the original history only. Tool output,
+	// private reasoning and failed model output must never become excerpts.
+	if _, ok := encodeSummaryWithin(summary, budget); !ok && len(ids) > 1 {
+		summary.SourceRefs = []int64{ids[0], ids[len(ids)-1]}
 	}
-	summary.SourceRefs = []int64{ids[0], ids[len(ids)-1]}
+	base := summary.Brief
+	var excerpts []string
+	for i := len(items) - 1; i >= 0 && len(excerpts) < 4; i-- {
+		it := items[i]
+		m := it.message
+		if it.checkpoint != "" || (m.Role != "user" && m.Role != "assistant") || strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		line := m.Role + " (excerpt): " + shortenSummaryText(m.Content, min(96, budget/6))
+		candidate := append([]string{line}, excerpts...)
+		summary.Brief = base + "\n" + strings.Join(candidate, "\n")
+		if _, ok := encodeSummaryWithin(summary, budget); !ok {
+			break
+		}
+		excerpts = candidate
+	}
+	summary.Brief = strings.TrimSpace(base + "\n" + strings.Join(excerpts, "\n"))
 	return encodeSummaryWithin(summary, budget)
 }

@@ -133,6 +133,9 @@ func TestCompactionProtocolLifecycle(t *testing.T) {
 						}
 						summary, _ := json.Marshal(Summary{SchemaVersion: 1, Brief: "Version 1.34.0, code CTX-134; the design document is not committed.", Goal: "Verify release", Constraints: []string{"Keep design document local, not committed"}, Artifacts: []string{"desktop/proof.txt"}, SourceRefs: []int64{id}})
 						text := string(summary)
+						if mode == "length" {
+							text = strings.ReplaceAll(text, "CTX-134", "TRUNCATED-ONLY")
+						}
 						if mode == "malformed" {
 							text = "not JSON"
 						}
@@ -214,7 +217,7 @@ func TestCompactionProtocolLifecycle(t *testing.T) {
 					t.Fatalf("checkpoint missing: %+v", prepared)
 				}
 				if mode == "length" {
-					if strings.Contains(attempts[0].Summary, "CTX-134") || !strings.Contains(attempts[0].Summary, "context_read") {
+					if strings.Contains(attempts[0].Summary, "TRUNCATED-ONLY") || !strings.Contains(attempts[0].Summary, "CTX-134") || !strings.Contains(attempts[0].Summary, "context_read") {
 						t.Fatal("truncated content entered the replacement checkpoint")
 					}
 				} else if attempts[0].UsageJSON == "" {

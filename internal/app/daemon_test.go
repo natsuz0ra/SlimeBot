@@ -63,9 +63,22 @@ func TestDaemonStartsPlatformsAndRequiresLocalToken(t *testing.T) {
 			t.Fatalf("daemon state file mode: %v, %v", info, err)
 		}
 	}
-	status, err := runtime.ProbeDaemon(t.Context(), state)
-	if err != nil || status.ConnectedPlatforms != 1 || status.EnabledPlatforms != 1 || status.ActiveScheduledTasks != 1 {
-		t.Fatalf("status = %+v, error = %v", status, err)
+	// The platform manager attaches the webhook asynchronously after Start.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for {
+		status, err := runtime.ProbeDaemon(ctx, state)
+		if err != nil || status.EnabledPlatforms != 1 || status.ActiveScheduledTasks != 1 || status.ConnectedPlatforms > 1 {
+			t.Fatalf("status = %+v, error = %v", status, err)
+		}
+		if status.ConnectedPlatforms == 1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("webhook did not connect: %+v, error = %v", status, ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 	for _, tc := range []struct {
 		method, path, address, token, authorization string

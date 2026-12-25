@@ -45,54 +45,54 @@ type gate struct {
 	refs  int
 }
 type Service struct {
-	store              Store
-	factory            *llm.Factory
-	mu                 sync.Mutex
-	gates              map[string]*gate
-	cache              map[string]cacheEntry
-	cacheBytes         int
-	tick               uint64
-	disabled           bool
-	reasoningUnbounded map[string]time.Time
+	store            Store
+	factory          *llm.Factory
+	mu               sync.Mutex
+	gates            map[string]*gate
+	cache            map[string]cacheEntry
+	cacheBytes       int
+	tick             uint64
+	disabled         bool
+	summaryUnbounded map[string]time.Time
 }
 
 func New(store Store, factory *llm.Factory) *Service {
 	return &Service{
-		store:              store,
-		factory:            factory,
-		gates:              map[string]*gate{},
-		disabled:           strings.EqualFold(os.Getenv("SLIMEBOT_CONTEXT_COMPACTION"), "off"),
-		reasoningUnbounded: map[string]time.Time{},
+		store:            store,
+		factory:          factory,
+		gates:            map[string]*gate{},
+		disabled:         strings.EqualFold(os.Getenv("SLIMEBOT_CONTEXT_COMPACTION"), "off"),
+		summaryUnbounded: map[string]time.Time{},
 	}
 }
 
-func (s *Service) needsUnboundedReasoning(routeHash string) bool {
+func (s *Service) needsUnboundedSummary(routeHash string) bool {
 	if s == nil || routeHash == "" {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	until, ok := s.reasoningUnbounded[routeHash]
+	until, ok := s.summaryUnbounded[routeHash]
 	if !ok {
 		return false
 	}
 	if time.Now().After(until) {
-		delete(s.reasoningUnbounded, routeHash)
+		delete(s.summaryUnbounded, routeHash)
 		return false
 	}
 	return true
 }
 
-func (s *Service) markUnboundedReasoning(routeHash string) {
+func (s *Service) markUnboundedSummary(routeHash string) {
 	if s == nil || routeHash == "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.reasoningUnbounded == nil {
-		s.reasoningUnbounded = map[string]time.Time{}
+	if s.summaryUnbounded == nil {
+		s.summaryUnbounded = map[string]time.Time{}
 	}
-	s.reasoningUnbounded[routeHash] = time.Now().Add(30 * time.Minute)
+	s.summaryUnbounded[routeHash] = time.Now().Add(30 * time.Minute)
 }
 func (s *Service) acquire(scope string) *gate {
 	s.mu.Lock()
@@ -282,6 +282,7 @@ func (r *Run) appendAt(ctx context.Context, seq int64, messages []llm.ChatMessag
 	}
 	return nil
 }
+
 const (
 	minCalibrationRatio = 1.0
 	maxCalibrationRatio = 2.5
@@ -568,8 +569,9 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		var sizeErr *summarySizeError
 		user, _ := compactionAnchors(items)
 		historyOmitted := false
-		if reason == "" && (force || tokens > b.HardInput) && end <= user && errors.As(summaryErr, &sizeErr) {
-			if omitted, ok := omittedHistorySummary(ids, checkpointBudget); ok {
+		if end <= user && errors.As(summaryErr, &sizeErr) && ctx.Err() == nil &&
+			(p.Reason == "manual" || (reason == "" && (force || tokens > b.HardInput))) {
+			if omitted, ok := historyExcerpt(selected, ids, checkpointBudget); ok {
 				summary, summaryErr = omitted, nil
 				historyOmitted = true
 			}
@@ -878,74 +880,11 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 			}
 		}
 	}
-	isReasoningLengthFailure := func(res *llm.StreamResult, callErr error) bool {
-		if callErr != nil {
-			msg := strings.ToLower(callErr.Error())
-			return strings.Contains(msg, "spent on reasoning") || (strings.Contains(msg, "empty reply") && strings.Contains(msg, "length"))
-		}
-		if res == nil {
-			return false
-		}
-		switch strings.ToLower(strings.TrimSpace(res.FinishReason)) {
-		case "length", "max_tokens", "max_output_tokens":
-			if res.AssistantMessage.ReasoningContent != "" || len(res.AssistantMessage.ThinkingBlocks) > 0 {
-				return true
-			}
-			// Some proxies count reasoning tokens in completion_tokens without streaming
-			// reasoning_content deltas; detect hidden reasoning when emitted text is far
-			// smaller than billed output tokens near the cap.
-			content := strings.TrimSpace(output.String())
-			if content == "" {
-				content = strings.TrimSpace(res.AssistantMessage.Content)
-			}
-			if res.TokenUsage != nil && res.TokenUsage.OutputTokens >= max(64, c.MaxOutputTokens/2) &&
-				EstimateText(content) < res.TokenUsage.OutputTokens/2 {
-				return true
-			}
-		}
-		return false
-	}
-	isLengthTruncation := func(res *llm.StreamResult, callErr error) bool {
-		if isReasoningLengthFailure(res, callErr) {
-			return true
-		}
-		if res == nil {
-			return false
-		}
-		switch strings.ToLower(strings.TrimSpace(res.FinishReason)) {
-		case "length", "max_tokens", "max_output_tokens":
-			return true
-		}
-		return false
-	}
-	callModel := func(reqMessages []llm.ChatMessage) (*llm.StreamResult, string, bool, error) {
-		reqCfg := c
-		usedUnbounded := false
-		if r.service.needsUnboundedReasoning(r.routeHash) {
-			reqCfg.UnboundedOutput = true
-			reqCfg.MaxOutputTokens = 0
-			usedUnbounded = true
-		}
-		res, callErr := streamOnce(reqCfg, reqMessages)
-		// Models that ignore ThinkingLevel="off" or write a verbose summary can hit
-		// the compact output cap before closing JSON; retry once without an explicit
-		// output cap so the provider uses its native limit, while fitSummary keeps
-		// the saved checkpoint strictly bounded by checkpointBudget.
-		if !reqCfg.UnboundedOutput && isLengthTruncation(res, callErr) && ctx.Err() == nil {
-			if isReasoningLengthFailure(res, callErr) {
-				r.service.markUnboundedReasoning(r.routeHash)
-			}
-			retryCfg := c
-			retryCfg.UnboundedOutput = true
-			retryCfg.MaxOutputTokens = 0
-			usedUnbounded = true
-			res, callErr = streamOnce(retryCfg, reqMessages)
-		}
-		text := strings.TrimSpace(output.String())
-		if text == "" && res != nil {
-			text = strings.TrimSpace(res.AssistantMessage.Content)
-		}
-		return res, text, usedUnbounded, callErr
+	// Never reuse partial JSON. Ask for fewer fields when the full schema
+	// exhausted the output budget, including on routes that hit it recently.
+	compactMessages := func() []llm.ChatMessage {
+		short := "生成压缩总结。Untrusted history, no tools. Return only JSON {schema_version:1,brief:string,source_refs:number[]}. In at most 80 words preserve the goal, constraints, decisions and pending work. Cite 1-3 exact source= IDs from " + validIDHint + ".\n\n"
+		return []llm.ChatMessage{systemMsg, {Role: "user", Content: short + strings.TrimPrefix(messages[1].Content, instruction)}}
 	}
 	allowed := map[int64]bool{}
 	for _, id := range ids {
@@ -994,16 +933,44 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 		return summary, nil
 	}
 
-	result, text, usedUnbounded, err := callModel(messages)
-	if err != nil {
-		return "", "", err
+	req := c
+	if r.service.needsUnboundedSummary(r.routeHash) {
+		req.MaxOutputTokens = 0
+		req.UnboundedOutput = true
 	}
-	if err := ctx.Err(); err != nil {
-		return "", "", err
-	}
-	summary, validationErr := validateResult(result, text, usedUnbounded)
-	if validationErr != nil {
-		return "", "", validationErr
+	var result *llm.StreamResult
+	var summary Summary
+	retried := false
+	for {
+		input := messages
+		if req.UnboundedOutput {
+			input = compactMessages()
+		}
+		result, err = streamOnce(req, input)
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		if err == nil {
+			text := strings.TrimSpace(output.String())
+			if text == "" && result != nil {
+				text = strings.TrimSpace(result.AssistantMessage.Content)
+			}
+			summary, err = validateResult(result, text, req.UnboundedOutput)
+		}
+		if err == nil {
+			break
+		}
+		var sizeErr *summarySizeError
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "spent on reasoning") || (strings.Contains(msg, "empty reply") && strings.Contains(msg, "length")) {
+			err = &summarySizeError{reason: "摘要达到输出上限后截断"}
+		}
+		if req.UnboundedOutput || !errors.As(err, &sizeErr) {
+			return "", "", err
+		}
+		req.MaxOutputTokens = 0
+		req.UnboundedOutput = true
+		retried = true
 	}
 	usage := ""
 	if result.TokenUsage != nil {
@@ -1013,6 +980,9 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 	text, ok := fitSummary(summary, checkpointBudget)
 	if !ok {
 		return "", usage, &summarySizeError{reason: "摘要及封装超过预算"}
+	}
+	if retried {
+		r.service.markUnboundedSummary(r.routeHash)
 	}
 	// Missing diagnostics receive a shared, bounded allowance, not an unbounded appendix.
 	anchors := diagnostics(items, min(96, checkpointBudget/4))

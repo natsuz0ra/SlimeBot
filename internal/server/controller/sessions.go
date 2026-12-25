@@ -71,7 +71,22 @@ func (h *HTTPController) ListSessions(c WebContext) {
 		offset = parsed
 	}
 	q := strings.TrimSpace(c.Query("q"))
-	result, err := h.sessions.List(c.Request().Context(), limit, offset, q)
+	archived := strings.EqualFold(strings.TrimSpace(c.Query("archived")), "true")
+	var (
+		result sessionsvc.ListResult
+		err    error
+	)
+	if archived {
+		if lister, ok := h.sessions.(interface {
+			ListArchived(ctx context.Context, limit, offset int, query string) (sessionsvc.ListResult, error)
+		}); ok {
+			result, err = lister.ListArchived(c.Request().Context(), limit, offset, q)
+		} else {
+			result = sessionsvc.ListResult{Sessions: []domain.Session{}}
+		}
+	} else {
+		result, err = h.sessions.List(c.Request().Context(), limit, offset, q)
+	}
 	if err != nil {
 		jsonInternalError(c, err)
 		return

@@ -511,7 +511,16 @@ async function toggleSessionArchive(session: SessionItem) {
   sessions.activeSessionMenu = null
   if (isMessagePlatformSessionId(session.id) || archiving.has(session.id)) return
   archiving.add(session.id)
-  try { await store.setSessionArchived(session.id, !session.isArchived) }
+  const nextArchived = !session.isArchived
+  try {
+    await store.setSessionArchived(session.id, nextArchived)
+    if (nextArchived) {
+      if (store.currentSessionId === session.id) {
+        await sessions.createSession()
+      }
+      toast.success(t('sessionArchivedMovedHint'))
+    }
+  }
   catch { toast.error(t('sessionArchiveFailed')) }
   finally { archiving.delete(session.id) }
 }

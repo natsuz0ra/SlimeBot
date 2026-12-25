@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Archive, CalendarClock, ChevronDown, ChevronUp, CircleArrowUp, Folder, MessageSquareText, Moon, PanelLeftClose, Pin, Plus, Search, SlidersHorizontal, SquarePen, Sun } from 'lucide-vue-next'
+import { CalendarClock, ChevronDown, ChevronUp, CircleArrowUp, Folder, MessageSquareText, Moon, PanelLeftClose, Pin, Plus, Search, SlidersHorizontal, SquarePen, Sun } from 'lucide-vue-next'
 import type { SessionItem } from '@/api/chat'
 import PlatformIcon from '@/components/ui/PlatformIcon.vue'
 import AppLogo from '@/components/ui/AppLogo.vue'
@@ -56,7 +56,6 @@ const expandedPlatforms = ref<string[]>([])
 const expandedPlatformSessions = ref(new Set<string>())
 const groupSessionLimits = ref<Record<string, number>>({})
 const pinnedCollapsed = ref(false)
-const archivedCollapsed = ref(true)
 const directoryFilter = ref('all')
 const filteredDirectory = computed(() => directoryFilter.value.startsWith('dir:') ? directoryFilter.value.slice(4) : undefined)
 const nonPlatformSessions = computed(() => props.sessions.filter(session => !isMessagePlatformSessionId(session.id)))
@@ -259,26 +258,6 @@ function togglePlatformSessions(platform: string) {
               @click="showFewerSessions(group.path)"
             >{{ t('workspaceShowLess') }}</button>
           </div>
-          </div>
-        </div>
-      </section>
-
-      <section v-if="sidebarGroups.archivedSessions.length" class="motion-cascade mt-2 border-t border-[var(--border-subtle)] pt-1.5">
-        <button
-          type="button" class="workspace-group flex h-9 w-full items-center gap-1.5 rounded-lg px-2 text-left text-sm font-medium cursor-pointer"
-          :aria-expanded="!archivedCollapsed" @click="archivedCollapsed = !archivedCollapsed"
-        >
-          <ChevronDown :size="12" :stroke-width="1.75" class="shrink-0 transition-transform duration-150" :class="archivedCollapsed ? '-rotate-90' : ''" aria-hidden="true" />
-          <Archive :size="14" :stroke-width="1.75" aria-hidden="true" />
-          <span class="truncate">{{ t('sessionArchived') }}</span>
-          <span class="sb-text-muted ml-auto text-xs">{{ sidebarGroups.archivedSessions.length }}</span>
-        </button>
-        <div class="desktop-accordion" :data-collapsed="archivedCollapsed" :inert="archivedCollapsed">
-          <div class="workspace-session-list ml-3.5 mt-0.5 space-y-0.5 border-l pl-2">
-            <SidebarSessionRow
-              v-for="item in sidebarGroups.archivedSessions" :key="item.id" :item="item" :active="item.id === currentSessionId" :has-draft="hasDraft(item.id)"
-              @pick="emit('pickSession', item.id)" @menu="emit('toggleSessionMenu', item.id, $event)"
-            />
           </div>
         </div>
       </section>

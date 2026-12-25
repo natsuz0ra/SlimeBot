@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChartNoAxesColumn, CircleArrowDown, FileText, Info, Keyboard, MessageSquareText, Mic, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
+import { Archive, ChartNoAxesColumn, CircleArrowDown, FileText, Info, Keyboard, MessageSquareText, Mic, Monitor, Notebook, Plug, Puzzle, Server, Shield, SlidersHorizontal, Terminal, type LucideIcon } from 'lucide-vue-next'
 import CodeMirror from 'vue-codemirror6'
 
 import AppDialog from '@/components/ui/AppDialog.vue'
@@ -20,6 +20,7 @@ import SettingsACPTab from '@/components/settings/SettingsACPTab.vue'
 import SettingsComputerUseTab from '@/components/settings/SettingsComputerUseTab.vue'
 import SettingsSkillsTab from '@/components/settings/SettingsSkillsTab.vue'
 import SettingsAgentsTab from '@/components/settings/SettingsAgentsTab.vue'
+import SettingsArchivedChatsTab from '@/components/settings/SettingsArchivedChatsTab.vue'
 import SettingsMemoryTab from '@/components/settings/SettingsMemoryTab.vue'
 import SettingsPrivacyTab from '@/components/settings/SettingsPrivacyTab.vue'
 import SettingsUsageTab from '@/components/settings/SettingsUsageTab.vue'
@@ -82,6 +83,7 @@ const settingsGroups: { labelKey: string; items: SettingsItem[] }[] = [
     { key: 'platform', labelKey: 'messagePlatformSettings', icon: MessageSquareText },
   ] },
   { labelKey: 'settingsGroupData', items: [
+    { key: 'archived', labelKey: 'archivedChatsSettings', icon: Archive },
     { key: 'memory', labelKey: 'memorySettings', icon: Notebook },
     { key: 'privacy', labelKey: 'privacySettings', icon: Shield },
     { key: 'usage', labelKey: 'usageSettings', icon: ChartNoAxesColumn },
@@ -585,7 +587,7 @@ watch(tab, (nextTab) => {
         class="flex-1 min-w-0 overflow-y-auto px-5 py-5 relative settings-content"
         :aria-labelledby="tab === 'voice' ? 'settings-voice-title' : tabTitleId"
       >
-        <h2 v-if="tab !== 'voice'" :id="tabTitleId" class="settings-page-title" :class="{ 'settings-page-title--basic': tab === 'basic' }">{{ tabTitle }}</h2>
+        <h2 v-if="tab !== 'voice' && tab !== 'archived'" :id="tabTitleId" class="settings-page-title" :class="{ 'settings-page-title--basic': tab === 'basic' }">{{ tabTitle }}</h2>
         <div v-if="loading" class="absolute inset-0 flex items-center justify-center z-10" style="background: rgba(var(--bg-main), 0.7)">
           <LoadingSpinner />
         </div>
@@ -700,6 +702,11 @@ watch(tab, (nextTab) => {
           :path="agentsInstructionsPath"
           :saving="agentsInstructionsSaving"
           @save="saveAgentsInstructions"
+        />
+
+        <SettingsArchivedChatsTab
+          v-if="tab === 'archived'"
+          @open-session="emit('openSession', $event)"
         />
 
         <SettingsMemoryTab

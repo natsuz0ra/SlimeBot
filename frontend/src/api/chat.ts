@@ -220,6 +220,7 @@ export interface SessionListQuery {
   limit?: number
   offset?: number
   q?: string
+  archived?: boolean
 }
 
 export interface SessionListResponse {

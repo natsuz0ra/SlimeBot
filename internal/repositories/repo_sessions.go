@@ -336,7 +336,23 @@ func remapForkToolStubs(raw string, entryIDs map[int64]int64) (string, error) {
 
 func (r *Repository) ListSessions(ctx context.Context, limit int, offset int, query string) ([]domain.Session, error) {
 	var sessions []domain.Session
-	q := r.dbWithContext(ctx).Where("kind = ?", domain.SessionKindChat).Order("is_pinned desc, pinned_at desc, updated_at desc, id asc")
+	q := r.dbWithContext(ctx).
+		Where("kind = ? AND is_archived = ?", domain.SessionKindChat, false).
+		Order("is_pinned desc, pinned_at desc, updated_at desc, id asc")
+	if trimmed := strings.TrimSpace(query); trimmed != "" {
+		like := "%" + escapeSQLiteLikePattern(trimmed) + "%"
+		q = q.Where("name LIKE ? ESCAPE '\\'", like)
+	}
+	q = q.Limit(limit).Offset(offset)
+	err := q.Find(&sessions).Error
+	return sessions, err
+}
+
+func (r *Repository) ListArchivedSessions(ctx context.Context, limit int, offset int, query string) ([]domain.Session, error) {
+	var sessions []domain.Session
+	q := r.dbWithContext(ctx).
+		Where("kind = ? AND is_archived = ?", domain.SessionKindChat, true).
+		Order("archived_at desc, updated_at desc, id asc")
 	if trimmed := strings.TrimSpace(query); trimmed != "" {
 		like := "%" + escapeSQLiteLikePattern(trimmed) + "%"
 		q = q.Where("name LIKE ? ESCAPE '\\'", like)

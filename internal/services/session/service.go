@@ -249,6 +249,30 @@ func (s *SessionService) List(ctx context.Context, limit, offset int, query stri
 	return ListResult{Sessions: sessions, HasMore: hasMore}, nil
 }
 
+func (s *SessionService) ListArchived(ctx context.Context, limit, offset int, query string) (ListResult, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	lister, ok := s.store.(interface {
+		ListArchivedSessions(ctx context.Context, limit int, offset int, query string) ([]domain.Session, error)
+	})
+	if !ok {
+		return ListResult{Sessions: []domain.Session{}}, nil
+	}
+	sessions, err := lister.ListArchivedSessions(ctx, limit+1, offset, strings.TrimSpace(query))
+	if err != nil {
+		return ListResult{}, err
+	}
+	sessions, hasMore := fetchWindow(sessions, limit)
+	return ListResult{Sessions: sessions, HasMore: hasMore}, nil
+}
+
 func (s *SessionService) Create(ctx context.Context, name string, workingDirectory ...string) (*domain.Session, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {

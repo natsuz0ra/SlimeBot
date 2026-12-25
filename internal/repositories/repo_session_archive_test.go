@@ -34,6 +34,15 @@ func TestSessionArchiveUnpinsAndSearchFiltersArchiveAndCodeBlocks(t *testing.T) 
 		t.Fatalf("expected archive to set archived_at and clear pin: %+v", gotArchived)
 	}
 
+	activeList, err := repo.ListSessions(ctx, 20, 0, "")
+	if err != nil || len(activeList) != 1 || activeList[0].ID != active.ID {
+		t.Fatalf("expected ListSessions to exclude archived sessions, got %+v err=%v", activeList, err)
+	}
+	archivedList, err := repo.ListArchivedSessions(ctx, 20, 0, "")
+	if err != nil || len(archivedList) != 1 || archivedList[0].ID != archived.ID {
+		t.Fatalf("expected ListArchivedSessions to return only archived sessions, got %+v err=%v", archivedList, err)
+	}
+
 	_, err = repo.AddMessageWithInput(ctx, domain.AddMessageInput{
 		SessionID: active.ID,
 		Role:      "assistant",

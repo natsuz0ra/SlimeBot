@@ -18,20 +18,21 @@ const (
 )
 
 type ThinkingPlan struct {
-	ReasoningEffort  string
-	ChatThinking     string
-	EnableThinking   *bool
-	ChatBudget       *int
-	AnthropicMode    string
-	AnthropicDisplay string
-	OutputEffort     string
-	BudgetTokens     int
-	GeminiLevel      string
-	GeminiBudget     *int
-	IncludeThoughts  *bool
-	GeminiExtraBody  bool
-	ReplayDeepSeek   bool
-	ReplayMiniMax    bool
+	ReasoningEffort        string
+	ChatThinking           string
+	EnableThinking         *bool
+	ChatBudget             *int
+	AnthropicMode          string
+	AnthropicDisplay       string
+	OutputEffort           string
+	BudgetTokens           int
+	GeminiLevel            string
+	GeminiBudget           *int
+	IncludeThoughts        *bool
+	GeminiExtraBody        bool
+	ReplayDeepSeek         bool
+	ReplayMiniMax          bool
+	StepFunReasoningFormat string
 }
 
 type thinkingModel struct {
@@ -180,6 +181,8 @@ func resolveThinkingModel(cfg ModelRuntimeConfig) thinkingModel {
 		default:
 			m.set("claude-budget", nil, false, true, true)
 		}
+	case strings.HasPrefix(id, "glm-5.4"):
+		m.set("glm-required", sparseLevels, false, false, false)
 	case strings.HasPrefix(id, "glm-5.3"):
 		m.set("glm-required", fourLevels, false, false, false)
 	case strings.HasPrefix(id, "glm-5.2"):
@@ -194,22 +197,27 @@ func resolveThinkingModel(cfg ModelRuntimeConfig) thinkingModel {
 		m.set("kimi-levels", sparseLevels, true, false, true)
 	case strings.HasPrefix(id, "kimi-k2.6") || m.toggle && strings.HasPrefix(id, "kimi-"):
 		m.set("kimi-toggle", nil, true, false, true)
+	case strings.HasPrefix(id, "minimax-m4"):
+		if !m.known {
+			m.set("minimax-levels", fiveLevels, false, false, false)
+		}
 	case strings.HasPrefix(id, "minimax-m3.1-flash"):
 		m.set("minimax-levels", fiveLevels, false, false, false)
 	case id == "minimax-m3":
 		m.set("minimax-toggle", nil, true, false, true)
 	case strings.HasPrefix(id, "minimax-m2"):
 		m.set("always", nil, false, false, false)
+	case doubao16.MatchString(id):
+		if !m.toggle && len(m.levels) == 0 || m.spec.Provider != "volcengine" && m.spec.Provider != "volcengine-coding-plan" {
+			m.toggle = true
+			if !strings.Contains(id, "vision") && !strings.Contains(id, "flash") {
+				m.levels = []string{"minimal", "low", "medium", "high"}
+			}
+		}
+		m.set("doubao", m.levels, m.toggle, false, true)
 	case strings.HasPrefix(id, "doubao-seed-") && (m.thinks || !m.known):
 		if !m.known && !m.toggle && len(m.levels) == 0 {
-			if doubao16.MatchString(id) {
-				m.toggle = true
-				if !strings.Contains(id, "vision") && !strings.Contains(id, "flash") {
-					m.levels = []string{"minimal", "low", "medium", "high"}
-				}
-			} else {
-				m.levels = slices.Clone(EffortRank)
-			}
+			m.levels = slices.Clone(EffortRank)
 		}
 		m.set("doubao", m.levels, m.toggle, false, true)
 	case strings.HasPrefix(id, "qwen") && isDashScope(m.preset, m.host) && m.host != "api.openai.com" && !IsAzureHost(m.host):
@@ -370,7 +378,7 @@ func ResolveThinkingPlan(cfg ModelRuntimeConfig, refusals *RefusalCache) Thinkin
 			strings.HasSuffix(m.host, ".minimaxi.com") || strings.HasSuffix(m.host, ".minimax.chat"))}
 	if has("thinking_needed") && m.protocol == ProviderAnthropic {
 		p.AnthropicMode, p.BudgetTokens = AnthropicThinkingEnabled, BudgetForEffort("minimal")
-		p.ReplayDeepSeek = m.family == "deepseek"
+		p.ReplayDeepSeek = m.family == "deepseek" || has("thinking_back")
 		return p
 	}
 	switch {
@@ -378,19 +386,40 @@ func ResolveThinkingPlan(cfg ModelRuntimeConfig, refusals *RefusalCache) Thinkin
 		return m.geminiPlan(want, has)
 	case m.protocol == ProviderAnthropic:
 		p = m.anthropicPlan(want)
+		if has("adaptive_needed") && p.AnthropicMode == AnthropicThinkingEnabled {
+			p.AnthropicMode, p.BudgetTokens = AnthropicThinkingAdaptive, 0
+			if p.OutputEffort == "" && want != "off" {
+				p.OutputEffort = NearestEffort(want, activeLevels(m.levels))
+				if p.OutputEffort == "" || p.OutputEffort == "off" {
+					p.OutputEffort = want
+				}
+			}
+		}
 		if asked == "off" && has("between_tools") {
 			p.AnthropicMode, p.AnthropicDisplay, p.BudgetTokens, p.OutputEffort = AnthropicThinkingBetweenTools, "", 0, ""
 		}
 		if has("no_display") {
 			p.AnthropicDisplay = ""
 		}
+		if has("thinking_back") {
+			p.ReplayDeepSeek = true
+		}
 	case m.protocol == ProviderGemini:
 		return ThinkingPlan{}
 	default:
 		p = m.chatPlan(want, p)
+		if has("thinking_back") {
+			p.ReplayDeepSeek = true
+		}
+		if !has("no_extra_field:reasoning_format") && isStepFunOfficialChat(m) && (m.id == "step-5" || m.id == "step-5-preview") {
+			p.StepFunReasoningFormat = "deepseek-style"
+		}
 	}
 	if has("no_extra_field:thinking") {
-		p.ChatThinking, p.ReplayDeepSeek = "", false
+		p.ChatThinking = ""
+		if !has("thinking_back") {
+			p.ReplayDeepSeek = false
+		}
 	}
 	if has("no_extra_field:reasoning_effort") {
 		p.ReasoningEffort = ""
@@ -402,6 +431,10 @@ func ResolveThinkingPlan(cfg ModelRuntimeConfig, refusals *RefusalCache) Thinkin
 		p.ChatBudget = nil
 	}
 	return p
+}
+
+func isStepFunOfficialChat(m thinkingModel) bool {
+	return m.preset == "stepfun" || m.preset == "stepfun-cn" || m.host == "api.stepfun.ai" || m.host == "api.stepfun.com"
 }
 
 func (m thinkingModel) geminiPlan(want string, has func(string) bool) ThinkingPlan {

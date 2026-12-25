@@ -39,25 +39,32 @@ func (c *AnthropicClient) StreamChatWithTools(
 	if configErr != nil {
 		return nil, configErr
 	}
-	target := llmsvc.ResolveInferenceEndpoint(ctx, modelConfig)
 	model := modelConfig.Model
-	opts := []option.RequestOption{
-		option.WithBaseURL(strings.TrimSuffix(target.BaseURL, "/v1")),
-		option.WithHTTPClient(c.Client),
-		option.WithHeaderDel("X-Api-Key"),
-		option.WithHeaderDel("Authorization"),
-	}
-	if callbacks.DisableSDKRetries {
-		opts = append(opts, option.WithMaxRetries(0))
-	}
-	for name, value := range target.Headers {
-		opts = append(opts, option.WithHeader(name, value))
-	}
-	client := anthropic.NewClient(opts...)
-
 	cache := &llmsvc.ThinkingRefusals
 	promptCache := llmsvc.PlanPromptCache(ctx, modelConfig, messages, toolDefs)
 	for retries := 0; ; {
+		attemptCfg := modelConfig
+		if attemptCfg.AuthHeader == "" {
+			if cache.Has(modelConfig, "anthropic_auth:bearer") {
+				attemptCfg.AuthHeader = "bearer"
+			} else if cache.Has(modelConfig, "anthropic_auth:x-api-key") {
+				attemptCfg.AuthHeader = "x-api-key"
+			}
+		}
+		attemptTarget := llmsvc.ResolveInferenceEndpoint(ctx, attemptCfg)
+		attemptOpts := []option.RequestOption{
+			option.WithBaseURL(strings.TrimSuffix(attemptTarget.BaseURL, "/v1")),
+			option.WithHTTPClient(c.Client),
+			option.WithHeaderDel("X-Api-Key"),
+			option.WithHeaderDel("Authorization"),
+		}
+		if callbacks.DisableSDKRetries {
+			attemptOpts = append(attemptOpts, option.WithMaxRetries(0))
+		}
+		for name, value := range attemptTarget.Headers {
+			attemptOpts = append(attemptOpts, option.WithHeader(name, value))
+		}
+		client := anthropic.NewClient(attemptOpts...)
 		plan := llmsvc.ResolveThinkingPlan(modelConfig, cache)
 		maxTokens := max(modelConfig.MaxOutputTokens, plan.BudgetTokens+1)
 		if modelConfig.UnboundedOutput {
@@ -91,14 +98,14 @@ func (c *AnthropicClient) StreamChatWithTools(
 		err = llmsvc.WithRetryStatus(err, response)
 		var upstream *anthropic.Error
 		if sawStreamEvent || !errors.As(err, &upstream) {
-			return nil, target.ClassifyError(err)
+			return nil, attemptTarget.ClassifyError(err)
 		}
 		if promptCache.Downgrade(upstream.StatusCode, upstream.RawJSON()) {
 			continue
 		}
 		if retries >= llmsvc.MaxThinkingRetries ||
 			!cache.Learn(modelConfig, plan, upstream.StatusCode, upstream.RawJSON()) {
-			return nil, target.ClassifyError(err)
+			return nil, attemptTarget.ClassifyError(err)
 		}
 		retries++
 	}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/shared"
 )
 
@@ -103,6 +104,21 @@ func (c *OpenAIClient) StreamChatWithTools(
 	for retries, bareRetries := 0, 0; ; {
 		plan := llmsvc.ResolveThinkingPlan(modelConfig, cache)
 		attempt := params
+		if !modelConfig.UnboundedOutput && modelConfig.MaxOutputTokens > 0 {
+			useCompletion := capabilities.UsesMaxCompletionTokens
+			if cache.Has(modelConfig, "use_max_completion_tokens") {
+				useCompletion = true
+			} else if cache.Has(modelConfig, "use_max_tokens") {
+				useCompletion = false
+			}
+			if useCompletion {
+				attempt.MaxCompletionTokens = openai.Int(int64(modelConfig.MaxOutputTokens))
+				attempt.MaxTokens = param.Opt[int64]{}
+			} else {
+				attempt.MaxTokens = openai.Int(int64(modelConfig.MaxOutputTokens))
+				attempt.MaxCompletionTokens = param.Opt[int64]{}
+			}
+		}
 		if plan.ReplayDeepSeek || plan.ReplayMiniMax || promptCache.Explicit {
 			attempt.Messages = buildRequestMessages(messages, capabilities.SupportsDeveloperRole, plan, promptCache)
 		}
@@ -335,6 +351,9 @@ func applyThinkingPlan(params *openai.ChatCompletionNewParams, plan llmsvc.Think
 	}
 	if plan.ChatBudget != nil {
 		fields["thinking_budget"] = *plan.ChatBudget
+	}
+	if plan.StepFunReasoningFormat != "" {
+		fields["reasoning_format"] = plan.StepFunReasoningFormat
 	}
 	if plan.GeminiExtraBody {
 		config := map[string]any{}

@@ -13,6 +13,10 @@ func TestRefusalCacheLearnsOnlyApplicableClientErrors(t *testing.T) {
 		{"gemini-3.5-flash", "gemini", "", "minimal", "Thinking level is unsupported: THINKING_LEVEL_MINIMAL", "gemini_level:minimal"},
 		{"gemini-3.5-flash", "openai", "google", "high", "Unknown argument: extra_body.google.thinking_config", "no_gemini_thinking_config"},
 		{"qwen3.8-max", "openai", "qwen", "high", "Unrecognized request argument supplied: enable_thinking", "no_extra_field:enable_thinking"},
+		{"claude-opus-4-5", "anthropic", "", "high", `thinking.type.enabled is not supported for this model`, "adaptive_needed"},
+		{"custom-reasoning", "openai", "openrouter", "high", `Missing required parameter: 'messages[1].reasoning_content'`, "thinking_back"},
+		{"gpt-5-relay", "openai", "openrouter", "high", `Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.`, "use_max_completion_tokens"},
+		{"gpt-oss-20b", "openai", "ollama", "high", `Unknown field: max_completion_tokens is not supported`, "use_max_tokens"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -27,5 +31,20 @@ func TestRefusalCacheLearnsOnlyApplicableClientErrors(t *testing.T) {
 				t.Fatal("refusal leaked to another provider")
 			}
 		})
+	}
+}
+
+func TestRefusalCacheLearnsAnthropicDualAuthRejection(t *testing.T) {
+	cfg := ModelRuntimeConfig{ProviderID: "relay-1", Provider: ProviderAnthropic, Model: "claude-sonnet-4-6"}
+	var cache RefusalCache
+	body := `{"error":{"message":"鉴权 header，x-api-key 和 Authorization 不可以同时存在"}}`
+	if !cache.Learn(cfg, ThinkingPlan{}, 401, body) || !cache.Has(cfg, "anthropic_auth:x-api-key") {
+		t.Fatal("expected first 401 to learn x-api-key")
+	}
+	if !cache.Learn(cfg, ThinkingPlan{}, 401, body) || !cache.Has(cfg, "anthropic_auth:bearer") {
+		t.Fatal("expected second 401 to fall back to bearer")
+	}
+	if cache.Learn(cfg, ThinkingPlan{}, 401, body) {
+		t.Fatal("expected third 401 to stop retrying")
 	}
 }

@@ -33,7 +33,7 @@ func TestResolveModelSpecChecksProviderMakerAndKin(t *testing.T) {
 		{[]string{"openai"}, "openai/gpt-5.4-high", "openai", "effort", false},
 		{[]string{"unlisted-relay"}, "xiaomi/mimo-v2.6-flash", "xiaomi", "toggle", false},
 		{nil, "glm-5p3-flash", "zhipuai", "effort", false},
-		{nil, "gpt-6.2-sol", "openai", "effort", true},
+		{nil, "gpt-6.9-sol", "openai", "effort", true},
 		{[]string{"google-vertex", "google"}, "gemini-4-argon", "google-vertex", "effort", false},
 		{[]string{"amazon-bedrock"}, "global.anthropic.claude-sonnet-4-5-20250929-v1:0", "amazon-bedrock", "budget_tokens", false},
 	}

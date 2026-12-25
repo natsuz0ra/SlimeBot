@@ -598,7 +598,7 @@ function onClose() {
 .checkpoint-browser,
 .rollback-confirmation {
   color: var(--text-secondary);
-  font-size: 0.8125rem;
+  font-size: 13px;
 }
 
 .checkpoint-toolbar,
@@ -655,7 +655,7 @@ function onClose() {
 .checkpoint-button--compact {
   min-height: 26px;
   padding: 3px 9px;
-  font-size: 11.5px;
+  font-size: 12px;
   flex-shrink: 0;
 }
 
@@ -668,7 +668,7 @@ function onClose() {
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -688,7 +688,7 @@ function onClose() {
   border-radius: 0.5rem;
   color: var(--text-primary);
   cursor: pointer;
-  font-size: 0.8125rem;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -751,7 +751,7 @@ function onClose() {
 }
 
 .detail-panel { min-width: 0; padding: 0.75rem; }
-.section-title { margin-bottom: 0.5rem; color: var(--text-primary); font-size: 0.8125rem; font-weight: 650; }
+.section-title { margin-bottom: 0.5rem; color: var(--text-primary); font-size: 13px; font-weight: 650; }
 .checkpoint-history { max-height: min(48dvh, 26rem); overflow: auto; padding: 0.125rem; }
 .history-entry { position: relative; }
 .history-entry:not(:last-child)::after {
@@ -776,7 +776,7 @@ function onClose() {
   border-radius: 0.5rem;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 0.75rem;
+  font-size: 12px;
 }
 
 .history-button[aria-current='true'],
@@ -825,14 +825,14 @@ function onClose() {
   height: 1.4rem;
   place-items: center;
   border-radius: 0.3rem;
-  font-size: 0.875rem;
+  font-size: 14px;
   font-weight: 650;
 }
 
 .file-change-added { color: var(--tool-success-text); background: var(--tool-success-bg); }
 .file-change-modified { color: var(--tool-running-text); background: var(--tool-running-bg); }
 .file-change-deleted { color: var(--tool-error-text); background: var(--tool-error-bg); }
-.file-kind { color: var(--text-secondary); font-size: 0.75rem; }
+.file-kind { color: var(--text-secondary); font-size: 12px; }
 .diff-header { margin-block: 0.85rem 0.5rem; }
 .diff-header .section-title { flex: none; margin: 0; }
 .detail-panel > .status-message { margin-block-end: 0.5rem; }
@@ -846,7 +846,7 @@ function onClose() {
   padding-top: 0.75rem;
 }
 
-.checkpoint-footer > p { margin-inline-end: auto; font-size: 0.75rem; }
+.checkpoint-footer > p { margin-inline-end: auto; font-size: 12px; }
 .rollback-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
 .rollback-confirmation { max-width: 34rem; margin-inline: auto; padding-block: 0.25rem; }
 .rollback-confirmation > .rollback-actions { margin-top: 1rem; }
@@ -862,7 +862,7 @@ function onClose() {
   background: var(--tool-error-bg);
   color: var(--tool-error-text);
 }
-.confirm-description { color: var(--text-primary); font-size: 0.9375rem; font-weight: 600; }
+.confirm-description { color: var(--text-primary); font-size: 15px; font-weight: 600; }
 
 @media (prefers-reduced-motion: reduce) {
   :deep(.animate-spin) { animation: none; }

@@ -4,7 +4,7 @@ import type { ToolCallItem } from '../src/api/chat'
 import { i18n } from '../src/i18n'
 import type { ReplyTimelineEntry } from '../src/types/chat'
 import type { EmbeddedTimelineEntry } from '../src/utils/agentTeam'
-import { getReplyRows, getReplyTimestampVisibility, getReplyToolSegmentActivity, omitTodoUpdateTimeline, splitReplyActivity, summarizeReplyTools, type ReplyToolSegmentStep } from '../src/utils/replyActivity'
+import { buildReplyDisplayRows, getReplyRows, getReplyTimestampVisibility, getReplyToolSegmentActivity, omitTodoUpdateTimeline, splitReplyActivity, summarizeReplyTools, type ReplyToolSegmentStep } from '../src/utils/replyActivity'
 import { shouldAutoExpandToolCall } from '../src/utils/toolApprovalExpansion'
 
 const tool = (toolCallId: string, toolName: string, command = 'read', status: ToolCallItem['status'] = 'completed'): ToolCallItem =>
@@ -269,3 +269,87 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     })
   })
 }
+
+test('buildReplyDisplayRows keeps collapsed process bars ordered around steering messages', () => {
+  const firstTool = tool('a', 'exec', 'run')
+  const secondTool = tool('b', 'file_read', 'read')
+  const sections = splitReplyActivity([
+    { kind: 'thinking', id: 'think-1', content: 'Inspecting archive', done: true },
+    { kind: 'tool_start', id: 'call-1', toolCallId: 'a' },
+    { kind: 'tool_result', id: 'call-1-end', toolCallId: 'a' },
+    { kind: 'text', id: 'preamble', content: 'Checking password.' },
+    { kind: 'steering', id: 'steering:pwd', messageId: 'pwd' },
+    { kind: 'thinking', id: 'think-2', content: 'Using password', done: true },
+    { kind: 'tool_start', id: 'call-2', toolCallId: 'b' },
+    { kind: 'tool_result', id: 'call-2-end', toolCallId: 'b' },
+    { kind: 'text', id: 'answer', content: 'Upload started.' },
+  ])
+  const toolSegments = new Map([
+    ['tool-segment:a', { items: [firstTool], needsApproval: false }],
+    ['tool-segment:b', { items: [secondTool], needsApproval: false }],
+  ])
+
+  const collapsed = buildReplyDisplayRows(sections, {
+    isExpanded: false,
+    toolSegments,
+    tools: [firstTool, secondTool],
+    turnStartedAt: 10_000,
+    turnFinishedAt: 35_000,
+    getSteeringTimestamp: id => id === 'pwd' ? 22_500 : undefined,
+  })
+  assert.deepEqual(collapsed.filter(row => row.visible).map(row => row.id), [
+    'collapse-bar:group:tool-segment:a',
+    'steering:pwd',
+    'collapse-bar:group:tool-segment:b',
+    'answer',
+  ])
+  assert.deepEqual(
+    collapsed.filter(row => row.kind === 'collapse_bar').map(row => ({
+      groupId: row.groupId,
+      useTotalElapsed: row.useTotalElapsed,
+      durationMs: row.durationMs,
+      expanded: row.expanded,
+    })),
+    [
+      { groupId: 'group:tool-segment:a', useTotalElapsed: false, durationMs: 12_500, expanded: false },
+      { groupId: 'group:tool-segment:b', useTotalElapsed: false, durationMs: 12_500, expanded: false },
+    ],
+  )
+
+  const secondExpanded = buildReplyDisplayRows(sections, {
+    isExpanded: false,
+    isGroupExpanded: groupId => groupId === 'group:tool-segment:b',
+    toolSegments,
+    tools: [firstTool, secondTool],
+  })
+  assert.deepEqual(secondExpanded.filter(row => row.visible).map(row => row.id), [
+    'collapse-bar:group:tool-segment:a',
+    'steering:pwd',
+    'collapse-bar:group:tool-segment:b',
+    'tool-segment:b',
+    'answer',
+  ])
+})
+
+test('buildReplyDisplayRows keeps a single total-elapsed collapse bar in chronological position', () => {
+  const onlyTool = tool('a', 'exec', 'run')
+  const toolSegments = new Map([['tool-segment:a', { items: [onlyTool], needsApproval: false }]])
+
+  const normal = buildReplyDisplayRows(splitReplyActivity([
+    { kind: 'tool_start', id: 'call-1', toolCallId: 'a' },
+    { kind: 'text', id: 'answer', content: 'Done.' },
+  ]), { isExpanded: false, toolSegments, tools: [onlyTool] })
+  assert.deepEqual(normal.filter(row => row.visible).map(row => row.id), ['collapse-bar:default', 'answer'])
+  assert.equal(normal[0]?.kind === 'collapse_bar' && normal[0].useTotalElapsed, true)
+
+  const steeringFirst = buildReplyDisplayRows(splitReplyActivity([
+    { kind: 'steering', id: 'steering:early', messageId: 'early' },
+    { kind: 'tool_start', id: 'call-1', toolCallId: 'a' },
+    { kind: 'text', id: 'answer', content: 'Done.' },
+  ]), { isExpanded: false, toolSegments, tools: [onlyTool] })
+  assert.deepEqual(steeringFirst.filter(row => row.visible).map(row => row.id), [
+    'steering:early',
+    'collapse-bar:default',
+    'answer',
+  ])
+})

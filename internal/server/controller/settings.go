@@ -21,6 +21,7 @@ func (h *HTTPController) GetSettings(c WebContext) {
 		"messagePlatformDefaultModel":     settings.MessagePlatformDefaultModel,
 		"messagePlatformThinkingLevel":    settings.MessagePlatformThinkingLevel,
 		"messagePlatformApprovalMode":     settings.MessagePlatformApprovalMode,
+		"scheduledTaskDefaultModel":       settings.ScheduledTaskDefaultModel,
 		"webSearchApiKey":                 settings.WebSearchAPIKey,
 		"proxyUrl":                        settings.ProxyURL,
 		"approvalMode":                    settings.ApprovalMode,
@@ -53,6 +54,7 @@ func (h *HTTPController) UpdateSettings(c WebContext) {
 		MessagePlatformDefaultModel     *string   `json:"messagePlatformDefaultModel"`
 		MessagePlatformThinkingLevel    *string   `json:"messagePlatformThinkingLevel"`
 		MessagePlatformApprovalMode     *string   `json:"messagePlatformApprovalMode"`
+		ScheduledTaskDefaultModel       *string   `json:"scheduledTaskDefaultModel"`
 		WebSearchAPIKey                 *string   `json:"webSearchApiKey"`
 		ProxyURL                        *string   `json:"proxyUrl"`
 		ApprovalMode                    *string                     `json:"approvalMode"`
@@ -83,6 +85,7 @@ func (h *HTTPController) UpdateSettings(c WebContext) {
 		MessagePlatformDefaultModel:     req.MessagePlatformDefaultModel,
 		MessagePlatformThinkingLevel:    req.MessagePlatformThinkingLevel,
 		MessagePlatformApprovalMode:     req.MessagePlatformApprovalMode,
+		ScheduledTaskDefaultModel:       req.ScheduledTaskDefaultModel,
 		WebSearchAPIKey:                 req.WebSearchAPIKey,
 		ProxyURL:                        req.ProxyURL,
 		ApprovalMode:                    req.ApprovalMode,

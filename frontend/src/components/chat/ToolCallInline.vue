@@ -419,7 +419,7 @@ function toggleSubagentTimeline() {
   border: none;
   cursor: pointer;
   color: var(--tool-content-text, #64748b);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.25;
   text-align: left;
@@ -444,7 +444,7 @@ function toggleSubagentTimeline() {
 .inline-tool-preamble {
   margin-bottom: 4px;
   color: var(--text-muted, #94a3b8);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
   font-style: italic;
 }
@@ -463,7 +463,7 @@ function toggleSubagentTimeline() {
   border: 1px solid var(--tool-command-border, rgba(100, 116, 139, 0.2));
   border-radius: 5px;
   padding: 1px 5px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -479,7 +479,7 @@ function toggleSubagentTimeline() {
   border: 1px solid var(--tool-command-border, rgba(100, 116, 139, 0.2));
   border-radius: 5px;
   padding: 1px 5px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -489,14 +489,14 @@ function toggleSubagentTimeline() {
 
 .inline-tool-pending-label {
   color: var(--tool-pending-text, #facc15);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .inline-tool-status {
   margin-left: auto;
-  font-size: 12.5px;
+  font-size: 13px;
   flex-shrink: 0;
   line-height: 1;
 }
@@ -619,7 +619,7 @@ function toggleSubagentTimeline() {
 
 .inline-section-title {
   margin: 0 0 4px 0;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -646,7 +646,7 @@ function toggleSubagentTimeline() {
 }
 
 .inline-kv-key {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.02em;
@@ -655,7 +655,7 @@ function toggleSubagentTimeline() {
 
 .inline-kv-value {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--tool-detail-body-text, #e2e8f0);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -670,7 +670,7 @@ function toggleSubagentTimeline() {
 
 .inline-output-text {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--tool-detail-body-text, #e2e8f0);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -690,7 +690,7 @@ function toggleSubagentTimeline() {
   border: 1px solid var(--tool-section-border, rgba(100, 116, 139, 0.15));
   border-radius: 999px;
   padding: 1px 6px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .inline-kv-pill--ok { border-color: rgba(16, 185, 129, 0.3); }
@@ -702,7 +702,7 @@ function toggleSubagentTimeline() {
   background: var(--tool-section-bg, rgba(0, 0, 0, 0.2));
   border: 1px solid var(--tool-section-border, rgba(100, 116, 139, 0.1));
   border-radius: 5px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--tool-detail-body-text, #e2e8f0);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -717,7 +717,7 @@ function toggleSubagentTimeline() {
 .inline-exec-empty {
   margin-top: 4px;
   color: var(--tool-detail-body-text, #e2e8f0);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.4;
 }
 
@@ -737,7 +737,7 @@ function toggleSubagentTimeline() {
 
 .inline-web-title {
   color: var(--tool-command-text, var(--accent-primary));
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
   text-decoration: none;
@@ -751,7 +751,7 @@ function toggleSubagentTimeline() {
 .inline-web-content {
   margin: 3px 0 0;
   color: var(--tool-content-text, #2e2a64);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.4;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -760,7 +760,7 @@ function toggleSubagentTimeline() {
 .inline-error {
   margin-top: 4px;
   color: var(--tool-error-text, #ef4444);
-  font-size: 12.5px;
+  font-size: 13px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.4;
@@ -782,14 +782,14 @@ function toggleSubagentTimeline() {
 }
 
 .inline-qa-q {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--tool-summary-text, #94a3b8);
   line-height: 1.4;
   margin-bottom: 2px;
 }
 
 .inline-qa-a {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--tool-detail-body-text, #e2e8f0);
   line-height: 1.4;

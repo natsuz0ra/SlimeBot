@@ -137,7 +137,7 @@ function marker(kind: string) {
 
 .file-tool-action {
   color: var(--tool-content-text);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1.35;
   overflow-wrap: anywhere;

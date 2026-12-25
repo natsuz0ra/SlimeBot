@@ -17,6 +17,30 @@ export type ReplyActivityRow =
   | { kind: 'tools'; id: string; toolCallIds: string[]; steps: ReplyActivityStep[] }
   | { kind: 'entry'; id: string; entry: Exclude<TimelineEntry, { kind: 'tool_start' | 'tool_result' }> }
 
+export type ReplyRenderedRow = ReplyActivityRow & {
+  activity: boolean
+  alwaysVisible: boolean
+  visible: boolean
+}
+
+export type ReplyCollapseBarRow = {
+  kind: 'collapse_bar'
+  id: string
+  groupId: string
+  useTotalElapsed: boolean
+  durationMs?: number
+  expanded: boolean
+  activity: false
+  alwaysVisible: true
+  visible: true
+}
+
+export type ReplyDisplayRow = ReplyCollapseBarRow | (ReplyRenderedRow & { groupId?: string })
+
+export function isCollapsibleActivityRow(row: ReplyActivityRow): boolean {
+  return row.kind === 'tools' || ['thinking', 'text', 'agent_team'].includes(row.entry.kind)
+}
+
 export function isTodoUpdateTool(tool: Pick<ToolCallItem, 'toolName' | 'command'>): boolean {
   return tool.toolName === 'todo' && tool.command === 'update'
 }
@@ -114,6 +138,164 @@ export function getReplyRows(
     })
   const output = sections.output.map(row => ({ ...row, activity: false, alwaysVisible: true, visible: true }))
   return [...activity, ...output]
+}
+
+function estimateGroupDurationMs(
+  rows: readonly ReplyRenderedRow[],
+  toolSegments: ReadonlyMap<string, { items: ToolCallItem[]; needsApproval: boolean }>,
+  startMs: number | undefined,
+  endMs: number | undefined,
+): number | undefined {
+  if (typeof startMs === 'number' && typeof endMs === 'number' && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+    return Math.max(0, endMs - startMs)
+  }
+  const starts: number[] = []
+  const finishes: number[] = []
+  let thinkingTotal = 0
+  let hasThinkingDuration = false
+  for (const row of rows) {
+    if (row.kind === 'tools') {
+      for (const item of toolSegments.get(row.id)?.items ?? []) {
+        if (typeof item.startedAt === 'number' && Number.isFinite(item.startedAt)) starts.push(item.startedAt)
+        if (typeof item.finishedAt === 'number' && Number.isFinite(item.finishedAt)) finishes.push(item.finishedAt)
+      }
+      for (const step of row.steps) {
+        if (step.kind !== 'thinking') continue
+        if (typeof step.entry.startedAt === 'number' && Number.isFinite(step.entry.startedAt)) {
+          starts.push(step.entry.startedAt)
+          if (typeof step.entry.durationMs === 'number' && Number.isFinite(step.entry.durationMs)) {
+            finishes.push(step.entry.startedAt + Math.max(0, step.entry.durationMs))
+          }
+        }
+        if (typeof step.entry.durationMs === 'number' && Number.isFinite(step.entry.durationMs)) {
+          thinkingTotal += Math.max(0, step.entry.durationMs)
+          hasThinkingDuration = true
+        }
+      }
+    } else if (row.entry.kind === 'thinking') {
+      if (typeof row.entry.startedAt === 'number' && Number.isFinite(row.entry.startedAt)) {
+        starts.push(row.entry.startedAt)
+        if (typeof row.entry.durationMs === 'number' && Number.isFinite(row.entry.durationMs)) {
+          finishes.push(row.entry.startedAt + Math.max(0, row.entry.durationMs))
+        }
+      }
+      if (typeof row.entry.durationMs === 'number' && Number.isFinite(row.entry.durationMs)) {
+        thinkingTotal += Math.max(0, row.entry.durationMs)
+        hasThinkingDuration = true
+      }
+    }
+  }
+  if (starts.length > 0 && finishes.length > 0) {
+    const minStart = Math.min(...starts)
+    const maxFinish = Math.max(...finishes)
+    if (maxFinish >= minStart) return Math.max(0, maxFinish - minStart)
+  }
+  return hasThinkingDuration ? thinkingTotal : undefined
+}
+
+export function buildReplyDisplayRows(
+  sections: ReturnType<typeof splitReplyActivity>,
+  { isExpanded, isGroupExpanded, toolSegments, tools, turnStartedAt, turnFinishedAt, getSteeringTimestamp }: {
+    isExpanded: boolean
+    isGroupExpanded?: (groupId: string) => boolean
+    toolSegments: ReadonlyMap<string, { items: ToolCallItem[]; needsApproval: boolean }>
+    tools: ToolCallItem[]
+    turnStartedAt?: number
+    turnFinishedAt?: number
+    getSteeringTimestamp?: (messageId: string) => number | undefined
+  },
+): ReplyDisplayRow[] {
+  const rows = getReplyRows(sections, { isExpanded, toolSegments, tools })
+  const activityRows = rows.filter(row => row.activity)
+  const outputRows = rows.filter(row => !row.activity)
+
+  type Segment =
+    | { kind: 'steering'; row: ReplyRenderedRow; timestamp?: number }
+    | { kind: 'group'; rows: ReplyRenderedRow[]; firstCollapsibleId?: string }
+
+  const segments: Segment[] = []
+  let current: ReplyRenderedRow[] = []
+
+  function flushGroup() {
+    if (!current.length) return
+    const firstCollapsible = current.find(isCollapsibleActivityRow)
+    segments.push({ kind: 'group', rows: current, firstCollapsibleId: firstCollapsible?.id })
+    current = []
+  }
+
+  for (const row of activityRows) {
+    if (row.kind === 'entry' && row.entry.kind === 'steering') {
+      flushGroup()
+      segments.push({ kind: 'steering', row, timestamp: getSteeringTimestamp?.(row.entry.messageId) })
+    } else {
+      current.push(row)
+    }
+  }
+  flushGroup()
+
+  const collapsibleCount = segments.filter(seg => seg.kind === 'group' && Boolean(seg.firstCollapsibleId)).length
+  const display: ReplyDisplayRow[] = []
+
+  for (let index = 0; index < segments.length; index++) {
+    const seg = segments[index]!
+    if (seg.kind === 'steering') {
+      display.push(seg.row)
+      continue
+    }
+    if (!seg.firstCollapsibleId) {
+      display.push(...seg.rows)
+      continue
+    }
+    const useTotalElapsed = collapsibleCount === 1
+    const groupId = useTotalElapsed ? 'default' : `group:${seg.firstCollapsibleId}`
+    const expanded = isGroupExpanded ? isGroupExpanded(groupId) : isExpanded
+    let durationMs: number | undefined
+    if (!useTotalElapsed) {
+      let prevTimestamp: number | undefined
+      for (let prev = index - 1; prev >= 0; prev--) {
+        const candidate = segments[prev]!
+        if (candidate.kind === 'steering') {
+          prevTimestamp = candidate.timestamp
+          break
+        }
+      }
+      let nextTimestamp: number | undefined
+      for (let next = index + 1; next < segments.length; next++) {
+        const candidate = segments[next]!
+        if (candidate.kind === 'steering') {
+          nextTimestamp = candidate.timestamp
+          break
+        }
+      }
+      durationMs = estimateGroupDurationMs(
+        seg.rows,
+        toolSegments,
+        prevTimestamp ?? turnStartedAt,
+        nextTimestamp ?? turnFinishedAt,
+      )
+    }
+    display.push({
+      kind: 'collapse_bar',
+      id: `collapse-bar:${groupId}`,
+      groupId,
+      useTotalElapsed,
+      durationMs,
+      expanded,
+      activity: false,
+      alwaysVisible: true,
+      visible: true,
+    })
+    for (const row of seg.rows) {
+      display.push({
+        ...row,
+        groupId,
+        visible: expanded || row.alwaysVisible,
+      })
+    }
+  }
+
+  display.push(...outputRows)
+  return display
 }
 
 export function getReplyTimestampVisibility(

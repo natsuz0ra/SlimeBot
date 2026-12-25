@@ -287,7 +287,6 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                   <span class="min-w-0 flex-1 truncate">{{ option.label }}</span>
                   <span v-if="isACPEngine(option.value)" class="acp-pill">{{ t('acpEnginePill') }}</span>
                   <Check v-if="option.value === selectedModelId" :size="14" class="option-check" aria-hidden="true" />
-                  <kbd v-if="index < 9" aria-hidden="true">{{ formatComposerModelShortcut(index, isMac) }}</kbd>
                 </button>
                 <button
                   type="button"
@@ -299,6 +298,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                 >
                   <Star :size="14" aria-hidden="true" />
                 </button>
+                <kbd v-if="index < 9" class="model-shortcut" aria-hidden="true" @click="selectModel(option.value)">{{ formatComposerModelShortcut(index, isMac) }}</kbd>
               </div>
             </div>
           </div>
@@ -312,7 +312,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
               <div class="turn-options-list sb-scrollbar" role="group" :aria-label="t('subagentModelLabel')">
                 <template v-for="(option, index) in subagentModelSelectOptions" :key="option.value">
                   <div v-if="option.group && subagentModelSelectOptions[index - 1]?.group !== option.group" class="subagent-group" v-tooltip.truncate="option.group">
-                    <ProviderIcon :icon="option.groupIcon" :protocol="option.providerProtocol" :size="14" />
+                    <ProviderIcon :icon="option.groupIcon" :protocol="option.providerProtocol" :size="17" />
                     <span class="truncate">{{ option.group }}</span>
                   </div>
                   <button
@@ -331,7 +331,6 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
             <template v-else>
               <header class="turn-header">
                 <span>{{ t('thinkingStrength') }}</span>
-                <span class="turn-model-label truncate" v-tooltip.truncate="currentModelLabel">{{ currentModelLabel }}</span>
               </header>
               <div class="turn-options-list sb-scrollbar">
                 <template v-if="!externalEngine && thinkingSelectOptions.length">
@@ -387,26 +386,23 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
             <span class="truncate">{{ currentApprovalModeLabel }}</span>
             <ChevronUp :size="14" aria-hidden="true" />
           </button>
-          <div v-if="approvalOpen" :id="`${id}-approval`" class="approval-picker sb-scrollbar" role="group" :aria-label="t('approvalMode')">
-            <div v-for="option in approvalModeOptions" :key="option.value" class="approval-row" :class="`approval-tone-${option.tone}`">
-              <button
-                type="button"
-                class="menu-option"
-                :aria-pressed="option.value === approvalMode"
-                @click="selectApprovalMode(option.value)"
-              >
-                <span class="approval-dot" aria-hidden="true" />
-                <span class="min-w-0 flex-1 truncate">{{ t(option.labelKey) }}</span>
-                <Check v-if="option.value === approvalMode" :size="14" class="option-check" aria-hidden="true" />
-              </button>
-              <span
-                class="approval-help"
-                tabindex="0"
-                :aria-label="t(option.descriptionKey)"
-                v-tooltip.instant="t(option.descriptionKey)"
-              >?</span>
+          <Transition name="approval-picker-popover">
+            <div v-if="approvalOpen" :id="`${id}-approval`" class="approval-picker sb-scrollbar" role="group" :aria-label="t('approvalMode')">
+              <div v-for="option in approvalModeOptions" :key="option.value" class="approval-row" :class="`approval-tone-${option.tone}`">
+                <button
+                  type="button"
+                  class="menu-option"
+                  :aria-pressed="option.value === approvalMode"
+                  v-tooltip="t(option.descriptionKey)"
+                  @click="selectApprovalMode(option.value)"
+                >
+                  <span class="approval-dot" aria-hidden="true" />
+                  <span class="min-w-0 flex-1 truncate">{{ t(option.labelKey) }}</span>
+                  <Check v-if="option.value === approvalMode" :size="14" class="option-check" aria-hidden="true" />
+                </button>
+              </div>
             </div>
-          </div>
+          </Transition>
         </footer>
       </section>
     </Transition>
@@ -419,7 +415,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
   --body-height: 308px;
   position: fixed;
   z-index: 9999;
-  width: 480px;
+  width: 500px;
   max-width: calc(100vw - 16px);
   background: var(--glass-composer-menu);
   backdrop-filter: var(--glass-blur-l3);
@@ -427,12 +423,12 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
   border-radius: 12px;
   box-shadow: var(--glass-rim-strong), var(--glass-shadow);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .composer-model-grid {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 172px;
+  grid-template-columns: 44px minmax(0, 1fr) 176px;
   height: min(var(--body-height), max(0px, calc(100dvh - var(--footer-height) - 18px)));
   border-radius: inherit;
 }
@@ -466,6 +462,19 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
 .provider-tab:hover, .menu-option:hover, .favorite-toggle:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.model-row:hover {
+  background: var(--bg-hover);
+}
+
+.model-row:hover .model-option {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.model-row-selected:hover {
+  background: var(--primary-alpha-10);
 }
 
 .provider-tab[aria-pressed='true'] {
@@ -549,17 +558,17 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
 }
 
 .menu-option > svg, .model-search > svg { flex-shrink: 0; }
-.model-option { min-height: 31px; }
+.model-option { min-height: 34px; }
 .model-row-selected, .turn-options-list .menu-option[aria-pressed='true'] { background: var(--primary-alpha-10); }
 .menu-option[aria-pressed='true'] { color: var(--text-primary); }
 .option-check { color: var(--sb-brand); }
 
 .favorite-toggle {
-  flex: 0 0 25px;
+  flex: 0 0 26px;
   justify-content: center;
-  min-height: 25px;
+  min-height: 26px;
   padding: 0;
-  margin-right: 2px;
+  margin-right: 4px;
   opacity: 0;
 }
 
@@ -574,13 +583,14 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
 
 .acp-pill, kbd {
   flex: none;
-  padding: 1px 4px;
+  padding: 1px 5px;
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.35;
 }
 
+.model-shortcut { margin-right: 6px; cursor: pointer; }
 .acp-pill { background: var(--primary-alpha-08); color: var(--sb-brand); }
 kbd { color: var(--text-muted); }
 .turn-options { border-left: 1px solid var(--border-subtle); }
@@ -592,9 +602,8 @@ kbd { color: var(--text-muted); }
 
 button.turn-header { border-radius: 0; padding: 0 10px; }
 .turn-header > :first-child { flex-shrink: 0; }
-.turn-model-label, .subagent-label, .menu-status, .subagent-group { color: var(--text-muted); }
-.turn-model-label, .subagent-label { font-size: 11px; font-weight: 400; }
-.turn-model-label { margin-left: auto; }
+.subagent-label, .menu-status { color: var(--text-muted); }
+.subagent-label { font-size: 12px; font-weight: 400; }
 .menu-status { padding: 7px; }
 
 .subagent-section {
@@ -603,8 +612,9 @@ button.turn-header { border-radius: 0; padding: 0 10px; }
   border-top: 1px solid var(--border-subtle);
 }
 
-.subagent-trigger { min-height: 38px; }
-.subagent-group { display: flex; align-items: center; gap: 5px; padding: 6px 7px 2px; font-size: 11px; }
+.subagent-trigger { min-height: 40px; }
+.subagent-group { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 8px 7px 4px; border-top: 1px solid var(--border-subtle); color: var(--text-primary); font-size: 14px; font-weight: 600; }
+.subagent-group:first-child { margin-top: 0; border-top: 0; }
 
 .model-menu-footer {
   display: flex;
@@ -638,34 +648,23 @@ button.turn-header { border-radius: 0; padding: 0 10px; }
 .approval-picker {
   position: absolute;
   right: 7px;
-  bottom: calc(var(--footer-height) + 3px);
-  width: min(228px, calc(100% - 14px));
+  bottom: calc(var(--footer-height) + 4px);
+  width: max-content;
+  min-width: 112px;
+  max-width: calc(100% - 14px);
   max-height: calc(100% - var(--footer-height) - 10px);
   padding: 4px;
   border: 1px solid var(--menu-border);
   border-radius: 9px;
   background: var(--menu-bg);
   box-shadow: var(--menu-shadow);
+  transform-origin: bottom right;
 }
 
 .approval-row .menu-option[aria-pressed='true'] { background: var(--approval-bg); color: var(--approval-color); }
 .approval-row .option-check { color: var(--approval-color); }
 
-.approval-help {
-  display: grid;
-  flex: 0 0 16px;
-  place-items: center;
-  height: 16px;
-  margin: 0 6px;
-  border-radius: 50%;
-  background: var(--approval-bg);
-  color: var(--approval-color);
-  font-size: 10px;
-  font-weight: 700;
-  cursor: help;
-}
-
-.composer-model-menu :is(button, .approval-help):focus-visible {
+.composer-model-menu button:focus-visible {
   outline: 1px solid var(--sb-brand);
   outline-offset: -1px;
 }
@@ -673,6 +672,17 @@ button.turn-header { border-radius: 0; padding: 0 10px; }
 .composer-model-popover-enter-active, .composer-model-popover-leave-active { transition: opacity 120ms ease; }
 .composer-model-popover-enter-from, .composer-model-popover-leave-to { opacity: 0; }
 .composer-model-popover-leave-active { pointer-events: none; }
+
+.approval-picker-popover-enter-active,
+.approval-picker-popover-leave-active {
+  transition: opacity 140ms var(--ease-out-expo), transform 140ms var(--ease-out-expo);
+}
+.approval-picker-popover-enter-from,
+.approval-picker-popover-leave-to {
+  opacity: 0;
+  transform: translateY(4px) scale(0.96);
+}
+.approval-picker-popover-leave-active { pointer-events: none; }
 
 @media (max-width: 559px) {
   .composer-model-menu { --body-height: 394px; }
@@ -685,6 +695,10 @@ button.turn-header { border-radius: 0; padding: 0 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-model-popover-enter-active, .composer-model-popover-leave-active, .model-search { transition: none; }
+  .composer-model-popover-enter-active,
+  .composer-model-popover-leave-active,
+  .approval-picker-popover-enter-active,
+  .approval-picker-popover-leave-active,
+  .model-search { transition: none; }
 }
 </style>

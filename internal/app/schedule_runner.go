@@ -187,13 +187,16 @@ func (r scheduleChatRunner) resolveModelID(ctx context.Context, configured strin
 		}
 		return configured, nil
 	}
-	defaultModel, err := r.core.Repo.GetSetting(ctx, constants.SettingDefaultModel)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(defaultModel) != "" {
-		if _, err := r.core.ChatService.ResolveLLMConfig(ctx, defaultModel); err == nil {
-			return defaultModel, nil
+	for _, key := range []string{constants.SettingScheduledTaskDefaultModel, constants.SettingDefaultModel} {
+		preferred, err := r.core.Repo.GetSetting(ctx, key)
+		if err != nil {
+			return "", err
+		}
+		preferred = strings.TrimSpace(preferred)
+		if preferred != "" {
+			if _, err := r.core.ChatService.ResolveLLMConfig(ctx, preferred); err == nil {
+				return preferred, nil
+			}
 		}
 	}
 	models, err := r.core.Repo.ListLLMConfigs(ctx)

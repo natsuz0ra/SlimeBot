@@ -656,7 +656,7 @@ function toggleSubagentTimeline() {
   min-height: 28px;
   padding: 4px 12px;
   border-radius: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease, transform 90ms ease;

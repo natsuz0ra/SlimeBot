@@ -94,7 +94,7 @@ func migrate(d *document, db *gorm.DB) (migrationRemaps, error) {
 				return nil
 			}
 			value := item.Value
-			if item.Key == constants.SettingDefaultModel || item.Key == constants.SettingMessagePlatformDefaultModel {
+			if item.Key == constants.SettingDefaultModel || item.Key == constants.SettingMessagePlatformDefaultModel || item.Key == constants.SettingScheduledTaskDefaultModel {
 				if mapped, ok := remaps.models[value]; ok {
 					value = mapped
 				}

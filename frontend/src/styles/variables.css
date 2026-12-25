@@ -31,6 +31,16 @@
   --ease-out-smooth: cubic-bezier(0.22, 1, 0.36, 1);
   --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular", "Cascadia Code", Menlo, Consolas, monospace;
 
+  /* Typography scale */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 24px;
+
   /* Indigo brand alpha ramp (Light: #6366f1) */
   --primary-alpha-04: rgba(99, 102, 241, 0.04);
   --primary-alpha-05: rgba(99, 102, 241, 0.05);

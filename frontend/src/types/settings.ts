@@ -28,6 +28,7 @@ export interface AppSettings {
   messagePlatformDefaultModel?: string
   messagePlatformThinkingLevel?: ThinkingLevel
   messagePlatformApprovalMode?: ApprovalMode
+  scheduledTaskDefaultModel?: string
   webSearchKey?: string
   proxyUrl?: string
   approvalMode?: ApprovalMode

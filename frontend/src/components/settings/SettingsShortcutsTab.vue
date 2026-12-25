@@ -403,7 +403,7 @@ onUnmounted(() => {
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -580,7 +580,7 @@ onUnmounted(() => {
 
 .shortcut-item-desc {
   margin: 2px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
   line-height: 1.4;
 }
@@ -641,7 +641,7 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--sb-brand);
   white-space: nowrap;
@@ -679,13 +679,13 @@ onUnmounted(() => {
   background: var(--bg-subtle);
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
 }
 
 .shortcut-unbound {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 

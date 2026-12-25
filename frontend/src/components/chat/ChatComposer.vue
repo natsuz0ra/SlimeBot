@@ -1098,7 +1098,7 @@ onUnmounted(() => {
           @click="menuOpen = !menuOpen"
         >
           <ProviderIcon v-if="currentModel?.icon || currentModel?.providerProtocol" :icon="currentModel.icon" :protocol="currentModel.providerProtocol" :size="15" />
-          <span class="min-w-0 max-w-[150px] truncate">{{ triggerLabels.model }}</span>
+          <span class="min-w-0 max-w-[min(360px,42vw)] truncate">{{ triggerLabels.model }}</span>
           <span v-if="triggerLabels.thinking" class="composer-model-thinking min-w-0 truncate">{{ triggerLabels.thinking }}</span>
         </button>
         <div class="composer-voice-controls flex h-8 shrink-0 items-center"
@@ -1284,7 +1284,7 @@ onUnmounted(() => {
   gap: 6px;
   padding: 2px 7px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -1302,7 +1302,7 @@ onUnmounted(() => {
 .composer-model-thinking {
   max-width: min(76px, 18vw);
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -1597,7 +1597,7 @@ onUnmounted(() => {
   position: absolute;
   inset: 0;
   padding: 0.875rem 1rem 0.25rem;
-  font-size: 0.875rem;
+  font-size: 14px;
   line-height: 1.625;
   color: var(--text-muted);
   pointer-events: none;
@@ -1622,7 +1622,7 @@ onUnmounted(() => {
   background: var(--bg-subtle);
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.45;
   vertical-align: 1px;

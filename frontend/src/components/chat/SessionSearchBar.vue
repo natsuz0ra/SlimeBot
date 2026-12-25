@@ -197,7 +197,7 @@ function handleKey(event: KeyboardEvent) {
   box-shadow: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.4;
   appearance: none;
   -webkit-appearance: none;

@@ -406,3 +406,68 @@ func TestScheduleChatRunnerCreatesIsolatedTaskExecution(t *testing.T) {
 		t.Fatalf("independent task context: %+v, %v", independent, err)
 	}
 }
+
+func TestScheduledTaskResolveModelIDPriority(t *testing.T) {
+	ctx := t.Context()
+	db := repositories.NewSQLiteDBTest(t, "scheduled_model_priority")
+	repo := repositories.New(db)
+	t.Cleanup(func() { _ = repo.Close() })
+
+	first, err := repo.CreateLLMConfig(ctx, domain.LLMConfig{Name: "First", Provider: "openai", BaseURL: "https://example.invalid/v1", APIKey: "k", Model: "m1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	globalDefault, err := repo.CreateLLMConfig(ctx, domain.LLMConfig{Name: "Global", Provider: "openai", BaseURL: "https://example.invalid/v1", APIKey: "k", Model: "m2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduleDefault, err := repo.CreateLLMConfig(ctx, domain.LLMConfig{Name: "Schedule", Provider: "openai", BaseURL: "https://example.invalid/v1", APIKey: "k", Model: "m3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskSpecific, err := repo.CreateLLMConfig(ctx, domain.LLMConfig{Name: "Task", Provider: "openai", BaseURL: "https://example.invalid/v1", APIKey: "k", Model: "m4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runner := scheduleChatRunner{core: &Core{Repo: repo, ChatService: chatsvc.NewChatService(repo, repo, nil, nil, nil)}}
+
+	// Falls back to first model when no defaults are configured.
+	got, err := runner.resolveModelID(ctx, "")
+	if err != nil || got != first.ID {
+		t.Fatalf("resolveModelID() = (%q, %v), want %q", got, err, first.ID)
+	}
+
+	// Uses global defaultModel when scheduledTaskDefaultModel is empty.
+	if err := repo.SetSetting(ctx, constants.SettingDefaultModel, globalDefault.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err = runner.resolveModelID(ctx, "")
+	if err != nil || got != globalDefault.ID {
+		t.Fatalf("resolveModelID() with global default = (%q, %v), want %q", got, err, globalDefault.ID)
+	}
+
+	// Uses scheduledTaskDefaultModel over global defaultModel.
+	if err := repo.SetSetting(ctx, constants.SettingScheduledTaskDefaultModel, scheduleDefault.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err = runner.resolveModelID(ctx, "")
+	if err != nil || got != scheduleDefault.ID {
+		t.Fatalf("resolveModelID() with schedule default = (%q, %v), want %q", got, err, scheduleDefault.ID)
+	}
+
+	// Task-specific model overrides scheduledTaskDefaultModel.
+	got, err = runner.resolveModelID(ctx, taskSpecific.ID)
+	if err != nil || got != taskSpecific.ID {
+		t.Fatalf("resolveModelID(task) = (%q, %v), want %q", got, err, taskSpecific.ID)
+	}
+
+	// Stale scheduledTaskDefaultModel falls back to global defaultModel.
+	if err := repo.SetSetting(ctx, constants.SettingScheduledTaskDefaultModel, "deleted-model"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = runner.resolveModelID(ctx, "")
+	if err != nil || got != globalDefault.ID {
+		t.Fatalf("resolveModelID() with stale schedule default = (%q, %v), want %q", got, err, globalDefault.ID)
+	}
+}

@@ -253,13 +253,15 @@ func (s *Store) DeleteLLMConfig(ctx context.Context, id string) error {
 }
 
 func (d *document) deleteModel(id string) error {
-	value, err := d.getSetting(constants.SettingMessagePlatformDefaultModel)
-	if err != nil {
-		return err
-	}
-	if value == id {
-		if err := d.setSetting(constants.SettingMessagePlatformDefaultModel, ""); err != nil {
+	for _, key := range []string{constants.SettingMessagePlatformDefaultModel, constants.SettingScheduledTaskDefaultModel} {
+		value, err := d.getSetting(key)
+		if err != nil {
 			return err
+		}
+		if value == id {
+			if err := d.setSetting(key, ""); err != nil {
+				return err
+			}
 		}
 	}
 	delete(d.Models, id)

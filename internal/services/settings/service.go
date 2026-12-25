@@ -24,6 +24,7 @@ type AppSettings struct {
 	MessagePlatformDefaultModel     string
 	MessagePlatformThinkingLevel    string
 	MessagePlatformApprovalMode     string
+	ScheduledTaskDefaultModel       string
 	WebSearchAPIKey                 string
 	ProxyURL                        string
 	ApprovalMode                    string
@@ -54,6 +55,7 @@ type UpdateSettingsInput struct {
 	MessagePlatformDefaultModel     *string
 	MessagePlatformThinkingLevel    *string
 	MessagePlatformApprovalMode     *string
+	ScheduledTaskDefaultModel       *string
 	WebSearchAPIKey                 *string
 	ProxyURL                        *string
 	ApprovalMode                    *string
@@ -97,24 +99,13 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 	if err != nil {
 		return nil, err
 	}
-	messagePlatformDefaultModel, err := s.store.GetSetting(ctx, constants.SettingMessagePlatformDefaultModel)
+	messagePlatformDefaultModel, err := s.getValidModelSetting(ctx, constants.SettingMessagePlatformDefaultModel)
 	if err != nil {
 		return nil, err
 	}
-	if messagePlatformDefaultModel != "" {
-		if models, ok := s.store.(interface {
-			GetLLMConfigByID(context.Context, string) (*domain.LLMConfig, error)
-		}); ok {
-			_, lookupErr := models.GetLLMConfigByID(ctx, messagePlatformDefaultModel)
-			if errors.Is(lookupErr, apperrors.ErrNotFound) {
-				messagePlatformDefaultModel = ""
-				if err := s.store.SetSetting(ctx, constants.SettingMessagePlatformDefaultModel, ""); err != nil {
-					return nil, err
-				}
-			} else if lookupErr != nil {
-				return nil, lookupErr
-			}
-		}
+	scheduledTaskDefaultModel, err := s.getValidModelSetting(ctx, constants.SettingScheduledTaskDefaultModel)
+	if err != nil {
+		return nil, err
 	}
 	messagePlatformThinkingLevel, err := s.store.GetSetting(ctx, constants.SettingMessagePlatformThinkingLevel)
 	if err != nil {
@@ -234,6 +225,7 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 		MessagePlatformDefaultModel:     messagePlatformDefaultModel,
 		MessagePlatformThinkingLevel:    messagePlatformThinkingLevel,
 		MessagePlatformApprovalMode:     messagePlatformApprovalMode,
+		ScheduledTaskDefaultModel:       scheduledTaskDefaultModel,
 		WebSearchAPIKey:                 webSearchAPIKey,
 		ProxyURL:                        proxyURL,
 		ApprovalMode:                    approvalMode,
@@ -291,6 +283,11 @@ func (s *SettingsService) Update(ctx context.Context, input UpdateSettingsInput)
 	}
 	if input.MessagePlatformDefaultModel != nil {
 		if err := s.store.SetSetting(ctx, constants.SettingMessagePlatformDefaultModel, *input.MessagePlatformDefaultModel); err != nil {
+			return err
+		}
+	}
+	if input.ScheduledTaskDefaultModel != nil {
+		if err := s.store.SetSetting(ctx, constants.SettingScheduledTaskDefaultModel, strings.TrimSpace(*input.ScheduledTaskDefaultModel)); err != nil {
 			return err
 		}
 	}
@@ -615,6 +612,29 @@ func (s *SettingsService) getIntStringSetting(ctx context.Context, key string, f
 	}
 	if err := validateRange(key, value, min, max); err != nil {
 		return 0, err
+	}
+	return value, nil
+}
+
+func (s *SettingsService) getValidModelSetting(ctx context.Context, key string) (string, error) {
+	value, err := s.store.GetSetting(ctx, key)
+	if err != nil {
+		return "", err
+	}
+	if value != "" {
+		if models, ok := s.store.(interface {
+			GetLLMConfigByID(context.Context, string) (*domain.LLMConfig, error)
+		}); ok {
+			_, lookupErr := models.GetLLMConfigByID(ctx, value)
+			if errors.Is(lookupErr, apperrors.ErrNotFound) {
+				if err := s.store.SetSetting(ctx, key, ""); err != nil {
+					return "", err
+				}
+				return "", nil
+			} else if lookupErr != nil {
+				return "", lookupErr
+			}
+		}
 	}
 	return value, nil
 }

@@ -45,7 +45,7 @@ test('completed assistant message metadata belongs to the reply layout', () => {
   assert.match(itemSource, /\.user-message-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 4px\);/)
   assert.match(assistantBodySource, /class="reply-collapse-bar"[\s\S]*?<time[\s\S]*?class="reply-collapse-timestamp"[\s\S]*?:datetime="item\.createdAt"[\s\S]*?v-tooltip="messageTime\.full"/)
   assert.match(assistantBodySource, /\.reply-collapse-timestamp\s*\{[^}]*margin-left:\s*auto;[^}]*opacity:\s*0;/)
-  assert.match(assistantBodySource, /v-if="timestampVisibility\.showCollapseBarTimestamp && messageTime"[\s\S]*?class="reply-collapse-timestamp"/)
+  assert.match(assistantBodySource, /v-if="(?:row\.useTotalElapsed && )?timestampVisibility\.showCollapseBarTimestamp && messageTime"[\s\S]*?class="reply-collapse-timestamp"/)
   assert.match(assistantBodySource, /class="assistant-message-meta"[\s\S]*?class="assistant-message-actions"[\s\S]*?class="assistant-message-timestamp"/)
   assert.match(assistantBodySource, /\.assistant-message-meta\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;/)
 })

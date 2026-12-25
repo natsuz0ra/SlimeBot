@@ -14,7 +14,7 @@ import { formatMessageTime } from '@/utils/messageTime'
 import type { MessageItem, ToolCallItem } from '@/api/chat'
 import type { ReplyTimelineEntry } from '@/types/chat'
 import { useChatContext } from '@/composables/chat/useChatContext'
-import { getReplyRows, getReplyTimestampVisibility, splitReplyActivity, type ReplyToolSegmentStep } from '@/utils/replyActivity'
+import { buildReplyDisplayRows, getReplyRows, getReplyTimestampVisibility, isCollapsibleActivityRow, splitReplyActivity, type ReplyToolSegmentStep } from '@/utils/replyActivity'
 import { embedAgentTeamsInTimeline } from '@/utils/agentTeam'
 import { shouldAutoExpandToolCall } from '@/utils/toolApprovalExpansion'
 import { useChatStore } from '@/stores/chat'
@@ -65,9 +65,9 @@ const fullTimeline = computed(() => {
 })
 const htmlRenders = computed(() => collectHtmlRenders(replyBatch.value?.toolCalls ?? [], props.item.sessionId))
 const sections = computed(() => splitReplyActivity(fullTimeline.value, htmlRenders.value))
-const showCollapseBar = computed(() => sections.value.activity.some(row => row.kind === 'tools'
-  || ['thinking', 'text', 'agent_team'].includes(row.entry.kind)))
+const showCollapseBar = computed(() => sections.value.activity.some(isCollapsibleActivityRow))
 const expandedSegments = reactive(new Set<string>())
+const toggledGroups = reactive(new Set<string>())
 const toolSegments = computed(() => new Map(sections.value.activity.flatMap(row => {
   if (row.kind !== 'tools') return []
   const items: ToolCallItem[] = []
@@ -81,20 +81,60 @@ const toolSegments = computed(() => new Map(sections.value.activity.flatMap(row 
   const needsApproval = items.some(tool => shouldAutoExpandToolCall(tool, ctx.getSubagentChildTools(props.item.id, tool.toolCallId)))
   return [[row.id, { items, steps, needsApproval }] as const]
 })))
+function isGroupExpanded(groupId: string) {
+  if (isStreaming.value || props.searchActive) return true
+  if (groupId === 'default') return isExpanded.value
+  return toggledGroups.has(groupId) ? !isExpanded.value : isExpanded.value
+}
+function toggleCollapseGroup(groupId: string) {
+  if (isStreaming.value || props.searchActive) return
+  if (groupId === 'default') {
+    ctx.toggleReplyCollapsed(props.item.id)
+    return
+  }
+  if (!toggledGroups.delete(groupId)) toggledGroups.add(groupId)
+}
+function getSteeringTimestamp(messageId: string): number | undefined {
+  const msg = store.messages.find(item => item.id === messageId)
+  if (!msg?.createdAt) return undefined
+  const parsed = Date.parse(msg.createdAt)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+const baseRows = computed(() => getReplyRows(sections.value, {
+  isExpanded: isExpanded.value,
+  toolSegments: toolSegments.value,
+  tools: replyBatch.value?.toolCalls ?? [],
+}))
 const renderedRows = computed(() => {
-  const rows = getReplyRows(sections.value, {
+  if (isStreaming.value) elapsedTick.value
+  const batch = replyBatch.value
+  const turnStartedAt = typeof batch?.startedAt === 'number' ? batch.startedAt : undefined
+  const turnFinishedAt = typeof batch?.finishedAt === 'number'
+    ? batch.finishedAt
+    : isStreaming.value
+      ? Date.now()
+      : (typeof turnStartedAt === 'number' && typeof batch?.durationMs === 'number'
+          ? turnStartedAt + Math.max(0, batch.durationMs)
+          : undefined)
+  const rows = buildReplyDisplayRows(sections.value, {
     isExpanded: isExpanded.value,
+    isGroupExpanded,
     toolSegments: toolSegments.value,
-    tools: replyBatch.value?.toolCalls ?? [],
+    tools: batch?.toolCalls ?? [],
+    turnStartedAt,
+    turnFinishedAt,
+    getSteeringTimestamp,
   })
   let previous: { kind: string; activity: boolean } | undefined
   return rows.map(row => {
-    const kind = row.kind === 'tools' ? 'tools' : row.entry.kind
+    const kind = row.kind === 'collapse_bar' ? 'collapse_bar' : row.kind === 'tools' ? 'tools' : row.entry.kind
     // Use visible neighbors so spacing can settle during the leave animation.
     let spacing = 0
     if (row.visible) {
       if (!previous) {
-        spacing = showCollapseBar.value ? 6 : 0
+        spacing = 0
+      } else if (previous.kind === 'collapse_bar' || kind === 'collapse_bar') {
+        spacing = 6
       } else if (previous.kind === 'html_render' || kind === 'html_render') {
         spacing = 6
       } else if ((previous.activity && kind === 'plan') || (row.activity && previous.kind === 'plan')) {
@@ -149,7 +189,7 @@ async function copyReply() {
 }
 
 const messageTime = computed(() => formatMessageTime(props.item.createdAt))
-const timestampVisibility = computed(() => getReplyTimestampVisibility(renderedRows.value, {
+const timestampVisibility = computed(() => getReplyTimestampVisibility(baseRows.value, {
   showCollapseBar: showCollapseBar.value,
   hasMessageTime: Boolean(messageTime.value),
   isEmptyPlaceholder: isEmptyPlaceholder.value,
@@ -187,6 +227,14 @@ const elapsedLabel = computed(() => elapsedMs.value === undefined
   ? t('replyProcess')
   : t('replyProcessElapsed', { duration: formatDuration(elapsedMs.value) }))
 
+function collapseBarLabel(row: { useTotalElapsed: boolean; durationMs?: number }) {
+  if (row.useTotalElapsed) return elapsedLabel.value
+  if (typeof row.durationMs === 'number') {
+    return t('replyProcessElapsed', { duration: formatDuration(row.durationMs) })
+  }
+  return t('replyProcess')
+}
+
 function toggleToolSegment(id: string) {
   if (!expandedSegments.delete(id)) expandedSegments.add(id)
 }
@@ -209,6 +257,14 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => props.item.id,
+  () => {
+    toggledGroups.clear()
+    expandedSegments.clear()
+  },
+)
+
 onUnmounted(() => {
   stopElapsedTimer()
   clearTimeout(copyTimer)
@@ -216,39 +272,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="assistant-reply-body min-w-0 text-sm leading-relaxed w-full">
-    <button
-      v-if="showCollapseBar"
-      type="button"
-      class="reply-collapse-bar"
-      :aria-expanded="isExpanded ? 'true' : 'false'"
-      :disabled="isStreaming || searchActive"
-      @click="ctx.toggleReplyCollapsed(item.id)"
-    >
-      <span class="reply-collapse-time">{{ elapsedLabel }}</span>
-      <svg
-        class="reply-collapse-arrow"
-        :class="{ 'reply-collapse-arrow--open': isExpanded }"
-        viewBox="0 0 16 16"
-        width="14"
-        height="14"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M4 6l4 4 4-4" />
-      </svg>
-      <time
-        v-if="timestampVisibility.showCollapseBarTimestamp && messageTime"
-        class="reply-collapse-timestamp"
-        :datetime="item.createdAt"
-        v-tooltip="messageTime.full"
-      >{{ messageTime.label }}</time>
-    </button>
-
+  <div class="assistant-reply-body min-w-0 text-[14.5px] leading-relaxed w-full">
     <div v-if="renderedRows.length > 0" class="assistant-reply-timeline">
       <Transition v-for="row in renderedRows" :key="row.id" name="reply-segment" :css="!searchActive">
         <div
@@ -258,8 +282,40 @@ onUnmounted(() => {
           :style="{ '--reply-segment-spacing': `${row.spacing}px` }"
         >
           <div class="assistant-reply-segment-inner">
+            <button
+              v-if="row.kind === 'collapse_bar'"
+              type="button"
+              class="reply-collapse-bar"
+              :aria-expanded="row.expanded ? 'true' : 'false'"
+              :disabled="isStreaming || searchActive"
+              @click="toggleCollapseGroup(row.groupId)"
+            >
+              <span class="reply-collapse-time">{{ collapseBarLabel(row) }}</span>
+              <svg
+                class="reply-collapse-arrow"
+                :class="{ 'reply-collapse-arrow--open': row.expanded }"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 6l4 4 4-4" />
+              </svg>
+              <time
+                v-if="row.useTotalElapsed && timestampVisibility.showCollapseBarTimestamp && messageTime"
+                class="reply-collapse-timestamp"
+                :datetime="item.createdAt"
+                v-tooltip="messageTime.full"
+              >{{ messageTime.label }}</time>
+            </button>
+
             <ReplyToolSegment
-              v-if="row.kind === 'tools'"
+              v-else-if="row.kind === 'tools'"
               :message-id="item.id"
               :items="toolSegments.get(row.id)?.items ?? []"
               :steps="toolSegments.get(row.id)?.steps ?? []"
@@ -415,7 +471,7 @@ onUnmounted(() => {
   min-height: 28px;
   padding: 2px 12px 0;
   border-radius: 7px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.25;
   cursor: pointer;

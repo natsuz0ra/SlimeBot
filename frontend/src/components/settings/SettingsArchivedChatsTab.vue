@@ -462,7 +462,7 @@ onMounted(() => {
 
 .archived-row-title {
   max-width: 100%;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--text-primary);
   overflow: hidden;
@@ -564,7 +564,7 @@ onMounted(() => {
 
 .archived-empty-hint {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 </style>

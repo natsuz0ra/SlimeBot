@@ -6,7 +6,7 @@ import CodeMirror from 'vue-codemirror6'
 
 import AppDialog from '@/components/ui/AppDialog.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
-import AppPasswordInput from '@/components/ui/AppPasswordInput.vue'
+import SettingsWebSearchDialog from '@/components/settings/SettingsWebSearchDialog.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import TruncationTooltip from '@/components/ui/TruncationTooltip.vue'
@@ -155,12 +155,14 @@ const sandboxModeOptions = computed(() => createWebSandboxModeOptions((key) => t
 const { confirmDialogVisible, openConfirmDialog, runConfirmDialog } = useSettingsConfirmDialog()
 const {
   webSearchDialogVisible,
-  webSearchKey,
+  webSearchDraft,
+  webSearchStatus,
+  webSearchSummary,
   savingWebSearch,
+  loadWebSearch,
   openWebSearchDialog,
-  closeWebSearchDialog,
   saveWebSearch,
-} = useSettingsWebSearch({ toast, t: (key) => t(key) })
+} = useSettingsWebSearch({ toast, t: (key, values) => values ? t(key, values) : t(key) })
 
 const {
   providerForm,
@@ -182,6 +184,7 @@ const {
   openProviderDialog,
   openProviderEditDialog,
   saveProvider,
+  addProviderModels,
   deleteProvider: removeProvider,
   openModelDialog,
   openModelEditDialog,
@@ -297,7 +300,7 @@ async function loadData() {
     messagePlatformDefaultModel.value = appSettings.messagePlatformDefaultModel || ''
     messagePlatformThinkingLevel.value = appSettings.messagePlatformThinkingLevel || 'off'
     messagePlatformApprovalMode.value = appSettings.messagePlatformApprovalMode || 'standard'
-    webSearchKey.value = appSettings.webSearchKey || ''
+    loadWebSearch(appSettings)
     proxyUrl.value = appSettings.proxyUrl || ''
     savedProxyUrl.value = proxyUrl.value
     sandboxMode.value = toWebSandboxMode(appSettings.sandboxMode || 'workspace-write')
@@ -608,6 +611,7 @@ watch(tab, (nextTab) => {
           :testing-proxy="testingProxy"
           :proxy-test-result="proxyTestResult"
           :proxy-test-error="proxyTestError"
+          :web-search-summary="webSearchSummary"
           @open-web-search="openWebSearchDialog"
           @language-change="onLanguageChange"
           @sandbox-mode-change="onSandboxModeChange"
@@ -770,6 +774,8 @@ watch(tab, (nextTab) => {
     :initial-form="providerForm"
     :editing-provider="providerRows.find(provider => provider.id === providerEditingId)"
     :saving="providerSubmitting"
+    :create-provider="saveProvider"
+    :add-models="addProviderModels"
     @save="saveProvider"
   />
 
@@ -880,27 +886,15 @@ watch(tab, (nextTab) => {
     </div>
   </AppDialog>
 
-  <AppDialog
+  <SettingsWebSearchDialog
     v-model:visible="webSearchDialogVisible"
-    :title="t('webSearchSetting')"
-    :confirm-text="t('confirm')"
-    :cancel-text="t('cancel')"
-    :confirm-loading="savingWebSearch"
-    width="420px"
-    @confirm="saveWebSearch"
-    @cancel="closeWebSearchDialog"
-  >
-    <div class="flex flex-col gap-1.5">
-      <label for="settings-web-search-key" class="settings-dialog-label">{{ t('apiKey') }}</label>
-      <AppPasswordInput
-        id="settings-web-search-key"
-        v-model="webSearchKey"
-        placeholder="tvly-..."
-        aria-describedby="settings-web-search-key-hint"
-      />
-      <p id="settings-web-search-key-hint" class="settings-item-sub">{{ t('webSearchApiKeyHint') }}</p>
-    </div>
-  </AppDialog>
+    v-model:mode="webSearchDraft.mode"
+    v-model:provider="webSearchDraft.provider"
+    v-model:api-keys="webSearchDraft.keys"
+    :status="webSearchStatus"
+    :saving="savingWebSearch"
+    @save="saveWebSearch"
+  />
 
   <PlatformConfigDialog
     v-model:visible="messagePlatformDialogVisible"

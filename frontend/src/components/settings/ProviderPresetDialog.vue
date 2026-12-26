@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { ChevronLeft, ChevronRight, ExternalLink, Plus, RotateCcw, Search, SlidersHorizontal, Trash2 } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, ExternalLink, Plus, RefreshCw, RotateCcw, Search, SlidersHorizontal, Trash2, X } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { llmAPI } from '@/api/llm'
 import AppDialog from '@/components/ui/AppDialog.vue'
@@ -9,7 +9,7 @@ import AppSelect, { type SelectOption } from '@/components/ui/AppSelect.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
-import type { LLMProvider, ModelProvider, ProviderForm, ProviderPreset, ProviderPresetCatalog } from '@/types/settings'
+import type { DiscoveredModel, LLMProvider, ModelProvider, ProviderForm, ProviderPreset, ProviderPresetCatalog } from '@/types/settings'
 import { allProviderIcons } from '@/utils/providerIcons'
 import {
   createProviderForm,
@@ -21,7 +21,20 @@ import {
   providerProtocols,
 } from '@/utils/providerPresets'
 
-const props = defineProps<{ initialForm: ProviderForm; editingProvider?: LLMProvider; saving: boolean }>()
+type ProviderModelDraft = {
+  name: string
+  model: string
+  contextSize?: number
+  contextSizeSource?: 'auto' | 'detected' | 'fallback' | 'manual'
+}
+
+const props = defineProps<{
+  initialForm: ProviderForm
+  editingProvider?: LLMProvider
+  saving: boolean
+  createProvider?: (form: ProviderForm) => Promise<LLMProvider | null>
+  addModels?: (providerId: string, models: ProviderModelDraft[]) => Promise<boolean>
+}>()
 const visible = defineModel<boolean>('visible', { required: true })
 const emit = defineEmits<{ save: [form: ProviderForm] }>()
 const { t } = useI18n()
@@ -33,7 +46,8 @@ const categories = ['all', 'vendor', 'relay', 'local'] as const
 const catalog = ref<ProviderPresetCatalog>()
 const catalogLoading = ref(false)
 const catalogFailed = ref(false)
-const picking = ref(true)
+const step = ref<'picking' | 'configure' | 'models'>('picking')
+const picking = computed(() => step.value === 'picking')
 const category = ref<typeof categories[number]>('all')
 const query = ref('')
 const picker = ref<HTMLElement>()
@@ -47,6 +61,46 @@ const iconQuery = ref('')
 const headerRows = ref<{ id: number; name: string; value: string }[]>([])
 const headerError = ref(false)
 let nextHeaderId = 0
+
+// Step 3: add models for newly created provider
+const createdProvider = ref<LLMProvider | null>(null)
+const discoveredModels = ref<DiscoveredModel[]>([])
+const discoveringModels = ref(false)
+const discoverModelsError = ref('')
+const modelSearch = ref('')
+const selectedModelIds = ref<string[]>([])
+const manualModelId = ref('')
+const manualModelName = ref('')
+const manualModels = ref<Array<{ id: string; name: string }>>([])
+let modelDiscoveryRequest = 0
+
+const visibleDiscoveredModels = computed(() => {
+  const q = modelSearch.value.trim().toLowerCase()
+  return discoveredModels.value.filter(item => !q || item.id.toLowerCase().includes(q) || item.name.toLowerCase().includes(q))
+})
+
+const dialogTitle = computed(() => {
+  if (props.editingProvider) return t('editProvider')
+  if (step.value === 'picking') return t('addProvider')
+  if (step.value === 'models') return t('providerStepModels')
+  return t('providerConfigure')
+})
+
+const dialogWidth = computed(() => {
+  if (step.value === 'picking') return '720px'
+  if (step.value === 'models') return '580px'
+  return '540px'
+})
+
+const dialogConfirmText = computed(() => {
+  if (step.value === 'models') return t('providerFinishModels')
+  if (!props.editingProvider && props.createProvider && props.addModels) return t('providerNextModels')
+  return t('save')
+})
+
+const dialogCancelText = computed(() => step.value === 'models' ? t('providerSkipModels') : t('cancel'))
+
+const totalSelectedCount = computed(() => selectedModelIds.value.length + manualModels.value.length)
 
 const preset = computed(() => catalog.value?.presets.find(item => item.id === form.value.presetId))
 const region = computed(() => {
@@ -94,7 +148,7 @@ async function loadCatalog() {
 
 watch(visible, shown => {
   if (!shown) return
-  picking.value = !props.editingProvider
+  step.value = props.editingProvider ? 'configure' : 'picking'
   form.value = { ...props.initialForm }
   headerRows.value = Object.entries(form.value.headers).map(([name, value]) => ({ id: nextHeaderId++, name, value }))
   query.value = ''
@@ -103,6 +157,16 @@ watch(visible, shown => {
   advancedOpen.value = false
   iconPickerOpen.value = false
   headerError.value = false
+  createdProvider.value = null
+  discoveredModels.value = []
+  discoveringModels.value = false
+  discoverModelsError.value = ''
+  modelSearch.value = ''
+  selectedModelIds.value = []
+  manualModelId.value = ''
+  manualModelName.value = ''
+  manualModels.value = []
+  modelDiscoveryRequest++
   void loadCatalog()
 })
 
@@ -112,13 +176,13 @@ async function choosePreset(item?: ProviderPreset) {
   headerError.value = false
   advancedOpen.value = false
   iconPickerOpen.value = false
-  picking.value = false
+  step.value = 'configure'
   await nextTick()
   connection.value?.querySelector<HTMLElement>(item && form.value.baseUrl ? '#provider-api-key' : '#provider-name')?.focus()
 }
 
 async function backToPicker() {
-  picking.value = true
+  step.value = 'picking'
   await nextTick()
   picker.value?.querySelector('input')?.focus()
 }
@@ -165,7 +229,105 @@ function headerAdded(name: string) {
   return headerRows.value.some(row => row.name.trim().toLowerCase() === name.toLowerCase())
 }
 
-function save() {
+async function discoverCreatedProviderModels(providerId: string) {
+  const reqId = ++modelDiscoveryRequest
+  discoveredModels.value = []
+  discoverModelsError.value = ''
+  discoveringModels.value = true
+  try {
+    const found = await llmAPI.discover(providerId)
+    if (reqId === modelDiscoveryRequest) discoveredModels.value = found
+  } catch (error) {
+    if (reqId === modelDiscoveryRequest) {
+      const response = error as { response?: { data?: { error?: string } }; message?: string }
+      discoverModelsError.value = response.response?.data?.error || response.message || t('modelDiscoverFailed')
+    }
+  } finally {
+    if (reqId === modelDiscoveryRequest) discoveringModels.value = false
+  }
+}
+
+function toggleModelSelection(modelId: string) {
+  const idx = selectedModelIds.value.indexOf(modelId)
+  if (idx >= 0) selectedModelIds.value.splice(idx, 1)
+  else selectedModelIds.value.push(modelId)
+}
+
+function selectAllVisibleModels() {
+  const next = new Set(selectedModelIds.value)
+  for (const item of visibleDiscoveredModels.value) next.add(item.id)
+  selectedModelIds.value = Array.from(next)
+}
+
+function invertVisibleModelSelection() {
+  const next = new Set(selectedModelIds.value)
+  for (const item of visibleDiscoveredModels.value) {
+    if (next.has(item.id)) next.delete(item.id)
+    else next.add(item.id)
+  }
+  selectedModelIds.value = Array.from(next)
+}
+
+function addManualModel() {
+  const id = manualModelId.value.trim()
+  if (!id) return
+  if (!manualModels.value.some(item => item.id === id)) {
+    manualModels.value.push({ id, name: manualModelName.value.trim() || id })
+  }
+  manualModelId.value = ''
+  manualModelName.value = ''
+}
+
+function removeManualModel(id: string) {
+  manualModels.value = manualModels.value.filter(item => item.id !== id)
+}
+
+async function confirmModels() {
+  if (!createdProvider.value || !props.addModels) {
+    visible.value = false
+    return
+  }
+  addManualModel()
+  const drafts: ProviderModelDraft[] = []
+  const seen = new Set<string>()
+  const addDraft = (draft: ProviderModelDraft) => {
+    if (!draft.model || seen.has(draft.model)) return
+    seen.add(draft.model)
+    drafts.push(draft)
+  }
+  const hasExplicitSelection = selectedModelIds.value.length > 0 || manualModels.value.length > 0
+  if (!hasExplicitSelection) {
+    for (const item of discoveredModels.value) {
+      addDraft({
+        name: item.name || item.id,
+        model: item.id,
+        contextSize: item.contextSize || 0,
+        contextSizeSource: item.contextSize ? 'detected' : 'fallback',
+      })
+    }
+  } else {
+    const selectedSet = new Set(selectedModelIds.value)
+    for (const item of discoveredModels.value) {
+      if (!selectedSet.has(item.id)) continue
+      addDraft({
+        name: item.name || item.id,
+        model: item.id,
+        contextSize: item.contextSize || 0,
+        contextSizeSource: item.contextSize ? 'detected' : 'fallback',
+      })
+    }
+    for (const item of manualModels.value) {
+      addDraft({ name: item.name, model: item.id, contextSize: 0, contextSizeSource: 'auto' })
+    }
+  }
+  await props.addModels(createdProvider.value.id, drafts)
+}
+
+async function save() {
+  if (step.value === 'models') {
+    await confirmModels()
+    return
+  }
   const headers: [string, string][] = headerRows.value.map(row => [row.name.trim(), row.value])
   const namedHeaders = headers.filter(([name]) => name)
   headerError.value = new Set(namedHeaders.map(([name]) => name.toLowerCase())).size !== namedHeaders.length
@@ -173,17 +335,27 @@ function save() {
     advancedOpen.value = true
     return
   }
-  emit('save', { ...form.value, regionId: region.value?.id ?? form.value.regionId, headers: Object.fromEntries(namedHeaders) })
+  const payload: ProviderForm = { ...form.value, regionId: region.value?.id ?? form.value.regionId, headers: Object.fromEntries(namedHeaders) }
+  if (!props.editingProvider && props.createProvider && props.addModels) {
+    const created = await props.createProvider(payload)
+    if (!created) return
+    createdProvider.value = created
+    step.value = 'models'
+    void discoverCreatedProviderModels(created.id)
+    return
+  }
+  emit('save', payload)
 }
 </script>
 
 <template>
   <AppDialog
     v-model:visible="visible"
-    :title="t(editingProvider ? 'editProvider' : picking ? 'addProvider' : 'providerConfigure')"
-    :width="picking ? '720px' : '540px'"
+    :title="dialogTitle"
+    :width="dialogWidth"
     :hide-footer="picking"
-    :confirm-text="t('save')"
+    :confirm-text="dialogConfirmText"
+    :cancel-text="dialogCancelText"
     :confirm-loading="saving"
     :show-close="!saving"
     :close-on-mask="!saving"
@@ -251,7 +423,7 @@ function save() {
       </div>
     </div>
 
-    <form v-else ref="connection" class="provider-connection" @submit.prevent="save">
+    <form v-else-if="step === 'configure'" ref="connection" class="provider-connection" @submit.prevent="save">
       <div v-if="!editingProvider" class="provider-nav">
         <button type="button" class="provider-back-btn" @click="backToPicker">
           <ChevronLeft :size="15" :stroke-width="1.85" aria-hidden="true" />
@@ -345,74 +517,205 @@ function save() {
           <ChevronRight :size="14" :stroke-width="1.75" class="advanced-chevron" :class="{ open: advancedOpen }" aria-hidden="true" />
         </button>
 
-        <div v-if="advancedOpen" class="provider-advanced-body">
-          <div class="provider-field">
-            <div class="provider-icon-controls">
-              <button type="button" class="secondary-btn" :aria-expanded="iconPickerOpen" @click="toggleIconPicker">
-                <ProviderIcon :icon="form.icon" :protocol="form.protocol" :size="15" />
-                <span>{{ t('providerChangeIcon') }}</span>
-              </button>
-              <button v-if="form.icon !== (preset?.icon ?? '')" type="button" class="ghost-btn" @click="form.icon = preset?.icon ?? ''">
-                <RotateCcw :size="13" :stroke-width="1.75" aria-hidden="true" />
-                <span>{{ t('providerResetIcon') }}</span>
-              </button>
-            </div>
-            <div v-if="iconPickerOpen" ref="iconPickerRef" class="icon-picker-panel">
-              <AppTextInput v-model="iconQuery" type="search" :placeholder="t('providerSearchIcons')" :aria-label="t('providerSearchIcons')" />
-              <div class="provider-icon-grid">
-                <button
-                  v-for="icon in icons"
-                  :key="icon"
-                  type="button"
-                  class="icon-grid-item"
-                  v-tooltip="icon"
-                  :aria-label="icon"
-                  :aria-pressed="form.icon === icon"
-                  @click="form.icon = icon"
-                >
-                  <ProviderIcon :icon="icon" :size="19" />
-                </button>
+        <Transition name="sb-collapse">
+          <div v-if="advancedOpen" class="sb-collapse-shell">
+            <div class="sb-collapse-inner">
+              <div class="provider-advanced-body">
+                <div class="provider-field">
+                  <div class="provider-icon-controls">
+                    <button type="button" class="secondary-btn" :aria-expanded="iconPickerOpen" @click="toggleIconPicker">
+                      <ProviderIcon :icon="form.icon" :protocol="form.protocol" :size="15" />
+                      <span>{{ t('providerChangeIcon') }}</span>
+                    </button>
+                    <button v-if="form.icon !== (preset?.icon ?? '')" type="button" class="ghost-btn" @click="form.icon = preset?.icon ?? ''">
+                      <RotateCcw :size="13" :stroke-width="1.75" aria-hidden="true" />
+                      <span>{{ t('providerResetIcon') }}</span>
+                    </button>
+                  </div>
+                  <Transition name="sb-collapse">
+                    <div v-if="iconPickerOpen" class="sb-collapse-shell">
+                      <div class="sb-collapse-inner">
+                        <div ref="iconPickerRef" class="icon-picker-panel">
+                          <AppTextInput v-model="iconQuery" type="search" :placeholder="t('providerSearchIcons')" :aria-label="t('providerSearchIcons')" />
+                          <div class="provider-icon-grid">
+                            <button
+                              v-for="icon in icons"
+                              :key="icon"
+                              type="button"
+                              class="icon-grid-item"
+                              v-tooltip="icon"
+                              :aria-label="icon"
+                              :aria-pressed="form.icon === icon"
+                              @click="form.icon = icon"
+                            >
+                              <ProviderIcon :icon="icon" :size="19" />
+                            </button>
+                          </div>
+                          <p v-if="!icons.length && !catalogFailed" class="provider-status">{{ t(catalogLoading ? 'loading' : 'providerNoMatches') }}</p>
+                          <button v-if="catalogFailed" type="button" class="secondary-btn" @click="loadCatalog">{{ t('providerRetryCatalog') }}</button>
+                        </div>
+                      </div>
+                    </div>
+                  </Transition>
+                </div>
+
+                <div v-if="showAnthropicAuth" class="provider-field">
+                  <label class="settings-dialog-label">{{ t('providerAuthHeader') }}</label>
+                  <AppSelect
+                    block
+                    v-model="form.authHeader"
+                    :options="authHeaderOptions"
+                    :aria-label="t('providerAuthHeader')"
+                  />
+                </div>
+
+                <div class="provider-field">
+                  <div class="provider-header-actions">
+                    <span class="settings-dialog-label">{{ t('providerHeaders') }}</span>
+                    <button type="button" class="secondary-btn secondary-btn--compact" @click="addHeader()">
+                      <Plus :size="13" :stroke-width="1.85" aria-hidden="true" />
+                      <span>{{ t('providerAddHeader') }}</span>
+                    </button>
+                  </div>
+                  <div v-if="preset?.headerHints?.length" class="hint-chips">
+                    <button v-for="hint in preset.headerHints" :key="hint" type="button" class="hint-chip" :disabled="headerAdded(hint)" @click="addHeader(hint)">
+                      <Plus :size="11" :stroke-width="2" aria-hidden="true" />{{ hint }}
+                    </button>
+                  </div>
+                  <div v-for="(row, index) in headerRows" :key="row.id" class="provider-header-row">
+                    <AppTextInput v-model="row.name" :placeholder="t('providerHeaderName')" :aria-label="t('providerHeaderName')" @update:model-value="headerError = false" />
+                    <AppPasswordInput v-model="row.value" :placeholder="t('providerHeaderValue')" :aria-label="t('providerHeaderValue')" autocomplete="new-password" />
+                    <button type="button" class="header-delete-btn" :aria-label="t('delete')" @click="headerRows.splice(index, 1); headerError = false">
+                      <Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" />
+                    </button>
+                  </div>
+                  <p v-if="headerError" class="provider-inline-error" role="alert">{{ t('providerDuplicateHeader') }}</p>
+                </div>
               </div>
-              <p v-if="!icons.length && !catalogFailed" class="provider-status">{{ t(catalogLoading ? 'loading' : 'providerNoMatches') }}</p>
-              <button v-if="catalogFailed" type="button" class="secondary-btn" @click="loadCatalog">{{ t('providerRetryCatalog') }}</button>
             </div>
           </div>
-
-          <div v-if="showAnthropicAuth" class="provider-field">
-            <label class="settings-dialog-label">{{ t('providerAuthHeader') }}</label>
-            <AppSelect
-              block
-              v-model="form.authHeader"
-              :options="authHeaderOptions"
-              :aria-label="t('providerAuthHeader')"
-            />
-          </div>
-
-          <div class="provider-field">
-            <div class="provider-header-actions">
-              <span class="settings-dialog-label">{{ t('providerHeaders') }}</span>
-              <button type="button" class="secondary-btn secondary-btn--compact" @click="addHeader()">
-                <Plus :size="13" :stroke-width="1.85" aria-hidden="true" />
-                <span>{{ t('providerAddHeader') }}</span>
-              </button>
-            </div>
-            <div v-if="preset?.headerHints?.length" class="hint-chips">
-              <button v-for="hint in preset.headerHints" :key="hint" type="button" class="hint-chip" :disabled="headerAdded(hint)" @click="addHeader(hint)">
-                <Plus :size="11" :stroke-width="2" aria-hidden="true" />{{ hint }}
-              </button>
-            </div>
-            <div v-for="(row, index) in headerRows" :key="row.id" class="provider-header-row">
-              <AppTextInput v-model="row.name" :placeholder="t('providerHeaderName')" :aria-label="t('providerHeaderName')" @update:model-value="headerError = false" />
-              <AppPasswordInput v-model="row.value" :placeholder="t('providerHeaderValue')" :aria-label="t('providerHeaderValue')" autocomplete="new-password" />
-              <button type="button" class="header-delete-btn" :aria-label="t('delete')" @click="headerRows.splice(index, 1); headerError = false">
-                <Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" />
-              </button>
-            </div>
-            <p v-if="headerError" class="provider-inline-error" role="alert">{{ t('providerDuplicateHeader') }}</p>
-          </div>
-        </div>
+        </Transition>
       </div>
     </form>
+
+    <div v-else class="provider-models-step">
+      <div v-if="createdProvider" class="provider-models-hero">
+        <span class="settings-icon-tile provider-models-logo">
+          <ProviderIcon :icon="createdProvider.icon" :protocol="createdProvider.protocol" :size="20" />
+        </span>
+        <div class="provider-models-hero-info">
+          <strong>{{ createdProvider.name }}</strong>
+          <span>{{ createdProvider.baseUrl }}</span>
+        </div>
+        <button
+          type="button"
+          class="secondary-btn secondary-btn--compact"
+          :disabled="discoveringModels"
+          @click="discoverCreatedProviderModels(createdProvider.id)"
+        >
+          <RefreshCw :size="13" :class="{ 'animate-spin-icon': discoveringModels }" aria-hidden="true" />
+          <span>{{ t('providerModelsRetryDiscover') }}</span>
+        </button>
+      </div>
+
+      <div class="provider-models-toolbar">
+        <div class="picker-search">
+          <Search :size="14" :stroke-width="1.75" aria-hidden="true" />
+          <input
+            v-model="modelSearch"
+            type="search"
+            :placeholder="t('filterModels')"
+            :aria-label="t('filterModels')"
+          />
+        </div>
+        <button
+          type="button"
+          class="secondary-btn secondary-btn--compact"
+          :disabled="!visibleDiscoveredModels.length"
+          @click="selectAllVisibleModels"
+        >
+          {{ t('providerSelectAll') }}
+        </button>
+        <button
+          type="button"
+          class="secondary-btn secondary-btn--compact"
+          :disabled="!visibleDiscoveredModels.length"
+          @click="invertVisibleModelSelection"
+        >
+          {{ t('providerInvertSelection') }}
+        </button>
+      </div>
+
+      <p v-if="discoveredModels.length > 0" class="provider-models-hint">
+        {{ totalSelectedCount === 0 ? t('providerModelsDefaultAllHint', { count: discoveredModels.length }) : t('providerModelsSelectedCount', { count: totalSelectedCount }) }}
+      </p>
+
+      <div class="provider-models-list sb-scrollbar">
+        <p v-if="discoveringModels" class="provider-status" role="status">
+          <LoadingSpinner size-class="w-4 h-4" />{{ t('loading') }}
+        </p>
+        <p v-else-if="discoverModelsError" class="provider-inline-error" role="alert">
+          {{ discoverModelsError }}
+        </p>
+        <p v-else-if="!discoveredModels.length" class="provider-models-empty">
+          {{ t('providerNoDiscoveredModels') }}
+        </p>
+        <p v-else-if="!visibleDiscoveredModels.length" class="provider-models-empty">
+          {{ t('providerNoMatches') }}
+        </p>
+        <label
+          v-for="item in visibleDiscoveredModels"
+          :key="item.id"
+          class="provider-model-option"
+          :class="{ selected: selectedModelIds.includes(item.id) }"
+        >
+          <input
+            type="checkbox"
+            :checked="selectedModelIds.includes(item.id)"
+            @change="toggleModelSelection(item.id)"
+          />
+          <span class="provider-model-info">
+            <strong>{{ item.name || item.id }}</strong>
+            <span v-if="item.name && item.name !== item.id" class="provider-model-id">{{ item.id }}</span>
+          </span>
+        </label>
+      </div>
+
+      <div class="provider-manual-models">
+        <span class="settings-dialog-label">{{ t('providerManualModelTitle') }}</span>
+        <div class="provider-manual-row">
+          <AppTextInput
+            v-model="manualModelId"
+            :placeholder="t('providerManualModelIdPlaceholder')"
+            :aria-label="t('modelId')"
+            @keydown.enter.prevent="addManualModel"
+          />
+          <AppTextInput
+            v-model="manualModelName"
+            :placeholder="t('providerManualModelNamePlaceholder')"
+            :aria-label="t('name')"
+            @keydown.enter.prevent="addManualModel"
+          />
+          <button
+            type="button"
+            class="secondary-btn"
+            :disabled="!manualModelId.trim()"
+            @click="addManualModel"
+          >
+            <Plus :size="14" :stroke-width="1.85" aria-hidden="true" />
+            <span>{{ t('providerManualModelAdd') }}</span>
+          </button>
+        </div>
+        <div v-if="manualModels.length" class="provider-manual-chips" :aria-label="t('providerManualModelList')">
+          <span v-for="item in manualModels" :key="item.id" class="provider-manual-chip">
+            <span>{{ item.name === item.id ? item.id : `${item.name} (${item.id})` }}</span>
+            <button type="button" :aria-label="t('delete')" @click="removeManualModel(item.id)">
+              <X :size="12" aria-hidden="true" />
+            </button>
+          </span>
+        </div>
+      </div>
+    </div>
   </AppDialog>
 </template>
 
@@ -808,6 +1111,115 @@ function save() {
 .provider-status { display: flex; align-items: center; gap: 8px; padding: 14px 2px; color: var(--text-secondary); font-size: 13px; margin: 0; }
 .provider-inline-error { margin: 0; color: var(--color-danger); font-size: 12px; }
 
+.provider-models-step { display: flex; flex-direction: column; gap: 12px; }
+.provider-models-hero {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+.provider-models-logo { width: 34px; height: 34px; flex-shrink: 0; }
+.provider-models-hero-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.provider-models-hero-info strong { font-size: 13px; color: var(--text-primary); }
+.provider-models-hero-info span {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.provider-models-toolbar { display: flex; align-items: center; gap: 6px; }
+.provider-models-toolbar .picker-search { height: 34px; }
+.provider-models-hint { margin: 0; font-size: 12px; color: var(--text-secondary); }
+.provider-models-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+.provider-models-empty { margin: 0; padding: 14px 8px; text-align: center; font-size: 12px; color: var(--text-muted); }
+.provider-model-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.provider-model-option:hover { background: var(--bg-hover); }
+.provider-model-option.selected { background: var(--primary-alpha-08); }
+.provider-model-option input { accent-color: var(--sb-brand); flex-shrink: 0; }
+.provider-model-info {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.provider-model-info strong {
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.provider-model-id {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.provider-manual-models {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.provider-manual-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.provider-manual-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.provider-manual-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--primary-alpha-25, var(--border-default));
+  background: var(--primary-alpha-08);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.provider-manual-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.provider-manual-chip button:hover { color: var(--text-primary); }
+
 :global(.dark) .static-protocol-pill,
 :global(.dark) .provider-links a { color: var(--sb-brand-soft); }
 
@@ -815,5 +1227,6 @@ function save() {
   .picker-toolbar { flex-wrap: wrap; }
   .custom-provider-btn { width: 100%; }
   .preset-grid { grid-template-columns: minmax(0, 1fr); }
+  .provider-manual-row { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

@@ -77,20 +77,68 @@ export function useSettingsLLM(options: {
     providerDialogVisible.value = true
   }
 
-  async function saveProvider(form: ProviderForm) {
+  async function saveProvider(form: ProviderForm): Promise<LLMProvider | null> {
     if (!form.name.trim() || !form.baseUrl.trim()) {
       toast.error(t('providerFormIncomplete'))
-      return
+      return null
     }
     providerSubmitting.value = true
     try {
-      if (providerEditingId.value) await llmAPI.updateProvider(providerEditingId.value, form)
-      else await llmAPI.createProvider(form)
+      if (providerEditingId.value) {
+        await llmAPI.updateProvider(providerEditingId.value, form)
+        await refresh()
+        onChanged?.()
+        providerDialogVisible.value = false
+        return null
+      }
+      const created = await llmAPI.createProvider(form)
+      await refresh()
+      onChanged?.()
+      return created
+    } catch (error) {
+      toast.error(errorMessage(error, t('providerSaveFailed')))
+      return null
+    } finally {
+      providerSubmitting.value = false
+    }
+  }
+
+  async function addProviderModels(
+    providerId: string,
+    models: Array<{ name: string; model: string; contextSize?: number; contextSizeSource?: 'auto' | 'detected' | 'fallback' | 'manual' }>,
+  ): Promise<boolean> {
+    const existing = new Set(llmRows.value.filter(m => m.providerId === providerId).map(m => m.model))
+    const unique: typeof models = []
+    for (const item of models) {
+      const modelId = item.model.trim()
+      if (!modelId || existing.has(modelId)) continue
+      existing.add(modelId)
+      unique.push({ ...item, model: modelId, name: item.name.trim() || modelId })
+    }
+    if (unique.length === 0) {
+      providerDialogVisible.value = false
+      return true
+    }
+    providerSubmitting.value = true
+    try {
+      for (const item of unique) {
+        await llmAPI.create({
+          providerId,
+          name: item.name,
+          model: item.model,
+          contextSize: item.contextSize || 0,
+          contextSizeSource: item.contextSizeSource ?? (item.contextSize ? 'detected' : 'auto'),
+          supportsVision: true,
+        })
+      }
       await refresh()
       onChanged?.()
       providerDialogVisible.value = false
+      return true
     } catch (error) {
-      toast.error(errorMessage(error, t('providerSaveFailed')))
+      await refresh()
+      toast.error(errorMessage(error, t('modelSaveFailed')))
+      return false
     } finally {
       providerSubmitting.value = false
     }
@@ -196,7 +244,7 @@ export function useSettingsLLM(options: {
     llmRows, providerRows, providerForm, providerEditingId, modelForm, modelDialogTitleKey,
     contextSizeDisplay, contextSizeManual, setContextSizeManual, discoveryProviderId, discoveredModels, visibleDiscovered,
     discovering, discoverySaving, discoveryQuery, selectedModelIds,
-    openProviderDialog, openProviderEditDialog, saveProvider, deleteProvider,
+    openProviderDialog, openProviderEditDialog, saveProvider, addProviderModels, deleteProvider,
     openModelDialog, openModelEditDialog, saveModel, deleteModel,
     discover, closeDiscovery, addDiscovered,
   }

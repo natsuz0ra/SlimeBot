@@ -112,6 +112,39 @@ func TestGetSettingsReturnsCLISandboxFields(t *testing.T) {
 	}
 }
 
+func TestSettingsWebSearchRoundTripFields(t *testing.T) {
+	stub := &settingsServiceStub{settings: &settingssvc.AppSettings{
+		WebSearchMode: "auto", WebSearchProvider: "auto",
+		WebSearchStatus: settingssvc.WebSearchStatus{
+			ResolvedProvider: "deepseek", UsingModelKey: true,
+			AvailableProviders: []settingssvc.WebSearchBackendStatus{{Provider: "deepseek", Ready: true, UsingModelKey: true}},
+		},
+	}}
+	handler := NewHTTPController(nil, stub, nil, nil, nil, nil, nil, nil, nil)
+	loaded := httptest.NewRecorder()
+	handler.GetSettings(NewChiContext(loaded, httptest.NewRequest(http.MethodGet, "/api/settings", nil)))
+	var result struct {
+		Mode     string                      `json:"webSearchMode"`
+		Provider string                      `json:"webSearchProvider"`
+		Key      string                      `json:"webSearchApiKey"`
+		Status   settingssvc.WebSearchStatus `json:"webSearchStatus"`
+	}
+	if err := json.Unmarshal(loaded.Body.Bytes(), &result); err != nil || loaded.Code != http.StatusOK ||
+		result.Mode != "auto" || result.Provider != "auto" || result.Key != "" ||
+		result.Status.ResolvedProvider != "deepseek" || !result.Status.UsingModelKey {
+		t.Fatalf("invalid settings response: %s, %v", loaded.Body, err)
+	}
+	put := httptest.NewRequest(http.MethodPut, "/api/settings", bytes.NewBufferString(`{"webSearchMode":"tool_only","webSearchProvider":"kimi","webSearchApiKey":""}`))
+	put.Header.Set("Content-Type", "application/json")
+	updated := httptest.NewRecorder()
+	handler.UpdateSettings(NewChiContext(updated, put))
+	input := stub.input
+	if updated.Code != http.StatusNoContent || input.WebSearchMode == nil || *input.WebSearchMode != "tool_only" ||
+		input.WebSearchProvider == nil || *input.WebSearchProvider != "kimi" || input.WebSearchAPIKey == nil || *input.WebSearchAPIKey != "" {
+		t.Fatalf("invalid update request: %d %+v", updated.Code, input)
+	}
+}
+
 func TestUpdateSettingsAcceptsCLISandboxFields(t *testing.T) {
 	settingsStub := &settingsServiceStub{}
 	controller := NewHTTPController(nil, settingsStub, nil, nil, nil, nil, nil, nil, nil)

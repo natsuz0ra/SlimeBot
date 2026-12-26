@@ -169,6 +169,16 @@ export function formatToolOutputLines(entry: TimelineEntry, maxWidth: number, ex
   }
   const failed = isToolFailure(result.status);
   if (!failed && result.status !== "completed" && (!expanded || !result.raw)) return [];
+  const webSearch = entry.toolName === "web_search" ? parseWebSearchOutput(result.raw) : null;
+  if (webSearch && !failed) {
+    const count = webSearch.sources.length;
+    const summary = count ? `${count} ${count === 1 ? "source" : "sources"}` : "No search results";
+    if (!expanded) return [detailLine(summary, maxWidth)];
+    return [
+      ...formatToolDetailSection("Search", [webSearch.provider, ...webSearch.queries, webSearch.answer].filter(Boolean).join("\n"), maxWidth, limit),
+      ...formatToolDetailSection(summary, webSearch.sources.join("\n"), maxWidth, limit),
+    ];
+  }
   const metadata = toolMetadata(result);
   if (!expanded) {
     if (failed) return [formatToolSummaryLine(getToolError(entry, result), maxWidth, EXPAND_HINT)];
@@ -196,6 +206,25 @@ export function formatToolOutputLines(entry: TimelineEntry, maxWidth: number, ex
   sections.push(formatToolDetailSection("Environment", environment.join("\n"), maxWidth));
   return sections.filter(section => section.length).flatMap((section, index) =>
     index === 0 ? section : [detailLine("", maxWidth), ...section]);
+}
+
+function parseWebSearchOutput(raw: string) {
+  try {
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data?.results)) return null;
+    const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+    const queries = Array.isArray(data.queries) ? data.queries.map(text) : [text(data.query)];
+    const provider = text(data.provider);
+    const sources = data.results.flatMap((result: { title?: unknown; url?: unknown } | null) => {
+      const url = text(result?.url);
+      if (!/^https?:\/\//i.test(url)) return [];
+      const title = text(result?.title);
+      return [title ? `${title} — ${url}` : url];
+    });
+    return { provider: data.native === true && provider ? `${provider} (native)` : provider, queries, answer: text(data.answer), sources };
+  } catch {
+    return null;
+  }
 }
 
 function formatSearchResultSummary(name: string, raw: string): string {

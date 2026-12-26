@@ -50,7 +50,8 @@ type declaration struct {
 }
 
 type tool struct {
-	FunctionDeclarations []declaration `json:"functionDeclarations"`
+	FunctionDeclarations []declaration `json:"functionDeclarations,omitempty"`
+	GoogleSearch         *struct{}     `json:"google_search,omitempty"`
 }
 
 func buildContents(messages []llm.ChatMessage) (system content, contents []content, lastCallNumber int, err error) {

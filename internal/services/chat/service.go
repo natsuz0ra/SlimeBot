@@ -172,6 +172,7 @@ func NewChatServiceWithDeps(deps ChatServiceDeps) *ChatService {
 	}
 	s.agent = NewAgentService(deps.ProviderFactory, deps.MCPManager, deps.SkillRuntime)
 	s.agent.SetSubagentHost(s)
+	s.agent.settingsStore = deps.SettingsStore
 	s.agent.SetMemoryService(deps.Memory)
 	s.agent.sessionSearch = deps.SessionSearch
 	s.agent.computer = deps.Computer

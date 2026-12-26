@@ -30,6 +30,8 @@ type settingField struct {
 
 var settingFields = map[string]settingField{
 	constants.SettingLanguage:                        {"", "language", settingString},
+	constants.SettingWebSearchMode:                   {"webSearch", "mode", settingString},
+	constants.SettingWebSearchProvider:               {"webSearch", "provider", settingString},
 	constants.SettingApprovalMode:                    {"", "approvalMode", settingString},
 	constants.SettingApprovalAllowRules:              {"", "approvalAllowRules", settingJSON},
 	constants.SettingKeyboardShortcuts:               {"", "keyboardShortcuts", settingObject},

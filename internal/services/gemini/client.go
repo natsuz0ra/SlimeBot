@@ -50,8 +50,9 @@ type upstreamError struct {
 
 type response struct {
 	Candidates []struct {
-		Content      content `json:"content"`
-		FinishReason string  `json:"finishReason"`
+		Content      content           `json:"content"`
+		FinishReason string            `json:"finishReason"`
+		Grounding    groundingMetadata `json:"groundingMetadata"`
 	} `json:"candidates"`
 	Usage *struct {
 		Prompt     int `json:"promptTokenCount"`
@@ -79,7 +80,7 @@ func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRun
 	if len(contents) == 0 {
 		return nil, fmt.Errorf("Gemini request messages are empty")
 	}
-	body := request{Contents: contents, Tools: buildTools(defs)}
+	body := request{Contents: contents}
 	if !cfg.UnboundedOutput {
 		body.GenerationConfig.MaxOutputTokens = cfg.MaxOutputTokens
 	}
@@ -103,6 +104,11 @@ func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRun
 	cache := &llm.ThinkingRefusals
 	for retries := 0; ; {
 		plan := llm.ResolveThinkingPlan(cfg, cache)
+		native := llm.ResolveWebSearchPlan(cfg, cache)
+		body.Tools = buildTools(llm.WebSearchAttemptDefs(ctx, cfg, native, defs))
+		if native == "google" {
+			body.Tools = append(body.Tools, tool{GoogleSearch: &struct{}{}})
+		}
 		body.GenerationConfig.ThinkingConfig = nil
 		if plan.GeminiLevel != "" || plan.GeminiBudget != nil {
 			body.GenerationConfig.ThinkingConfig = &thinkingConfig{IncludeThoughts: plan.IncludeThoughts, ThinkingBudget: plan.GeminiBudget, ThinkingLevel: plan.GeminiLevel}
@@ -144,6 +150,9 @@ func (c *GeminiClient) StreamChatWithTools(ctx context.Context, cfg llm.ModelRun
 			endpoint = buildEndpoint(baseURL)
 			continue
 		}
+		if cache.LearnWebSearch(cfg, native, resp.StatusCode, string(payload)) {
+			continue
+		}
 		if retries >= llm.MaxThinkingRetries || !cache.Learn(cfg, plan, resp.StatusCode, string(payload)) {
 			err := fmt.Errorf("Gemini HTTP %d: %s", resp.StatusCode, payload)
 			return nil, target.ClassifyError(llm.WithRetryStatus(err, resp))
@@ -159,10 +168,11 @@ type streamState struct {
 	usage          *llm.TokenUsage
 	finish         string
 	sawCandidate   bool
+	search         llm.WebSearchActivity
 }
 
 func readStream(r io.Reader, lastCallNumber int, callbacks llm.StreamCallbacks) (*llm.StreamResult, error) {
-	state := streamState{callNumber: lastCallNumber}
+	state := streamState{callNumber: lastCallNumber, search: llm.WebSearchActivity{Provider: "google"}}
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 32<<10), 8<<20)
 	var data bytes.Buffer
@@ -227,6 +237,9 @@ func readStream(r io.Reader, lastCallNumber int, callbacks llm.StreamCallbacks) 
 	if len(state.calls) > 0 {
 		result.Type = llm.StreamResultToolCalls
 	}
+	if err := state.search.Attach(result, callbacks); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 
@@ -253,6 +266,7 @@ func (s *streamState) apply(frame response, callbacks llm.StreamCallbacks) error
 		return nil
 	}
 	candidate := frame.Candidates[0]
+	candidate.Grounding.record(&s.search)
 	switch reason := strings.TrimSpace(candidate.FinishReason); reason {
 	case "", "FINISH_REASON_UNSPECIFIED":
 	case "MAX_TOKENS":
@@ -262,7 +276,7 @@ func (s *streamState) apply(frame response, callbacks llm.StreamCallbacks) error
 	}
 	s.sawCandidate = s.sawCandidate || len(candidate.Content.Parts) > 0 || s.finish != ""
 	for _, p := range candidate.Content.Parts {
-		if call := p.FunctionCall; call != nil {
+		if call := p.FunctionCall; call != nil && !llm.IsNativeSearchToolName(call.Name) {
 			if callbacks.OnToolCallDelta != nil {
 				callbacks.OnToolCallDelta()
 			}

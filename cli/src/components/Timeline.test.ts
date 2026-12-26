@@ -523,6 +523,21 @@ test("expanded subagents retain distinct context, task, params, child tools and 
   assert.doesNotMatch(lines.join("\n"), /child reason|context:|task:/i);
 });
 
+test("structured web search details preserve native provider, queries and sources", () => {
+  const entry = tool({
+    toolName: "web_search",
+    output: JSON.stringify({
+      native: true, provider: "google", queries: ["weather", "forecast"],
+      results: [{ title: "Weather report", url: "https://example.com/report" }],
+    }),
+  });
+  assert.match(formatToolOutputLines(entry, 90, false).join("\n"), /1 source/);
+  const output = formatToolOutputLines(entry, 90, true).join("\n");
+  assert.match(output, /google \(native\)/);
+  assert.match(output, /forecast/);
+  assert.match(output, /Weather report.*https:\/\/example\.com\/report/);
+});
+
 test("running subagents report thinking activity without exposing reasoning", () => {
   const { parent, nested } = runSubagentFixture();
   parent.status = "executing";

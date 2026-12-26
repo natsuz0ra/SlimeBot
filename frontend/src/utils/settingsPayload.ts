@@ -1,4 +1,4 @@
-import type { AppSettings, ApprovalAllowRule, ApprovalMode, SandboxMode, ThinkingLevel } from '../types/settings'
+import type { AppSettings, ApprovalAllowRule, ApprovalMode, SandboxMode, ThinkingLevel, WebSearchBackend, WebSearchMode, WebSearchProvider, WebSearchStatus } from '../types/settings'
 
 export type SettingsPayload = {
   subagentMaxDepth?: number
@@ -9,6 +9,10 @@ export type SettingsPayload = {
   messagePlatformApprovalMode?: ApprovalMode
   scheduledTaskDefaultModel?: string
   webSearchApiKey?: string
+  webSearchApiKeys?: Partial<Record<WebSearchBackend, string>>
+  webSearchMode?: WebSearchMode
+  webSearchProvider?: WebSearchProvider
+  webSearchStatus?: WebSearchStatus
   proxyUrl?: string
   approvalMode?: ApprovalMode
   approvalAllowRules?: ApprovalAllowRule[]
@@ -35,6 +39,9 @@ export function normalizeSettingsPayload(data: Partial<SettingsPayload>): AppSet
     ...(data as SettingsPayload),
     language: data.language || 'zh-CN',
     webSearchKey: data.webSearchApiKey,
+    webSearchApiKeys: data.webSearchApiKeys && typeof data.webSearchApiKeys === 'object' ? { ...data.webSearchApiKeys } : undefined,
+    webSearchMode: data.webSearchMode || 'auto',
+    webSearchProvider: data.webSearchProvider || 'auto',
     proxyUrl: data.proxyUrl || '',
     approvalMode: data.approvalMode || 'standard',
     approvalAllowRules: Array.isArray(data.approvalAllowRules) ? data.approvalAllowRules : [],
@@ -69,6 +76,9 @@ export function buildSettingsPayload(payload: Partial<AppSettings>): Partial<Set
   if (payload.messagePlatformApprovalMode !== undefined) wirePayload.messagePlatformApprovalMode = payload.messagePlatformApprovalMode
   if (payload.scheduledTaskDefaultModel !== undefined) wirePayload.scheduledTaskDefaultModel = payload.scheduledTaskDefaultModel
   if (payload.webSearchKey !== undefined) wirePayload.webSearchApiKey = payload.webSearchKey
+  if (payload.webSearchApiKeys !== undefined) wirePayload.webSearchApiKeys = payload.webSearchApiKeys
+  if (payload.webSearchMode !== undefined) wirePayload.webSearchMode = payload.webSearchMode
+  if (payload.webSearchProvider !== undefined) wirePayload.webSearchProvider = payload.webSearchProvider
   if (payload.proxyUrl !== undefined) wirePayload.proxyUrl = payload.proxyUrl
   if (payload.approvalMode !== undefined) wirePayload.approvalMode = payload.approvalMode
   if (payload.approvalAllowRules !== undefined) wirePayload.approvalAllowRules = payload.approvalAllowRules

@@ -651,6 +651,14 @@ func buildHistoricalToolReplay(records []domain.ToolCallRecord) (llmsvc.ChatMess
 }
 
 func historicalToolFunctionName(record domain.ToolCallRecord) string {
+	if record.ToolName == "web_search" {
+		var activity struct {
+			Native bool `json:"native"`
+		}
+		if json.Unmarshal([]byte(record.ParamsJSON), &activity) == nil && activity.Native {
+			return ""
+		}
+	}
 	modelFuncName := strings.TrimSpace(record.ModelFuncName)
 	if modelFuncName != "" {
 		return modelFuncName

@@ -58,6 +58,7 @@ function isReplyOutput(entry: TimelineEntry): entry is Extract<TimelineEntry, { 
 export function splitReplyActivity(
   timeline: EmbeddedTimelineEntry<ReplyTimelineEntry>[],
   renders: ReadonlyMap<string, HtmlRender> = new Map(),
+  nativeSearchIds?: ReadonlySet<string>,
 ) {
   const remaining = new Map(renders)
   const entries: DisplayEntry[] = []
@@ -76,6 +77,22 @@ export function splitReplyActivity(
     }
   }
   for (const render of remaining.values()) addRender(render)
+  // Providers can finish delivering native search metadata after the answer text.
+  // Place those search activities before the answer in the rendered reply.
+  let nativeStart = entries.length
+  while (nativeStart > 0) {
+    const entry = entries[nativeStart - 1]
+    if (entry?.kind !== 'tool_start' || !nativeSearchIds?.has(entry.toolCallId)) break
+    nativeStart--
+  }
+  if (nativeStart < entries.length) {
+    let answerStart = nativeStart
+    while (answerStart > 0 && isReplyOutput(entries[answerStart - 1]!)) answerStart--
+    if (answerStart < nativeStart) {
+      const searches = entries.splice(nativeStart)
+      entries.splice(answerStart, 0, ...searches)
+    }
+  }
   // Only a trailing run of visible response entries is the answer. Earlier prose
   // stays in sequence with the work that followed it.
   let outputStart = entries.length

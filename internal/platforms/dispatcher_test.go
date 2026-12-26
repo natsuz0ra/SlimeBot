@@ -518,6 +518,29 @@ func TestDispatcherSendsIntermediateTextBeforeToolProgress(t *testing.T) {
 	}
 }
 
+func TestDispatcherDeliversAnswerAfterNativeSearchAsFinal(t *testing.T) {
+	const answer = "The forecast is sunny."
+	sender := &turnReplyTestSender{}
+	chat := &scriptedPlatformChat{run: func(_ context.Context, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {
+		if err := cb.OnChunk(answer); err != nil {
+			return nil, err
+		}
+		if err := cb.OnToolCallStart(chatsvc.ApprovalRequest{
+			ToolCallID: "native-search", ToolName: "web_search", Command: "search", Params: map[string]any{"native": true},
+		}); err != nil {
+			return nil, err
+		}
+		return &chatsvc.ChatStreamResult{Answer: answer + "\n<!-- TOOL_CALL:native-search -->\n"}, nil
+	}}
+	dispatcher := NewDispatcher(chat, nil)
+	if err := dispatcher.HandleInbound(t.Context(), InboundMessage{Platform: "telegram", ChatID: "room", Text: "weather"}, sender); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.replies) != 1 || sender.replies[0].Kind != TurnFinal || sender.replies[0].Text != answer || len(sender.replies[0].Narration) != 0 {
+		t.Fatalf("expected the answer in a single final reply, got %+v", sender.replies)
+	}
+}
+
 func TestDispatcherClearsIntermediateTextOnTopLevelRetry(t *testing.T) {
 	sender := &mockSender{}
 	chat := &scriptedPlatformChat{run: func(_ context.Context, cb chatsvc.AgentCallbacks) (*chatsvc.ChatStreamResult, error) {

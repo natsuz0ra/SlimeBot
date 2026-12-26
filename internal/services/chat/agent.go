@@ -41,6 +41,7 @@ type AgentService struct {
 	platformDeliveryTargets domain.PlatformDeliveryTargetLister
 	skillRuntime            *skillsvc.SkillRuntimeService
 	subagentHost            SubagentHost
+	settingsStore           domain.SettingsStore
 	toolCacheMu             sync.Mutex
 	toolCache               map[string]cachedToolDefs
 	readFilesMu             sync.Mutex
@@ -450,6 +451,10 @@ func (a *AgentService) RunAgentLoop(
 	if configErr != nil {
 		return "", configErr
 	}
+	webSearch, err := a.configureWebSearch(ctx, &modelConfig, opts)
+	if err != nil {
+		return "", fmt.Errorf("load web search settings: %w", err)
+	}
 	scope := llmsvc.PrivacyScopeFromContext(ctx)
 	if scope.SessionID != sessionID {
 		ctx = llmsvc.WithPrivacyScope(ctx, sessionID, scope.RequestID, "agent")
@@ -546,6 +551,7 @@ func (a *AgentService) RunAgentLoop(
 		runtime:          a.newTurnToolRuntime(ctx, sessionID, opts.SandboxPolicy, activatedSkills),
 	}
 	dispatcher.runtime.PlatformOrigin = opts.PlatformOrigin
+	dispatcher.runtime.WebSearch = webSearch
 	if browserAvailable {
 		dispatcher.runtime.Browser = a.browser
 	}
@@ -626,7 +632,9 @@ func (a *AgentService) RunAgentLoop(
 				return finalAnswer.String(), err
 			}
 		}
-		prepared, prepareErr := contextRun.Prepare(ctx, modelConfig, toolDefs, false)
+		nativeSearch := llmsvc.ResolveWebSearchPlan(modelConfig, &llmsvc.ThinkingRefusals)
+		requestToolDefs := llmsvc.SearchToolDefs(modelConfig, nativeSearch, toolDefs)
+		prepared, prepareErr := contextRun.Prepare(ctx, modelConfig, requestToolDefs, false)
 		if prepareErr != nil {
 			return "", prepareErr
 		}
@@ -661,7 +669,13 @@ func (a *AgentService) RunAgentLoop(
 			thinkingDone = true
 			return nil
 		}
+		var streamedSearches []llmsvc.NativeWebSearchEvent
 		streamCallbacks := llmsvc.StreamCallbacks{
+			OnWebSearch: func(event llmsvc.NativeWebSearchEvent) error {
+				markGeneration()
+				streamedSearches = append(streamedSearches, event)
+				return nil
+			},
 			OnPrivacy:         callbacks.OnPrivacy,
 			DisableSDKRetries: true,
 			OnToolCallDelta: func() {
@@ -714,6 +728,9 @@ func (a *AgentService) RunAgentLoop(
 		modelRetries := 0
 		requestModel := func() (*llmsvc.StreamResult, error) {
 			requestCtx := llmsvc.WithPromptCacheScope(ctx, contextRun.PromptCacheScope(modelConfig, cacheScope))
+			if nativeSearch != "" {
+				requestCtx = llmsvc.WithWebSearchFallback(requestCtx, toolDefs)
+			}
 			wire := messages
 			if opts.PrepareWireMessages != nil {
 				wire = opts.PrepareWireMessages(messages)
@@ -729,7 +746,8 @@ func (a *AgentService) RunAgentLoop(
 				}
 				emittedAnyOutput = false
 				generationStarted = time.Time{}
-				result, err := provider.StreamChatWithTools(requestCtx, modelConfig, wire, toolDefs, streamCallbacks)
+				streamedSearches = streamedSearches[:0]
+				result, err := provider.StreamChatWithTools(requestCtx, modelConfig, wire, requestToolDefs, streamCallbacks)
 				if opts.onGeneration != nil {
 					var duration time.Duration
 					if !generationStarted.IsZero() {
@@ -789,7 +807,7 @@ func (a *AgentService) RunAgentLoop(
 			result, err = requestModel()
 		}
 		if err != nil && llmsvc.IsContextWindowExceeded(err) && ctx.Err() == nil && !emittedAnyOutput && overflowRecoveries < 2 {
-			recovered, recoverErr := contextRun.Prepare(ctx, modelConfig, toolDefs, true)
+			recovered, recoverErr := contextRun.Prepare(ctx, modelConfig, requestToolDefs, true)
 			if recoverErr != nil {
 				return "", recoverErr
 			}
@@ -805,8 +823,10 @@ func (a *AgentService) RunAgentLoop(
 				result, err = requestModel()
 			}
 		}
+		actualNative := llmsvc.ResolveWebSearchPlan(modelConfig, &llmsvc.ThinkingRefusals)
+		actualToolDefs := llmsvc.SearchToolDefs(modelConfig, actualNative, toolDefs)
 		if err != nil || result == nil {
-			logAgentPromptCache(i+1, opts.Depth, contextRun.RecordPromptUsage(ctx, nil, modelConfig, messages, toolDefs))
+			logAgentPromptCache(i+1, opts.Depth, contextRun.RecordPromptUsage(ctx, nil, modelConfig, messages, actualToolDefs))
 		}
 		if err != nil {
 			return "", fmt.Errorf("agent LLM call failed at iteration %d: %w", i+1, err)
@@ -815,7 +835,7 @@ func (a *AgentService) RunAgentLoop(
 			return "", fmt.Errorf("模型返回空响应")
 		}
 
-		cache := contextRun.RecordPromptUsage(ctx, result, modelConfig, messages, toolDefs)
+		cache := contextRun.RecordPromptUsage(ctx, result, modelConfig, messages, actualToolDefs)
 		logAgentPromptCache(i+1, opts.Depth, cache)
 		if result.TokenUsage != nil && !result.TokenUsage.IsZero() {
 			if opts.LatestUsage != nil {
@@ -834,6 +854,11 @@ func (a *AgentService) RunAgentLoop(
 			}
 		}
 
+		if modelConfig.WebSearchMode != llmsvc.WebSearchOff {
+			if err := recordNativeWebSearch(result, streamedSearches, callbacks); err != nil {
+				return "", fmt.Errorf("record native web search: %w", err)
+			}
+		}
 		assistant := result.AssistantMessage
 		assistant.Role = "assistant"
 		if assistant.Content == "" {

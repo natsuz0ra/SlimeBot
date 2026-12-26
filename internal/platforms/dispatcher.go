@@ -355,6 +355,7 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	askQuestionsIDs := make(map[string]string) // toolCallID -> questions JSON
 	var stepMu sync.Mutex
 	var stepText strings.Builder
+	var nativeSearchMarkers []string
 	type progressReply struct{ toolCallID, text string }
 	var sentProgress []progressReply
 	flushIntermediate := func(toolCallID string) {
@@ -397,6 +398,12 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 			return nil
 		},
 		OnToolCallStart: func(req chatsvc.ApprovalRequest) error {
+			if native, _ := req.Params["native"].(bool); req.ToolName == "web_search" && native {
+				stepMu.Lock()
+				nativeSearchMarkers = append(nativeSearchMarkers, "<!-- TOOL_CALL:"+req.ToolCallID+" -->")
+				stepMu.Unlock()
+				return nil
+			}
 			if req.ParentToolCallID == "" && req.SubagentRunID == "" {
 				flushIntermediate(req.ToolCallID)
 			}
@@ -521,6 +528,10 @@ func (d *Dispatcher) HandleInboundPrepared(ctx context.Context, message InboundM
 	answer := strings.TrimSpace(streamResult.Answer)
 	stepMu.Lock()
 	defer stepMu.Unlock()
+	for _, marker := range nativeSearchMarkers {
+		answer = strings.ReplaceAll(answer, marker, "")
+	}
+	answer = strings.TrimSpace(answer)
 	if answer == "" && len(sentProgress) == 0 {
 		answer = tr(zh, "模型未返回任何内容。", "The model returned no content.")
 	}

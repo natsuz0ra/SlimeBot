@@ -9,6 +9,7 @@ import PlanBlock from '@/components/chat/PlanBlock.vue'
 import TypingDots from '@/components/chat/TypingDots.vue'
 import AgentTeamBlock from '@/components/chat/AgentTeamBlock.vue'
 import MessageImagePreviews from '@/components/chat/MessageImagePreviews.vue'
+import WebCitationsBar from '@/components/chat/WebCitationsBar.vue'
 import { getAssistantMessageImages, renderMarkdown } from '@/utils/markdown'
 import { formatMessageTime } from '@/utils/messageTime'
 import type { MessageItem, ToolCallItem } from '@/api/chat'
@@ -20,6 +21,7 @@ import { shouldAutoExpandToolCall } from '@/utils/toolApprovalExpansion'
 import { useChatStore } from '@/stores/chat'
 import { useMarkdownCodeCopy } from '@/composables/chat/useMarkdownCodeCopy'
 import { collectHtmlRenders } from '@/utils/htmlRender'
+import { collectWebCitations } from '@/utils/toolDisplay'
 import { useToast } from '@/composables/useToast'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { cleanAssistantReply } from '@/utils/composerReply'
@@ -64,7 +66,11 @@ const fullTimeline = computed(() => {
   return embedAgentTeamsInTimeline(timeline, agentTeams.value)
 })
 const htmlRenders = computed(() => collectHtmlRenders(replyBatch.value?.toolCalls ?? [], props.item.sessionId))
-const sections = computed(() => splitReplyActivity(fullTimeline.value, htmlRenders.value))
+const webCitations = computed(() => collectWebCitations(replyBatch.value?.toolCalls ?? []))
+const nativeSearchIds = computed(() => new Set((replyBatch.value?.toolCalls ?? [])
+  .filter(tool => tool.toolName === 'web_search' && tool.params?.native === true)
+  .map(tool => tool.toolCallId)))
+const sections = computed(() => splitReplyActivity(fullTimeline.value, htmlRenders.value, nativeSearchIds.value))
 const showCollapseBar = computed(() => sections.value.activity.some(isCollapsibleActivityRow))
 const expandedSegments = reactive(new Set<string>())
 const toggledGroups = reactive(new Set<string>())
@@ -395,6 +401,8 @@ onUnmounted(() => {
     <div v-else-if="isTypingPlaceholder" class="assistant-typing-placeholder">
       <TypingDots />
     </div>
+
+    <WebCitationsBar v-if="webCitations.length" :key="item.id" :sources="webCitations" />
 
     <div v-if="showMessageActions || (timestampVisibility.showBottomTimestamp && messageTime)" class="assistant-message-meta">
       <div v-if="showMessageActions" class="assistant-message-actions" role="group" :aria-label="t('messageActions')">

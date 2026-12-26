@@ -13,6 +13,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 )
 
 // AnthropicClient wraps the Anthropic HTTP API and implements llmsvc.Provider.
@@ -41,7 +42,9 @@ func (c *AnthropicClient) StreamChatWithTools(
 	}
 	model := modelConfig.Model
 	cache := &llmsvc.ThinkingRefusals
-	promptCache := llmsvc.PlanPromptCache(ctx, modelConfig, messages, toolDefs)
+	var promptCache llmsvc.PromptCachePlan
+	var cacheNative string
+	cachePlanned := false
 	var authProbes []string
 	activeAuthProbe := ""
 	for retries := 0; ; {
@@ -80,20 +83,29 @@ func (c *AnthropicClient) StreamChatWithTools(
 		if maxTokens >= modelConfig.ContextSize {
 			return nil, fmt.Errorf("Anthropic output budget %d exceeds context window %d", maxTokens, modelConfig.ContextSize)
 		}
-		system, apiMessages := buildCachedAnthropicMessages(messages, plan.ReplayDeepSeek, promptCache, len(toolDefs) > 0)
+		native := llmsvc.ResolveWebSearchPlan(modelConfig, cache)
+		attemptDefs := llmsvc.WebSearchAttemptDefs(ctx, modelConfig, native, toolDefs)
+		if !cachePlanned || cacheNative != native {
+			promptCache = llmsvc.PlanPromptCache(ctx, modelConfig, messages, attemptDefs)
+			cacheNative, cachePlanned = native, true
+		}
+		system, apiMessages := buildCachedAnthropicMessages(messages, plan.ReplayDeepSeek, promptCache, len(attemptDefs) > 0)
 		params := anthropic.MessageNewParams{
 			MaxTokens: int64(maxTokens), Model: anthropic.Model(model), Messages: apiMessages, System: system,
 		}
-		if len(toolDefs) > 0 {
-			params.Tools = buildAnthropicTools(toolDefs)
+		if len(attemptDefs) > 0 {
+			params.Tools = buildAnthropicTools(attemptDefs)
 			if promptCache.Explicit {
 				params.Tools[len(params.Tools)-1].OfTool.CacheControl = cacheMarker(promptCache.TTL)
 			}
 		}
+		for _, tool := range llmsvc.NativeWebSearchTools(native) {
+			params.Tools = append(params.Tools, param.Override[anthropic.ToolUnionParam](tool))
+		}
 		applyThinkingPlan(&params, plan)
 		sawStreamEvent := false
 		var response *http.Response
-		result, err := streamMessages(ctx, client, params, callbacks, &sawStreamEvent, option.WithResponseInto(&response))
+		result, err := streamMessages(ctx, client, params, callbacks, native, &sawStreamEvent, option.WithResponseInto(&response))
 		if err == nil {
 			if activeAuthProbe != "" {
 				cache.RecordAnthropicAuth(modelConfig, activeAuthProbe)
@@ -121,6 +133,9 @@ func (c *AnthropicClient) StreamChatWithTools(
 		} else if modelConfig.AuthHeader == "" && cache.LearnedAnthropicAuth(modelConfig) == "" && llmsvc.BothAuthRefused(upstream.StatusCode, upstream.RawJSON()) {
 			activeAuthProbe = "x-api-key"
 			authProbes = []string{"bearer"}
+			continue
+		}
+		if cache.LearnWebSearch(modelConfig, native, upstream.StatusCode, upstream.RawJSON()) {
 			continue
 		}
 		if promptCache.Downgrade(upstream.StatusCode, upstream.RawJSON()) {
@@ -154,9 +169,15 @@ func applyThinkingPlan(params *anthropic.MessageNewParams, plan llmsvc.ThinkingP
 	}
 }
 
-func streamMessages(ctx context.Context, client anthropic.Client, params anthropic.MessageNewParams, callbacks llmsvc.StreamCallbacks, sawStreamEvent *bool, opts ...option.RequestOption) (*llmsvc.StreamResult, error) {
+func streamMessages(ctx context.Context, client anthropic.Client, params anthropic.MessageNewParams, callbacks llmsvc.StreamCallbacks, native string, sawStreamEvent *bool, opts ...option.RequestOption) (*llmsvc.StreamResult, error) {
 	stream := client.Messages.NewStreaming(ctx, params, opts...)
 	defer stream.Close()
+
+	activity := llmsvc.WebSearchActivity{Provider: native}
+	if activity.Provider == "" {
+		activity.Provider = "anthropic"
+	}
+	var serverSearch *pendingServerSearch
 
 	// Streaming accumulation state
 	var (
@@ -202,6 +223,15 @@ func streamMessages(ctx context.Context, client anthropic.Client, params anthrop
 		switch event.Type {
 		case "content_block_start":
 			finishThinkingBlock()
+			if serverSearch != nil {
+				serverSearch.finish(&activity)
+			}
+			var serverBlock bool
+			serverSearch, serverBlock = readAnthropicSearchBlock(event.ContentBlock.RawJSON(), &activity)
+			if serverBlock {
+				currentToolUseIdx = -1
+				continue
+			}
 			if event.ContentBlock.Type == "thinking" || event.ContentBlock.Type == "redacted_thinking" {
 				inThinkingBlock = true
 				currentToolUseIdx = -1
@@ -243,6 +273,12 @@ func streamMessages(ctx context.Context, client anthropic.Client, params anthrop
 			}
 
 		case "content_block_delta":
+			if event.Delta.Type == "citations_delta" {
+				readAnthropicCitationDelta(event.RawJSON(), &activity)
+			}
+			if event.Delta.Type == "input_json_delta" && serverSearch != nil {
+				serverSearch.deltas.WriteString(event.Delta.PartialJSON)
+			}
 			if inThinkingBlock && event.Delta.Type == "thinking_delta" {
 				thinkingDelta := firstNonEmpty(
 					event.Delta.Thinking,
@@ -275,6 +311,10 @@ func streamMessages(ctx context.Context, client anthropic.Client, params anthrop
 		case "content_block_stop":
 			finishThinkingBlock()
 			currentToolUseIdx = -1
+			if serverSearch != nil {
+				serverSearch.finish(&activity)
+				serverSearch = nil
+			}
 		case "message_start":
 			mergeAnthropicUsage(&tokenUsage, event.Message.Usage.InputTokens, event.Message.Usage.OutputTokens, event.Message.Usage.CacheCreationInputTokens, event.Message.Usage.CacheReadInputTokens)
 		case "message_stop":
@@ -288,6 +328,9 @@ func streamMessages(ctx context.Context, client anthropic.Client, params anthrop
 		}
 	}
 	finishThinkingBlock()
+	if serverSearch != nil {
+		serverSearch.finish(&activity)
+	}
 	if err := stream.Err(); err != nil {
 		return nil, fmt.Errorf("Model request failed: %w", err)
 	}
@@ -327,23 +370,18 @@ func streamMessages(ctx context.Context, client anthropic.Client, params anthrop
 		logging.Warn("anthropic_stream_missing_message_stop", "model", params.Model, "events", eventCount, "finish_reason", finishReason)
 	}
 
-	if len(calls) > 0 {
-		assistantMsg := llmsvc.ChatMessage{
-			Role:           "assistant",
-			Content:        strings.TrimSpace(textBuilder.String()),
-			ThinkingBlocks: thinkingBlocks,
-			ToolCalls:      calls,
-		}
-		return &llmsvc.StreamResult{
-			FinishReason:     finishReason,
-			Type:             llmsvc.StreamResultToolCalls,
-			TokenUsage:       nonZeroUsage(tokenUsage),
-			ToolCalls:        calls,
-			AssistantMessage: assistantMsg,
-		}, nil
+	message := llmsvc.ChatMessage{
+		Role: "assistant", Content: textBuilder.String(), ThinkingBlocks: thinkingBlocks, ToolCalls: calls,
 	}
-
-	return &llmsvc.StreamResult{Type: llmsvc.StreamResultText, FinishReason: finishReason, TokenUsage: nonZeroUsage(tokenUsage), AssistantMessage: llmsvc.ChatMessage{Role: "assistant", Content: textBuilder.String(), ThinkingBlocks: thinkingBlocks}}, nil
+	result := &llmsvc.StreamResult{FinishReason: finishReason, TokenUsage: nonZeroUsage(tokenUsage), ToolCalls: calls, AssistantMessage: message}
+	if len(calls) > 0 {
+		result.Type = llmsvc.StreamResultToolCalls
+		result.AssistantMessage.Content = strings.TrimSpace(message.Content)
+	}
+	if err := activity.Attach(result, callbacks); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func mergeAnthropicUsage(target *llmsvc.TokenUsage, inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens int64) {

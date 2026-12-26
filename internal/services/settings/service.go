@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
@@ -26,6 +25,10 @@ type AppSettings struct {
 	MessagePlatformApprovalMode     string
 	ScheduledTaskDefaultModel       string
 	WebSearchAPIKey                 string
+	WebSearchAPIKeys                map[string]string
+	WebSearchMode                   string
+	WebSearchProvider               string
+	WebSearchStatus                 WebSearchStatus
 	ProxyURL                        string
 	ApprovalMode                    string
 	ApprovalAllowRules              []domain.ApprovalAllowRule
@@ -57,6 +60,9 @@ type UpdateSettingsInput struct {
 	MessagePlatformApprovalMode     *string
 	ScheduledTaskDefaultModel       *string
 	WebSearchAPIKey                 *string
+	WebSearchAPIKeys                *map[string]string
+	WebSearchMode                   *string
+	WebSearchProvider               *string
 	ProxyURL                        *string
 	ApprovalMode                    *string
 	ApprovalAllowRules              *[]domain.ApprovalAllowRule
@@ -122,7 +128,17 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 	if strings.TrimSpace(messagePlatformApprovalMode) == "" {
 		messagePlatformApprovalMode = constants.ApprovalModeStandard
 	}
-	webSearchAPIKey, err := runtime.ReadEnvValue(constants.SettingWebSearchAPIKey)
+	webSearch, err := LoadWebSearchSettings(ctx, s.store)
+	if err != nil {
+		return nil, err
+	}
+	var current llm.ModelRuntimeConfig
+	if reader, ok := s.store.(webSearchModelReader); ok && defaultModel != "" {
+		if model, lookupErr := reader.GetLLMConfigByID(ctx, defaultModel); lookupErr == nil && model != nil {
+			current = llm.ModelRuntimeConfig{PresetID: model.ProviderPresetID, BaseURL: model.BaseURL, APIKey: model.APIKey}
+		}
+	}
+	_, webSearchStatus, err := ResolveWebSearch(ctx, webSearch, current, s.store)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +242,11 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 		MessagePlatformThinkingLevel:    messagePlatformThinkingLevel,
 		MessagePlatformApprovalMode:     messagePlatformApprovalMode,
 		ScheduledTaskDefaultModel:       scheduledTaskDefaultModel,
-		WebSearchAPIKey:                 webSearchAPIKey,
+		WebSearchAPIKey:                 webSearch.APIKey,
+		WebSearchAPIKeys:                webSearch.APIKeys,
+		WebSearchMode:                   webSearch.Mode,
+		WebSearchProvider:               webSearch.Provider,
+		WebSearchStatus:                 webSearchStatus,
 		ProxyURL:                        proxyURL,
 		ApprovalMode:                    approvalMode,
 		ApprovalAllowRules:              approvalAllowRules,
@@ -251,6 +271,9 @@ func (s *SettingsService) Get(ctx context.Context) (*AppSettings, error) {
 
 // Update applies only fields that are explicitly set in the request.
 func (s *SettingsService) Update(ctx context.Context, input UpdateSettingsInput) error {
+	if err := s.updateWebSearch(ctx, input); err != nil {
+		return err
+	}
 	if input.SubagentMaxDepth != nil {
 		if err := validateRange("subagent depth", *input.SubagentMaxDepth, 0, 4); err != nil {
 			return err
@@ -306,14 +329,6 @@ func (s *SettingsService) Update(ctx context.Context, input UpdateSettingsInput)
 			return fmt.Errorf("invalid message platform approval mode: %s", approvalMode)
 		}
 		if err := s.store.SetSetting(ctx, constants.SettingMessagePlatformApprovalMode, approvalMode); err != nil {
-			return err
-		}
-	}
-	if input.WebSearchAPIKey != nil && strings.TrimSpace(*input.WebSearchAPIKey) != "" {
-		if err := runtime.UpsertEnvValue(constants.SettingWebSearchAPIKey, *input.WebSearchAPIKey); err != nil {
-			return err
-		}
-		if err := os.Setenv(constants.SettingWebSearchAPIKey, *input.WebSearchAPIKey); err != nil {
 			return err
 		}
 	}

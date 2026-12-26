@@ -2,10 +2,13 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"slimebot/internal/domain"
 )
 
 func TestWebSearchToolSearchSuccess(t *testing.T) {
@@ -46,6 +49,60 @@ func TestWebSearchToolSearchSuccess(t *testing.T) {
 	}
 	if !strings.Contains(result.Output, "https://www.britannica.com/facts/Lionel-Messi") {
 		t.Fatalf("expected output to contain source URL, got %s", result.Output)
+	}
+}
+
+func TestWebSearchBackendsShareNormalizedOutput(t *testing.T) {
+	for _, tc := range []struct {
+		provider, endpoint, override, body string
+		check                              func(map[string]any) bool
+	}{
+		{"tavily", "https://api.tavily.com/search", "", `{"answer":"yes","results":[{"title":"Source","url":"https://example.com","content":"Snippet","score":0.5}]}`,
+			func(m map[string]any) bool {
+				return m["query"] == "weather" && m["max_results"] == float64(5) && m["include_answer"] == true
+			}},
+		{"deepseek", "https://api.deepseek.com/v1/tools/search", "", `{"data":{"results":[{"title":"Source","link":"https://example.com","snippet":"Snippet"}]}}`,
+			func(m map[string]any) bool {
+				return m["query"] == "weather" && m["count"] == float64(5) && m["need_content"] == true
+			}},
+		{"zhipu", "https://open.bigmodel.cn/api/paas/v4/web_search", "", `{"search_result":[{"title":"Source","link":"https://example.com","content":"Snippet"}]}`,
+			func(m map[string]any) bool {
+				return m["search_query"] == "weather" && m["count"] == float64(5) && m["search_engine"] == "search_pro"
+			}},
+		{"kimi", "https://api.moonshot.ai/v1/tools/search", "https://api.moonshot.ai/v1/tools/search", `{"data":[{"title":"Source","url":"https://example.com","summary":"Snippet"},{"title":"Invalid","url":"javascript:alert(1)"}]}`,
+			func(m map[string]any) bool { return m["query"] == "weather" }},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !tc.check(body) || r.URL.String() != tc.endpoint ||
+					r.Header.Get("Authorization") != "Bearer vendor-secret" {
+					t.Fatalf("incorrect search request: %s %+v (%v)", r.URL, body, err)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.body)), Request: r}, nil
+			})}
+			tool := newWebSearchTool("https://api.tavily.com", client, func() string { return "env-fallback" })
+			credential := domain.WebSearchCredential{Provider: tc.provider, Endpoint: tc.override, APIKey: "vendor-secret"}
+			ctx := WithTurnToolRuntime(t.Context(), TurnToolRuntime{WebSearch: &credential})
+			result, err := tool.Execute(ctx, "search", map[string]any{"query": " weather "})
+			if err != nil || result.Error != "" {
+				t.Fatalf("search failed: %+v, %v", result, err)
+			}
+			var output webSearchOutput
+			if err := json.Unmarshal([]byte(result.Output), &output); err != nil || output.Provider != tc.provider ||
+				output.Query != "weather" || len(output.Results) != 1 || output.Results[0].Content != "Snippet" {
+				t.Fatalf("incorrect result: %+v, %v", output, err)
+			}
+		})
+	}
+}
+
+func TestWebSearchExplicitProviderDoesNotUseEnvironmentKey(t *testing.T) {
+	tool := newWebSearchTool("https://api.tavily.com", &http.Client{}, func() string { return "env-fallback" })
+	ctx := WithTurnToolRuntime(t.Context(), TurnToolRuntime{WebSearch: &domain.WebSearchCredential{Provider: "zhipu"}})
+	_, err := tool.Execute(ctx, "search", map[string]any{"query": "weather"})
+	if err == nil || !strings.Contains(err.Error(), "zhipu") {
+		t.Fatalf("expected a provider-specific key error, got %v", err)
 	}
 }
 

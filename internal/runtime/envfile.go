@@ -166,24 +166,30 @@ func parseEnvKey(line string) (string, bool) {
 
 // ReadEnvValue returns an empty value when the config file or key is absent.
 func ReadEnvValue(key string) (string, error) {
+	value, _, err := ReadOptionalEnvValue(key)
+	return value, err
+}
+
+// ReadOptionalEnvValue distinguishes an explicitly cleared entry from a missing key.
+func ReadOptionalEnvValue(key string) (string, bool, error) {
 	envPath := getEnvPath()
 
 	raw, err := os.ReadFile(envPath)
 	if os.IsNotExist(err) {
-		return "", nil
+		return "", false, nil
 	}
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	prefix := strings.TrimSpace(key) + "="
 	scanner := bufio.NewScanner(strings.NewReader(string(raw)))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if strings.HasPrefix(line, prefix) {
-			return strings.TrimPrefix(line, prefix), nil
+			return strings.TrimPrefix(line, prefix), true, nil
 		}
 	}
-	return "", scanner.Err()
+	return "", false, scanner.Err()
 }
 
 func UpsertEnvValue(key string, value string) error {

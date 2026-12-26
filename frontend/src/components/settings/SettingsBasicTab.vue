@@ -31,6 +31,7 @@ const props = defineProps<{
   testingProxy: boolean
   proxyTestResult: ProxyTestResult | null
   proxyTestError: string
+  webSearchSummary: string
 }>()
 
 const emit = defineEmits<{
@@ -326,7 +327,7 @@ onMounted(() => {
         <div class="basic-row">
           <div>
             <div class="basic-label">{{ t('webSearchSetting') }}</div>
-            <p class="basic-description">{{ t('webSearchDescription') }}</p>
+            <p class="basic-description">{{ webSearchSummary }}</p>
           </div>
           <button type="button" class="account-edit-btn settings-action-text basic-button" @click="emit('openWebSearch')">
             {{ t('settingsEditAction') }}

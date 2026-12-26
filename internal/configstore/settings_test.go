@@ -156,6 +156,20 @@ func TestSettingMapping(t *testing.T) {
 	checkEqual(t, 0, len(readConfig(t, path).DefaultModel))
 }
 
+func TestWebSearchSettingsRoundTrip(t *testing.T) {
+	path := filepath.Join(configTestDir(t), "config.json")
+	store, err := Open(path, nil)
+	checkErr(t, err)
+	values := map[string]string{constants.SettingWebSearchMode: "tool_only", constants.SettingWebSearchProvider: "kimi"}
+	checkErr(t, store.SetSettings(t.Context(), values))
+	checkJSON(t, `{"mode":"tool_only","provider":"kimi"}`, string(readConfig(t, path).Settings["webSearch"]))
+	reopened, err := Open(path, nil)
+	checkErr(t, err)
+	got, err := reopened.GetSettings(t.Context(), []string{constants.SettingWebSearchMode, constants.SettingWebSearchProvider})
+	checkErr(t, err)
+	checkEqual(t, true, maps.Equal(got, values))
+}
+
 func TestEmptyProjectVoiceVocabularyRemovesExtraKey(t *testing.T) {
 	path := filepath.Join(configTestDir(t), "config.json")
 	store, err := Open(path, nil)

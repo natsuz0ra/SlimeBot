@@ -19,6 +19,8 @@ type ChatMessageContentPartType = domain.ChatMessageContentPartType
 type ChatMessageContentPart = domain.ChatMessageContentPart
 type TokenUsage = domain.TokenUsage
 type ToolCallInfo = domain.ToolCallInfo
+type WebSearchCitation = domain.WebSearchCitation
+type NativeWebSearchEvent = domain.NativeWebSearchEvent
 
 const (
 	ChatMessageContentPartTypeText  = domain.ChatMessageContentPartTypeText
@@ -33,7 +35,8 @@ type StreamCallbacks struct {
 	OnChunk           func(string) error // text content chunks
 	OnThinkingChunk   func(string) error // thinking content chunks (nil = skip)
 	OnToolCallDelta   func()             // signals a streamed tool call before the final result
-	DisableSDKRetries bool               // the caller handles transient failures and reports each retry
+	OnWebSearch       func(NativeWebSearchEvent) error
+	DisableSDKRetries bool // the caller handles transient failures and reports each retry
 }
 
 type ToolDef = domain.ToolDef
@@ -59,7 +62,9 @@ type StreamResult struct {
 	// PromptCacheTTL is the explicit tier accepted by the provider on this attempt.
 	PromptCacheTTL string
 	// Tool calls from the model (only when Type is StreamResultToolCalls).
-	ToolCalls []ToolCallInfo
+	ToolCalls   []ToolCallInfo
+	WebSearches []NativeWebSearchEvent
+	Citations   []WebSearchCitation
 	// AssistantMessage carries assistant role content including tool_calls for context replay.
 	AssistantMessage ChatMessage
 }

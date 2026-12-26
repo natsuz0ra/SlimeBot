@@ -121,6 +121,10 @@ func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc
 	if !resolved.isMCP {
 		admissionName = resolved.modelFuncName
 	}
+	if admissionName == llmsvc.WebSearchFunction &&
+		(b.model.WebSearchMode == llmsvc.WebSearchOff || llmsvc.ResolveWebSearchPlan(b.model, &llmsvc.ThinkingRefusals) != "") {
+		return b.rejectCall(ctx, call, "The local web search tool is unavailable in the current search mode.")
+	}
 	if admissionName != call.Name && b.unavailableTools[admissionName] {
 		return b.rejectCall(ctx, call, "This tool is no longer available in this session.")
 	}

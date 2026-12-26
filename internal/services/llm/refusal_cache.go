@@ -27,6 +27,8 @@ func thinkingRefusalKey(cfg ModelRuntimeConfig, kind string) refusalKey {
 	provider := cfg.ProviderID
 	if provider == "" {
 		provider = cfg.PresetID + "\x00" + cfg.BaseURL
+	} else if kind == NativeWebSearchUnsupported {
+		provider += "\x00" + cfg.PresetID + "\x00" + cfg.BaseURL
 	}
 	// Keep relay routes and names distinct even when they share catalog entries.
 	return refusalKey{provider, NormalizeProviderName(cfg.Provider), strings.ToLower(strings.TrimSpace(cfg.Model)), kind}
@@ -108,6 +110,24 @@ func (r *RefusalCache) RecordAnthropicAuth(cfg ModelRuntimeConfig, mode string) 
 	scoped := cfg
 	scoped.Model = ""
 	return r.Record(scoped, "anthropic_auth:"+mode)
+}
+
+// LearnWebSearch only handles refusals of an attempted native search request.
+func (r *RefusalCache) LearnWebSearch(cfg ModelRuntimeConfig, native string, status int, body string) bool {
+	if native == "" || (status != 400 && status != 422) {
+		return false
+	}
+	words := refusalWords(body)
+	searchField := containsAny(words, "deepseek_web_search", "deepseek_read_url", "web_search_20250305", "web_search", "web search", "google_search", "googlesearch", "enable_search", "search grounding")
+	combinedTools := containsAny(words, "function calling", "function declarations", "function_declarations", "functiondeclarations", "custom tools", "tool use", "tool types", "tool_type", "multiple tools") &&
+		containsAny(words, "cannot be combined", "cannot be used together", "multiple tools", "at the same time", "only one tool", "supported tool", "only 'function'", "only \"function\"", "tool use with function calling", "not supported together")
+	invalidToolType := containsAny(words, "tools.", "tools[", "tool type", "tool_type") &&
+		containsAny(words, "literal_error", "input should be", "invalid value", "invalid type", "supported types", "invalid union")
+	if !(searchField || combinedTools || invalidToolType) {
+		return false
+	}
+	r.Record(cfg, NativeWebSearchUnsupported)
+	return true
 }
 
 // Learn only considers rejected parameters that the current plan actually sent.

@@ -4,6 +4,9 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { sessionAPI, type MessageItem } from '../src/api/chat'
 import { apiClient } from '../src/api/client'
 import AssistantMessageBody from '../src/components/chat/AssistantMessageBody.vue'
+import WebCitationsBar from '../src/components/chat/WebCitationsBar.vue'
+import SettingsWebSearchDialog from '../src/components/settings/SettingsWebSearchDialog.vue'
+import type { WebSearchMode, WebSearchProvider } from '../src/types/settings'
 import BackgroundTasksBar from '../src/components/chat/BackgroundTasksBar.vue'
 import ChatComposer from '../src/components/chat/ChatComposer.vue'
 import SessionSearchBar from '../src/components/chat/SessionSearchBar.vue'
@@ -83,6 +86,69 @@ function getButton(container: ParentNode, name: string) {
   return Array.from(container.querySelectorAll('button')).find(button =>
     button.getAttribute('aria-label') === name || button.textContent?.trim().startsWith(name))
 }
+
+it('shows four web sources and expands the remaining external links', async () => {
+  const sources = Array.from({ length: 6 }, (_, n) => ({
+    title: `Report ${n + 1}`,
+    url: `https://example.com/${n + 1}`,
+    domain: 'example.com',
+    content: 'Summary from the provider.',
+  }))
+  const container = mount({ render: () => h(WebCitationsBar, { sources }) })
+  expect(container.querySelector('section')?.getAttribute('aria-label')).toBe('Sources (6)')
+  expect(container.querySelectorAll('a')).toHaveLength(4)
+  const button = getButton(container, 'Show 2 more')!
+  button.click()
+  await nextTick()
+  expect(container.querySelectorAll('a')).toHaveLength(6)
+  const last = container.querySelector<HTMLAnchorElement>('a[href="https://example.com/6"]')!
+  expect(last.target).toBe('_blank')
+  expect(last.rel).toContain('noopener')
+  expect(button.getAttribute('aria-expanded')).toBe('true')
+  button.click()
+  await nextTick()
+  expect(container.querySelectorAll('a')).toHaveLength(4)
+})
+
+it('displays search modes and saved provider key reuse in the web search dialog', async () => {
+  const state = reactive({
+    mode: 'auto' as WebSearchMode,
+    provider: 'auto' as WebSearchProvider,
+    apiKeys: { tavily: '', deepseek: '', zhipu: '', kimi: '' },
+  })
+  mount({ render: () => h(SettingsWebSearchDialog, {
+    visible: true,
+    saving: false,
+    status: {
+      resolvedProvider: 'deepseek',
+      usingModelKey: true,
+      availableProviders: [{ provider: 'deepseek', ready: true, usingModelKey: true, hasModelKey: true }],
+    },
+    ...state,
+    'onUpdate:mode': (mode: WebSearchMode) => { state.mode = mode },
+    'onUpdate:provider': (provider: WebSearchProvider) => { state.provider = provider },
+    'onUpdate:apiKeys': (apiKeys: typeof state.apiKeys) => { state.apiKeys = apiKeys },
+  }) })
+  await nextTick()
+  const dialog = document.querySelector('[role="dialog"]')!
+  const tavilyKey = dialog.querySelector<HTMLInputElement>('#settings-web-search-key-tavily')!
+  const deepseekKey = dialog.querySelector<HTMLInputElement>('#settings-web-search-key-deepseek')!
+  expect(tavilyKey.value).toBe('')
+  expect(tavilyKey.placeholder).toBe('tvly-…')
+  expect(deepseekKey.placeholder).toContain('reuse saved model API key')
+  expect(dialog.textContent).toContain('Reuses model key')
+  dialog.querySelector<HTMLInputElement>('input[value="tool_only"]')!.click()
+  expect(state.mode).toBe('tool_only')
+  expect(dialog.querySelector('select')).toBeNull()
+  const trigger = dialog.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!
+  trigger.click()
+  await nextTick()
+  const deepseekOption = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+    .find(option => option.textContent?.trim() === 'DeepSeek')!
+  deepseekOption.click()
+  await nextTick()
+  expect(state.provider).toBe('deepseek')
+})
 
 it('places copy, fork and reply immediately before the timestamp of a collapsed completed response', async () => {
   vi.useFakeTimers()

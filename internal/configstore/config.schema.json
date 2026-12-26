@@ -126,6 +126,13 @@
       "type": "object",
       "properties": {
         "language": { "type": "string" },
+        "webSearch": {
+          "type": "object",
+          "properties": {
+            "mode": { "type": "string", "enum": ["auto", "tool_only", "off"], "default": "auto" },
+            "provider": { "type": "string", "enum": ["auto", "tavily", "deepseek", "zhipu", "kimi"], "default": "auto" }
+          }
+        },
         "approvalMode": { "type": "string" },
         "approvalAllowRules": {
           "type": "array",

@@ -93,17 +93,25 @@ func (c *OpenAIClient) StreamChatWithTools(
 		}
 	}
 
-	if len(toolDefs) > 0 {
-		params.Tools = buildToolParams(toolDefs)
-	}
-
 	cache := &llmsvc.ThinkingRefusals
-	promptCache := llmsvc.PlanPromptCache(ctx, modelConfig, messages, toolDefs)
+	var promptCache llmsvc.PromptCachePlan
+	var cacheNative string
+	cachePlanned := false
 	openCode := llmsvc.OpenCodeEndpoint(target.BaseURL) != ""
 	bareBackoff := [...]time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
 	for retries, bareRetries := 0, 0; ; {
 		plan := llmsvc.ResolveThinkingPlan(modelConfig, cache)
+		native := llmsvc.ResolveWebSearchPlan(modelConfig, cache)
+		attemptDefs := llmsvc.WebSearchAttemptDefs(ctx, modelConfig, native, toolDefs)
+		if !cachePlanned || cacheNative != native {
+			promptCache = llmsvc.PlanPromptCache(ctx, modelConfig, messages, attemptDefs)
+			cacheNative, cachePlanned = native, true
+		}
 		attempt := params
+		attempt.Tools = buildToolParams(attemptDefs)
+		for _, tool := range llmsvc.NativeWebSearchTools(native) {
+			attempt.Tools = append(attempt.Tools, param.Override[openai.ChatCompletionToolUnionParam](tool))
+		}
 		if !modelConfig.UnboundedOutput && modelConfig.MaxOutputTokens > 0 {
 			useCompletion := capabilities.UsesMaxCompletionTokens
 			if cache.Has(modelConfig, "use_max_completion_tokens") {
@@ -126,8 +134,16 @@ func (c *OpenAIClient) StreamChatWithTools(
 			attempt.PromptCacheKey = openai.String(promptCache.Key)
 		}
 		applyThinkingPlan(&attempt, plan)
+		if native == "qwen" {
+			fields := attempt.ExtraFields()
+			if fields == nil {
+				fields = map[string]any{}
+			}
+			fields["enable_search"] = true
+			attempt.SetExtraFields(fields)
+		}
 		var response *http.Response
-		result, sawStreamEvent, err := streamChatCompletion(ctx, client, attempt, callbacks, option.WithResponseInto(&response))
+		result, sawStreamEvent, err := streamChatCompletion(ctx, client, attempt, callbacks, native, option.WithResponseInto(&response))
 		if err == nil {
 			result.PromptCacheTTL = promptCache.TTL
 			return result, nil
@@ -148,6 +164,9 @@ func (c *OpenAIClient) StreamChatWithTools(
 		var upstream *openai.Error
 		if sawStreamEvent || !errors.As(err, &upstream) {
 			return nil, target.ClassifyError(err)
+		}
+		if cache.LearnWebSearch(modelConfig, native, upstream.StatusCode, upstream.RawJSON()) {
+			continue
 		}
 		if promptCache.Downgrade(upstream.StatusCode, upstream.RawJSON()) {
 			continue
@@ -189,9 +208,14 @@ func isOpenCodeBareBadRequest(response *http.Response) bool {
 	return true
 }
 
-func streamChatCompletion(ctx context.Context, client openai.Client, params openai.ChatCompletionNewParams, callbacks llmsvc.StreamCallbacks, opts ...option.RequestOption) (*llmsvc.StreamResult, bool, error) {
+func streamChatCompletion(ctx context.Context, client openai.Client, params openai.ChatCompletionNewParams, callbacks llmsvc.StreamCallbacks, native string, opts ...option.RequestOption) (*llmsvc.StreamResult, bool, error) {
 	stream := client.Chat.Completions.NewStreaming(ctx, params, opts...)
-	acc := openai.ChatCompletionAccumulator{}
+	activity := llmsvc.WebSearchActivity{Provider: native}
+	if activity.Provider == "" {
+		activity.Provider = "openai"
+	}
+	pendingTools := make(map[int64]*compatibleStreamTool)
+	var streamID string
 	defer stream.Close()
 	var textBuf, reasoningBuf strings.Builder
 	emitText := func(value string) error {
@@ -217,12 +241,12 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 	for stream.Next() {
 		chunkCount++
 		chunk := stream.Current()
-		// The SDK rejects chunks whose ID differs from the accumulated ID.
-		if acc.ID != "" && chunk.ID != acc.ID {
+		if streamID == "" {
+			streamID = chunk.ID
+		} else if chunk.ID != streamID {
 			idChanges++
-			chunk.ID = acc.ID
 		}
-		acc.AddChunk(chunk)
+		captureCompatibleSearch(&activity, json.RawMessage(chunk.RawJSON()), "", 0)
 		if usage := compatibleUsage(chunk.Usage); !usage.IsZero() {
 			tokenUsage = usage
 		}
@@ -236,7 +260,24 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 			}
 
 			delta := choice.Delta
-			if len(delta.ToolCalls) > 0 && callbacks.OnToolCallDelta != nil {
+			captureCompatibleSearch(&activity, json.RawMessage(choice.RawJSON()), "", 0)
+			captureCompatibleSearch(&activity, json.RawMessage(delta.RawJSON()), "", 0)
+			localDelta := false
+			for _, tool := range delta.ToolCalls {
+				index := max(tool.Index, 0)
+				pending := pendingTools[index]
+				if pending == nil {
+					pending = &compatibleStreamTool{}
+					pendingTools[index] = pending
+				}
+				pending.add(tool)
+				if pending.local() {
+					localDelta = true
+				} else {
+					captureCompatibleSearch(&activity, json.RawMessage(tool.RawJSON()), pending.id, 0)
+				}
+			}
+			if localDelta && callbacks.OnToolCallDelta != nil {
 				callbacks.OnToolCallDelta()
 			}
 			if reasoning := extractReasoningContent(delta); reasoning != "" {
@@ -257,66 +298,40 @@ func streamChatCompletion(ctx context.Context, client openai.Client, params open
 	if err := parser.feed("", true); err != nil {
 		return nil, sawStreamEvent, err
 	}
-	if !hasChoice || len(acc.Choices) == 0 {
+	if !hasChoice {
 		return nil, sawStreamEvent, fmt.Errorf("Model stream ended without a completion")
 	}
-	choice := acc.Choices[0]
+	calls, toolCallsComplete := finishCompatibleTools(pendingTools, &activity)
 	if finishReason == "" {
-		finishReason = strings.TrimSpace(string(choice.FinishReason))
-	}
-	if finishReason == "" {
-		toolCallsComplete := true
-		for _, tc := range choice.Message.ToolCalls {
-			args := strings.TrimSpace(tc.Function.Arguments)
-			if strings.TrimSpace(tc.Function.Name) == "" || (args != "" && !json.Valid([]byte(tc.Function.Arguments))) {
-				toolCallsComplete = false
-				break
-			}
-		}
 		hasUsage := !tokenUsage.IsZero()
 		usageConfirmsCompletion := hasUsage && (tokenUsage.OutputTokens > 0 || tokenUsage.TotalTokens > 0)
-		hasOutput := textBuf.Len() > 0 || reasoningBuf.Len() > 0 || len(choice.Message.ToolCalls) > 0
+		hasOutput := textBuf.Len() > 0 || reasoningBuf.Len() > 0 || len(calls) > 0
 		if !usageConfirmsCompletion || !hasOutput || !toolCallsComplete {
 			logging.Warn("openai_stream_incomplete", "model", params.Model, "chunks", chunkCount,
-				"text_bytes", textBuf.Len(), "reasoning_bytes", reasoningBuf.Len(), "tool_calls", len(choice.Message.ToolCalls),
+				"text_bytes", textBuf.Len(), "reasoning_bytes", reasoningBuf.Len(), "tool_calls", len(calls),
 				"has_usage", hasUsage, "id_changes", idChanges)
 			return nil, sawStreamEvent, fmt.Errorf("Model stream ended before completion")
 		}
 		finishReason = "stop"
-		if len(choice.Message.ToolCalls) > 0 {
+		if len(calls) > 0 {
 			finishReason = "tool_calls"
 		}
 		logging.Warn("openai_stream_inferred_finish", "model", params.Model, "chunks", chunkCount,
 			"inferred", finishReason, "output_tokens", tokenUsage.OutputTokens, "id_changes", idChanges)
 	}
-	if len(choice.Message.ToolCalls) > 0 {
-		var calls []llmsvc.ToolCallInfo
-		for _, tc := range choice.Message.ToolCalls {
-			args := tc.Function.Arguments
-			if strings.TrimSpace(args) == "" {
-				args = "{}"
-			}
-			calls = append(calls, llmsvc.ToolCallInfo{
-				ID:        tc.ID,
-				Name:      tc.Function.Name,
-				Arguments: args,
-			})
-		}
-		return &llmsvc.StreamResult{
-			FinishReason: finishReason,
-			Type:         llmsvc.StreamResultToolCalls,
-			TokenUsage:   nonZeroUsage(tokenUsage),
-			ToolCalls:    calls,
-			AssistantMessage: llmsvc.ChatMessage{
-				Role:             "assistant",
-				Content:          textBuf.String(),
-				ToolCalls:        calls,
-				ReasoningContent: reasoningBuf.String(),
-			},
-		}, sawStreamEvent, nil
+	result := &llmsvc.StreamResult{
+		FinishReason: finishReason, TokenUsage: nonZeroUsage(tokenUsage), ToolCalls: calls,
+		AssistantMessage: llmsvc.ChatMessage{
+			Role: "assistant", Content: textBuf.String(), ReasoningContent: reasoningBuf.String(), ToolCalls: calls,
+		},
 	}
-
-	return &llmsvc.StreamResult{Type: llmsvc.StreamResultText, FinishReason: finishReason, TokenUsage: nonZeroUsage(tokenUsage), AssistantMessage: llmsvc.ChatMessage{Role: "assistant", Content: textBuf.String(), ReasoningContent: reasoningBuf.String()}}, sawStreamEvent, nil
+	if len(calls) > 0 {
+		result.Type = llmsvc.StreamResultToolCalls
+	}
+	if err := activity.Attach(result, callbacks); err != nil {
+		return nil, sawStreamEvent, err
+	}
+	return result, sawStreamEvent, nil
 }
 
 func tokenUsageFromOpenAIChunkUsage(promptTokens, cachedTokens, completionTokens, totalTokens int64) llmsvc.TokenUsage {

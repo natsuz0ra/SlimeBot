@@ -26,7 +26,15 @@ export interface WebSearchResult {
 
 export interface WebSearchPayload {
   query: string
+  queries: string[]
+  answer: string
+  provider: string
+  native: boolean
   results: WebSearchResult[]
+}
+
+export interface WebCitation extends WebSearchResult {
+  domain: string
 }
 
 export interface ToolResultDisplay {
@@ -218,31 +226,91 @@ export function parseExecOutputPayload(raw: string): ExecOutputPayload | null {
 
 export function parseWebSearchPayload(raw: string): WebSearchPayload | null {
   const parsed = tryParseJSON(raw)
-  if (!isRecord(parsed)) return null
+  if (!isRecord(parsed)) return parseLegacyWebSearchPayload(raw)
+  if (!Array.isArray(parsed.results)) return null
 
-  const query = parsed.query
-  const results = parsed.results
-  if (typeof query !== 'string' || !Array.isArray(results)) return null
-
-  const normalizedResults: WebSearchResult[] = results
-    .map((item) => {
-      if (!isRecord(item)) return null
-      const title = item.title
-      const url = item.url
-      const content = typeof item.content === 'string'
-        ? item.content
-        : typeof item.snippet === 'string'
-          ? item.snippet
-          : ''
-      if (typeof title !== 'string' || typeof url !== 'string') return null
-      return { title, url, content }
-    })
-    .filter((item): item is WebSearchResult => item !== null)
-
+  const query = webSearchText(parsed.query)
+  const queries = Array.isArray(parsed.queries) ? parsed.queries.map(webSearchText) : []
+  const results = parsed.results.flatMap((item) => {
+    if (!isRecord(item)) return []
+    const url = parseCitationURL(item.url)
+    if (!url) return []
+    return [{
+      title: webSearchText(item.title),
+      url: url.href,
+      content: webSearchText(item.content) || webSearchText(item.snippet),
+    }]
+  })
   return {
     query,
-    results: normalizedResults,
+    queries: [...new Set([query, ...queries].filter(Boolean))],
+    answer: webSearchText(parsed.answer),
+    provider: webSearchText(parsed.provider),
+    native: parsed.native === true,
+    results,
   }
+}
+
+function webSearchText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function parseCitationURL(value: unknown): URL | undefined {
+  try {
+    const url = new URL(webSearchText(value))
+    if ((url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password) return url
+  } catch {
+    return undefined
+  }
+}
+
+function parseLegacyWebSearchPayload(raw: string): WebSearchPayload | null {
+  const heading = /(?:^|\r?\n)Sources:\r?\n/.exec(raw)
+  if (!heading) return null
+  const sourceText = raw.slice(heading.index + heading[0].length)
+  const results: WebSearchResult[] = []
+  for (const block of sourceText.split(/(?:^|\r?\n)\d+\. /).slice(1)) {
+    const url = parseCitationURL(/^ {3}URL: (.+)$/m.exec(block)?.[1])
+    if (!url) continue
+    results.push({
+      title: webSearchText(block.split(/\r?\n/, 1)[0]),
+      url: url.href,
+      content: webSearchText(/^ {3}Snippet: (.+)$/m.exec(block)?.[1]),
+    })
+  }
+  return {
+    query: '', queries: [], provider: '', native: false, results,
+    answer: raw.slice(0, heading.index).replace(/^Answer:\s*/, '').trim(),
+  }
+}
+
+export function collectWebCitations(tools: readonly ToolCallItem[]): WebCitation[] {
+  const sources = new Map<string, WebCitation>()
+  for (const tool of tools) {
+    if (tool.toolName !== 'web_search' || tool.status !== 'completed') continue
+    for (const result of parseWebSearchPayload(tool.output ?? '')?.results ?? []) {
+      const url = parseCitationURL(result.url)
+      if (!url) continue
+      url.hash = ''
+      const existing = sources.get(url.href)
+      if (existing) {
+        existing.title ||= result.title
+        existing.content ||= result.content
+      } else {
+        sources.set(url.href, { ...result, domain: url.hostname.replace(/^www\./i, '') })
+      }
+    }
+  }
+  return [...sources.values()]
+}
+
+export function webSearchBadgeKey(search: WebSearchPayload): string | undefined {
+  if (search.native) {
+    return ['deepseek', 'anthropic', 'google', 'qwen', 'openai'].includes(search.provider)
+      ? `webSearchNative_${search.provider}`
+      : 'webSearchNativeLabel'
+  }
+  if (['tavily', 'deepseek', 'zhipu', 'kimi'].includes(search.provider)) return `webSearchProvider_${search.provider}`
 }
 
 export function formatToolParams(params: Record<string, unknown>): Array<{ key: string; value: string }> {
@@ -650,6 +718,7 @@ export function buildToolCallSummary(toolCall: ToolCallSummaryInput): string {
 export function filterToolParamsForDetail(toolCall: ToolCallSummaryInput): Record<string, unknown> {
   if (toolCall.toolName === 'html_render' || toolCall.toolName === 'request_secret') return {}
   const hidden = new Set(getToolSummaryParamKeys(toolCall))
+  if (toolCall.toolName === 'web_search') hidden.add('native')
   const result: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(toolCall.params || {})) {
     if (!hidden.has(key)) result[key] = value

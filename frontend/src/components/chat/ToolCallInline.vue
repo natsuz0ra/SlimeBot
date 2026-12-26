@@ -8,7 +8,7 @@ import FileToolDisplay from '@/components/chat/FileToolDisplay.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import type { ToolCallItem } from '@/api/chat'
 import { buildSubagentTimeline } from '@/utils/subagentTimeline'
-import { buildLightweightToolDisplay, buildLightweightToolRows, buildToolResultDisplay, filterToolParamsForDetail, formatDisplayText, formatToolParams, parseAskQuestionsReadableAnswers } from '@/utils/toolDisplay'
+import { buildLightweightToolDisplay, buildLightweightToolRows, buildToolResultDisplay, filterToolParamsForDetail, formatDisplayText, formatToolParams, parseAskQuestionsReadableAnswers, webSearchBadgeKey } from '@/utils/toolDisplay'
 import { hasPendingNestedApproval, shouldAutoExpandToolCall } from '@/utils/toolApprovalExpansion'
 import { isFileTool } from '@/utils/fileToolDisplay'
 import { useToolCallDisplay } from '@/composables/chat/useToolCallDisplay'
@@ -77,6 +77,11 @@ const showResult = computed(() =>
 const resultDisplay = computed(() =>
   buildToolResultDisplay(props.item.toolName, props.item.command, props.item.output),
 )
+const searchBadge = computed(() => {
+  const search = resultDisplay.value.webSearch
+  const key = search && webSearchBadgeKey(search)
+  return key ? t(key) : ''
+})
 
 const errorDisplay = computed(() =>
   props.item.error ? formatDisplayText(props.item.error) : '',
@@ -166,7 +171,8 @@ function toggleSubagentTimeline() {
         <MdiIcon :path="toolIcon" :size="13" class="inline-tool-icon" />
 
         <span class="inline-tool-name">{{ toolLabel }}</span>
-        <span v-if="toolCommandLabel" class="inline-tool-command-name" v-tooltip.truncate="toolCommandLabel">{{ toolCommandLabel }}</span>
+        <span v-if="searchBadge" class="inline-search-badge" v-tooltip.truncate="searchBadge">{{ searchBadge }}</span>
+        <span v-else-if="toolCommandLabel" class="inline-tool-command-name" v-tooltip.truncate="toolCommandLabel">{{ toolCommandLabel }}</span>
         <span v-if="toolSummary && !isAskQuestions && !(expanded && toolReason)" class="inline-tool-summary" v-tooltip.truncate="toolSummary">{{ toolSummary }}</span>
 
         <span v-if="item.status === 'reviewing'" class="inline-tool-pending-label" role="status">
@@ -313,7 +319,7 @@ function toggleSubagentTimeline() {
               </div>
             </div>
           </template>
-          <template v-else-if="lightweightDisplay">
+          <template v-else-if="lightweightDisplay && !resultDisplay.webSearch && !item.error">
             <p class="inline-section-title">{{ t('toolCallResult') }}</p>
             <div class="inline-kv-grid">
               <div class="inline-kv-pill">{{ lightweightDisplay.label }}: {{ lightweightDisplay.target }}</div>
@@ -335,10 +341,12 @@ function toggleSubagentTimeline() {
                 <pre v-if="resultDisplay.exec.stderr.trim()" class="inline-exec-pre inline-exec-pre--stderr">{{ formatDisplayText(resultDisplay.exec.stderr) }}</pre>
               </template>
               <template v-else-if="resultDisplay.mode === 'web_search' && resultDisplay.webSearch">
-                <div class="inline-kv-grid">
-                  <div class="inline-kv-pill">query: {{ resultDisplay.webSearch.query }}</div>
-                  <div class="inline-kv-pill">results: {{ resultDisplay.webSearch.results.length }}</div>
+                <div v-if="resultDisplay.webSearch.queries.length" class="inline-kv-grid">
+                  <div v-for="query in resultDisplay.webSearch.queries" :key="query" class="inline-kv-pill inline-search-query">
+                    {{ query }}
+                  </div>
                 </div>
+                <p v-if="resultDisplay.webSearch.answer" class="inline-web-answer">{{ resultDisplay.webSearch.answer }}</p>
                 <div v-if="resultDisplay.webSearch.results.length > 0" class="inline-web-list">
                   <article
                     v-for="(result, idx) in resultDisplay.webSearch.results"
@@ -356,7 +364,7 @@ function toggleSubagentTimeline() {
                     <p v-if="result.content.trim()" class="inline-web-content">{{ result.content }}</p>
                   </article>
                 </div>
-                <div v-else class="inline-exec-empty">(No results)</div>
+                <div v-else-if="!resultDisplay.webSearch.answer" class="inline-exec-empty">{{ t('webSearchNoResults') }}</div>
               </template>
               <pre v-else class="inline-output-text">{{ resultDisplay.outputText }}</pre>
             </div>
@@ -390,6 +398,29 @@ function toggleSubagentTimeline() {
 </template>
 
 <style scoped>
+.inline-search-badge {
+  max-width: 45%;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--primary-alpha-08);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inline-search-query { overflow-wrap: anywhere; }
+
+.inline-web-answer {
+  margin: 6px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .inline-agent-link { margin: 0 8px 5px; padding: 2px 6px; color: var(--sb-brand); border-radius: 5px; font-size: 12px; }
 .inline-agent-link:hover { background: var(--bg-hover); }
 .inline-tool {

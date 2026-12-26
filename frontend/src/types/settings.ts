@@ -11,6 +11,22 @@ export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhi
 export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access'
 export type SettingsTabKey = 'basic' | 'shortcuts' | 'voice' | 'llm' | 'mcp' | 'acp' | 'computer' | 'skills' | 'agents' | 'archived' | 'memory' | 'privacy' | 'usage' | 'platform' | 'update' | 'about'
 export type MemoryTarget = 'memory' | 'user'
+export type WebSearchMode = 'auto' | 'tool_only' | 'off'
+export type WebSearchBackend = 'tavily' | 'deepseek' | 'zhipu' | 'kimi'
+export type WebSearchProvider = 'auto' | WebSearchBackend
+
+export interface WebSearchBackendStatus {
+  provider: WebSearchBackend
+  ready: boolean
+  usingModelKey: boolean
+  hasModelKey: boolean
+}
+
+export interface WebSearchStatus {
+  resolvedProvider: WebSearchBackend | ''
+  usingModelKey: boolean
+  availableProviders: WebSearchBackendStatus[]
+}
 
 export interface ProxyTestResult {
   success: boolean
@@ -30,6 +46,10 @@ export interface AppSettings {
   messagePlatformApprovalMode?: ApprovalMode
   scheduledTaskDefaultModel?: string
   webSearchKey?: string
+  webSearchApiKeys?: Partial<Record<WebSearchBackend, string>>
+  webSearchMode?: WebSearchMode
+  webSearchProvider?: WebSearchProvider
+  webSearchStatus?: WebSearchStatus
   proxyUrl?: string
   approvalMode?: ApprovalMode
   approvalAllowRules?: ApprovalAllowRule[]

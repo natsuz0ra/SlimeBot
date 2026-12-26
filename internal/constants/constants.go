@@ -19,6 +19,11 @@ const (
 	SettingMessagePlatformDefaultModel = "messagePlatformDefaultModel"
 	SettingScheduledTaskDefaultModel   = "scheduledTaskDefaultModel"
 	SettingWebSearchAPIKey             = "WEB_SEARCH_API_KEY"
+	SettingWebSearchDeepSeekAPIKey     = "WEB_SEARCH_DEEPSEEK_API_KEY"
+	SettingWebSearchZhipuAPIKey        = "WEB_SEARCH_ZHIPU_API_KEY"
+	SettingWebSearchKimiAPIKey         = "WEB_SEARCH_KIMI_API_KEY"
+	SettingWebSearchMode               = "WEB_SEARCH_MODE"
+	SettingWebSearchProvider           = "WEB_SEARCH_PROVIDER"
 	ToolCallStatusPending              = "pending"
 	ToolCallStatusReviewing            = "reviewing"
 	ToolCallStatusExecuting            = "executing"
@@ -59,6 +64,7 @@ const (
 	HTTPRequestTimeout             = 30 * time.Second
 	HTTPMaxResponseBytes           = 128 * 1024
 	WebSearchBaseURL               = "https://api.tavily.com"
+	WebSearchAPIKeyPlaceholder     = "YOUR_TAVILY_API_KEY"
 	WebSearchTimeout               = 20 * time.Second
 	WebSearchMaxResponseSize       = 256 * 1024
 	WebSearchMaxSources            = 5
@@ -70,8 +76,8 @@ const (
 	SettingApprovalAllowRules = "approvalAllowRules"
 	SettingKeyboardShortcuts  = "keyboardShortcuts"
 	ApprovalModeStandard      = "standard"
-	ApprovalModeAutoReview = "auto_review"
-	ApprovalModeAuto       = "auto"
+	ApprovalModeAutoReview    = "auto_review"
+	ApprovalModeAuto          = "auto"
 	// ApprovalModeScheduledAuto is internal-only: scheduled tasks run unattended.
 	ApprovalModeScheduledAuto = "scheduled_auto"
 

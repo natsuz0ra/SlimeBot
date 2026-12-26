@@ -72,6 +72,7 @@ type TurnToolRuntime struct {
 	PlatformOrigin          *domain.ScheduledTaskDeliveryOrigin
 	PlatformDeliveryTargets domain.PlatformDeliveryTargetLister
 	SubagentRunner          SubagentRunner
+	WebSearch               *domain.WebSearchCredential
 }
 
 func (r TurnToolRuntime) WithSubagentRunner(runner SubagentRunner) TurnToolRuntime {

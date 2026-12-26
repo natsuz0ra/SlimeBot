@@ -97,7 +97,7 @@ test('enables dictation and settings, with a cancellation control during transcr
   const settings = readFileSync(new URL('../src/components/settings/SettingsVoiceSection.vue', import.meta.url), 'utf8')
 
   assert.match(composer, /useVoiceInput\(\(\) => props.sessionId, insertVoiceTranscript,/)
-  assert.match(composer, /v-if="voiceInput\.state !== 'idle'"\s+type="button"\s+class="composer-voice-cancel/)
+  assert.match(composer, /v-if="voiceInput\.state !== 'idle'"[\s\S]*?class="composer-voice-cancel/)
   assert.match(composer, /<span class="composer-voice-transcribing" role="status">[\s\S]*?voiceTranscribing/)
   assert.match(composer, /aria-disabled="voiceInput\.blockedReason \? true : undefined"/)
   assert.match(composer, /voiceUnavailable \? mdiMicrophoneOff/)

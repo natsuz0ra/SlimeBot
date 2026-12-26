@@ -339,8 +339,10 @@ func runApprovalReview(
 		})
 		switch {
 		case errors.Is(err, context.DeadlineExceeded), errors.Is(reviewCtx.Err(), context.DeadlineExceeded):
+			logging.Warn("tool_approval_review_timeout", "tool", invocation.toolName, "command", invocation.command, "err", err)
 			result.Reason = "Automatic approval review timed out. Manual confirmation is required."
 		case err != nil:
+			logging.Warn("tool_approval_review_failed", "tool", invocation.toolName, "command", invocation.command, "err", err)
 			result.Reason = "Automatic approval review failed. Manual confirmation is required."
 		default:
 			result = normalizeApprovalReviewResult(got)

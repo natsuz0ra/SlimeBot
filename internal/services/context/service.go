@@ -492,12 +492,15 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		if time.Now().Before(r.cooldownUntil) && (!force || p.Reason == "idle") && tokens <= b.HardInput {
 			break
 		}
-		// Summary itself is bounded, independently of the main request.
+		// Summary requests run without an explicit wire output cap; fitSummary bounds the stored checkpoint.
 		summaryConfig := c
 		summaryConfig.Purpose = "compaction"
 		summaryConfig.ThinkingLevel = "off"
-		summaryConfig.SetOutputLimit(min(2048, max(128, b.Window/16)))
-		summaryBudget, err := RequestBudget(summaryConfig)
+		summaryConfig.ClearOutputLimit()
+		targetSummaryBudget := min(2048, max(128, b.Window/16))
+		summaryBudgetConfig := summaryConfig
+		summaryBudgetConfig.SetOutputLimit(targetSummaryBudget)
+		summaryBudget, err := RequestBudget(summaryBudgetConfig)
 		if err != nil {
 			return p, err
 		}
@@ -515,12 +518,11 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		oldTail := r.projectionTail(len(r.activeCheckpoints()) > 0, r.managedState(512))
 		tailGrowth := max(0, Estimate(tail, nil)-Estimate(oldTail, nil))
 		envelope := checkpointTokens("")
-		checkpointBudget := min(max(128+envelope, summaryConfig.MaxOutputTokens), before-minGain-tailGrowth)
+		checkpointBudget := min(max(128+envelope, targetSummaryBudget), before-minGain-tailGrowth)
 		outputBudget := checkpointBudget - envelope
 		if outputBudget < 128 {
 			break
 		}
-		summaryConfig.SetOutputLimit(outputBudget)
 		cp := domain.ContextCheckpoint{ID: uuid.NewString(), ScopeID: r.scope, RequestID: r.request, Status: "pending", HistoryRevision: r.snapshot.Head.HistoryRevision, ProjectionRevision: r.snapshot.Head.ProjectionRevision, BeforeTokens: before, Model: c.Provider + "/" + c.Model, Reason: p.Reason}
 		parents := []string{}
 		for _, it := range selected {
@@ -852,12 +854,8 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 		}
 	}
 	var output strings.Builder
-	baseByteLimit := c.MaxOutputTokens * 16
+	activeLimit := max(checkpointBudget*16, 64*1024)
 	streamOnce := func(reqConfig llm.ModelRuntimeConfig, reqMessages []llm.ChatMessage) (*llm.StreamResult, error) {
-		activeLimit := baseByteLimit
-		if reqConfig.UnboundedOutput {
-			activeLimit = max(baseByteLimit, 64*1024)
-		}
 		backoffs := [...]time.Duration{600 * time.Millisecond, 1500 * time.Millisecond}
 		for attempt := 0; ; attempt++ {
 			output.Reset()
@@ -890,7 +888,7 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 	for _, id := range ids {
 		allowed[id] = true
 	}
-	validateResult := func(res *llm.StreamResult, text string, unbounded bool) (Summary, error) {
+	validateResult := func(res *llm.StreamResult, text string) (Summary, error) {
 		if res == nil || res.Type != llm.StreamResultText || len(res.ToolCalls) > 0 {
 			return Summary{}, reject("摘要未完整结束")
 		}
@@ -900,10 +898,6 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 		}
 		if !isCompleteSummaryFinishReason(res.FinishReason) {
 			return Summary{}, reject("摘要未完整结束")
-		}
-		activeLimit := baseByteLimit
-		if unbounded {
-			activeLimit = max(baseByteLimit, 64*1024)
 		}
 		if len(text) > activeLimit {
 			return Summary{}, &summarySizeError{reason: "摘要输出超过上限"}
@@ -934,16 +928,14 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 	}
 
 	req := c
-	if r.service.needsUnboundedSummary(r.routeHash) {
-		req.MaxOutputTokens = 0
-		req.UnboundedOutput = true
-	}
+	req.ClearOutputLimit()
+	compactPrompt := r.service.needsUnboundedSummary(r.routeHash)
 	var result *llm.StreamResult
 	var summary Summary
 	retried := false
 	for {
 		input := messages
-		if req.UnboundedOutput {
+		if compactPrompt {
 			input = compactMessages()
 		}
 		result, err = streamOnce(req, input)
@@ -955,7 +947,7 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 			if text == "" && result != nil {
 				text = strings.TrimSpace(result.AssistantMessage.Content)
 			}
-			summary, err = validateResult(result, text, req.UnboundedOutput)
+			summary, err = validateResult(result, text)
 		}
 		if err == nil {
 			break
@@ -965,11 +957,10 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 		if strings.Contains(msg, "spent on reasoning") || (strings.Contains(msg, "empty reply") && strings.Contains(msg, "length")) {
 			err = &summarySizeError{reason: "摘要达到输出上限后截断"}
 		}
-		if req.UnboundedOutput || !errors.As(err, &sizeErr) {
+		if compactPrompt || !errors.As(err, &sizeErr) {
 			return "", "", err
 		}
-		req.MaxOutputTokens = 0
-		req.UnboundedOutput = true
+		compactPrompt = true
 		retried = true
 	}
 	usage := ""

@@ -66,7 +66,7 @@ func (a *AgentService) reviewToolApproval(
 		}
 	}
 	reviewModel.Purpose = "approval_review"
-	reviewModel.SetOutputLimit(256)
+	reviewModel.ClearOutputLimit()
 	budget, err := contextsvc.RequestBudget(reviewModel)
 	if err != nil {
 		return nil, err

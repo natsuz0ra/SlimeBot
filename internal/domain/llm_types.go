@@ -31,12 +31,42 @@ type ModelRuntimeConfig struct {
 	// The zero value keeps images inline, so configs without an explicit choice still send them.
 	VisionDisabled bool
 	Purpose        string
+	WebSearchMode  string
+}
+
+type WebSearchCitation struct {
+	Title   string `json:"title,omitempty"`
+	URL     string `json:"url"`
+	Snippet string `json:"snippet,omitempty"`
+	Source  string `json:"source,omitempty"`
+}
+
+type NativeWebSearchEvent struct {
+	ID       string              `json:"id,omitempty"`
+	Provider string              `json:"provider"`
+	Queries  []string            `json:"queries,omitempty"`
+	Results  []WebSearchCitation `json:"results,omitempty"`
+}
+
+// WebSearchCredential is runtime-only authentication for the local search tool.
+type WebSearchCredential struct {
+	Provider      string
+	APIKey        string `json:"-"`
+	Endpoint      string
+	UsingModelKey bool
 }
 
 // SetOutputLimit replaces any default reserve inherited from a parent request.
 func (c *ModelRuntimeConfig) SetOutputLimit(tokens int) {
 	c.MaxOutputTokens = tokens
 	c.UnboundedOutput = false
+}
+
+// ClearOutputLimit removes any explicit output token cap so provider adapters
+// omit wire output limits (or use the native model default when required).
+func (c *ModelRuntimeConfig) ClearOutputLimit() {
+	c.MaxOutputTokens = 0
+	c.UnboundedOutput = true
 }
 
 // ThinkingCapability describes the reasoning controls available for a saved model.

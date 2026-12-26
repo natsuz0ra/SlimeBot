@@ -637,3 +637,47 @@ func TestReviewFailuresRequireConfirmation(t *testing.T) {
 		t.Fatal("unexpected empty explanation")
 	}
 }
+
+type approvalReviewTestProvider func(context.Context, llmsvc.ModelRuntimeConfig, []llmsvc.ChatMessage, []llmsvc.ToolDef, llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error)
+
+func (f approvalReviewTestProvider) StreamChatWithTools(ctx context.Context, cfg llmsvc.ModelRuntimeConfig, msgs []llmsvc.ChatMessage, defs []llmsvc.ToolDef, cb llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error) {
+	return f(ctx, cfg, msgs, defs, cb)
+}
+
+func TestReviewToolApprovalClearsOutputLimit(t *testing.T) {
+	var captured llmsvc.ModelRuntimeConfig
+	provider := approvalReviewTestProvider(func(_ context.Context, cfg llmsvc.ModelRuntimeConfig, _ []llmsvc.ChatMessage, _ []llmsvc.ToolDef, cb llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error) {
+		captured = cfg
+		reply := `{"decision":"approve","risk":"low","reason":"ok"}`
+		if cb.OnChunk != nil {
+			_ = cb.OnChunk(reply)
+		}
+		return &llmsvc.StreamResult{
+			Type:             llmsvc.StreamResultText,
+			AssistantMessage: llmsvc.ChatMessage{Role: "assistant", Content: reply},
+		}, nil
+	})
+	agent := NewAgentService(llmsvc.NewFactory(provider), nil, nil)
+	parentCfg := llmsvc.ModelRuntimeConfig{
+		Provider:        llmsvc.ProviderOpenAI,
+		Model:           "gpt-5",
+		ContextSize:     32768,
+		MaxOutputTokens: 256,
+		UnboundedOutput: false,
+	}
+	res, err := agent.reviewToolApproval(t.Context(), parentCfg, nil, ApprovalReviewRequest{
+		ToolCallID: "call-1",
+		ToolName:   "exec",
+		Command:    "run",
+		Params:     map[string]any{"command": "echo hi"},
+	})
+	if err != nil {
+		t.Fatalf("reviewToolApproval returned error: %v", err)
+	}
+	if res == nil || res.Decision != ApprovalReviewDecisionApprove {
+		t.Fatalf("unexpected review result: %+v", res)
+	}
+	if !captured.UnboundedOutput || captured.MaxOutputTokens != 0 {
+		t.Fatalf("expected unbounded output for approval review, got UnboundedOutput=%v MaxOutputTokens=%d", captured.UnboundedOutput, captured.MaxOutputTokens)
+	}
+}

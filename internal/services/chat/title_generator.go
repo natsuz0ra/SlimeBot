@@ -115,7 +115,7 @@ func (g *titleGenerator) generate(ctx context.Context, modelConfig llmsvc.ModelR
 	var buf strings.Builder
 	cfg := modelConfig
 	cfg.ThinkingLevel = "" // no thinking for title generation
-	cfg.SetOutputLimit(256)
+	cfg.ClearOutputLimit()
 	cfg.Purpose = "title"
 	budget, budgetErr := contextsvc.RequestBudget(cfg)
 	if budgetErr != nil {

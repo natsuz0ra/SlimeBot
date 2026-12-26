@@ -33,15 +33,12 @@ func (p *summaryProvider) StreamChatWithTools(ctx context.Context, c llm.ModelRu
 	p.calls++
 	p.requests = append(p.requests, msgs)
 	p.configs = append(p.configs, c)
-	retry := p.calls > 1 && (p.finish == "length" || len(p.bad) > 64*1024)
-	if len(tools) > 0 || c.Purpose != "compaction" || c.ThinkingLevel != "off" || c.UnboundedOutput != retry || (c.MaxOutputTokens > 0) == retry {
-		panic("unbounded summary request")
+	if len(tools) > 0 || c.Purpose != "compaction" || c.ThinkingLevel != "off" || !c.UnboundedOutput || c.MaxOutputTokens != 0 {
+		panic("unexpected summary request config")
 	}
-	if !c.UnboundedOutput {
-		b, _ := RequestBudget(c)
-		if Estimate(msgs, tools) > b.HardInput {
-			panic("summary input overflow")
-		}
+	b, _ := RequestBudget(c)
+	if Estimate(msgs, tools) > b.HardInput {
+		panic("summary input overflow")
 	}
 	if p.hook != nil {
 		p.hook()
@@ -239,8 +236,8 @@ func TestOversizedStructuredSummaryFitsCheckpointBudget(t *testing.T) {
 	if err != nil || !p.Compacted || p.InputTokens > p.Budget.HardInput || provider.calls != 1 {
 		t.Fatalf("compaction=%v calls=%d err=%v", p.Compacted, provider.calls, err)
 	}
-	if got := provider.configs[0].MaxOutputTokens; got+checkpointTokens("") != budget {
-		t.Fatalf("output budget %d does not reserve checkpoint framing", got)
+	if !provider.configs[0].UnboundedOutput || provider.configs[0].MaxOutputTokens != 0 {
+		t.Fatalf("expected unbounded summary request, got %+v", provider.configs[0])
 	}
 	snapshot, err := repo.GetContextSnapshot(ctx, run.scope)
 	if err != nil || len(snapshot.Checkpoints) != 1 {

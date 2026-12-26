@@ -114,61 +114,78 @@ function backToProviders() {
         </div>
 
         <div class="llm-model-list">
-          <div class="llm-model-list-heading px-4 py-2">{{ t('availableModels') }} <span>{{ modelsFor(selectedProvider.id).length }}</span></div>
-          <div v-for="model in modelsFor(selectedProvider.id)" :key="model.id" class="llm-model-row flex items-center gap-3 px-4 py-2.5">
-            <div class="llm-model-dot flex-shrink-0" />
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-2">
-                <span class="settings-item-name truncate">{{ model.name }}</span>
-                <span v-if="model.thinking?.supported && model.thinking.mode !== 'unknown'" class="llm-protocol-badge">{{ t('thinkingBadge') }}</span>
+          <template v-if="modelsFor(selectedProvider.id).length > 0">
+            <div class="llm-model-list-heading px-4 py-2">{{ t('availableModels') }} <span>{{ modelsFor(selectedProvider.id).length }}</span></div>
+            <div v-for="model in modelsFor(selectedProvider.id)" :key="model.id" class="llm-model-row flex items-center gap-3 px-4 py-2.5">
+              <div class="llm-model-dot flex-shrink-0" />
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="settings-item-name truncate">{{ model.name }}</span>
+                  <span v-if="model.thinking?.supported && model.thinking.mode !== 'unknown'" class="llm-protocol-badge">{{ t('thinkingBadge') }}</span>
+                </div>
+                <div class="settings-item-sub truncate mt-0.5">{{ model.model }} · {{ t('contextSize') }} {{ formatContextSize(model.contextSize) }} <span class="llm-context-source">{{ t(model.contextSizeSource === 'detected' ? 'contextSizeDetected' : model.contextSizeSource === 'fallback' ? 'contextSizeEstimated' : 'contextSizeCustom') }}</span></div>
               </div>
-              <div class="settings-item-sub truncate mt-0.5">{{ model.model }} · {{ t('contextSize') }} {{ formatContextSize(model.contextSize) }} <span class="llm-context-source">{{ t(model.contextSizeSource === 'detected' ? 'contextSizeDetected' : model.contextSizeSource === 'fallback' ? 'contextSizeEstimated' : 'contextSizeCustom') }}</span></div>
+              <button type="button" class="llm-icon-button" v-tooltip="t('editModel')" :aria-label="t('editModel')" @click="emit('editModel', model)"><Pencil :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
+              <button type="button" class="llm-icon-button llm-danger-button" v-tooltip="t('delete')" :aria-label="t('delete')" @click="emit('deleteModel', model.id)"><Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
             </div>
-            <button type="button" class="llm-icon-button" v-tooltip="t('editModel')" :aria-label="t('editModel')" @click="emit('editModel', model)"><Pencil :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-            <button type="button" class="llm-icon-button llm-danger-button" v-tooltip="t('delete')" :aria-label="t('delete')" @click="emit('deleteModel', model.id)"><Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" /></button>
-          </div>
-          <p v-if="modelsFor(selectedProvider.id).length === 0" class="llm-no-models px-4 py-5">{{ t('noModelsInProvider') }}</p>
-        </div>
-
-        <div class="llm-card-actions flex flex-wrap gap-2 px-4 py-3">
-          <button type="button" class="llm-secondary-button" :disabled="discovering && discoveryProviderId === selectedProvider.id" @click="emit('discover', selectedProvider.id)">
-            <LoadingSpinner v-if="discovering && discoveryProviderId === selectedProvider.id" size-class="w-3.5 h-3.5" />
-            <RefreshCw v-else :size="15" :stroke-width="1.75" aria-hidden="true" />{{ t('discoverModels') }}
-          </button>
-          <button type="button" class="llm-secondary-button" @click="emit('addModel', selectedProvider.id)"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" />{{ t('addModelManually') }}</button>
-        </div>
-
-        <div v-if="discoveryProviderId === selectedProvider.id" class="llm-discovery px-4 py-4">
-          <div class="flex items-center justify-between gap-2 mb-3">
-            <div>
-              <p class="settings-item-name">{{ t('discoveredModels') }}</p>
-              <p class="llm-description mt-0.5">{{ t('discoveredModelsHint') }}</p>
+            <div class="llm-card-actions flex flex-wrap gap-2 px-4 py-3">
+              <button type="button" class="llm-secondary-button" :disabled="discovering && discoveryProviderId === selectedProvider.id" @click="emit('discover', selectedProvider.id)">
+                <LoadingSpinner v-if="discovering && discoveryProviderId === selectedProvider.id" size-class="w-3.5 h-3.5" />
+                <RefreshCw v-else :size="15" :stroke-width="1.75" aria-hidden="true" />{{ t('discoverModels') }}
+              </button>
+              <button type="button" class="llm-secondary-button" @click="emit('addModel', selectedProvider.id)"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" />{{ t('addModelManually') }}</button>
             </div>
-            <button type="button" class="llm-icon-button" v-tooltip="t('close')" :aria-label="t('close')" @click="emit('closeDiscovery')"><X :size="17" :stroke-width="1.75" aria-hidden="true" /></button>
-          </div>
-          <div v-if="!discovering" class="llm-discovery-search">
-            <Search :size="17" :stroke-width="1.75" aria-hidden="true" />
-            <input :value="discoveryQuery" type="search" :placeholder="t('searchModels')" :aria-label="t('searchModels')" @input="emit('updateQuery', ($event.target as HTMLInputElement).value)" />
-          </div>
-          <div v-if="discovering" class="llm-discovery-status"><LoadingSpinner size-class="w-4 h-4" />{{ t('discoveringModels') }}</div>
-          <template v-else>
-            <div class="llm-discovery-toolbar flex items-center justify-between gap-2 py-2">
-              <span>{{ t('modelsFound', { count: discoveredModels.length }) }}</span>
-              <button v-if="availableDiscovered(selectedProvider.id).length > 0" type="button" class="llm-link-button" @click="emit('toggleAll', availableDiscovered(selectedProvider.id).map(model => model.id))">{{ t('selectVisibleModels') }}</button>
-            </div>
-            <div class="llm-discovery-list">
-              <label v-for="model in visibleDiscovered.slice(0, 100)" :key="model.id" class="llm-discovery-row flex items-center gap-2.5">
-                <input type="checkbox" :checked="selectedModelIds.includes(model.id) || modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" :disabled="modelIdsByProvider.get(selectedProvider.id)?.has(model.id) || discoverySaving" @change="emit('toggleModel', model.id)" />
-                <span class="flex-1 min-w-0"><strong class="truncate block">{{ model.name }}</strong><small class="truncate block">{{ model.id }}</small></span>
-                <span v-if="model.contextSize && !modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" class="llm-discovery-context" v-tooltip="model.contextSize.toLocaleString()">{{ formatContextSize(model.contextSize) }}</span>
-                <span v-if="modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" class="llm-added-label">{{ t('alreadyAdded') }}</span>
-              </label>
-              <p v-if="visibleDiscovered.length === 0" class="llm-no-models px-3 py-4">{{ t('noDiscoveredModels') }}</p>
-            </div>
-            <p v-if="visibleDiscovered.length > 100" class="llm-description mt-2">{{ t('searchMoreModels') }}</p>
-            <div class="flex justify-end mt-3"><button type="button" class="btn-primary action-btn llm-main-action px-3 py-2 rounded-lg cursor-pointer settings-action-text" :disabled="selectedModelIds.length === 0 || discoverySaving" @click="emit('addSelected')">{{ t('addSelectedModels', { count: selectedModelIds.length }) }}</button></div>
           </template>
+
+          <div v-else class="llm-models-empty">
+            <p class="llm-models-empty-text">{{ t('noModelsInProvider') }}</p>
+            <div class="llm-models-empty-actions">
+              <button type="button" class="llm-secondary-button llm-secondary-button--primary" :disabled="discovering && discoveryProviderId === selectedProvider.id" @click="emit('discover', selectedProvider.id)">
+                <LoadingSpinner v-if="discovering && discoveryProviderId === selectedProvider.id" size-class="w-3.5 h-3.5" />
+                <RefreshCw v-else :size="14" :stroke-width="1.8" aria-hidden="true" />{{ t('discoverModels') }}
+              </button>
+              <button type="button" class="llm-secondary-button" @click="emit('addModel', selectedProvider.id)"><Plus :size="14" :stroke-width="1.8" aria-hidden="true" />{{ t('addModelManually') }}</button>
+            </div>
+          </div>
         </div>
+
+        <Transition name="sb-collapse">
+          <div v-if="discoveryProviderId === selectedProvider.id" class="sb-collapse-shell">
+            <div class="sb-collapse-inner">
+              <div class="llm-discovery px-4 py-4">
+                <div class="flex items-center justify-between gap-2 mb-3">
+                  <div>
+                    <p class="settings-item-name">{{ t('discoveredModels') }}</p>
+                    <p class="llm-description mt-0.5">{{ t('discoveredModelsHint') }}</p>
+                  </div>
+                  <button type="button" class="llm-icon-button" v-tooltip="t('close')" :aria-label="t('close')" @click="emit('closeDiscovery')"><X :size="17" :stroke-width="1.75" aria-hidden="true" /></button>
+                </div>
+                <div v-if="!discovering" class="llm-discovery-search">
+                  <Search :size="17" :stroke-width="1.75" aria-hidden="true" />
+                  <input :value="discoveryQuery" type="search" :placeholder="t('searchModels')" :aria-label="t('searchModels')" @input="emit('updateQuery', ($event.target as HTMLInputElement).value)" />
+                </div>
+                <div v-if="discovering" class="llm-discovery-status"><LoadingSpinner size-class="w-4 h-4" />{{ t('discoveringModels') }}</div>
+                <template v-else>
+                  <div class="llm-discovery-toolbar flex items-center justify-between gap-2 py-2">
+                    <span>{{ t('modelsFound', { count: discoveredModels.length }) }}</span>
+                    <button v-if="availableDiscovered(selectedProvider.id).length > 0" type="button" class="llm-link-button" @click="emit('toggleAll', availableDiscovered(selectedProvider.id).map(model => model.id))">{{ t('selectVisibleModels') }}</button>
+                  </div>
+                  <div class="llm-discovery-list">
+                    <label v-for="model in visibleDiscovered.slice(0, 100)" :key="model.id" class="llm-discovery-row flex items-center gap-2.5">
+                      <input type="checkbox" :checked="selectedModelIds.includes(model.id) || modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" :disabled="modelIdsByProvider.get(selectedProvider.id)?.has(model.id) || discoverySaving" @change="emit('toggleModel', model.id)" />
+                      <span class="flex-1 min-w-0"><strong class="truncate block">{{ model.name }}</strong><small class="truncate block">{{ model.id }}</small></span>
+                      <span v-if="model.contextSize && !modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" class="llm-discovery-context" v-tooltip="model.contextSize.toLocaleString()">{{ formatContextSize(model.contextSize) }}</span>
+                      <span v-if="modelIdsByProvider.get(selectedProvider.id)?.has(model.id)" class="llm-added-label">{{ t('alreadyAdded') }}</span>
+                    </label>
+                    <p v-if="visibleDiscovered.length === 0" class="llm-no-models px-3 py-4">{{ t('noDiscoveredModels') }}</p>
+                  </div>
+                  <p v-if="visibleDiscovered.length > 100" class="llm-description mt-2">{{ t('searchMoreModels') }}</p>
+                  <div class="flex justify-end mt-3"><button type="button" class="btn-primary action-btn llm-main-action px-3 py-2 rounded-lg cursor-pointer settings-action-text" :disabled="selectedModelIds.length === 0 || discoverySaving" @click="emit('addSelected')">{{ t('addSelectedModels', { count: selectedModelIds.length }) }}</button></div>
+                </template>
+              </div>
+            </div>
+          </div>
+        </Transition>
       </section>
     </template>
   </div>
@@ -202,9 +219,23 @@ function backToProviders() {
 .llm-model-row .settings-item-sub { color: var(--text-secondary); }
 .llm-model-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sb-brand); }
 .llm-no-models { color: var(--text-secondary); font-size: 12px; }
+.llm-models-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 26px 16px;
+  background: var(--bg-subtle);
+  text-align: center;
+}
+.llm-models-empty-text { margin: 0; color: var(--text-secondary); font-size: 12.5px; }
+.llm-models-empty-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
 .llm-card-actions { border-top: 1px solid var(--card-border); }
-.llm-secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 2px 10px 0; border: 1px solid var(--input-border); border-radius: 8px; color: var(--text-secondary); background: var(--input-bg); font-size: 12px; line-height: 1.25; cursor: pointer; transition: border-color .15s, color .15s; }
+.llm-secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 2px 10px 0; border: 1px solid var(--input-border); border-radius: 8px; color: var(--text-secondary); background: var(--input-bg); font-size: 12px; line-height: 1.25; cursor: pointer; transition: border-color .15s, color .15s, background-color .15s; }
 .llm-secondary-button:hover { border-color: var(--sb-brand); color: var(--sb-brand); }
+.llm-secondary-button--primary { border-color: var(--primary-alpha-30, var(--sb-brand)); background: var(--primary-alpha-08); color: var(--sb-brand); font-weight: 500; }
+.llm-secondary-button--primary:hover { background: var(--primary-alpha-14, var(--primary-alpha-10)); border-color: var(--sb-brand); color: var(--sb-brand); }
 .llm-secondary-button:disabled { opacity: .5; cursor: default; }
 .llm-discovery { border-top: 1px solid var(--card-border); background: var(--input-bg); }
 .llm-discovery-search { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border: 1px solid var(--input-border); border-radius: 9px; color: var(--text-muted); background: var(--card-bg); }

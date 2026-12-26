@@ -96,7 +96,7 @@ function backToProviders() {
     </template>
 
     <template v-else>
-      <button type="button" class="llm-back-button mb-3" @click="backToProviders"><ChevronLeft :size="16" :stroke-width="1.75" aria-hidden="true" />{{ t('modelProviders') }}</button>
+      <button type="button" class="llm-back-button mb-2" @click="backToProviders"><ChevronLeft :size="15" :stroke-width="1.85" aria-hidden="true" />{{ t('modelProviders') }}</button>
       <section class="settings-card llm-provider-card rounded-xl overflow-hidden">
         <div class="llm-provider-header flex items-start gap-3 px-4 py-4">
           <div class="settings-icon-tile size-[38px]"><ProviderIcon :icon="selectedProvider.icon" :protocol="selectedProvider.protocol" :size="20" /></div>
@@ -200,7 +200,7 @@ function backToProviders() {
 .llm-provider-count { flex-shrink: 0; color: var(--text-secondary); font-size: 11px; }
 .llm-entry-chevron { color: var(--text-muted); transition: color .18s, transform .18s; }
 .llm-provider-entry:hover .llm-entry-chevron { color: var(--sb-brand); transform: translateX(2px); }
-.llm-back-button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border-radius: 7px; color: var(--text-secondary); font-size: 12px; cursor: pointer; transition: color .18s, background .18s; }
+.llm-back-button { display: inline-flex; align-items: center; gap: 3px; margin-left: -6px; padding: 3px 8px 3px 4px; border-radius: 7px; color: var(--text-secondary); font-size: 12px; line-height: 1.2; cursor: pointer; transition: color .18s, background .18s; }
 .llm-back-button:hover { color: var(--sb-brand); background: var(--primary-alpha-08); }
 .llm-provider-name { font-size: 15px; font-weight: 600; }
 .llm-provider-url { color: var(--text-secondary); }

@@ -54,32 +54,38 @@ onUnmounted(() => request?.abort())
     <button type="button" class="run-timeline-toggle" :aria-expanded="expanded" @click="toggle">
       <Terminal :size="16" :stroke-width="1.75" aria-hidden="true" /><span>{{ t('scheduleExecutionTimeline') }}</span><ChevronDown :size="16" :stroke-width="1.75" :class="{ rotated: expanded }" aria-hidden="true" />
     </button>
-    <div v-if="expanded" class="run-timeline-body">
-      <div v-if="failed" class="run-timeline-error" role="alert"><span>{{ t('scheduleTimelineFailed') }}</span><button type="button" @click="load()">{{ t('scheduleRetry') }}</button></div>
-      <button v-if="history?.hasMore" type="button" class="run-timeline-more" :disabled="loading" @click="load(true)">{{ t('scheduleEarlierSteps') }}</button>
-      <article v-for="message in history?.messages ?? []" :key="message.id" class="run-step">
-        <h4>{{ t(message.role === 'user' ? 'scheduleExecutionInput' : 'scheduleExecutionResponse') }}</h4>
-        <div v-if="message.role === 'assistant'" class="run-step-tools">
-          <details v-for="thought in history?.thinkingByAssistantMessageId?.[message.id] ?? []" :key="thought.thinkingId" class="run-step-detail">
-            <summary>{{ t('scheduleThinking') }}</summary><div class="bubble-markdown" v-html="renderMarkdown(thought.content)" />
-          </details>
-          <details v-for="tool in history?.toolCallsByAssistantMessageId?.[message.id] ?? []" :key="tool.toolCallId" class="run-step-detail">
-            <summary><span>{{ tool.toolName }} · {{ tool.command }}</span><span :class="{ 'run-tool-error': tool.status === 'error' }">{{ t(`toolCall${tool.status.charAt(0).toUpperCase()}${tool.status.slice(1)}`) }}</span></summary>
-            <h5>{{ t('scheduleToolInput') }}</h5><pre>{{ JSON.stringify(tool.params, null, 2) }}</pre>
-            <template v-if="tool.output || tool.error"><h5>{{ t('scheduleToolOutput') }}</h5><pre>{{ tool.error || tool.output }}</pre></template>
-          </details>
+    <Transition name="sb-collapse">
+      <div v-if="expanded" class="sb-collapse-shell">
+        <div class="sb-collapse-inner">
+          <div class="run-timeline-body">
+            <div v-if="failed" class="run-timeline-error" role="alert"><span>{{ t('scheduleTimelineFailed') }}</span><button type="button" @click="load()">{{ t('scheduleRetry') }}</button></div>
+            <button v-if="history?.hasMore" type="button" class="run-timeline-more" :disabled="loading" @click="load(true)">{{ t('scheduleEarlierSteps') }}</button>
+            <article v-for="message in history?.messages ?? []" :key="message.id" class="run-step">
+              <h4>{{ t(message.role === 'user' ? 'scheduleExecutionInput' : 'scheduleExecutionResponse') }}</h4>
+              <div v-if="message.role === 'assistant'" class="run-step-tools">
+                <details v-for="thought in history?.thinkingByAssistantMessageId?.[message.id] ?? []" :key="thought.thinkingId" class="run-step-detail">
+                  <summary>{{ t('scheduleThinking') }}</summary><div class="bubble-markdown" v-html="renderMarkdown(thought.content)" />
+                </details>
+                <details v-for="tool in history?.toolCallsByAssistantMessageId?.[message.id] ?? []" :key="tool.toolCallId" class="run-step-detail">
+                  <summary><span>{{ tool.toolName }} · {{ tool.command }}</span><span :class="{ 'run-tool-error': tool.status === 'error' }">{{ t(`toolCall${tool.status.charAt(0).toUpperCase()}${tool.status.slice(1)}`) }}</span></summary>
+                  <h5>{{ t('scheduleToolInput') }}</h5><pre>{{ JSON.stringify(tool.params, null, 2) }}</pre>
+                  <template v-if="tool.output || tool.error"><h5>{{ t('scheduleToolOutput') }}</h5><pre>{{ tool.error || tool.output }}</pre></template>
+                </details>
+              </div>
+              <div
+                v-if="message.content"
+                class="bubble-markdown"
+                v-html="renderMarkdown(message.content, { sessionId: message.sessionId })"
+                @click="handleMarkdownClick"
+                @error.capture="handleMarkdownError"
+              />
+            </article>
+            <div v-if="loading" class="run-timeline-loading" role="status"><LoadingSpinner size-class="w-4 h-4" />{{ t('scheduleLoading') }}</div>
+            <p v-else-if="history && !history.messages.length">{{ t(runStatus === 'running' ? 'scheduleRunningHint' : 'scheduleNoSteps') }}</p>
+          </div>
         </div>
-        <div
-          v-if="message.content"
-          class="bubble-markdown"
-          v-html="renderMarkdown(message.content, { sessionId: message.sessionId })"
-          @click="handleMarkdownClick"
-          @error.capture="handleMarkdownError"
-        />
-      </article>
-      <div v-if="loading" class="run-timeline-loading" role="status"><LoadingSpinner size-class="w-4 h-4" />{{ t('scheduleLoading') }}</div>
-      <p v-else-if="history && !history.messages.length">{{ t(runStatus === 'running' ? 'scheduleRunningHint' : 'scheduleNoSteps') }}</p>
-    </div>
+      </div>
+    </Transition>
   </section>
 </template>
 
@@ -87,6 +93,7 @@ onUnmounted(() => request?.abort())
 .run-timeline { margin-top: 24px; border-top: 1px solid var(--card-border); padding-top: 15px; color: var(--text-secondary); }
 .run-timeline-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 0; text-align: left; cursor: pointer; font-size: 12px; font-weight: 550; }
 .run-timeline-toggle > span { flex: 1; }
+.run-timeline-toggle svg:last-child { transition: transform 150ms ease; }
 .rotated { transform: rotate(180deg); }
 .run-timeline-body { font-size: 12px; line-height: 1.8; padding-top: 12px; }
 .run-step { border-left: 2px solid var(--primary-alpha-20); padding: 0 0 16px 14px; margin: 10px 0 15px; min-width: 0; }

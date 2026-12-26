@@ -118,40 +118,52 @@ function schemaText(tool: MCPToolItem) {
           </div>
         </div>
 
-        <div v-if="expandedMcpToolsId === item.id" class="mcp-tools-panel mx-4 mb-3 pt-3">
-          <div v-if="!item.isEnabled" class="mcp-tools-state">{{ t('mcpToolsDisabled') }}</div>
-          <div v-else-if="mcpToolLoading[item.id]" class="mcp-tools-state flex items-center gap-2">
-            <LoadingSpinner size-class="w-3.5 h-3.5" />
-            {{ t('mcpToolsChecking') }}
-          </div>
-          <template v-else-if="item.runtimeStatus?.status !== 'error' && mcpToolResponses[item.id]?.status === 'loaded'">
-            <div class="flex items-center justify-between gap-3 mb-2">
-              <div class="mcp-tools-title">{{ t('mcpToolsSupported') }}</div>
-              <input
-                class="mcp-tools-search"
-                :value="mcpToolQueries[item.id] || ''"
-                :placeholder="t('mcpToolsSearch')"
-                @input="setMcpToolsQuery(item.id, readInput($event))"
-              >
-            </div>
-            <div v-if="visibleMcpTools(item.id).length === 0" class="mcp-tools-state">{{ t('mcpToolsNoMatch') }}</div>
-            <div v-else class="mcp-tools-list">
-              <div v-for="tool in visibleMcpTools(item.id)" :key="tool.name" class="mcp-tool-row">
-                <div class="min-w-0">
-                  <div class="mcp-tool-name">{{ tool.name }}</div>
-                  <div class="mcp-tool-desc">{{ tool.description || '-' }}</div>
-                  <div class="mcp-tool-meta">{{ formatMCPToolParameters(tool) }}</div>
+        <Transition name="sb-collapse">
+          <div v-if="expandedMcpToolsId === item.id" class="sb-collapse-shell">
+            <div class="sb-collapse-inner">
+              <div class="mcp-tools-panel mx-4 mb-3 pt-3">
+                <div v-if="!item.isEnabled" class="mcp-tools-state">{{ t('mcpToolsDisabled') }}</div>
+                <div v-else-if="mcpToolLoading[item.id]" class="mcp-tools-state flex items-center gap-2">
+                  <LoadingSpinner size-class="w-3.5 h-3.5" />
+                  {{ t('mcpToolsChecking') }}
                 </div>
-                <button type="button" class="mcp-schema-btn" @click="toggleSchema(item.id, tool.name)">
-                  <Braces :size="13" :stroke-width="1.75" aria-hidden="true" />
-                  <component :is="schemaExpanded[schemaKey(item.id, tool.name)] ? ChevronUp : ChevronDown" :size="13" :stroke-width="1.75" aria-hidden="true" />
-                </button>
-                <pre v-if="schemaExpanded[schemaKey(item.id, tool.name)]" class="mcp-schema-block">{{ schemaText(tool) }}</pre>
+                <template v-else-if="item.runtimeStatus?.status !== 'error' && mcpToolResponses[item.id]?.status === 'loaded'">
+                  <div class="flex items-center justify-between gap-3 mb-2">
+                    <div class="mcp-tools-title">{{ t('mcpToolsSupported') }}</div>
+                    <input
+                      class="mcp-tools-search"
+                      :value="mcpToolQueries[item.id] || ''"
+                      :placeholder="t('mcpToolsSearch')"
+                      @input="setMcpToolsQuery(item.id, readInput($event))"
+                    >
+                  </div>
+                  <div v-if="visibleMcpTools(item.id).length === 0" class="mcp-tools-state">{{ t('mcpToolsNoMatch') }}</div>
+                  <div v-else class="mcp-tools-list">
+                    <div v-for="tool in visibleMcpTools(item.id)" :key="tool.name" class="mcp-tool-row">
+                      <div class="min-w-0">
+                        <div class="mcp-tool-name">{{ tool.name }}</div>
+                        <div class="mcp-tool-desc">{{ tool.description || '-' }}</div>
+                        <div class="mcp-tool-meta">{{ formatMCPToolParameters(tool) }}</div>
+                      </div>
+                      <button type="button" class="mcp-schema-btn" @click="toggleSchema(item.id, tool.name)">
+                        <Braces :size="13" :stroke-width="1.75" aria-hidden="true" />
+                        <component :is="schemaExpanded[schemaKey(item.id, tool.name)] ? ChevronUp : ChevronDown" :size="13" :stroke-width="1.75" aria-hidden="true" />
+                      </button>
+                      <Transition name="sb-collapse">
+                        <div v-if="schemaExpanded[schemaKey(item.id, tool.name)]" class="sb-collapse-shell col-span-2">
+                          <div class="sb-collapse-inner">
+                            <pre class="mcp-schema-block">{{ schemaText(tool) }}</pre>
+                          </div>
+                        </div>
+                      </Transition>
+                    </div>
+                  </div>
+                </template>
+                <div v-else-if="item.runtimeStatus?.status !== 'error'" class="mcp-tools-state">{{ t('mcpToolsRefreshHint') }}</div>
               </div>
             </div>
-          </template>
-          <div v-else-if="item.runtimeStatus?.status !== 'error'" class="mcp-tools-state">{{ t('mcpToolsRefreshHint') }}</div>
-        </div>
+          </div>
+        </Transition>
       </div>
       <div v-if="mcpRows.length === 0" class="empty-state text-center py-10 rounded-xl">{{ t('add') }} MCP</div>
     </div>

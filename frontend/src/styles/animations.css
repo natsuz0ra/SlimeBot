@@ -96,10 +96,54 @@
 .desktop-accordion[data-collapsed="true"] { grid-template-rows: 0fr; opacity: 0; }
 .desktop-accordion > div { min-height: 0; overflow: hidden; }
 
+.sb-collapse-shell {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+}
+.sb-collapse-inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.sb-collapse-enter-active,
+.sb-collapse-leave-active {
+  transition: grid-template-rows 200ms var(--ease-out-expo), opacity 160ms ease;
+}
+.sb-collapse-enter-from,
+.sb-collapse-leave-to {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.sb-collapse-leave-active { pointer-events: none; }
+
+.sb-popover-enter-active,
+.sb-popover-leave-active {
+  transition: opacity 140ms ease, transform 160ms var(--ease-out-expo);
+}
+.sb-popover-enter-from,
+.sb-popover-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+}
+
+.sb-drawer-enter-active,
+.sb-drawer-leave-active {
+  transition: opacity 180ms ease, transform 200ms var(--ease-out-expo);
+}
+.sb-drawer-enter-from,
+.sb-drawer-leave-to {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .motion-cascade, :where(.floating-session-menu, .slash-options > div) > button { animation: none; }
   .desktop-accordion, .desktop-theme-switch::after, .inspector, .sidebar-enter-active, .sidebar-leave-active,
   .utility-rail-enter-active, .utility-rail-leave-active,
   .session-find-rail-enter-active, .session-find-rail-leave-active,
-  .session-find-float-enter-active, .session-find-float-leave-active { transition: none !important; }
+  .session-find-float-enter-active, .session-find-float-leave-active,
+  .sb-collapse-enter-active, .sb-collapse-leave-active,
+  .sb-popover-enter-active, .sb-popover-leave-active,
+  .sb-drawer-enter-active, .sb-drawer-leave-active { transition: none !important; }
 }

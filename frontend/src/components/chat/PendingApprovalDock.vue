@@ -123,7 +123,13 @@ async function alwaysAllowCurrent() {
       </button>
     </div>
 
-    <pre v-if="expanded && hasExtraArgs" class="approval-args sb-scrollbar">{{ rawArgs }}</pre>
+    <Transition name="sb-collapse">
+      <div v-if="expanded && hasExtraArgs" class="sb-collapse-shell">
+        <div class="sb-collapse-inner">
+          <pre class="approval-args sb-scrollbar">{{ rawArgs }}</pre>
+        </div>
+      </div>
+    </Transition>
 
     <ToolApprovalWarning :item="item" />
 

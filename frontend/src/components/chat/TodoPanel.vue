@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
-import { Check, ChevronRight, Circle, CircleDot, ListTodo } from 'lucide-vue-next'
+import { Check, ChevronRight, Circle, ListTodo, LoaderCircle } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import type { RuntimeTodoItem } from '@/api/chatSocket'
 
@@ -9,7 +9,7 @@ const emit = defineEmits<{ toggle: [] }>()
 const { t } = useI18n()
 const listId = useId()
 const completed = computed(() => props.items.filter(item => item.status === 'completed').length)
-const icons = { pending: Circle, in_progress: CircleDot, completed: Check }
+const icons = { pending: Circle, in_progress: LoaderCircle, completed: Check }
 const statusKeys = { pending: 'replyTodoPending', in_progress: 'replyTodoWorking', completed: 'replyTodoDone' } as const
 </script>
 
@@ -21,17 +21,23 @@ const statusKeys = { pending: 'replyTodoPending', in_progress: 'replyTodoWorking
       <code :aria-label="t('replyTodoProgress', { completed, total: items.length })">{{ completed }}/{{ items.length }}</code>
       <ChevronRight :size="13" class="todo-panel-chevron" aria-hidden="true" />
     </button>
-    <div v-if="open" :id="listId" class="todo-panel-body">
-      <div class="todo-progress" aria-hidden="true"><div :style="{ width: `${completed / items.length * 100}%` }" /></div>
-      <p v-if="note" class="todo-panel-note">{{ note }}</p>
-      <ul class="todo-panel-list">
-        <li v-for="item in items" :key="item.id" class="todo-panel-item" :class="`todo-panel-item--${item.status}`">
-          <component :is="icons[item.status]" :size="13" aria-hidden="true" />
-          <span class="sr-only">{{ t(statusKeys[item.status]) }}</span>
-          <span class="todo-panel-text">{{ item.content }}</span>
-        </li>
-      </ul>
-    </div>
+    <Transition name="sb-collapse">
+      <div v-if="open" :id="listId" class="sb-collapse-shell">
+        <div class="sb-collapse-inner">
+          <div class="todo-panel-body">
+            <div class="todo-progress" aria-hidden="true"><div :style="{ width: `${completed / items.length * 100}%` }" /></div>
+            <p v-if="note" class="todo-panel-note">{{ note }}</p>
+            <ul class="todo-panel-list">
+              <li v-for="item in items" :key="item.id" class="todo-panel-item" :class="`todo-panel-item--${item.status}`">
+                <component :is="icons[item.status]" :size="13" aria-hidden="true" />
+                <span class="sr-only">{{ t(statusKeys[item.status]) }}</span>
+                <span class="todo-panel-text">{{ item.content }}</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </section>
 </template>
 
@@ -52,10 +58,14 @@ const statusKeys = { pending: 'replyTodoPending', in_progress: 'replyTodoWorking
 .todo-panel-list { display: flex; flex-direction: column; gap: 6px; }
 .todo-panel-item { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 7px; color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
 .todo-panel-item svg { margin-top: 2px; color: var(--text-muted); }
-.todo-panel-item--in_progress { color: var(--text-primary); }
-.todo-panel-item--in_progress svg { color: var(--sb-brand); }
+.todo-panel-item--in_progress { color: var(--text-primary); font-weight: 500; }
+.todo-panel-item--in_progress svg { color: var(--sb-brand); animation: todo-spin 1s linear infinite; }
 .todo-panel-item--completed svg { color: var(--tool-success-dot); }
 .todo-panel-item--completed .todo-panel-text { color: var(--text-muted); text-decoration: line-through; }
 .todo-panel-text { min-width: 0; overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: reduce) { .todo-panel-chevron, .todo-progress > div { transition: none; } }
+@keyframes todo-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .todo-panel-chevron, .todo-progress > div { transition: none; }
+  .todo-panel-item--in_progress svg { animation: none; }
+}
 </style>

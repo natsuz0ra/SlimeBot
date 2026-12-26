@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { Check, Copy, ExternalLink, FolderOpen, Loader2, Puzzle, Quote, TextSelect } from 'lucide-vue-next'
+import { Check, ChevronDown, Copy, ExternalLink, FolderOpen, Loader2, Puzzle, Quote, TextSelect } from 'lucide-vue-next'
 import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
@@ -516,8 +516,14 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
           </span>
         </div>
       </div>
-      <button v-if="hasNewerHistory" type="button" class="search-latest-link" :disabled="loadingNewerMessages" @click="emit('loadNewer')">{{ t('chatSearchNewer') }}</button>
-      <button v-if="hasNewerHistory" type="button" class="search-latest-link" :disabled="loadingNewerMessages" @click="emit('scrollToBottom')">{{ t('chatSearchLatest') }} ↓</button>
+      <div v-if="hasNewerHistory" class="history-newer-bar">
+        <button type="button" class="history-newer-btn" :disabled="loadingNewerMessages" @click="emit('loadNewer')">{{ t('chatSearchNewer') }}</button>
+        <span class="history-newer-divider" aria-hidden="true" />
+        <button type="button" class="history-newer-btn history-newer-btn--primary" :disabled="loadingNewerMessages" @click="emit('scrollToBottom')">
+          <span>{{ t('chatSearchLatest') }}</span>
+          <ChevronDown :size="13" :stroke-width="2" aria-hidden="true" />
+        </button>
+      </div>
     </div>
   </section>
 
@@ -543,14 +549,15 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
   </Transition>
 
   <Transition name="scroll-bottom-fade">
-    <div v-if="showScrollToBottom" class="scroll-bottom-anchor pointer-events-none absolute right-6 bottom-3 z-20">
+    <div v-if="showScrollToBottom" class="scroll-bottom-anchor pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
       <button
         type="button"
-        class="scroll-bottom-btn pointer-events-auto w-10 h-10 rounded-full inline-flex items-center justify-center cursor-pointer"
-        aria-label="Scroll to bottom"
+        class="scroll-bottom-btn pointer-events-auto inline-flex items-center justify-center gap-1.5 rounded-full cursor-pointer"
+        :aria-label="t('scrollToBottom')"
         @click="emit('scrollToBottom')"
       >
-        <span class="scroll-bottom-arrow" aria-hidden="true">↓</span>
+        <ChevronDown :size="14" :stroke-width="2" class="scroll-bottom-chevron" aria-hidden="true" />
+        <span class="scroll-bottom-label">{{ t('scrollToBottom') }}</span>
       </button>
     </div>
   </Transition>
@@ -611,8 +618,49 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 :global(.dark) .message-anchor::after {
   box-shadow: 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-18);
 }
-.search-latest-link { align-self: center; color: var(--sb-brand); font-size: 13px; padding: 8px 16px; border-radius: 999px; background: var(--primary-alpha-10); cursor: pointer; }
-.search-latest-link:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
+.history-newer-bar {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  box-shadow: var(--floating-elevation-shadow);
+  padding: 2px;
+}
+.history-newer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 1px 10px 0;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.history-newer-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.history-newer-btn--primary {
+  color: var(--sb-brand);
+  font-weight: 500;
+}
+.history-newer-btn--primary:hover:not(:disabled) {
+  background: var(--primary-alpha-10);
+  color: var(--sb-brand);
+}
+.history-newer-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.history-newer-btn:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 2px; }
+.history-newer-divider {
+  width: 1px;
+  height: 12px;
+  background: var(--border-subtle);
+  margin-inline: 1px;
+}
 .history-nav-fade-enter-active,
 .history-nav-fade-leave-active {
   transition: opacity 160ms ease, transform 180ms var(--ease-out-smooth, ease-out);

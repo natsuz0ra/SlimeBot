@@ -47,7 +47,7 @@
 .desktop-body .messages-section,
 .desktop-body .composer-footer,
 .desktop-body .welcome-stage { transition: padding-inline-end 220ms var(--ease-out-expo); }
-.desktop-body .scroll-bottom-anchor { transition: right 220ms var(--ease-out-expo); }
+.desktop-body .scroll-bottom-anchor { transition: padding-inline-end 220ms var(--ease-out-expo); }
 .desktop-body--resizing-rail .messages-section,
 .desktop-body--resizing-rail .composer-footer,
 .desktop-body--resizing-rail .welcome-stage,
@@ -55,7 +55,7 @@
 .desktop-body--has-rail .messages-section,
 .desktop-body--has-rail .composer-footer,
 .desktop-body--has-rail .welcome-stage { padding-inline-end: calc(var(--utility-rail-width, 206px) + 28px); }
-.desktop-body--has-rail .scroll-bottom-anchor { right: calc(var(--utility-rail-width, 206px) + 28px); }
+.desktop-body--has-rail .scroll-bottom-anchor { padding-inline-end: calc(var(--utility-rail-width, 206px) + 28px); }
 @media (min-width: 640px) {
   .desktop-body .messages-section { padding-inline-start: 34px; }
 }
@@ -436,21 +436,33 @@ textarea {
 }
 
 .scroll-bottom-btn {
+  height: 30px;
+  padding: 1px 12px 0 10px;
   background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
   box-shadow: var(--floating-elevation-shadow);
+  backdrop-filter: blur(8px);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
 }
 .scroll-bottom-btn:hover {
   background: var(--bg-subtle);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+  transform: translateY(-1px);
+}
+.scroll-bottom-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+.scroll-bottom-btn:hover .scroll-bottom-chevron {
   color: var(--text-primary);
 }
-.scroll-bottom-arrow {
-  display: block;
-  line-height: 1;
-  font-size: 16px;
-  font-weight: 600;
-  transform: translateY(-1px);
+.scroll-bottom-label {
+  white-space: nowrap;
 }
 
 @keyframes chat-content-switch-soft {

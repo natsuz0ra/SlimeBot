@@ -250,15 +250,27 @@ onUnmounted(stopPolling)
         </a>
       </div>
 
-      <div v-if="releaseSummaryVisible" class="update-notes-panel">
-        <div class="update-panel-title">{{ checkResult?.releaseName || t('updateReleasePage') }}</div>
-        <div class="update-notes bubble-markdown" v-html="releaseNotes"></div>
-      </div>
+      <Transition name="sb-collapse">
+        <div v-if="releaseSummaryVisible" class="sb-collapse-shell">
+          <div class="sb-collapse-inner">
+            <div class="update-notes-panel">
+              <div class="update-panel-title">{{ checkResult?.releaseName || t('updateReleasePage') }}</div>
+              <div class="update-notes bubble-markdown" v-html="releaseNotes"></div>
+            </div>
+          </div>
+        </div>
+      </Transition>
 
-      <div v-if="showManualCommand" class="update-manual">
-        <span>{{ isDesktop ? t('updateManualOnly') : t('updateManualHint') }}</span>
-        <code>{{ manualHint || checkResult?.reason || '-' }}</code>
-      </div>
+      <Transition name="sb-collapse">
+        <div v-if="showManualCommand" class="sb-collapse-shell">
+          <div class="sb-collapse-inner">
+            <div class="update-manual">
+              <span>{{ isDesktop ? t('updateManualOnly') : t('updateManualHint') }}</span>
+              <code>{{ manualHint || checkResult?.reason || '-' }}</code>
+            </div>
+          </div>
+        </div>
+      </Transition>
     </div>
   </div>
 </template>

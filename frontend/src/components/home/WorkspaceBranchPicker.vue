@@ -165,29 +165,31 @@ onUnmounted(() => {
     <ChevronDown v-if="available && sessionId" :size="13" aria-hidden="true" />
   </button>
   <Teleport to="body">
-    <div v-if="open" :id="menuId" ref="menu" class="branch-menu" :style="position" @keydown="onKeydown">
-      <label class="branch-search">
-        <Search :size="15" aria-hidden="true" />
-        <input ref="search" v-model="query" type="text" autocomplete="off" :placeholder="t('workspaceSearchBranches')"
-          role="combobox" :aria-label="t('workspaceSearchBranches')" aria-expanded="true" :aria-controls="`${menuId}-list`"
-          :aria-activedescendant="filtered.length ? `${menuId}-${active}` : undefined">
-      </label>
-      <p v-if="switching" class="branch-state" role="status">{{ t('workspaceBranchSwitching', { branch: switching }) }}</p>
-      <p v-else-if="switchError" class="branch-state branch-error" role="alert">{{ switchError }}</p>
-      <p v-else-if="busy" class="branch-state" role="status">{{ t('workspaceBranchBusy') }}</p>
-      <p v-if="loading" class="branch-state" role="status">{{ t('loading') }}</p>
-      <button v-else-if="loadFailed" class="branch-state branch-retry" type="button" @click="loadBranches">{{ t('workspaceBranchLoadFailed') }}</button>
-      <p v-else-if="!filtered.length" class="branch-state" role="status">{{ t('workspaceNoBranches') }}</p>
-      <div :id="`${menuId}-list`" class="branch-list sb-scrollbar" role="listbox" :aria-label="t('workspaceSwitchBranch')">
-        <button v-for="(item, index) in filtered" :id="`${menuId}-${index}`" :key="item.name" role="option" type="button" tabindex="-1"
-          :aria-selected="Boolean(item.current)" :disabled="busy || Boolean(switching)" :data-highlighted="index === active" v-tooltip.truncate="item.name"
-          @pointermove="active = index" @mousedown.prevent @click="select(item)">
-          <code>{{ item.name }}</code>
-          <span v-if="item.current">{{ t('workspaceCurrentBranch') }}</span>
-          <span v-else-if="item.default">{{ t('workspaceDefaultBranch') }}</span>
-        </button>
+    <Transition name="sb-popover">
+      <div v-if="open" :id="menuId" ref="menu" class="branch-menu" :style="position" @keydown="onKeydown">
+        <label class="branch-search">
+          <Search :size="15" aria-hidden="true" />
+          <input ref="search" v-model="query" type="text" autocomplete="off" :placeholder="t('workspaceSearchBranches')"
+            role="combobox" :aria-label="t('workspaceSearchBranches')" aria-expanded="true" :aria-controls="`${menuId}-list`"
+            :aria-activedescendant="filtered.length ? `${menuId}-${active}` : undefined">
+        </label>
+        <p v-if="switching" class="branch-state" role="status">{{ t('workspaceBranchSwitching', { branch: switching }) }}</p>
+        <p v-else-if="switchError" class="branch-state branch-error" role="alert">{{ switchError }}</p>
+        <p v-else-if="busy" class="branch-state" role="status">{{ t('workspaceBranchBusy') }}</p>
+        <p v-if="loading" class="branch-state" role="status">{{ t('loading') }}</p>
+        <button v-else-if="loadFailed" class="branch-state branch-retry" type="button" @click="loadBranches">{{ t('workspaceBranchLoadFailed') }}</button>
+        <p v-else-if="!filtered.length" class="branch-state" role="status">{{ t('workspaceNoBranches') }}</p>
+        <div :id="`${menuId}-list`" class="branch-list sb-scrollbar" role="listbox" :aria-label="t('workspaceSwitchBranch')">
+          <button v-for="(item, index) in filtered" :id="`${menuId}-${index}`" :key="item.name" role="option" type="button" tabindex="-1"
+            :aria-selected="Boolean(item.current)" :disabled="busy || Boolean(switching)" :data-highlighted="index === active" v-tooltip.truncate="item.name"
+            @pointermove="active = index" @mousedown.prevent @click="select(item)">
+            <code>{{ item.name }}</code>
+            <span v-if="item.current">{{ t('workspaceCurrentBranch') }}</span>
+            <span v-else-if="item.default">{{ t('workspaceDefaultBranch') }}</span>
+          </button>
+        </div>
       </div>
-    </div>
+    </Transition>
   </Teleport>
 </template>
 

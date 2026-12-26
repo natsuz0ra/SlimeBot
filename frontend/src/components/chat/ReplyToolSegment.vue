@@ -93,7 +93,7 @@ const summary = computed(() => {
 <style scoped>
 .reply-tool-segment { min-width: 0; border-radius: 8px; color: var(--text-muted); transition: background-color 150ms ease, border-color 150ms ease; }
 .reply-tool-segment--expanded { background: var(--bg-subtle); border: 1px solid var(--border-subtle); border-radius: 10px; }
-.reply-tool-segment-summary { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 4px 8px; border-radius: 8px; text-align: left; font-size: 12px; line-height: 1.25; cursor: pointer; }
+.reply-tool-segment-summary { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 7px 8px 5px; border-radius: 8px; text-align: left; font-size: 12px; line-height: 1.3; cursor: pointer; }
 .reply-tool-segment-summary:hover { color: var(--text-primary); background: var(--bg-hover); }
 .reply-tool-segment-summary:focus-visible, .reply-tool-collapse:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
 .reply-tool-segment-summary svg { flex-shrink: 0; }
@@ -108,11 +108,13 @@ const summary = computed(() => {
 .reply-tool-segment--expanded .reply-tool-segment-chevron { transform: rotate(90deg); }
 .reply-tool-segment-body { display: grid; grid-template-rows: 1fr; min-width: 0; overflow: hidden; }
 .reply-tool-segment-body-inner { min-width: 0; min-height: 0; overflow: hidden; }
-.reply-tool-segment-steps { display: flex; flex-direction: column; padding: 2px 6px 5px; }
-.reply-tool-segment-steps--collapsible { padding-bottom: 2px; }
+.reply-tool-segment-steps { display: flex; flex-direction: column; padding: 0 6px 6px; }
+.reply-tool-segment-steps--collapsible { padding-bottom: 0; }
 .reply-tool-step { min-width: 0; padding-block: 3px; }
+.reply-tool-step:first-child { padding-top: 0; }
+.reply-tool-step:last-child { padding-bottom: 0; }
 .reply-tool-step + .reply-tool-step { border-top: 1px solid var(--border-subtle); }
-.reply-tool-collapse { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 26px; padding: 4px 8px; border-radius: 8px; text-align: center; font-size: 12px; line-height: 1.25; cursor: pointer; }
+.reply-tool-collapse { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 30px; padding: 7px 8px 5px; border-radius: 8px; text-align: center; font-size: 12px; line-height: 1.3; cursor: pointer; }
 .reply-tool-collapse:not(:disabled):hover { color: var(--text-primary); background: var(--bg-hover); }
 .reply-tool-expand-enter-active,
 .reply-tool-expand-leave-active { transition: grid-template-rows 200ms var(--ease-out-expo); }

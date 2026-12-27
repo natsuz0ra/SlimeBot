@@ -16,28 +16,41 @@ test('assistant message previews use bare paths and preserve the original HTTP U
 test('assistant message previews skip code, explicit Markdown links and images, and other schemes', () => {
   const markdown = [
     '~~~text',
-    'fenced.png https://img.test/fenced.png',
+    'images/fenced.png https://img.test/fenced.png',
     '~~~',
     '',
-    '    indented.png',
+    '    images/indented.png',
     '',
-    'Use `inline.png`, [linked.png](docs/link.png), [reference][ref], ![caption.png](already.png),',
+    'Use `images/inline.png`, [images/linked.png](docs/link.png), [reference][ref], ![caption.png](images/already.png),',
     '<https://img.test/explicit.png>, file:///tmp/private.png and ftp://img.test/other.png.',
     '',
     '[ref]: docs/reference.png',
     '',
-    'Visible: already.png and shown.png.',
+    'Visible: images/already.png and images/shown.png.',
   ].join('\n')
-  assert.deepEqual(getAssistantMessageImages([markdown], 'session').map(({ originalSrc }) => originalSrc), ['shown.png'])
+  assert.deepEqual(getAssistantMessageImages([markdown], 'session').map(({ originalSrc }) => originalSrc), ['images/shown.png'])
+})
+
+test('assistant message previews skip bare filenames and validate paths in CJK prose', () => {
+  const description = '0–17.jpg（含 1 组“同图不同格式”：Ayame0670.png 被 2.3MB 的 August T2 reward - 2.jpg 取代）'
+  assert.deepEqual(getAssistantMessageImages([description], 'session'), [])
+
+  const examples = '预览：「./out/diagram.png」和（“./out/August T2 reward - 2.jpg”），以及 https://img.test/chart.jpg。'
+  const images = getAssistantMessageImages([examples, 'https://%/broken.png plain.jpg?next=/img/test.png'], 'session')
+  assert.deepEqual(images.map(image => image.originalSrc), [
+    './out/diagram.png', './out/August T2 reward - 2.jpg', 'https://img.test/chart.jpg',
+  ])
+  assert.ok(images.every(image => image.inferred))
+  assert.deepEqual(getAssistantMessageImages(['./out/diagram.png']), [])
 })
 
 test('assistant message previews share the image budget across reply segments', () => {
   const parts = [
     '![existing](existing.png) images\\first.png',
-    'images/first.png ' + Array.from({ length: 9 }, (_, i) => 'chart' + i + '.png').join(' '),
+    'images/first.png ' + Array.from({ length: 9 }, (_, i) => 'images/chart' + i + '.png').join(' '),
   ]
   assert.deepEqual(getAssistantMessageImages(parts, 'session').map(({ originalSrc }) => originalSrc), [
-    'images/first.png', 'chart0.png', 'chart1.png', 'chart2.png', 'chart3.png', 'chart4.png', 'chart5.png',
+    'images/first.png', 'images/chart0.png', 'images/chart1.png', 'images/chart2.png', 'images/chart3.png', 'images/chart4.png', 'images/chart5.png',
   ])
 })
 

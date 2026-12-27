@@ -25,6 +25,7 @@ export interface ResolvedMarkdownImage {
   src: string
   originalSrc: string
   isLocal: boolean
+  inferred?: boolean
 }
 
 export function resolveMarkdownImageSrc(rawSrc: string, sessionId?: string): ResolvedMarkdownImage | null {
@@ -135,7 +136,7 @@ md.validateLink = url => defaultValidateLink(url) || (/^file:\/\//i.test(url) &&
 const imagePreviewMarkdown = new MarkdownIt({ html: false }).use(mathSyntax)
 imagePreviewMarkdown.validateLink = md.validateLink
 const MESSAGE_IMAGE_LIMIT = 8
-const BARE_IMAGE_CANDIDATE_RE = /"([^"\n]+)"|'([^'\n]+)'|[^\s"'<>()[\]{},，。；！？、（）【】“”‘’]+/g
+const BARE_IMAGE_CANDIDATE_RE = /"([^"\n]+)"|'([^'\n]+)'|“([^”\n]+)”|‘([^’\n]+)’|[^\s"'<>()[\]{},，。；：！？、（）【】“”‘’「」『』《》]+/g
 
 type LinkifyMatch = NonNullable<ReturnType<typeof md.linkify.match>>[number]
 
@@ -461,22 +462,22 @@ export function getAssistantMessageImages(parts: readonly string[], sessionId?: 
           if (image) renderedImages.add(image.src)
         } else if (token.type === 'text' && linkDepth === 0) {
           for (const match of token.content.matchAll(BARE_IMAGE_CANDIDATE_RE)) {
-            const path = (match[1] ?? match[2] ?? match[0]).replace(/[.!;:…]+$/, '')
-            let pathname = path
+            const path = (match.slice(1).find(value => value !== undefined) ?? match[0]).trim().replace(/[.!;:…]+$/, '')
             if (/^https?:\/\//i.test(path)) {
               try {
-                pathname = new URL(path).pathname
+                if (RASTER_IMAGE_EXT_RE.test(new URL(path).pathname)) paths.push(path)
               } catch {
-                // Preserve the original candidate when it cannot be parsed.
+                // Invalid URLs cannot be previewed.
               }
+            } else if (/[\\/]/.test(path.split(/[?#]/, 1)[0]!) && RASTER_IMAGE_EXT_RE.test(path)) {
+              paths.push(path)
             }
-            if (RASTER_IMAGE_EXT_RE.test(pathname)) paths.push(path)
           }
         }
       }
     }
   }
-  return collectMessageImages(paths, sessionId, renderedImages)
+  return collectMessageImages(paths, sessionId, renderedImages).map(image => ({ ...image, inferred: true }))
 }
 
 function sanitizeHtml(raw: string): string {

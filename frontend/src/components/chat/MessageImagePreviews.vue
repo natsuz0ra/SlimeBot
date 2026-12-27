@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ImageOff, ZoomIn } from 'lucide-vue-next'
 import { openImageLightbox } from '@/composables/useImageLightbox'
 import type { ResolvedMarkdownImage } from '@/utils/markdown'
 
-defineProps<{ images: ResolvedMarkdownImage[] }>()
+const props = defineProps<{ images: ResolvedMarkdownImage[] }>()
 
 const { t } = useI18n()
 const failed = reactive(new Set<string>())
+const visibleImages = computed(() => props.images.filter(image => !image.inferred || !failed.has(image.src)))
 
 function imageLabel(originalSrc: string): string {
   const clean = originalSrc.split(/[?#]/, 1)[0] ?? originalSrc
@@ -18,8 +19,8 @@ function imageLabel(originalSrc: string): string {
 </script>
 
 <template>
-  <div v-if="images.length" class="message-image-grid" :class="{ 'message-image-grid--multi': images.length > 1 }">
-    <template v-for="image in images" :key="image.src">
+  <div v-if="visibleImages.length" class="message-image-grid" :class="{ 'message-image-grid--multi': visibleImages.length > 1 }">
+    <template v-for="image in visibleImages" :key="image.src">
       <button
         v-if="!failed.has(image.src)"
         type="button"

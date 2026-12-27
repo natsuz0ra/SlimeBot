@@ -1156,7 +1156,9 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.whenReady().then(async () => {
     chinese = app.getLocale().toLowerCase().startsWith('zh')
-    if (process.platform === 'win32') app.setAppUserModelId('com.natsuzora.slimebot.desktop')
+    if (process.platform === 'win32') {
+      app.setAppUserModelId(app.isPackaged ? 'com.natsuzora.slimebot.desktop' : 'com.natsuzora.slimebot.desktop.dev')
+    }
     registerSecurity()
     registerMacCLI()
     if (process.platform === 'darwin' && app.isPackaged) {

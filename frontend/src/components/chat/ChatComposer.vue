@@ -1067,7 +1067,35 @@ onMounted(() => {
   window.addEventListener('blur', onWindowBlur)
 })
 
+const BACKGROUND_TASKS_BAR_GRACE_MS = 250
+const showBackgroundTasksBar = ref(Boolean(props.backgroundTasks && props.backgroundTasks.length > 0))
+let backgroundTasksBarTimer: ReturnType<typeof setTimeout> | undefined
+
+function clearBackgroundTasksBarTimer() {
+  if (backgroundTasksBarTimer !== undefined) {
+    clearTimeout(backgroundTasksBarTimer)
+    backgroundTasksBarTimer = undefined
+  }
+}
+
+watch(
+  () => (props.backgroundTasks?.length ?? 0) > 0,
+  (hasTasks) => {
+    clearBackgroundTasksBarTimer()
+    if (!hasTasks) {
+      showBackgroundTasksBar.value = false
+      return
+    }
+    if (showBackgroundTasksBar.value) return
+    backgroundTasksBarTimer = setTimeout(() => {
+      backgroundTasksBarTimer = undefined
+      if ((props.backgroundTasks?.length ?? 0) > 0) showBackgroundTasksBar.value = true
+    }, BACKGROUND_TASKS_BAR_GRACE_MS)
+  },
+)
+
 onUnmounted(() => {
+  clearBackgroundTasksBarTimer()
   window.removeEventListener('keydown', onDictationShortcut)
   window.removeEventListener('keyup', onDictationShortcutUp)
   window.removeEventListener('blur', onWindowBlur)
@@ -1091,7 +1119,7 @@ onUnmounted(() => {
   </div>
   <WorkspacePicker v-if="workspaceEditable" :path="workingDirectory" :editable="workspaceEditable" @select="emit('workspaceChange', $event)" />
   <BackgroundTasksBar
-    v-else-if="backgroundTasks && backgroundTasks.length > 0"
+    v-else-if="showBackgroundTasksBar && backgroundTasks && backgroundTasks.length > 0"
     :tasks="backgroundTasks"
     :stop-task="stopBackgroundTask"
     :stop-all="stopBackgroundTasks"

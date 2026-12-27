@@ -607,7 +607,11 @@ func (s *ChatService) backgroundObserver(ctx context.Context, state *chatTurnSta
 			}
 			approval := s.backgroundApproval(context.Background(), options.approval)
 			options.spec = tools.ProcessSpec{Shell: event.Shell, WorkingDirectory: event.WorkingDirectory, SandboxMode: event.SandboxMode, TimeoutMs: event.TimeoutMs, AutoWake: event.AutoWake}
-			b.task(options.sessionID, backgroundTask{domain.BackgroundTask{ID: taskID, TaskID: taskID, ProcessID: event.ID, SessionID: options.sessionID, OriginTurnID: options.originTurnID, Command: event.Command, Shell: event.Shell, WorkingDirectory: event.WorkingDirectory, SandboxMode: event.SandboxMode, TimeoutMs: event.TimeoutMs, ModelID: options.modelID, Thinking: options.thinking, Subagent: options.subagent, Surface: options.surface, Approval: approval, PlanMode: options.plan, AutoWake: event.AutoWake, WakeDepth: options.depth, Status: domain.BackgroundStatusRunning, StartedAt: time.Now()}})
+			status := domain.BackgroundStatusRunning
+			if event.Status != "" && event.Status != "running" {
+				status = domain.BackgroundStatusCompleted
+			}
+			b.task(options.sessionID, backgroundTask{domain.BackgroundTask{ID: taskID, TaskID: taskID, ProcessID: event.ID, SessionID: options.sessionID, OriginTurnID: options.originTurnID, Command: event.Command, Shell: event.Shell, WorkingDirectory: event.WorkingDirectory, SandboxMode: event.SandboxMode, TimeoutMs: event.TimeoutMs, ModelID: options.modelID, Thinking: options.thinking, Subagent: options.subagent, Surface: options.surface, Approval: approval, PlanMode: options.plan, AutoWake: event.AutoWake, WakeDepth: options.depth, Status: status, StartedAt: time.Now()}})
 		},
 		Completed: func(event tools.ProcessCompletion) {
 			taskID := identity(event)

@@ -468,6 +468,45 @@ func TestBackgroundContinuationCanLaunchAnotherWake(t *testing.T) {
 	}
 }
 
+func TestCompletedForegroundCommandDoesNotBroadcastRunningBackgroundTask(t *testing.T) {
+	s, sid, _, _, _, _ := backgroundFixture(t, &backgroundCaptureProvider{})
+	events, unsubscribe := s.SubscribeSessionEvents(sid)
+	defer unsubscribe()
+	<-events // initial background_tasks snapshot
+
+	observer := s.backgroundObserver(context.Background(), &chatTurnState{
+		session: &domain.Session{ID: sid},
+	}, "", "", false)
+	observer.Started(tools.ProcessCompletion{
+		ID:      "proc-fast-1",
+		Command: "echo hi",
+		Status:  "completed",
+	})
+
+	select {
+	case raw := <-events:
+		data, ok := raw.(json.RawMessage)
+		if !ok {
+			t.Fatalf("expected raw JSON event, got %T", raw)
+		}
+		var evt BackgroundTaskEvent
+		if err := json.Unmarshal(data, &evt); err != nil {
+			t.Fatal(err)
+		}
+		if evt.Status == domain.BackgroundStatusRunning {
+			t.Fatalf("completed foreground command should not broadcast running status: %+v", evt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected background_task event")
+	}
+
+	snapCh, closeSnap := s.SubscribeSessionEvents(sid)
+	defer closeSnap()
+	if snap, ok := (<-snapCh).(BackgroundTasksEvent); !ok || len(snap.Tasks) != 0 {
+		t.Fatalf("completed foreground command should not remain active: %+v", snap)
+	}
+}
+
 func TestSubscribeSessionEventsReplaysSteeringAfterStreamLimit(t *testing.T) {
 	s, sid, _, _, _, _ := backgroundFixture(t, &backgroundCaptureProvider{})
 	s.PublishSessionEvent(sid, map[string]string{"type": "start", "turnId": "active"})

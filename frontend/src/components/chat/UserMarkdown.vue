@@ -9,7 +9,7 @@ const props = defineProps<{
   sessionId?: string
   openFile?: (path: string) => void
 }>()
-const { handleMarkdownClick, handleMarkdownError } = useMarkdownCodeCopy()
+const { handleMarkdownClick, handleMarkdownLoad, handleMarkdownError } = useMarkdownCodeCopy()
 const { t } = useI18n()
 const html = computed(() => renderMarkdown(props.content, {
   codeCopyButton: true,
@@ -31,5 +31,5 @@ function onClick(event: MouseEvent) {
 </script>
 
 <template>
-  <div class="bubble-markdown user-markdown" v-html="html" @click="onClick" @error.capture="handleMarkdownError" />
+  <div class="bubble-markdown user-markdown" v-html="html" @click="onClick" @load.capture="handleMarkdownLoad" @error.capture="handleMarkdownError" />
 </template>

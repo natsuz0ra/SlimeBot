@@ -183,7 +183,8 @@ func (h *HTTPController) WorkspaceImage(c WebContext) {
 		jsonInternalError(c, err)
 		return
 	}
-	img, err := workspace.ReadImageFile(session.WorkingDirectory, c.Query("path"))
+	maxWidth, _ := strconv.Atoi(strings.TrimSpace(c.Query("w")))
+	img, err := workspace.ReadImageFileWithMaxWidth(session.WorkingDirectory, c.Query("path"), maxWidth)
 	if err != nil {
 		switch {
 		case errors.Is(err, workspace.ErrImageTooLarge):
@@ -198,7 +199,7 @@ func (h *HTTPController) WorkspaceImage(c WebContext) {
 	w := c.Writer()
 	w.Header().Set("Content-Type", img.ContentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=60")
+	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(img.Data)
 }

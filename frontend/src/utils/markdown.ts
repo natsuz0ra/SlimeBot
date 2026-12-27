@@ -281,6 +281,12 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return defaultLinkOpenRule(tokens, idx, options, env, self)
 }
 
+export function withWorkspaceImagePreviewWidth(src: string, maxWidth = 960): string {
+  if (!src || maxWidth <= 0 || !src.includes('/workspace/image?')) return src
+  if (/[?&]w=\d+/.test(src)) return src
+  return `${src}&w=${Math.round(maxWidth)}`
+}
+
 md.renderer.rules.image = (tokens, idx, _options, env: MarkdownRenderEnv) => {
   const token = tokens[idx]
   if (!token) return ''
@@ -299,8 +305,9 @@ md.renderer.rules.image = (tokens, idx, _options, env: MarkdownRenderEnv) => {
   const altAttr = escapeHtml(alt || caption || 'image')
   const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
   const captionHtml = caption ? `<span class="markdown-image-caption">${escapeHtml(caption)}</span>` : ''
+  const previewSrc = withWorkspaceImagePreviewWidth(resolved.src)
 
-  return `<span class="markdown-image-frame" data-image-src="${escapeHtml(resolved.src)}" data-image-alt="${altAttr}" data-image-original="${escapeHtml(resolved.originalSrc)}"><img class="markdown-image" src="${escapeHtml(resolved.src)}" alt="${altAttr}"${titleAttr} loading="lazy" decoding="async" referrerpolicy="no-referrer" />${captionHtml}</span>`
+  return `<span class="markdown-image-frame" data-image-src="${escapeHtml(resolved.src)}" data-image-alt="${altAttr}" data-image-original="${escapeHtml(resolved.originalSrc)}"><span class="markdown-image-stage"><img class="markdown-image" src="${escapeHtml(previewSrc)}" alt="${altAttr}"${titleAttr} loading="lazy" decoding="async" referrerpolicy="no-referrer" /></span>${captionHtml}</span>`
 }
 
 md.renderer.rules.fence = (tokens, idx, _options, env: MathRenderEnv) => {

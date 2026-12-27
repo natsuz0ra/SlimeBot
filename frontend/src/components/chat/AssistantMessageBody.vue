@@ -39,7 +39,7 @@ const ctx = useChatContext()
 const store = useChatStore()
 const { t } = useI18n()
 const toast = useToast()
-const { handleMarkdownClick, handleMarkdownError, sendToTerminal } = useMarkdownCodeCopy()
+const { handleMarkdownClick, handleMarkdownLoad, handleMarkdownError, sendToTerminal } = useMarkdownCodeCopy()
 const timelineId = useId()
 const elapsedTick = ref(0)
 let elapsedTimer: ReturnType<typeof setInterval> | undefined
@@ -432,6 +432,7 @@ onUnmounted(() => {
             :class="{ 'assistant-process-text sb-scrollbar': row.activity }"
             v-html="renderReplyMarkdown(row.entry.content)"
             @click="handleMarkdownClick"
+            @load.capture="handleMarkdownLoad"
             @error.capture="handleMarkdownError"
           />
 

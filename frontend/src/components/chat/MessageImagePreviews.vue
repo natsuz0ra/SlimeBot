@@ -3,12 +3,13 @@ import { computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ImageOff, ZoomIn } from 'lucide-vue-next'
 import { openImageLightbox } from '@/composables/useImageLightbox'
-import type { ResolvedMarkdownImage } from '@/utils/markdown'
+import { withWorkspaceImagePreviewWidth, type ResolvedMarkdownImage } from '@/utils/markdown'
 
 const props = defineProps<{ images: ResolvedMarkdownImage[] }>()
 
 const { t } = useI18n()
 const failed = reactive(new Set<string>())
+const loaded = reactive(new Set<string>())
 const visibleImages = computed(() => props.images.filter(image => !image.inferred || !failed.has(image.src)))
 
 function imageLabel(originalSrc: string): string {
@@ -25,6 +26,7 @@ function imageLabel(originalSrc: string): string {
         v-if="!failed.has(image.src)"
         type="button"
         class="message-image-preview"
+        :class="{ 'message-image-preview--loaded': loaded.has(image.src) }"
         :data-file-menu="image.isLocal ? 'true' : undefined"
         :data-file-path="image.isLocal ? image.originalSrc : undefined"
         :data-file-name="imageLabel(image.originalSrc)"
@@ -34,11 +36,12 @@ function imageLabel(originalSrc: string): string {
         @click="openImageLightbox({ ...image, alt: image.originalSrc })"
       >
         <img
-          :src="image.src"
+          :src="withWorkspaceImagePreviewWidth(image.src)"
           :alt="image.originalSrc"
           loading="lazy"
           decoding="async"
           referrerpolicy="no-referrer"
+          @load="loaded.add(image.src)"
           @error="failed.add(image.src)"
         />
         <span class="message-image-zoom" aria-hidden="true">
@@ -71,18 +74,41 @@ function imageLabel(originalSrc: string): string {
 
 .message-image-preview {
   position: relative;
-  display: block;
-  max-width: min(520px, 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(440px, 100%);
+  height: 280px;
+  max-width: 100%;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  background: var(--bg-subtle);
+  background: linear-gradient(
+    90deg,
+    var(--bg-subtle) 25%,
+    var(--bg-hover) 50%,
+    var(--bg-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: message-image-shimmer 1.6s ease-in-out infinite;
+  contain: layout paint;
   cursor: zoom-in;
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
+.message-image-preview--loaded {
+  background: var(--bg-subtle);
+  animation: none;
+}
+
+@keyframes message-image-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
 .message-image-grid--multi .message-image-preview {
   width: 100%;
+  height: 200px;
   max-width: 100%;
 }
 
@@ -94,14 +120,14 @@ function imageLabel(originalSrc: string): string {
 
 .message-image-preview img {
   display: block;
-  max-width: 100%;
-  max-height: 400px;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
 
 .message-image-grid--multi .message-image-preview img {
   width: 100%;
-  height: 200px;
+  height: 100%;
   object-fit: cover;
 }
 
@@ -145,6 +171,10 @@ function imageLabel(originalSrc: string): string {
   .message-image-preview,
   .message-image-zoom {
     transition: none;
+    animation: none;
+  }
+  .message-image-preview {
+    background: var(--bg-subtle);
   }
 }
 </style>

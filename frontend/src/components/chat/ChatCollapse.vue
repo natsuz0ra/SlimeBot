@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -7,28 +7,59 @@ const props = withDefaults(defineProps<{
 }>(), { animate: true })
 
 const emit = defineEmits<{ settled: [] }>()
-const hasOpened = computed<boolean>(previous => previous || props.open)
-const animateFirstOpen = !props.open
+const initiallyOpen = props.open
+const hasOpened = ref(props.open)
+const visible = ref(props.open)
 
 function supportsMotion() {
   return typeof window !== 'undefined'
     && window.CSS?.supports('interpolate-size', 'allow-keywords')
     && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 }
+
+watch([() => props.open, () => props.animate], async ([open, animate], [wasOpen], onCleanup) => {
+  if (!open) {
+    if (visible.value) visible.value = false
+    else if (wasOpen && hasOpened.value) emit('settled')
+    return
+  }
+
+  if (hasOpened.value || !animate || !supportsMotion()) {
+    hasOpened.value = true
+    visible.value = true
+    return
+  }
+
+  // Mount the slot before starting the first enter transition.
+  let cancelled = false
+  let frame: number | undefined
+  onCleanup(() => {
+    cancelled = true
+    if (frame !== undefined) cancelAnimationFrame(frame)
+  })
+  hasOpened.value = true
+  await nextTick()
+  if (cancelled) return
+  frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(() => { visible.value = true })
+  })
+})
 </script>
 
 <template>
-  <div class="chat-collapse" :inert="open ? undefined : true">
+  <div class="chat-collapse" :inert="open && visible ? undefined : true">
     <Transition
       v-if="hasOpened"
       name="chat-collapse"
-      :appear="animateFirstOpen"
+      :appear="!initiallyOpen"
       :css="animate && supportsMotion()"
       @after-enter="open && emit('settled')"
       @after-leave="!open && emit('settled')"
     >
-      <div v-if="open" class="chat-collapse-content">
-        <slot />
+      <div v-show="visible" class="chat-collapse-clip">
+        <div class="chat-collapse-content">
+          <slot />
+        </div>
       </div>
     </Transition>
   </div>
@@ -41,6 +72,7 @@ function supportsMotion() {
 
 .chat-collapse-content {
   display: flow-root;
+  contain: layout style;
 }
 
 @supports (interpolate-size: allow-keywords) {

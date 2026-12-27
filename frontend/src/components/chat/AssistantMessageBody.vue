@@ -233,8 +233,10 @@ const showBatchApprovalActions = computed(() => {
     .filter(tool => team.members.some(member => member.toolCallId === tool.toolCallId))))
   return segments.length + teams.length > 1
 })
-const isEmptyPlaceholder = computed(() => ctx.isEmptyPlaceholder(props.item.id))
-const isTypingPlaceholder = computed(() => isEmptyPlaceholder.value && ctx.waiting.value)
+const isAwaitingStart = computed(() => store.pendingAssistantMessage?.id === props.item.id)
+const isEmptyPlaceholder = computed(() => isAwaitingStart.value || ctx.isEmptyPlaceholder(props.item.id))
+const isTypingPlaceholder = computed(() => isEmptyPlaceholder.value && ctx.waiting.value
+  && (store.pendingAssistantMessage ? isAwaitingStart.value : isStreaming.value))
 const persistedMessageId = computed(() => {
   if (!props.item.sessionId) return undefined
   return props.item.persistedId ?? (typeof props.item.seq === 'number' ? props.item.id : undefined)

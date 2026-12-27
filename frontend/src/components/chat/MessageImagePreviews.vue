@@ -3,6 +3,7 @@ import { computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ImageOff, ZoomIn } from 'lucide-vue-next'
 import { openImageLightbox } from '@/composables/useImageLightbox'
+import { computeFittedImageSize, getCachedImageDimensions, recordImageDimensions } from '@/utils/imageDimensions'
 import { withWorkspaceImagePreviewWidth, type ResolvedMarkdownImage } from '@/utils/markdown'
 
 const props = defineProps<{ images: ResolvedMarkdownImage[] }>()
@@ -11,6 +12,22 @@ const { t } = useI18n()
 const failed = reactive(new Set<string>())
 const loaded = reactive(new Set<string>())
 const visibleImages = computed(() => props.images.filter(image => !image.inferred || !failed.has(image.src)))
+
+function singleImageBoxStyle(src: string) {
+  if (visibleImages.value.length > 1) return undefined
+  const dims = getCachedImageDimensions(src)
+  if (!dims) return undefined
+  const box = computeFittedImageSize(dims.w, dims.h, 520, 400)
+  return { width: `${box.width}px`, aspectRatio: `${dims.w} / ${dims.h}` }
+}
+
+function onImageLoad(src: string, event: Event) {
+  const img = event.target instanceof HTMLImageElement ? event.target : null
+  if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    recordImageDimensions(src, img.naturalWidth, img.naturalHeight)
+  }
+  loaded.add(src)
+}
 
 function imageLabel(originalSrc: string): string {
   const clean = originalSrc.split(/[?#]/, 1)[0] ?? originalSrc
@@ -27,6 +44,7 @@ function imageLabel(originalSrc: string): string {
         type="button"
         class="message-image-preview"
         :class="{ 'message-image-preview--loaded': loaded.has(image.src) }"
+        :style="singleImageBoxStyle(image.src)"
         :data-file-menu="image.isLocal ? 'true' : undefined"
         :data-file-path="image.isLocal ? image.originalSrc : undefined"
         :data-file-name="imageLabel(image.originalSrc)"
@@ -41,7 +59,7 @@ function imageLabel(originalSrc: string): string {
           loading="lazy"
           decoding="async"
           referrerpolicy="no-referrer"
-          @load="loaded.add(image.src)"
+          @load="onImageLoad(image.src, $event)"
           @error="failed.add(image.src)"
         />
         <span class="message-image-zoom" aria-hidden="true">
@@ -77,9 +95,9 @@ function imageLabel(originalSrc: string): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: min(440px, 100%);
-  height: 280px;
-  max-width: 100%;
+  min-width: 160px;
+  min-height: 120px;
+  max-width: min(520px, 100%);
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
@@ -97,6 +115,8 @@ function imageLabel(originalSrc: string): string {
 }
 
 .message-image-preview--loaded {
+  min-width: 0;
+  min-height: 0;
   background: var(--bg-subtle);
   animation: none;
 }
@@ -108,6 +128,7 @@ function imageLabel(originalSrc: string): string {
 
 .message-image-grid--multi .message-image-preview {
   width: 100%;
+  min-width: 0;
   height: 200px;
   max-width: 100%;
 }
@@ -120,8 +141,10 @@ function imageLabel(originalSrc: string): string {
 
 .message-image-preview img {
   display: block;
-  width: 100%;
-  height: 100%;
+  max-width: 100%;
+  max-height: 400px;
+  width: auto;
+  height: auto;
   object-fit: contain;
 }
 

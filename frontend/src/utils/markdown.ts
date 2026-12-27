@@ -3,6 +3,7 @@ import hljs from 'highlight.js/lib/common'
 import katex from 'katex'
 import MarkdownIt from 'markdown-it'
 import { isClosedMathFence, matchMath, mathSyntax } from './markdownMath'
+import { computeFittedImageSize, getCachedImageDimensions } from './imageDimensions'
 import { isShellLanguage } from './terminalLink'
 import { decodeFileUrlToPath, parseLocalFileLink } from './localFileLink'
 import { splitMessageFileReferences } from '../../../shared/chat-protocol/messageFileReferences.js'
@@ -306,8 +307,16 @@ md.renderer.rules.image = (tokens, idx, _options, env: MarkdownRenderEnv) => {
   const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
   const captionHtml = caption ? `<span class="markdown-image-caption">${escapeHtml(caption)}</span>` : ''
   const previewSrc = withWorkspaceImagePreviewWidth(resolved.src)
+  const dims = getCachedImageDimensions(resolved.src)
+  let stageStyle = ''
+  let imgDimsAttr = ''
+  if (dims) {
+    const box = computeFittedImageSize(dims.w, dims.h, 680, 420)
+    stageStyle = ` style="width:${box.width}px;aspect-ratio:${dims.w}/${dims.h}"`
+    imgDimsAttr = ` width="${box.width}" height="${box.height}"`
+  }
 
-  return `<span class="markdown-image-frame" data-image-src="${escapeHtml(resolved.src)}" data-image-alt="${altAttr}" data-image-original="${escapeHtml(resolved.originalSrc)}"><span class="markdown-image-stage"><img class="markdown-image" src="${escapeHtml(previewSrc)}" alt="${altAttr}"${titleAttr} loading="lazy" decoding="async" referrerpolicy="no-referrer" /></span>${captionHtml}</span>`
+  return `<span class="markdown-image-frame" data-image-src="${escapeHtml(resolved.src)}" data-image-alt="${altAttr}" data-image-original="${escapeHtml(resolved.originalSrc)}"><span class="markdown-image-stage"${stageStyle}><img class="markdown-image" src="${escapeHtml(previewSrc)}" alt="${altAttr}"${titleAttr}${imgDimsAttr} loading="lazy" decoding="async" referrerpolicy="no-referrer" /></span>${captionHtml}</span>`
 }
 
 md.renderer.rules.fence = (tokens, idx, _options, env: MathRenderEnv) => {

@@ -2,6 +2,7 @@ import { useI18n } from 'vue-i18n'
 import { useToast } from '@/composables/useToast'
 import { openImageLightbox } from '@/composables/useImageLightbox'
 import { copyTextToClipboard } from '@/utils/clipboard'
+import { recordImageDimensions } from '@/utils/imageDimensions'
 import { inject } from 'vue'
 import { CHAT_CONTEXT_KEY } from './useChatContext'
 
@@ -56,6 +57,9 @@ export function useMarkdownCodeCopy() {
     if (!img || !img.classList.contains('markdown-image')) return
     const frame = img.closest<HTMLElement>('.markdown-image-frame')
     if (!frame || frame.classList.contains('markdown-image-frame--error')) return
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      recordImageDimensions(frame.dataset.imageSrc || img.src, img.naturalWidth, img.naturalHeight)
+    }
     frame.classList.add('markdown-image-frame--loaded')
   }
 

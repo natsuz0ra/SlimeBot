@@ -222,6 +222,7 @@ export interface SessionListResponse {
 }
 
 export interface SessionHistoryPayload {
+  hasActiveContextCheckpoint?: boolean;
   messages: Message[];
   toolCallsByAssistantMessageId: Record<string, ToolCallHistoryItem[]>;
   thinkingByAssistantMessageId: Record<string, ThinkingHistoryItem[]>;

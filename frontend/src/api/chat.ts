@@ -135,6 +135,7 @@ export interface SessionHistoryReplyTimingItem {
 
 export interface SessionHistoryPayload {
   messages: MessageItem[]
+  hasActiveContextCheckpoint?: boolean
   toolCallsByAssistantMessageId: Record<string, SessionHistoryToolCallItem[]>
   thinkingByAssistantMessageId: Record<string, SessionHistoryThinkingItem[]>
   replyTimingByAssistantMessageId?: Record<string, SessionHistoryReplyTimingItem>

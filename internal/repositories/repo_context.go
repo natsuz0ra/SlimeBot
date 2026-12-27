@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"slimebot/internal/apperrors"
 	"slimebot/internal/domain"
 
 	"gorm.io/gorm"
@@ -252,11 +253,31 @@ func (r *Repository) CommitContextCheckpoint(ctx context.Context, c *domain.Cont
 	})
 }
 
+func (r *Repository) HasActiveContextCheckpoint(ctx context.Context, scope string) (bool, error) {
+	return hasActiveContextCheckpoint(r.dbWithContext(ctx), scope)
+}
+
+func hasActiveContextCheckpoint(tx *gorm.DB, scope string) (bool, error) {
+	var exists bool
+	active := tx.Model(&domain.ContextCheckpoint{}).Select("1").
+		Where("scope_id = ? AND active = ? AND status = ?", scope, true, "committed")
+	err := tx.Raw("SELECT EXISTS (?)", active).Scan(&exists).Error
+	return exists, err
+}
+
+func checkContextMessageEdit(tx *gorm.DB, scope string) error {
+	active, err := hasActiveContextCheckpoint(tx, scope)
+	if active {
+		return apperrors.ErrCompactedMessageEdit
+	}
+	return err
+}
+
 func invalidateContext(tx *gorm.DB, scope string, fromSeq int64) error {
-	if err := tx.Where("scope_id = ? AND message_seq >= ?", scope, fromSeq).Delete(&domain.ContextEntry{}).Error; err != nil {
+	if err := invalidateContextCheckpoints(tx, scope, fromSeq); err != nil {
 		return err
 	}
-	if err := tx.Model(&domain.ContextCheckpoint{}).Where("scope_id = ?", scope).Updates(map[string]any{"active": false, "status": "superseded"}).Error; err != nil {
+	if err := tx.Where("scope_id = ? AND message_seq >= ?", scope, fromSeq).Delete(&domain.ContextEntry{}).Error; err != nil {
 		return err
 	}
 	if err := bumpContextHistory(tx, scope); err != nil {
@@ -268,6 +289,72 @@ func invalidateContext(tx *gorm.DB, scope string, fromSeq int64) error {
 	fields["last_tools_json"] = ""
 	fields["tool_stubs_json"] = ""
 	return tx.Model(&domain.ContextHead{}).Where("scope_id = ?", scope).Updates(fields).Error
+}
+
+func invalidateContextCheckpoints(tx *gorm.DB, scope string, fromSeq int64) error {
+	var checkpoints []domain.ContextCheckpoint
+	if err := tx.Select("id", "source_ids", "parent_ids", "status").
+		Where("scope_id = ? AND status IN ?", scope, []string{"committed", "superseded", "pending"}).
+		Find(&checkpoints).Error; err != nil || len(checkpoints) == 0 {
+		return err
+	}
+	var removedIDs []int64
+	if err := tx.Model(&domain.ContextEntry{}).Where("scope_id = ? AND message_seq >= ?", scope, fromSeq).
+		Pluck("id", &removedIDs).Error; err != nil || len(removedIDs) == 0 {
+		return err
+	}
+	removed := make(map[int64]bool, len(removedIDs))
+	for _, id := range removedIDs {
+		removed[id] = true
+	}
+
+	// A replacement may still depend on a superseded checkpoint.
+	children := make(map[string][]string)
+	invalid := make(map[string]bool)
+	var queue []string
+	for _, checkpoint := range checkpoints {
+		var sources []int64
+		if checkpoint.SourceIDs != "" {
+			if err := json.Unmarshal([]byte(checkpoint.SourceIDs), &sources); err != nil {
+				return fmt.Errorf("checkpoint %s sources: %w", checkpoint.ID, err)
+			}
+		}
+		if slices.ContainsFunc(sources, func(id int64) bool { return removed[id] }) {
+			invalid[checkpoint.ID] = true
+			queue = append(queue, checkpoint.ID)
+		}
+		var parents []string
+		if checkpoint.ParentIDs != "" {
+			if err := json.Unmarshal([]byte(checkpoint.ParentIDs), &parents); err != nil {
+				return fmt.Errorf("checkpoint %s parents: %w", checkpoint.ID, err)
+			}
+		}
+		for _, parent := range parents {
+			children[parent] = append(children[parent], checkpoint.ID)
+		}
+	}
+	for i := 0; i < len(queue); i++ {
+		for _, child := range children[queue[i]] {
+			if !invalid[child] {
+				invalid[child] = true
+				queue = append(queue, child)
+			}
+		}
+	}
+
+	var updates []string
+	for _, checkpoint := range checkpoints {
+		if invalid[checkpoint.ID] && checkpoint.Status != "superseded" {
+			updates = append(updates, checkpoint.ID)
+		}
+	}
+	for ids := range slices.Chunk(updates, 500) {
+		if err := tx.Model(&domain.ContextCheckpoint{}).Where("scope_id = ? AND id IN ?", scope, ids).
+			UpdateColumns(map[string]any{"active": false, "status": "superseded"}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func contextPrefixFields(update domain.ContextPrefixUpdate) map[string]any {

@@ -167,7 +167,6 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 		return nil, err
 	}
 	defer endTurn()
-	s.cancelPromptSuggestion(sessionID)
 	session, err := s.store.GetSessionByID(ctx, sessionID)
 	if errors.Is(err, apperrors.ErrNotFound) {
 		return nil, fmt.Errorf("Session not found: %s.", sessionID)
@@ -175,6 +174,16 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 	if err != nil {
 		return nil, err
 	}
+	if req.EditMessageID != "" {
+		active, err := s.store.HasActiveContextCheckpoint(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if active {
+			return nil, apperrors.ErrCompactedMessageEdit
+		}
+	}
+	s.cancelPromptSuggestion(sessionID)
 	ctx = s.withSessionCLIWorkspace(ctx, session)
 	if !s.runContext.IsCLI && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceCLI && session.WorkingDirectory == "" {
 		if directory := sandboxpolicy.WorkingDirectoryFromContext(ctx); directory != "" {

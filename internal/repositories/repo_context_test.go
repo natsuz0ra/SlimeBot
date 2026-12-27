@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+	"slimebot/internal/apperrors"
 	"slimebot/internal/domain"
 )
 
@@ -52,5 +53,78 @@ func TestCheckpointTransactionRollsBackHeadAndReplacement(t *testing.T) {
 		if err := db.Model(model).Where("scope_id = ?", "scope").Count(&count).Error; err != nil || count != 0 {
 			t.Fatalf("session delete left context state: %T count=%d err=%v", model, count, err)
 		}
+	}
+}
+
+func TestInvalidateContextPreservesCheckpointsBeforeTruncation(t *testing.T) {
+	db := NewSQLiteDBTest(t, "checkpoint_truncation")
+	repo := New(db)
+	ctx := context.Background()
+	const scope = "scope"
+	entries := []domain.ContextEntry{
+		{ID: 20, ScopeID: scope, MessageSeq: 1, Payload: "{}"},
+		{ID: 30, ScopeID: scope, MessageSeq: 2, Payload: "{}"},
+		{ID: 40, ScopeID: scope, MessageSeq: 3, Payload: "{}"},
+		{ID: 10, ScopeID: "other", MessageSeq: 3, Payload: "{}"},
+	}
+	if err := db.Create(&entries).Error; err != nil {
+		t.Fatal(err)
+	}
+	checkpoints := []domain.ContextCheckpoint{
+		{ID: "early", ScopeID: scope, SourceIDs: "[20]", Status: "committed", Active: true},
+		{ID: "obsolete-parent", ScopeID: scope, SourceIDs: "[30]", Status: "superseded"},
+		{ID: "obsolete-child", ScopeID: scope, SourceIDs: "[20]", ParentIDs: `["obsolete-parent"]`, Status: "superseded"},
+		{ID: "descendant", ScopeID: scope, SourceIDs: "[20]", ParentIDs: `["obsolete-child"]`, Status: "committed", Active: true},
+		{ID: "direct", ScopeID: scope, SourceIDs: "[40]", Status: "committed", Active: true},
+		{ID: "failed", ScopeID: scope, SourceIDs: "[40]", Status: "failed"},
+		{ID: "other-scope", ScopeID: "other", SourceIDs: "[10]", Status: "committed", Active: true},
+	}
+	if err := db.Create(&checkpoints).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Transaction(func(tx *gorm.DB) error { return invalidateContext(tx, scope, 2) }); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := repo.GetContextSnapshot(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Checkpoints) != 1 || snapshot.Checkpoints[0].ID != "early" || len(snapshot.Entries) != 1 || snapshot.Entries[0].ID != 20 {
+		t.Fatalf("unexpected projection after truncation: %+v", snapshot)
+	}
+	for id, status := range map[string]string{"descendant": "superseded", "direct": "superseded", "failed": "failed", "other-scope": "committed"} {
+		var checkpoint domain.ContextCheckpoint
+		if err := db.Where("id = ?", id).Take(&checkpoint).Error; err != nil {
+			t.Fatal(err)
+		}
+		if checkpoint.Status != status || checkpoint.Active != (id == "other-scope") {
+			t.Fatalf("%s: status=%s active=%v", id, checkpoint.Status, checkpoint.Active)
+		}
+	}
+}
+
+func TestUserMessageEditsRejectActiveContextCheckpoint(t *testing.T) {
+	db := NewSQLiteDBTest(t, "compacted_rollback")
+	repo := New(db)
+	ctx := context.Background()
+	session, err := repo.CreateSession(ctx, "compacted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, _ := addRollbackTestTurn(t, repo, session.ID, "original")
+	checkpoint := domain.ContextCheckpoint{ScopeID: session.ID, ID: "active", SourceIDs: "[]", Status: "committed", Active: true}
+	if err := db.Create(&checkpoint).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.RollbackFromUserMessage(ctx, session.ID, user.ID); !errors.Is(err, apperrors.ErrCompactedMessageEdit) {
+		t.Fatalf("rollback error = %v", err)
+	}
+	if _, err := repo.UpdateUserMessageAndPruneAfter(ctx, session.ID, user.ID, "edited"); !errors.Is(err, apperrors.ErrCompactedMessageEdit) {
+		t.Fatalf("edit error = %v", err)
+	}
+	messages, err := repo.ListAllSessionMessages(ctx, session.ID, -1)
+	if err != nil || len(messages) != 2 || messages[0].ID != user.ID {
+		t.Fatalf("rejected rollback changed history: %+v, err = %v", messages, err)
 	}
 }

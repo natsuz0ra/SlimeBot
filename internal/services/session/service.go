@@ -196,6 +196,7 @@ type MessageHistoryPage struct {
 	TeamRuns                        []domain.TeamRun
 	TeamMemberRuns                  []domain.TeamMemberRun
 	HasMore                         bool
+	HasActiveContextCheckpoint      bool
 }
 
 type ToolCallHistory struct {
@@ -372,6 +373,10 @@ func (s *SessionService) GetMessageHistory(ctx context.Context, sessionID string
 		}
 	}
 
+	hasActiveCheckpoint, err := s.store.HasActiveContextCheckpoint(ctx, sessionID)
+	if err != nil {
+		return MessageHistoryPage{}, err
+	}
 	return MessageHistoryPage{
 		Messages:                        messages,
 		ToolCallsByAssistantMessageID:   buildToolCallHistory(records, messageIDSet, interruptedAssistantIDs),
@@ -380,6 +385,7 @@ func (s *SessionService) GetMessageHistory(ctx context.Context, sessionID string
 		TeamRuns:                        teamRuns,
 		TeamMemberRuns:                  teamMemberRuns,
 		HasMore:                         hasMore,
+		HasActiveContextCheckpoint:      hasActiveCheckpoint,
 	}, nil
 }
 

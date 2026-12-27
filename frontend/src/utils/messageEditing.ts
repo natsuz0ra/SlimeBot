@@ -5,12 +5,14 @@ import { isMessagePlatformSessionId } from './messagePlatformSessions'
 export function canEditUserMessage(message: MessageItem, options: {
   sessionId: string
   waiting: boolean
+  hasActiveContextCheckpoint?: boolean
   failedUserMessageIds: ReadonlySet<string>
 }): boolean {
   return message.role === 'user'
     && !!message.id
     && typeof message.seq === 'number'
     && !options.waiting
+    && !options.hasActiveContextCheckpoint
     && !isMessagePlatformSessionId(options.sessionId)
     && !isMessagePlatformSessionId(message.sessionId)
     && !options.failedUserMessageIds.has(message.id)

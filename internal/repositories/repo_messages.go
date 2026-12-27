@@ -256,6 +256,9 @@ func (r *Repository) UpdateUserMessageAndPruneAfter(ctx context.Context, session
 		if target.Role != "user" {
 			return fmt.Errorf("message %s is not editable: %w", trimmedMessageID, apperrors.ErrInvalidInput)
 		}
+		if err := checkContextMessageEdit(tx, trimmedSessionID); err != nil {
+			return err
+		}
 
 		var latestUser domain.Message
 		if err := tx.
@@ -355,6 +358,9 @@ func (r *Repository) RollbackFromUserMessage(ctx context.Context, sessionID, mes
 		}
 		if target.Role != "user" {
 			return fmt.Errorf("message %s is not editable: %w", messageID, apperrors.ErrInvalidInput)
+		}
+		if err := checkContextMessageEdit(tx, sessionID); err != nil {
+			return err
 		}
 
 		// Use subqueries so long histories do not exceed SQLite's parameter limit.

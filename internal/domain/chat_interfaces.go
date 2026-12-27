@@ -50,6 +50,7 @@ type ChatStore interface {
 	ListEnabledMCPConfigs(ctx context.Context) ([]MCPConfig, error)
 
 	AddMessageWithInput(ctx context.Context, input AddMessageInput) (*Message, error)
+	HasActiveContextCheckpoint(ctx context.Context, sessionID string) (bool, error)
 	UpdateUserMessageAndPruneAfter(ctx context.Context, sessionID, messageID, content string) (*Message, error)
 	BindToolCallsToAssistantMessage(ctx context.Context, sessionID, requestID, assistantMessageID string) error
 	BindThinkingRecordsToAssistantMessage(ctx context.Context, sessionID, requestID, assistantMessageID string) error

@@ -65,6 +65,10 @@ func (s *storeStub) ListSessionMessagesPage(ctx context.Context, sessionID strin
 	return s.messages, false, nil
 }
 
+func (*storeStub) HasActiveContextCheckpoint(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (s *storeStub) ListSessionToolCallRecordsByAssistantMessageIDs(ctx context.Context, sessionID string, messageIDs []string) ([]domain.ToolCallRecord, error) {
 	s.seenCtx = ctx
 	return s.toolRecords, nil

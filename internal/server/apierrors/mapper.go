@@ -29,6 +29,8 @@ func MapError(err error) (status int, body APIError) {
 		return http.StatusBadRequest, APIError{Code: CodeInvalidInput, Message: "invalid input"}
 	case errors.Is(err, apperrors.ErrNotFound):
 		return http.StatusNotFound, APIError{Code: CodeNotFound, Message: "not found"}
+	case errors.Is(err, apperrors.ErrCompactedMessageEdit):
+		return http.StatusConflict, APIError{Code: CodeConflict, Message: apperrors.ErrCompactedMessageEdit.Error()}
 	case errors.Is(err, apperrors.ErrConflict):
 		return http.StatusConflict, APIError{Code: CodeConflict, Message: "conflict"}
 	case errors.Is(err, apperrors.ErrUnauthorized):

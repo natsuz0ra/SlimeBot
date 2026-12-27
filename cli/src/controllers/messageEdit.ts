@@ -17,6 +17,9 @@ export async function loadMessageEditItems(
   let before: { createdAt: string; seq: number } | undefined;
   while (isCurrent()) {
     const page = await api.getSessionMessages(sessionId, 50, before);
+    if (isCurrent() && page.hasActiveContextCheckpoint) {
+      throw new Error("This session has compacted context. Message editing is unavailable.");
+    }
     pages.push(page);
     const oldest = page.messages[0];
     if (!page.hasMore || !oldest) break;

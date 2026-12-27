@@ -438,7 +438,7 @@ func TestRollbackFromUserMessage_DeletesTargetAndTail(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := repo.db.Create(&domain.ContextCheckpoint{ID: "checkpoint", ScopeID: session.ID, Status: "committed", Active: true}).Error; err != nil {
+	if err := repo.db.Create(&domain.ContextCheckpoint{ID: "checkpoint", ScopeID: session.ID, Status: "failed", SourceIDs: "[]"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.UpsertSessionContextSummary(ctx, &domain.SessionContextSummary{SessionID: session.ID, Summary: "summary", SummarizedUntilSeq: tail.Seq}); err != nil {
@@ -481,7 +481,7 @@ func TestRollbackFromUserMessage_DeletesTargetAndTail(t *testing.T) {
 	if len(snapshot.Entries) != 2 || snapshot.Entries[0].SourceMessageID != first.ID || snapshot.Entries[1].SourceMessageID != earlierReply.ID {
 		t.Fatalf("remaining context entries = %+v", snapshot.Entries)
 	}
-	if len(snapshot.Checkpoints) != 0 || snapshot.LastAttempt == nil || snapshot.LastAttempt.Active || snapshot.LastAttempt.Status != "superseded" {
+	if len(snapshot.Checkpoints) != 0 || snapshot.LastAttempt == nil || snapshot.LastAttempt.Active || snapshot.LastAttempt.Status != "failed" {
 		t.Fatalf("checkpoints after rollback = %+v, last attempt = %+v", snapshot.Checkpoints, snapshot.LastAttempt)
 	}
 	head := snapshot.Head

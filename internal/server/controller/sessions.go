@@ -21,6 +21,7 @@ import (
 )
 
 type sessionMessagesResponse struct {
+	HasActiveContextCheckpoint      bool                                    `json:"hasActiveContextCheckpoint"`
 	Messages                        []domain.Message                        `json:"messages"`
 	ToolCallsByAssistantMessageID   map[string][]sessionsvc.ToolCallHistory `json:"toolCallsByAssistantMessageId"`
 	ThinkingByAssistantMessageID    map[string][]sessionsvc.ThinkingHistory `json:"thinkingByAssistantMessageId"`
@@ -453,6 +454,7 @@ func (h *HTTPController) listSessionMessages(c WebContext, sessionID string, def
 		}
 	}
 	c.JSON(http.StatusOK, sessionMessagesResponse{
+		HasActiveContextCheckpoint:      history.HasActiveContextCheckpoint,
 		Messages:                        history.Messages,
 		ToolCallsByAssistantMessageID:   history.ToolCallsByAssistantMessageID,
 		ThinkingByAssistantMessageID:    history.ThinkingByAssistantMessageID,

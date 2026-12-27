@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 	llmsvc "slimebot/internal/services/llm"
@@ -288,6 +290,37 @@ func TestHandleEditedChatStream_UpdatesExistingUserAndPrunesOldAssistant(t *test
 	if latestUser != "edited question" {
 		t.Fatalf("provider latest user = %q, want edited question; messages=%+v", latestUser, provider.messages)
 	}
+
+	t.Run("rejects edit after context compaction", func(t *testing.T) {
+		head, err := repo.GetContextHead(ctx, session.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkpoint := domain.ContextCheckpoint{
+			ID: "compacted", ScopeID: session.ID, Status: "pending", SourceIDs: "[]",
+			HistoryRevision: head.HistoryRevision, ProjectionRevision: head.ProjectionRevision,
+		}
+		if err := repo.CreateContextAttempt(ctx, &checkpoint); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.CommitContextCheckpoint(ctx, &checkpoint, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		result, err := svc.HandleEditedChatStream(ctx, session.ID, "rejected-edit", user.ID, "second edit", model.ID, "off", false, "", "", AgentCallbacks{
+			OnMessageEdited: func(string, string, time.Time) error {
+				t.Error("rejected edit was acknowledged")
+				return nil
+			},
+		})
+		if result != nil || !errors.Is(err, apperrors.ErrCompactedMessageEdit) {
+			t.Fatalf("result=%+v, err=%v", result, err)
+		}
+		after, err := repo.ListAllSessionMessages(ctx, session.ID, -1)
+		if err != nil || len(after) != 2 || after[0].Content != "edited question" || after[1].ID != messages[1].ID {
+			t.Fatalf("rejected edit changed history: %+v, err=%v", after, err)
+		}
+	})
 }
 
 func TestHandleChatStream_PlanModeSavesOnlyPlanBody(t *testing.T) {

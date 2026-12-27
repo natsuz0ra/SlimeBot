@@ -150,6 +150,7 @@ test('allows any persisted user message when idle and excludes platform or optim
   assert.equal(canEditUserMessage(message('local', 'user'), idle), false)
   assert.equal(canEditUserMessage(message('failed', 'user', 4), idle), false)
   assert.equal(canEditUserMessage(first, { ...idle, waiting: true }), false)
+  assert.equal(canEditUserMessage(first, { ...idle, hasActiveContextCheckpoint: true }), false)
   assert.equal(canEditUserMessage(first, { ...idle, sessionId: 'im-platform-session' }), false)
   assert.equal(canEditUserMessage({ ...first, sessionId: 'im-platform-session:telegram:chat' }, idle), false)
 })

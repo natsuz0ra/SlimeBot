@@ -25,6 +25,7 @@ func TestMapErrorKnownClassifications(t *testing.T) {
 		{name: "invalid input", err: fmt.Errorf("create: %w", apperrors.ErrInvalidInput), status: http.StatusBadRequest, code: CodeInvalidInput, message: "invalid input"},
 		{name: "not found", err: fmt.Errorf("load: %w", apperrors.ErrNotFound), status: http.StatusNotFound, code: CodeNotFound, message: "not found"},
 		{name: "conflict", err: apperrors.ErrConflict, status: http.StatusConflict, code: CodeConflict, message: "conflict"},
+		{name: "compacted message edit", err: apperrors.ErrCompactedMessageEdit, status: http.StatusConflict, code: CodeConflict, message: apperrors.ErrCompactedMessageEdit.Error()},
 		{name: "unauthorized", err: apperrors.ErrUnauthorized, status: http.StatusUnauthorized, code: CodeUnauthorized, message: "unauthorized"},
 		{name: "forbidden", err: apperrors.ErrForbidden, status: http.StatusForbidden, code: CodeForbidden, message: "forbidden"},
 		{name: "deadline", err: fmt.Errorf("stream: %w", context.DeadlineExceeded), status: http.StatusGatewayTimeout, code: CodeTimeout, message: "request timeout"},

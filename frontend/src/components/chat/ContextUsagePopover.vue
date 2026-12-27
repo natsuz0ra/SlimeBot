@@ -19,7 +19,7 @@ const open = ref(false)
 const root = ref<HTMLElement | null>(null)
 
 const tone = computed(() => contextUsageTone(props.usage.usedPercent))
-const circleStyle = computed(() => ({ '--context-usage-deg': `${Math.max(0, Math.min(100, props.usage.usedPercent)) * 3.6}deg` }))
+const progress = computed(() => Math.max(0, Math.min(100, props.usage.usedPercent)))
 const statusLabel = computed(() => props.compacting || props.usage.state === 'compacting'
   ? t('contextStatusCompacting')
   : props.usage.state === 'cooldown'
@@ -103,14 +103,20 @@ onUnmounted(() => {
         <span class="context-usage-live-dot" aria-hidden="true" />
         <span>{{ liveSpeedBadge }}</span>
       </span>
-      <span
+      <svg
         class="context-usage-indicator"
         :class="`context-usage-indicator--${tone}`"
-        :style="circleStyle"
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke-width="2.2"
         aria-hidden="true"
       >
-        <span class="context-usage-core" />
-      </span>
+        <circle class="context-usage-track" cx="8" cy="8" r="6.5" />
+        <circle class="context-usage-progress" cx="8" cy="8" r="6.5" pathLength="100"
+          stroke-dasharray="100" :stroke-dashoffset="100 - progress" transform="rotate(-90 8 8)" />
+      </svg>
     </button>
     <Transition name="context-popover">
       <section v-if="open" class="context-usage-panel" :aria-label="t('contextUsageDetails')">
@@ -183,8 +189,6 @@ onUnmounted(() => {
 
 <style scoped>
 .context-usage {
-  --context-usage-size: 16px;
-  --context-usage-core-size: 10px;
   flex-shrink: 0;
 }
 .context-usage-trigger {
@@ -226,25 +230,18 @@ onUnmounted(() => {
 }
 .context-usage-indicator {
   --context-usage-color: #22c55e;
-  width: var(--context-usage-size);
-  height: var(--context-usage-size);
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   flex-shrink: 0;
-  background: conic-gradient(var(--context-usage-color) var(--context-usage-deg, 0deg), rgba(148, 163, 184, 0.28) 0);
-  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.22);
 }
 .context-usage-indicator--warning { --context-usage-color: #f59e0b; }
 .context-usage-indicator--danger { --context-usage-color: #ef4444; }
-.context-usage-core {
-  width: var(--context-usage-core-size);
-  height: var(--context-usage-core-size);
-  border-radius: 999px;
-  background: var(--input-bg);
+.context-usage-track { stroke: rgba(148, 163, 184, 0.28); }
+.context-usage-progress {
+  stroke: var(--context-usage-color);
+  transition: stroke 160ms ease, stroke-dashoffset 160ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .context-usage-progress { transition: none; }
 }
 .context-usage-panel {
   position: absolute;

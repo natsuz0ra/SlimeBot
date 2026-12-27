@@ -1197,7 +1197,12 @@ test('a newly created session adopts the already connected draft channel', async
   assert.equal(MockWebSocket.instances.length, 1)
   assert.equal(draft.closed, false)
   assert.equal(draft.sent.at(-1)?.sessionId, 'new')
+  const optimisticReply = store.pendingAssistantMessage
+  assert.equal(optimisticReply?.sessionId, 'new')
+  assert.equal(store.messages.at(-1)?.content, 'first turn')
   draft.emit('start', 'new')
+  assert.equal(store.pendingAssistantMessage, null)
+  assert.equal(store.messages.at(-1)?.id, optimisticReply?.id)
   assert.equal(store.runningSessionIds.has('new'), true)
   store.disconnectSocket()
 })
@@ -1249,6 +1254,8 @@ test('editing keeps local history until message_edited confirms the backend prun
   const before = store.messages.map(message => message.id)
 
   assert.equal(await store.sendEditedMessage('u2', 'after edit', 'model'), true)
+  const optimisticReply = store.pendingAssistantMessage
+  assert.ok(optimisticReply)
   assert.deepEqual(store.messages.map(message => message.id), before)
   assert.equal(store.messages.find(message => message.id === 'u2')?.content, 'before edit')
 
@@ -1256,7 +1263,60 @@ test('editing keeps local history until message_edited confirms the backend prun
   assert.deepEqual(store.messages.map(message => message.id), ['u1', 'a1', 'u2'])
   assert.equal(store.messages.at(-1)?.content, 'after edit')
   assert.deepEqual(store.replyBatches.map(batch => batch.assistantMessageId), ['a1'])
+  assert.equal(store.pendingAssistantMessage?.id, optimisticReply.id)
+  socket.emit('start', 'a')
+  assert.equal(store.pendingAssistantMessage, null)
+  assert.equal(store.messages.at(-1)?.id, optimisticReply.id)
   store.disconnectSocket()
+})
+
+test('active context checkpoints from loaded history and live compaction block both edit paths', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  for (const id of ['a', 'b']) {
+    histories.set(id, {
+      messages: [{ id: `u-${id}`, sessionId: id, role: 'user', content: 'question', seq: 1, createdAt: '2026-01-01T00:00:00Z' }],
+      hasActiveContextCheckpoint: id === 'a', toolCallsByAssistantMessageId: {}, thinkingByAssistantMessageId: {}, hasMore: false,
+    })
+  }
+  const rollback = t.mock.method(sessionAPI, 'rollbackMessage', async () => { throw new Error('edit should be blocked') })
+  const a = await select(store, 'a')
+  assert.equal(store.latestEditableUserMessageId, '')
+  assert.equal(store.isEditableUserMessage(store.messages[0]!), false)
+  assert.equal(await store.sendEditedMessage('u-a', 'edit', 'model'), false)
+  assert.equal(await store.rollbackMessageForEdit('u-a'), null)
+  assert.equal(a.sent.some(message => message.type === 'chat_edit'), false)
+  assert.equal(rollback.mock.callCount(), 0)
+
+  const b = await select(store, 'b')
+  assert.equal(store.isEditableUserMessage(store.messages[0]!), true)
+  b.emit('context_usage', 'b', { usedTokens: 20, totalTokens: 100, isCompacted: true })
+  assert.equal(store.isEditableUserMessage(store.messages[0]!), false)
+  assert.equal(await store.sendEditedMessage('u-b', 'edit', 'model'), false)
+})
+
+test('the pending assistant row clears on pre-start failure, stop completion and disconnect', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const socket = await select(store, 'a')
+
+  assert.equal(await store.sendMessage('Fails before start', 'model'), true)
+  assert.ok(store.pendingAssistantMessage)
+  socket.emit('error', 'a', { error: 'Request failed' })
+  assert.equal(store.pendingAssistantMessage, null)
+  assert.equal(store.waiting, false)
+
+  assert.equal(await store.sendMessage('Stop this request', 'model'), true)
+  assert.ok(store.pendingAssistantMessage)
+  assert.equal(store.stopCurrentResponse(), true)
+  socket.emit('done', 'a', { isInterrupted: true })
+  assert.equal(store.pendingAssistantMessage, null)
+
+  assert.equal(await store.sendMessage('Disconnect this request', 'model'), true)
+  assert.ok(store.pendingAssistantMessage)
+  socket.close()
+  assert.equal(store.pendingAssistantMessage, null)
+  assert.equal(store.waiting, false)
 })
 
 test('rolling back the latest user message waits for HTTP and ignores stale history pages', async t => {

@@ -70,6 +70,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const todoPanelOpen = ref(false)
   const promptSuggestion = ref('')
   const contextUsage = ref<ContextUsageData | null>(null)
+  const hasActiveContextCheckpoint = ref(false)
   const contextCompacting = ref(false)
   const contextCompactionActivities = ref(loadCompletedCompactions(sessionId))
   let pendingCompactionCompletion: ContextCompactionActivity | undefined
@@ -83,10 +84,12 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const pendingPlanConfirmation = ref<ChatRuntimeState['pendingPlanConfirmation']>(null)
   const pendingApprovalToolCallIds = computed(() => replyBatches.value.flatMap((batch) => getBatchApprovalToolCallIds(batch.toolCalls)))
   const pendingEditMessageId = ref('')
+  const pendingAssistantMessage = ref<MessageItem | null>(null)
   const rollingBackMessage = ref(false)
   const historyRollbackRevision = ref(0)
   const latestEditableUserMessageId = computed(() => {
-    if (isMessagePlatformSessionId(currentSessionId.value) || pendingEditMessageId.value || hasNewerHistory.value) return ''
+    if (isMessagePlatformSessionId(currentSessionId.value) || hasActiveContextCheckpoint.value
+      || pendingEditMessageId.value || hasNewerHistory.value) return ''
     return findLatestEditableUserMessageId(messages.value, waiting.value, failedUserMessageIds.value)
   })
   const pendingQuestions = ref<ChatRuntimeState['pendingQuestions']>(null)
@@ -147,6 +150,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     failedUserMessageIds.value.clear()
     pendingQuestions.value = null
     pendingEditMessageId.value = ''
+    pendingAssistantMessage.value = null
     contextCompactionActivities.value = preserveCompletedCompactions
       ? contextCompactionActivities.value.filter(activity => activity.state === 'completed')
       : []
@@ -160,11 +164,19 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     promptSuggestion.value = ''
   }
 
+  function beginAwaitingReply(sessionId: string) {
+    pendingAssistantMessage.value = {
+      id: createClientId(), sessionId, role: 'assistant', content: '', createdAt: new Date().toISOString(),
+    }
+    waiting.value = true
+  }
+
   function isEditableUserMessage(message: MessageItem) {
     const sessionId = currentSessionId.value
     return !!sessionId && message.id === latestEditableUserMessageId.value && canEditUserMessage(message, {
       sessionId,
       waiting: waiting.value,
+      hasActiveContextCheckpoint: hasActiveContextCheckpoint.value,
       failedUserMessageIds: failedUserMessageIds.value,
     })
   }
@@ -226,6 +238,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   function applyContextUsage(usage: ContextUsageData, sessionId?: string) {
     const targetSessionId = sessionId || usage.sessionId
     if (!targetSessionId || targetSessionId !== currentSessionId.value) return
+    if (usage.isCompacted) hasActiveContextCheckpoint.value = true
     if (usage.state === 'compacting') {
       startContextCompactionActivity()
     } else {
@@ -322,7 +335,10 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     }
     try {
       const usage = await sessionAPI.contextUsage(sessionId, modelId)
-      if (currentSessionId.value === sessionId && revision === historyRollbackRevision.value) contextUsage.value = usage
+      if (currentSessionId.value === sessionId && revision === historyRollbackRevision.value) {
+        if (usage.isCompacted) hasActiveContextCheckpoint.value = true
+        contextUsage.value = usage
+      }
     } catch {
       if (revision === historyRollbackRevision.value) clearContextUsage()
     }
@@ -339,6 +355,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       const { compacted, ...usage } = await sessionAPI.compactContext(sessionId, modelId)
       if (!compacted) manualCompactionActivity = undefined
       if (currentSessionId.value === sessionId) {
+        if (compacted || usage.isCompacted) hasActiveContextCheckpoint.value = true
         contextUsage.value = { ...usage, state: 'ready' }
         if (compacted) {
           completeContextCompactionActivity(usage, activity)
@@ -398,6 +415,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   function historyBatches(sessionId: string, history: SessionHistoryPayload) {
+    if (history.hasActiveContextCheckpoint) hasActiveContextCheckpoint.value = true
     return buildReplyBatchesFromHistory(sessionId, history).map(batch => ({
       ...batch, metrics: completedMetrics.get(batch.assistantMessageId),
     }))
@@ -494,6 +512,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     if (currentBatchId.value !== next.currentBatchId) currentBatchId.value = next.currentBatchId
     if (activeTurnId.value !== next.activeTurnId) activeTurnId.value = next.activeTurnId
     if (waiting.value !== next.waiting) waiting.value = next.waiting
+    if (!next.waiting) pendingAssistantMessage.value = null
     if (streamingStarted.value !== next.streamingStarted) streamingStarted.value = next.streamingStarted
     if (modelRetries.value !== next.modelRetries) modelRetries.value = next.modelRetries
     if (mcpWarnings.value !== next.mcpWarnings) mcpWarnings.value = next.mcpWarnings
@@ -563,7 +582,9 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         const knownBatchId = meta?.turnId ? turnBatches.get(meta.turnId) : undefined
         const knownBatch = knownBatchId ? replyBatches.value.find(batch => batch.id === knownBatchId) : undefined
         const reuseBatchId = knownBatch && messages.value.some(message => message.id === knownBatch.assistantMessageId) ? knownBatchId : undefined
-        if (!applyRuntimeEvent({ type: 'start', sessionId, meta, reuseBatchId })) return
+        const assistantMessageId = pendingAssistantMessage.value?.id
+        if (!applyRuntimeEvent({ type: 'start', sessionId, meta, reuseBatchId, assistantMessageId })) return
+        pendingAssistantMessage.value = null
         clearPromptSuggestion()
         if (!reuseBatchId) clearRuntimeTodos()
         if (meta?.turnId) turnBatches.set(meta.turnId, currentBatchId.value)
@@ -751,6 +772,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       onContextCompacted: (usage, sessionId) => {
         const targetSessionId = sessionId || usage.sessionId
         if (!targetSessionId || targetSessionId !== currentSessionId.value) return
+        hasActiveContextCheckpoint.value = true
         contextUsage.value = { ...usage, sessionId: targetSessionId, state: 'ready' }
         const manual = !usage.compactionReason || usage.compactionReason === 'manual' ? manualCompactionActivity : undefined
         completeContextCompactionActivity(usage, manual)
@@ -804,6 +826,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   function closeSocket(reconnectOnResume = false) {
     flushBufferedChunks()
     if (reconnectOnResume) prepareReconnect()
+    else if (pendingAssistantMessage.value) applyRuntimeEvent({ type: 'connection_closed' })
     connectionRequested.value = false
     ws.close()
   }
@@ -821,6 +844,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     messages, learnedSkills, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, contextCompactionActivities, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
     resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, replaceCompactionAnchor, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,
+    pendingAssistantMessage, beginAwaitingReply,
     rollingBackMessage, historyRollbackRevision, isEditableUserMessage, rollbackMessageForEdit,
   }
 }

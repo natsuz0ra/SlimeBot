@@ -13,6 +13,8 @@ import type { WebSearchMode, WebSearchProvider } from '../src/types/settings'
 import type { ReplyTimelineEntry } from '../src/types/chat'
 import BackgroundTasksBar from '../src/components/chat/BackgroundTasksBar.vue'
 import ChatComposer from '../src/components/chat/ChatComposer.vue'
+import ChatCollapse from '../src/components/chat/ChatCollapse.vue'
+import ContextUsagePopover from '../src/components/chat/ContextUsagePopover.vue'
 import SessionSearchBar from '../src/components/chat/SessionSearchBar.vue'
 import { findMessageSearchRanges } from '../src/utils/sessionSearchHighlight'
 import ChatMessageList from '../src/components/chat/ChatMessageList.vue'
@@ -23,6 +25,7 @@ import { i18n } from '../src/i18n'
 import { useChatStore } from '../src/stores/chat'
 import { createEmptyChatRuntimeState, reduceChatRuntimeEvent, type ChatRuntimeEvent } from '../src/stores/chatSessionReducer'
 import type { ComposerReplyReference } from '../src/utils/composerReply'
+import { canEditUserMessage } from '../src/utils/messageEditing'
 import { getAssistantSelection, getMessageSelection, getMessageSelectionTarget, quotePopoverPosition } from '../src/utils/messageSelection'
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
@@ -295,6 +298,7 @@ it('folds contiguous reply activity together and keeps intervening notices and a
   expect(toggle.getAttribute('aria-expanded')).toBe('true')
   expect(first.hasAttribute('inert')).toBe(false)
   expect(first.querySelectorAll('.assistant-reply-segment')).toHaveLength(48)
+  const firstSegment = first.querySelector('.assistant-reply-segment')
   expect(last.querySelectorAll('.thinking-block')).toHaveLength(1)
   expect(first.nextElementSibling?.contains(notice)).toBe(true)
   expect(last.previousElementSibling?.contains(approval)).toBe(true)
@@ -314,7 +318,8 @@ it('folds contiguous reply activity together and keeps intervening notices and a
   toggle.click()
   await nextTick()
   expect(first.hasAttribute('inert')).toBe(true)
-  expect(first.querySelector('.assistant-reply-segment')).toBeNull()
+  expect(first.querySelector('.assistant-reply-segment')).toBe(firstSegment)
+  expect(first.querySelector<HTMLElement>('.chat-collapse-clip')?.style.display).toBe('none')
   expect(notice.isConnected && approval.isConnected).toBe(true)
   expect(root.textContent).toContain('Answer')
   expect(settleToolExpansion).toHaveBeenCalledTimes(3)
@@ -324,6 +329,137 @@ it('folds contiguous reply activity together and keeps intervening notices and a
   expect(toggle.disabled).toBe(true)
   expect(first.querySelectorAll('.assistant-process-text')).toHaveLength(24)
   expect(settleToolExpansion).toHaveBeenCalledTimes(3)
+})
+
+it('mounts collapse contents before starting the first animation and reuses the same nodes on reopening', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('CSS', { supports: () => true })
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  mounted.add(() => vi.unstubAllGlobals())
+  const open = ref(false)
+  const settled = vi.fn()
+  const root = mount({ setup: () => () => h(ChatCollapse, { open: open.value, onSettled: settled }, () =>
+    h('button', { type: 'button' }, 'Retained detail')) })
+  const collapse = root.querySelector('.chat-collapse')!
+  expect(collapse.querySelector('button')).toBeNull()
+
+  open.value = true
+  await nextTick()
+  await nextTick()
+  const button = getButton(collapse, 'Retained detail')!
+  const clip = collapse.querySelector<HTMLElement>('.chat-collapse-clip')!
+  expect(button).toBeDefined()
+  expect(clip.style.display).toBe('none')
+  expect(collapse.hasAttribute('inert')).toBe(true)
+  expect(settled).not.toHaveBeenCalled()
+  vi.advanceTimersToNextFrame()
+  await nextTick()
+  expect(clip.style.display).toBe('none')
+  vi.advanceTimersToNextFrame()
+  await nextTick()
+  expect(clip.style.display).toBe('')
+  expect(clip.classList.contains('chat-collapse-enter-active')).toBe(true)
+  expect(collapse.hasAttribute('inert')).toBe(false)
+  await vi.runAllTimersAsync()
+  expect(settled).toHaveBeenCalledTimes(1)
+
+  open.value = false
+  await nextTick()
+  expect(collapse.hasAttribute('inert')).toBe(true)
+  await vi.runAllTimersAsync()
+  expect(clip.style.display).toBe('none')
+  expect(collapse.querySelector('button')).toBe(button)
+  expect(settled).toHaveBeenCalledTimes(2)
+
+  open.value = true
+  await nextTick()
+  expect(clip.style.display).toBe('')
+  expect(collapse.querySelector('button')).toBe(button)
+  await vi.runAllTimersAsync()
+  expect(settled).toHaveBeenCalledTimes(3)
+})
+
+it('renders the context meter as concentric SVG circles and updates the arc and tone', async () => {
+  const usedPercent = ref(0)
+  const root = mount({ setup: () => () => h(ContextUsagePopover, {
+    modelLabel: 'Test model',
+    usage: { sessionId: 'session', modelConfigId: 'model', usedTokens: usedPercent.value, totalTokens: 100,
+      usedPercent: usedPercent.value, availablePercent: 100 - usedPercent.value, isCompacted: false },
+  }) })
+  const indicator = root.querySelector('svg.context-usage-indicator')!
+  const [track, arc] = indicator.querySelectorAll('circle')
+  expect(indicator.getAttribute('viewBox')).toBe('0 0 16 16')
+  expect(indicator.getAttribute('stroke-width')).toBe('2.2')
+  for (const attr of ['cx', 'cy', 'r']) expect(track!.getAttribute(attr)).toBe(arc!.getAttribute(attr))
+  expect(arc!.getAttribute('pathLength')).toBe('100')
+  expect(arc!.getAttribute('stroke-dashoffset')).toBe('100')
+  expect(indicator.classList.contains('context-usage-indicator--normal')).toBe(true)
+
+  usedPercent.value = 75
+  await nextTick()
+  expect(arc!.getAttribute('stroke-dashoffset')).toBe('25')
+  expect(indicator.classList.contains('context-usage-indicator--warning')).toBe(true)
+  usedPercent.value = 102
+  await nextTick()
+  expect(arc!.getAttribute('stroke-dashoffset')).toBe('0')
+  expect(indicator.classList.contains('context-usage-indicator--danger')).toBe(true)
+})
+
+it('hides the edit action after compaction and reuses the typing row when streaming starts', async () => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  mounted.add(() => vi.unstubAllGlobals())
+  const sessionId = 'chat'
+  const user: MessageItem = { id: 'user', sessionId, role: 'user', content: 'Question', seq: 1, createdAt: '' }
+  const assistant: MessageItem = { id: 'reply', sessionId, role: 'assistant', content: '', createdAt: '' }
+  const messages = ref<MessageItem[]>([])
+  const pending = ref<MessageItem | null>(null)
+  const waiting = ref(false)
+  const compacted = ref(false)
+  const isStreamingMessage = (id: string) => !pending.value && id === assistant.id && waiting.value
+  vi.mocked(useChatStore).mockReturnValue({
+    currentSessionId: sessionId, replyBatches: [], learnedSkills: [], contextCompactionActivities: [], isStreamingMessage,
+    get pendingAssistantMessage() { return pending.value },
+  } as unknown as ReturnType<typeof useChatStore>)
+  const root = mount({ setup() {
+    provideChatContext({
+      waiting, isStreamingMessage, isFailedUserMessage: () => false, isAssistantErrorMessage: () => false,
+      isEmptyPlaceholder: isStreamingMessage, isReplyToolCollapsed: () => false,
+      getReplyTimeline: () => [], getReplyElapsedMs: () => undefined,
+      canEditUserMessage: (message: MessageItem) => canEditUserMessage(message, {
+        sessionId, waiting: waiting.value, hasActiveContextCheckpoint: compacted.value, failedUserMessageIds: new Set(),
+      }),
+    } as unknown as ChatMessageContext)
+    return () => h(ChatMessageList, {
+      messages: messages.value, showScrollToBottom: false, loadingOlderHistory: false, setMessagesRef: () => {},
+    })
+  } })
+
+  messages.value = [user]
+  pending.value = assistant
+  waiting.value = true
+  await nextTick()
+  expect(root.querySelector('[data-message-id="user"]')?.textContent).toContain('Question')
+  const typingRow = root.querySelector('[data-message-id="reply"]')!
+  const dots = typingRow.querySelector('.assistant-typing-placeholder')
+  expect(dots).not.toBeNull()
+
+  messages.value = [user, assistant]
+  pending.value = null
+  await nextTick()
+  expect(root.querySelectorAll('.assistant-typing-placeholder')).toHaveLength(1)
+  expect(root.querySelector('.assistant-typing-placeholder')).toBe(dots)
+
+  waiting.value = false
+  await nextTick()
+  expect(root.querySelector('.assistant-typing-placeholder')).toBeNull()
+  expect(getButton(root, 'Edit message')).toBeDefined()
+  compacted.value = true
+  await nextTick()
+  expect(getButton(root, 'Edit message')).toBeUndefined()
+  expect(getButton(root, 'Copy message')).toBeDefined()
 })
 
 async function mountComposer(value = 'first second', options: { isStreaming?: boolean; workingDirectory?: string } = {}) {

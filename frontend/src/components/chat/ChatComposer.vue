@@ -1845,43 +1845,6 @@ onUnmounted(() => {
   background: var(--sb-brand);
 }
 
-.context-usage-tip-wrap {
-  --context-usage-size: 14px;
-  --context-usage-core-size: 10px;
-}
-
-.context-usage-indicator {
-  --context-usage-color: #22c55e;
-  --context-usage-bg: color-mix(in srgb, var(--context-usage-color) 18%, transparent);
-  width: var(--context-usage-size);
-  height: var(--context-usage-size);
-  flex: 0 0 var(--context-usage-size);
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background:
-    conic-gradient(var(--context-usage-color) var(--context-usage-deg, 0deg), rgba(148, 163, 184, 0.28) 0),
-    var(--context-usage-bg);
-  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.22);
-}
-
-.context-usage-indicator--warning {
-  --context-usage-color: #f59e0b;
-}
-
-.context-usage-indicator--danger {
-  --context-usage-color: #ef4444;
-}
-
-.context-usage-core {
-  width: var(--context-usage-core-size);
-  height: var(--context-usage-core-size);
-  border-radius: 999px;
-  background: var(--input-bg);
-  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.16);
-}
-
 .composer-plan-chip {
   display: inline-flex;
   align-items: center;

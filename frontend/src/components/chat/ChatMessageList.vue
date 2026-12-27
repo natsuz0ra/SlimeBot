@@ -299,6 +299,10 @@ const messageRows = computed(() => {
   const rows = new Map(visibleMessages.value.map(item => [item.id, {
     item, activities: [] as typeof store.contextCompactionActivities,
   }]))
+  const pendingAssistant = store.pendingAssistantMessage
+  if (pendingAssistant && !rows.has(pendingAssistant.id)) {
+    rows.set(pendingAssistant.id, { item: pendingAssistant, activities: [] })
+  }
   const persistedRows = new Map([...rows.values()].flatMap(row => row.item.persistedId ? [[row.item.persistedId, row] as const] : []))
   const beforeMessages: typeof store.contextCompactionActivities = []
   for (const activity of store.contextCompactionActivities) {

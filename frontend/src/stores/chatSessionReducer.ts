@@ -81,7 +81,7 @@ export type ChatRuntimeChunkEvent =
 
 export type ChatRuntimeEvent =
   | ChatRuntimeChunkEvent
-  | { type: 'start'; sessionId: string; meta?: ChatStartData; reuseBatchId?: string }
+  | { type: 'start'; sessionId: string; meta?: ChatStartData; reuseBatchId?: string; assistantMessageId?: string }
   | { type: 'user_message'; sessionId: string; data: UserMessageData }
   | { type: 'steering' | 'steering_applied'; sessionId: string; data: SteeringData }
   | { type: 'message_edited'; data: MessageEditedData }
@@ -238,7 +238,7 @@ function reduceStart(state: ChatRuntimeState, event: Extract<ChatRuntimeEvent, {
   }
 
   const next = mutableState(state)
-  const assistantMessageId = deps.createId()
+  const assistantMessageId = event.assistantMessageId ?? deps.createId()
   const batchId = deps.createId()
   next.messages = [...next.messages, {
     id: assistantMessageId,

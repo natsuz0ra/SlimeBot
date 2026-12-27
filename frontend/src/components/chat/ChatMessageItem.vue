@@ -352,7 +352,11 @@ function onEditMessage() {
 
 <style scoped>
 .user-message-item {
-  margin-block: 2px 8px;
+  margin-block: 2px 18px;
+}
+
+:global(.steering-message) .user-message-item {
+  margin-bottom: 8px;
 }
 
 .assistant-message-item {

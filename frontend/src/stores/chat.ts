@@ -708,6 +708,7 @@ export const useChatStore = defineStore('chat', () => {
         id: submissionId, clientSubmissionId: submissionId, sessionId, role: 'user', content: trimmed,
         attachments: toMessageAttachments(uploaded, files), createdAt: new Date().toISOString(),
       })
+      runtime.beginAwaitingReply(sessionId)
       setSessionACPBinding(sessionId, acpAgentId)
       return true
     } catch (error) {
@@ -739,7 +740,7 @@ export const useChatStore = defineStore('chat', () => {
     setSessionACPBinding(sessionId, acpAgentId)
     activeRuntime.value.clearPromptSuggestion()
     pendingEditMessageId.value = messageId
-    waiting.value = true
+    activeRuntime.value.beginAwaitingReply(sessionId)
     streamingStarted.value = false
     return true
   }
@@ -853,7 +854,7 @@ export const useChatStore = defineStore('chat', () => {
     const visibleContent = displayContent.trim() || (i18n.global.t('planExecuteUserMessage') as string)
     if (activeRuntime.value.ws.sendPlanApprove(planId, sessionId, modelId, visibleContent)) {
       activeRuntime.value.clearPromptSuggestion()
-      waiting.value = true
+      activeRuntime.value.beginAwaitingReply(sessionId)
       unreadSessionIds.value.delete(sessionId)
       pendingPlanConfirmation.value = null
     }
@@ -890,6 +891,7 @@ export const useChatStore = defineStore('chat', () => {
     liveManualApproval,
     isSessionVisible,
     messages,
+    pendingAssistantMessage: bindRuntimeRef((runtime) => runtime.pendingAssistantMessage),
     historyNavItems,
     waiting,
     streamingStarted,

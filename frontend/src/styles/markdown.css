@@ -250,10 +250,11 @@
   border-radius: 2px;
 }
 .bubble-markdown .markdown-image-frame {
-  display: inline-flex;
+  display: flex;
   flex-direction: column;
+  width: fit-content;
   max-width: 100%;
-  margin: 6px 0;
+  margin: 8px 0;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-subtle);

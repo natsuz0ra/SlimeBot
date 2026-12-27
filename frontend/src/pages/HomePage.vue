@@ -46,7 +46,6 @@ import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
 import { useTerminalStore } from '@/stores/terminal'
 import { extractTerminalCommand, canStageTerminalCommand } from '@/utils/terminalLink'
-import { classifyDroppedFiles, extractDroppedFiles } from '@/utils/droppedFiles'
 import { acpAPI } from '@/api/acp'
 import { messagePlatformAPI } from '@/api/messagePlatform'
 import { skillsAPI } from '@/api/skills'
@@ -758,7 +757,7 @@ function onChatDragOver(event: DragEvent) {
   if (!canAcceptChatDrop.value || !hasFileTransfer(event)) return
   event.preventDefault()
   if (event.dataTransfer) {
-    event.dataTransfer.dropEffect = store.waiting ? 'none' : 'copy'
+    event.dataTransfer.dropEffect = 'copy'
   }
 }
 function onChatDragLeave(event: DragEvent) {
@@ -768,24 +767,10 @@ function onChatDragLeave(event: DragEvent) {
 function onChatDrop(event: DragEvent) {
   if (!hasFileTransfer(event)) return
   event.preventDefault()
+  event.stopPropagation()
   dragDepth.value = 0
   if (!canAcceptChatDrop.value) return
-  if (store.waiting) {
-    toast.warning(t('uploadBlockedStreaming'))
-    return
-  }
-  const dt = event.dataTransfer
-  if (!dt) return
-  const candidates = extractDroppedFiles(dt, file => window.slimebotDesktop?.getPathForFile?.(file) || '')
-  if (candidates.some(candidate => candidate.isDirectory && !candidate.path)) {
-    toast.warning(t('uploadFolderNotSupported'))
-  }
-  const { attachments, references } = classifyDroppedFiles(candidates, {
-    workspaceDirectory: workspaceDirectory.value,
-    isWindows: window.slimebotDesktop?.platform === 'win32',
-  })
-  if (attachments.length > 0) composerRef.value?.addFiles(attachments)
-  if (references.length > 0) void composerRef.value?.insertReferences(references)
+  if (event.dataTransfer) composerRef.value?.addDroppedFiles(event.dataTransfer)
 }
 function onWindowDragOver(event: DragEvent) {
   if (hasFileTransfer(event)) event.preventDefault()
@@ -1163,14 +1148,14 @@ onUnmounted(() => {
           @dragenter="onChatDragEnter"
           @dragover="onChatDragOver"
           @dragleave="onChatDragLeave"
-          @drop="onChatDrop"
+          @drop.capture="onChatDrop"
         >
           <Transition name="overlay-fade">
             <div v-if="isDragOver" class="chat-drop-overlay pointer-events-none">
               <div class="chat-drop-card">
                 <Paperclip :size="24" :stroke-width="1.75" aria-hidden="true" />
-                <div class="chat-drop-title">{{ store.waiting ? t('uploadDropBlockedStreaming') : t('uploadDropTitle') }}</div>
-                <div v-if="!store.waiting" class="chat-drop-hint">{{ t('uploadDropHint') }}</div>
+                <div class="chat-drop-title">{{ t('uploadDropTitle') }}</div>
+                <div class="chat-drop-hint">{{ t('uploadDropHint') }}</div>
               </div>
             </div>
           </Transition>

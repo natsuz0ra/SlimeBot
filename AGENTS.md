@@ -200,6 +200,7 @@ Quick index (feature -> first place to inspect):
 - Desktop assistant reply grouping and todo progress: `frontend/src/utils/replyActivity.ts`, `frontend/src/components/chat/AssistantMessageBody.vue`, `frontend/src/components/chat/TodoPanel.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
 - Desktop inline HTML visuals and session artifacts: `internal/tools/html_render.go`, `internal/server/controller/html_renders.go`, `frontend/src/components/chat/HtmlRenderCard.vue`
 - Desktop composer shortcuts, rich input, and sent user messages: `frontend/src/utils/composerRichInput.ts`, `frontend/src/utils/composerMarkdown.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/chat/UserMarkdown.vue`
+- Desktop composer file drops: `frontend/src/pages/HomePage.vue` handles the drop area, `frontend/src/components/chat/ChatComposer.vue` adds attachments and file references, and `frontend/src/composables/home/useSessionDrafts.ts` retains unsent files.
 - Desktop chat Markdown and KaTeX rendering: `frontend/src/utils/markdown.ts`, `frontend/src/utils/markdownMath.ts`, `frontend/src/styles/markdown.css`
 - Desktop conversation history navigation: `frontend/src/components/chat/ChatHistoryNav.vue`, `frontend/src/composables/home/useHomeScroll.ts`
 - Conversation pinning and export: `internal/repositories/repo_sessions.go`, `internal/services/session/export.go`, `internal/server/controller/session_export.go`, `frontend/src/components/chat/SessionExportDialog.vue`

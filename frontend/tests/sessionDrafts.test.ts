@@ -58,6 +58,24 @@ test('attachments alone count as a draft and travel with their session', async (
   assert.equal(inputValue.value, '')
 })
 
+test('a completed upload consumes the sent files while keeping files and references added during the upload', () => {
+  const { inputValue, pendingFiles, drafts } = setup()
+  const sent = new File(['one'], 'sent.png')
+  const remaining = new File(['two'], 'next.png')
+  drafts.switchTo('a')
+  inputValue.value = '@docs/next.md'
+  pendingFiles.value = [sent, remaining]
+  drafts.consumeSentDraft('a', 'already submitted', [sent], null)
+  assert.equal(inputValue.value, '@docs/next.md')
+  assert.deepEqual(pendingFiles.value, [remaining])
+
+  drafts.switchTo('b')
+  drafts.consumeSentDraft('a', '@docs/next.md', [], null)
+  drafts.switchTo('a')
+  assert.equal(inputValue.value, '')
+  assert.deepEqual(pendingFiles.value, [remaining])
+})
+
 test('deleting the text or sending clears the draft marker', async () => {
   const { inputValue, drafts } = setup()
   drafts.switchTo('a')

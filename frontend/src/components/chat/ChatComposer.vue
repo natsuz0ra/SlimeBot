@@ -15,7 +15,9 @@ import { formatSize } from '@/utils/format'
 import { extractPastedFiles, isImageFile, mergePendingFiles } from '@/utils/chatAttachments'
 import {
   classifyDroppedFiles,
+  extractDroppedFiles,
   extractPickedFiles,
+  type DroppedFileCandidate,
   type DroppedFileReference,
 } from '@/utils/droppedFiles'
 import {
@@ -854,10 +856,6 @@ function openFilePicker() {
 function addFiles(incoming: File[]) {
   if (incoming.length === 0) return
   if (props.planConfirmationVisible) return
-  if (props.isStreaming) {
-    toast.warning(t('uploadBlockedStreaming'))
-    return
-  }
   const result = mergePendingFiles(props.pendingFiles, incoming)
   if (result.skippedTooLarge.length > 0) {
     toast.warning(t('uploadSkippedTooLarge', { names: result.skippedTooLarge.join(', ') }))
@@ -867,20 +865,32 @@ function addFiles(incoming: File[]) {
   }
 }
 
+function getNativeFilePath(file: File) {
+  return window.slimebotDesktop?.getPathForFile?.(file) || ''
+}
+
+function addFileCandidates(candidates: DroppedFileCandidate[]) {
+  const { attachments, references } = classifyDroppedFiles(candidates, {
+    workspaceDirectory: props.workingDirectory.trim(),
+    isWindows: window.slimebotDesktop?.platform === 'win32',
+  })
+  addFiles(attachments)
+  insertReferences(references)
+}
+
+function addDroppedFiles(transfer: DataTransfer) {
+  const candidates = extractDroppedFiles(transfer, getNativeFilePath)
+  if (candidates.some(candidate => candidate.isDirectory && !candidate.path)) {
+    toast.warning(t('uploadFolderNotSupported'))
+  }
+  addFileCandidates(candidates)
+}
+
 function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || [])
   input.value = ''
-  const candidates = extractPickedFiles(
-    files,
-    file => window.slimebotDesktop?.getPathForFile?.(file) || '',
-  )
-  const { attachments, references } = classifyDroppedFiles(candidates, {
-    workspaceDirectory: props.workingDirectory,
-    isWindows: window.slimebotDesktop?.platform === 'win32',
-  })
-  addFiles(attachments)
-  if (references.length > 0) insertReferences(references)
+  addFileCandidates(extractPickedFiles(files, getNativeFilePath))
 }
 
 function onEditorPaste(event: ClipboardEvent): boolean {
@@ -994,10 +1004,6 @@ function focus() {
 
 function insertReferences(references: DroppedFileReference[]) {
   if (references.length === 0 || props.planConfirmationVisible) return
-  if (props.isStreaming) {
-    toast.warning(t('uploadBlockedStreaming'))
-    return
-  }
   const ed = editor.value
   if (!ed) return
   ed.view.dom.focus()
@@ -1021,7 +1027,7 @@ function getFileExt(name: string) {
 }
 
 const menuOpen = ref(false)
-defineExpose({ focus, focusInput: focus, focusAtEnd, restoreEditorValue, addFiles, insertReferences, menuOpen, voiceShortcut })
+defineExpose({ focus, focusInput: focus, focusAtEnd, restoreEditorValue, addFiles, addDroppedFiles, insertReferences, menuOpen, voiceShortcut })
 const menuTriggerRef = ref<HTMLButtonElement | null>(null)
 const modelMenuId = useId()
 const currentModel = computed(() => props.modelSelectOptions.find(option => option.value === props.selectedModelId))
@@ -1123,6 +1129,7 @@ onUnmounted(() => {
     </div>
     <template v-else>
     <div v-if="pendingFiles.length > 0" class="px-3 pt-3 pb-1 flex flex-wrap gap-2">
+      <div v-if="isStreaming" role="status" class="basis-full text-xs sb-text-muted">{{ t('uploadPendingStreaming') }}</div>
       <div
         v-for="(file, idx) in pendingFiles"
         :key="`${file.name}-${idx}`"
@@ -1189,7 +1196,6 @@ onUnmounted(() => {
         <button
           type="button"
           class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0 attach-btn"
-          :disabled="isStreaming"
           :aria-label="t('uploadAttachLabel')"
           v-tooltip="`${t('uploadAttachLabel')}\n${t('uploadDropHint')}`"
           @click="openFilePicker"

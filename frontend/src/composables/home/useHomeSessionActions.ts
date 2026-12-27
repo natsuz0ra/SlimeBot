@@ -211,7 +211,10 @@ export function useHomeSessionActions(options: {
   async function sendMessage() {
     if (sendDisabled.value) return
     const owner = drafts.ownerId.value
-    const content = composeMessageWithReference(uiState.inputValue.value.trim(), drafts.replyReference.value)
+    const text = uiState.inputValue.value
+    const files = [...uiState.pendingFiles.value]
+    const reference = drafts.replyReference.value
+    const content = composeMessageWithReference(text.trim(), reference)
     const wasWaiting = store.waiting
     if (!wasWaiting) {
       store.focusedMessageId = ''
@@ -219,7 +222,7 @@ export function useHomeSessionActions(options: {
     }
     let sent = false
     try {
-      sent = await store.sendMessage(content, modelState.selectedModelId.value, uiState.pendingFiles.value, modelState.thinkingLevel.value, modelState.subagentModelId.value)
+      sent = await store.sendMessage(content, modelState.selectedModelId.value, files, modelState.thinkingLevel.value, modelState.subagentModelId.value)
     } catch (error) {
       showError(error instanceof Error ? error.message : t('workspaceInvalid'))
       return
@@ -229,12 +232,7 @@ export function useHomeSessionActions(options: {
       return
     }
     if (!wasWaiting) scrollState.queueScrollMessagesToBottom(true)
-    if (drafts.ownerId.value === owner || owner === NEW_SESSION_DRAFT_ID) {
-      uiState.inputValue.value = ''
-      uiState.pendingFiles.value = []
-      drafts.clear(drafts.ownerId.value)
-    }
-    drafts.clear(owner)
+    drafts.consumeSentDraft(owner, text, files, reference)
     void store.loadSessions()
   }
 

@@ -60,12 +60,16 @@ export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFile
   // A draft is only flagged in the sidebar once the user leaves its session, not while they are still typing in it.
   const markedIds = reactive(new Set<string>())
 
-  function save(id: string): void {
-    if (isDraftContent(inputValue.value, pendingFiles.value)) {
-      drafts[id] = { text: inputValue.value, files: [...pendingFiles.value] }
+  function setDraft(id: string, text: string, files: File[]): void {
+    if (isDraftContent(text, files)) {
+      drafts[id] = { text, files }
     } else if (id in drafts) {
       delete drafts[id]
     }
+  }
+
+  function save(id: string): void {
+    setDraft(id, inputValue.value, [...pendingFiles.value])
     writeStoredDrafts(drafts)
   }
 
@@ -87,6 +91,24 @@ export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFile
     markedIds.delete(id)
     if (!(id in drafts)) return
     delete drafts[id]
+    writeStoredDrafts(drafts)
+  }
+
+  function consumeSentDraft(id: string, sentText: string, sentFiles: readonly File[], sentReference: ComposerReplyReference | null): void {
+    const active = ownerId.value === id
+    const draft = active ? { text: inputValue.value, files: pendingFiles.value } : drafts[id]
+    if (draft) {
+      const text = draft.text === sentText ? '' : draft.text
+      const sent = new Set(sentFiles)
+      const files = draft.files.filter(file => !sent.has(file))
+      if (active) {
+        inputValue.value = text
+        pendingFiles.value = files
+      }
+      setDraft(id, text, files)
+    }
+    if (references.get(id) === sentReference) references.delete(id)
+    if (!hasDraft(id)) markedIds.delete(id)
     writeStoredDrafts(drafts)
   }
 
@@ -119,5 +141,5 @@ export function useSessionDrafts(options: { inputValue: Ref<string>; pendingFile
 
   watch([inputValue, pendingFiles], () => save(ownerId.value), { deep: true })
 
-  return { drafts, ownerId, draftSessionIds, replyReference, setReplyReference, hasDraft, switchTo, clear, prune }
+  return { drafts, ownerId, draftSessionIds, replyReference, setReplyReference, hasDraft, switchTo, clear, consumeSentDraft, prune }
 }

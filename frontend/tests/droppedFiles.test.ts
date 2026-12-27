@@ -71,6 +71,18 @@ test('path-less non-image files retain the browser upload fallback', () => {
   assert.deepEqual(result.references, [])
 })
 
+test('chat file drops use the composer while a reply is streaming', () => {
+  const source = readFileSync(new URL('../src/pages/HomePage.vue', import.meta.url), 'utf8')
+  const acceptDrop = source.match(/const canAcceptChatDrop = computed[\s\S]*?(?=const isDragOver)/)?.[0]
+  const dragOver = source.match(/function onChatDragOver[\s\S]*?(?=function onChatDragLeave)/)?.[0]
+  const drop = source.match(/function onChatDrop[\s\S]*?(?=function onWindowDragOver)/)?.[0]
+  assert.ok(acceptDrop && dragOver && drop)
+  assert.doesNotMatch(acceptDrop + dragOver + drop, /store\.waiting/)
+  assert.match(dragOver, /dropEffect = 'copy'/)
+  assert.match(drop, /addDroppedFiles\(event\.dataTransfer\)/)
+  assert.match(source, /@drop\.capture="onChatDrop"/)
+})
+
 test('folders use native references without a size and are ignored without a path', () => {
   const folder = makeFile('assets', 0, '')
   const result = classifyDroppedFiles([

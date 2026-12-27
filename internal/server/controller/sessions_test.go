@@ -107,11 +107,12 @@ func TestLegacyPlatformSessionsCanBeRenamedAndDeleted(t *testing.T) {
 }
 
 type sessionServiceStub struct {
-	messages        []domain.Message
-	toolRecords     []domain.ToolCallRecord
-	thinkingRecords []domain.ThinkingRecord
-	teamRuns        []domain.TeamRun
-	teamMembers     []domain.TeamMemberRun
+	compactedUntilSeq int64
+	messages          []domain.Message
+	toolRecords       []domain.ToolCallRecord
+	thinkingRecords   []domain.ThinkingRecord
+	teamRuns          []domain.TeamRun
+	teamMembers       []domain.TeamMemberRun
 }
 
 func (s sessionServiceStub) List(ctx context.Context, limit int, offset int, query string) (sessionsvc.ListResult, error) {
@@ -170,6 +171,7 @@ func (s sessionServiceStub) GetMessageHistory(ctx context.Context, sessionID str
 		ReplyTimingByAssistantMessageID: testBuildReplyTiming(s.messages),
 		TeamRuns:                        s.teamRuns,
 		TeamMemberRuns:                  s.teamMembers,
+		CompactedUntilSeq:               s.compactedUntilSeq,
 	}, nil
 }
 
@@ -262,14 +264,14 @@ func testBuildReplyTiming(messages []domain.Message) map[string]sessionsvc.Reply
 	return byAssistantID
 }
 
-func TestListMessages_ReturnsReplyTimingForAssistantMessages(t *testing.T) {
+func TestListMessages_ReturnsReplyTimingAndCompactionBoundary(t *testing.T) {
 	sessionID := "session-1"
 	userAt := time.Date(2026, 4, 29, 1, 2, 3, 0, time.UTC)
 	assistantAt := userAt.Add(2500 * time.Millisecond)
 	controller := NewHTTPController(sessionServiceStub{messages: []domain.Message{
 		{ID: "user-1", SessionID: sessionID, Role: "user", Content: "hello", CreatedAt: userAt, Seq: 1},
 		{ID: "assistant-1", SessionID: sessionID, Role: "assistant", Content: "hi", CreatedAt: assistantAt, Seq: 2},
-	}}, nil, nil, nil, nil, nil, nil, nil, nil)
+	}, compactedUntilSeq: 1}, nil, nil, nil, nil, nil, nil, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/sessions/"+sessionID+"/messages", nil)
 	routeCtx := chi.NewRouteContext()
@@ -284,6 +286,9 @@ func TestListMessages_ReturnsReplyTimingForAssistantMessages(t *testing.T) {
 		t.Fatalf("expected status 200, got %d body=%s", resp.Code, resp.Body.String())
 	}
 	body := resp.Body.String()
+	if !strings.Contains(body, `"compactedUntilSeq":1`) {
+		t.Fatalf("expected compaction boundary in history response: %s", body)
+	}
 	if !bytes.Contains([]byte(body), []byte(`"replyTimingByAssistantMessageId"`)) {
 		t.Fatalf("expected reply timing map in response body: %s", body)
 	}

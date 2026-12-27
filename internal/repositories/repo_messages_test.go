@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slimebot/internal/apperrors"
 	"slimebot/internal/domain"
 	"testing"
@@ -432,13 +433,22 @@ func TestRollbackFromUserMessage_DeletesTargetAndTail(t *testing.T) {
 	}
 	first, earlierReply := addRollbackTestTurn(t, repo, session.ID, "earlier")
 	target, tail := addRollbackTestTurn(t, repo, session.ID, "tail")
+	var checkpointSourceID int64
 	for _, msg := range []*domain.Message{first, earlierReply, target, tail} {
 		record := domain.ContextEntry{ScopeID: session.ID, MessageSeq: msg.Seq, SourceMessageID: msg.ID, Payload: "{}"}
 		if err := repo.db.Create(&record).Error; err != nil {
 			t.Fatal(err)
 		}
+		if msg == earlierReply {
+			checkpointSourceID = record.ID
+		}
 	}
-	if err := repo.db.Create(&domain.ContextCheckpoint{ID: "checkpoint", ScopeID: session.ID, Status: "failed", SourceIDs: "[]"}).Error; err != nil {
+	checkpoint := domain.ContextCheckpoint{ID: "early", ScopeID: session.ID, Status: "committed", Active: true, SourceIDs: fmt.Sprintf("[%d]", checkpointSourceID)}
+	if err := repo.db.Create(&checkpoint).Error; err != nil {
+		t.Fatal(err)
+	}
+	failed := domain.ContextCheckpoint{ID: "checkpoint", ScopeID: session.ID, Status: "failed", SourceIDs: "[]", UpdatedAt: checkpoint.UpdatedAt.Add(time.Second)}
+	if err := repo.db.Create(&failed).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.UpsertSessionContextSummary(ctx, &domain.SessionContextSummary{SessionID: session.ID, Summary: "summary", SummarizedUntilSeq: tail.Seq}); err != nil {
@@ -481,7 +491,10 @@ func TestRollbackFromUserMessage_DeletesTargetAndTail(t *testing.T) {
 	if len(snapshot.Entries) != 2 || snapshot.Entries[0].SourceMessageID != first.ID || snapshot.Entries[1].SourceMessageID != earlierReply.ID {
 		t.Fatalf("remaining context entries = %+v", snapshot.Entries)
 	}
-	if len(snapshot.Checkpoints) != 0 || snapshot.LastAttempt == nil || snapshot.LastAttempt.Active || snapshot.LastAttempt.Status != "failed" {
+	if len(snapshot.Checkpoints) != 1 || snapshot.Checkpoints[0].ID != checkpoint.ID || snapshot.CompactedUntilSeq != earlierReply.Seq {
+		t.Fatalf("checkpoint after rollback = %+v, boundary = %d", snapshot.Checkpoints, snapshot.CompactedUntilSeq)
+	}
+	if snapshot.LastAttempt == nil || snapshot.LastAttempt.Active || snapshot.LastAttempt.Status != "failed" {
 		t.Fatalf("checkpoints after rollback = %+v, last attempt = %+v", snapshot.Checkpoints, snapshot.LastAttempt)
 	}
 	head := snapshot.Head

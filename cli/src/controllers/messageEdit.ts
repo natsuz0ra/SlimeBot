@@ -14,12 +14,11 @@ export async function loadMessageEditItems(
   isCurrent: () => boolean,
 ): Promise<MenuItem[]> {
   const pages: SessionHistoryPayload[] = [];
+  let compactedUntilSeq = 0;
   let before: { createdAt: string; seq: number } | undefined;
   while (isCurrent()) {
     const page = await api.getSessionMessages(sessionId, 50, before);
-    if (isCurrent() && page.hasActiveContextCheckpoint) {
-      throw new Error("This session has compacted context. Message editing is unavailable.");
-    }
+    compactedUntilSeq = Math.max(compactedUntilSeq, page.compactedUntilSeq ?? 0);
     pages.push(page);
     const oldest = page.messages[0];
     if (!page.hasMore || !oldest) break;
@@ -28,6 +27,7 @@ export async function loadMessageEditItems(
 
   return pages.flatMap(page => page.messages)
     .filter(message => message.role === "user" && typeof message.seq === "number" &&
+      (compactedUntilSeq <= 0 || message.seq > compactedUntilSeq) &&
       !message.isInterrupted && !message.isStopPlaceholder)
     .sort((left, right) => right.seq! - left.seq!)
     .map(message => ({

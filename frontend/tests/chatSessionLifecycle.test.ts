@@ -1270,16 +1270,18 @@ test('editing keeps local history until message_edited confirms the backend prun
   store.disconnectSocket()
 })
 
-test('active context checkpoints from loaded history and live compaction block both edit paths', async t => {
+test('history and live compaction block both edit paths only through the covered sequence', async t => {
   const store = useChatStore()
   t.after(() => store.disconnectSocket())
   for (const id of ['a', 'b']) {
     histories.set(id, {
       messages: [{ id: `u-${id}`, sessionId: id, role: 'user', content: 'question', seq: 1, createdAt: '2026-01-01T00:00:00Z' }],
-      hasActiveContextCheckpoint: id === 'a', toolCallsByAssistantMessageId: {}, thinkingByAssistantMessageId: {}, hasMore: false,
+      compactedUntilSeq: id === 'a' ? 1 : 0, toolCallsByAssistantMessageId: {}, thinkingByAssistantMessageId: {}, hasMore: false,
     })
   }
-  const rollback = t.mock.method(sessionAPI, 'rollbackMessage', async () => { throw new Error('edit should be blocked') })
+  const rollback = t.mock.method(sessionAPI, 'rollbackMessage', async () => ({
+    messageId: 'recent-a', seq: 3, content: 'a newer question',
+  }))
   const a = await select(store, 'a')
   assert.equal(store.latestEditableUserMessageId, '')
   assert.equal(store.isEditableUserMessage(store.messages[0]!), false)
@@ -1287,12 +1289,30 @@ test('active context checkpoints from loaded history and live compaction block b
   assert.equal(await store.rollbackMessageForEdit('u-a'), null)
   assert.equal(a.sent.some(message => message.type === 'chat_edit'), false)
   assert.equal(rollback.mock.callCount(), 0)
+  a.emit('user_message', 'a', {
+    messageId: 'recent-a', seq: 3, content: 'a newer question', createdAt: '2026-01-01T00:00:02Z',
+  })
+  assert.equal(store.latestEditableUserMessageId, 'recent-a')
+  assert.deepEqual(await store.rollbackMessageForEdit('recent-a'), { content: 'a newer question' })
+  assert.equal(rollback.mock.callCount(), 1)
+  assert.equal(store.latestEditableUserMessageId, '')
 
   const b = await select(store, 'b')
   assert.equal(store.isEditableUserMessage(store.messages[0]!), true)
-  b.emit('context_usage', 'b', { usedTokens: 20, totalTokens: 100, isCompacted: true })
+  b.emit('context_compacted', 'b', { usage: { usedTokens: 20, totalTokens: 100, isCompacted: true, compactedUntilSeq: 1 } })
   assert.equal(store.isEditableUserMessage(store.messages[0]!), false)
   assert.equal(await store.sendEditedMessage('u-b', 'edit', 'model'), false)
+  b.emit('user_message', 'b', {
+    messageId: 'recent-b', seq: 3, content: 'a newer question', createdAt: '2026-01-01T00:00:02Z',
+  })
+  assert.equal(store.isEditableUserMessage(store.messages.at(-1)!), true)
+  b.emit('context_usage', 'b', { usedTokens: 20, totalTokens: 100, isCompacted: true, compactedUntilSeq: 3 })
+  assert.equal(await store.sendEditedMessage('recent-b', 'edit', 'model'), false)
+  b.emit('user_message', 'b', {
+    messageId: 'latest-b', seq: 5, content: 'latest question', createdAt: '2026-01-01T00:00:04Z',
+  })
+  assert.equal(store.isEditableUserMessage(store.messages.at(-1)!), true)
+  assert.equal(await store.sendEditedMessage('latest-b', 'edit', 'model'), true)
 })
 
 test('the pending assistant row clears on pre-start failure, stop completion and disconnect', async t => {

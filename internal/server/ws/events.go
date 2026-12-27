@@ -259,6 +259,7 @@ type wsContextUsage struct {
 	UsedPercent            int                         `json:"usedPercent"`
 	AvailablePercent       int                         `json:"availablePercent"`
 	IsCompacted            bool                        `json:"isCompacted"`
+	CompactedUntilSeq      int64                       `json:"compactedUntilSeq,omitempty"`
 	CompactedAt            string                      `json:"compactedAt"`
 	InputBudget            int                         `json:"inputBudget"`
 	OutputReserve          int                         `json:"outputReserve"`
@@ -349,7 +350,7 @@ func buildContextUsagePayload(sessionID string, usage chatsvc.ContextUsage) wsCo
 		wsSessionEvent: wsSessionEvent{"context_usage", sessionID},
 		ModelConfigID:  usage.ModelConfigID, UsedTokens: usage.UsedTokens, TotalTokens: usage.TotalTokens,
 		UsedPercent: usage.UsedPercent, AvailablePercent: usage.AvailablePercent,
-		IsCompacted: usage.IsCompacted, CompactedAt: usage.CompactedAt,
+		IsCompacted: usage.IsCompacted, CompactedAt: usage.CompactedAt, CompactedUntilSeq: usage.CompactedUntilSeq,
 		InputBudget: usage.InputBudget, OutputReserve: usage.OutputReserve,
 		CompactionBeforeTokens: usage.CompactionBeforeTokens, CompactionAfterTokens: usage.CompactionAfterTokens,
 		CompactionReason: usage.CompactionReason, CompactionDurationMs: usage.CompactionDurationMs,

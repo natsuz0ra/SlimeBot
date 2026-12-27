@@ -405,11 +405,12 @@ it('renders the context meter as concentric SVG circles and updates the arc and 
   expect(indicator.classList.contains('context-usage-indicator--danger')).toBe(true)
 })
 
-it('hides the edit action after compaction and reuses the typing row when streaming starts', async () => {
+it('hides the edit action on covered messages and reuses the typing row when streaming starts', async () => {
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     disconnect() {}
   })
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   mounted.add(() => vi.unstubAllGlobals())
   const sessionId = 'chat'
   const user: MessageItem = { id: 'user', sessionId, role: 'user', content: 'Question', seq: 1, createdAt: '' }
@@ -417,7 +418,7 @@ it('hides the edit action after compaction and reuses the typing row when stream
   const messages = ref<MessageItem[]>([])
   const pending = ref<MessageItem | null>(null)
   const waiting = ref(false)
-  const compacted = ref(false)
+  const compactedUntilSeq = ref(0)
   const isStreamingMessage = (id: string) => !pending.value && id === assistant.id && waiting.value
   vi.mocked(useChatStore).mockReturnValue({
     currentSessionId: sessionId, replyBatches: [], learnedSkills: [], contextCompactionActivities: [], isStreamingMessage,
@@ -429,7 +430,7 @@ it('hides the edit action after compaction and reuses the typing row when stream
       isEmptyPlaceholder: isStreamingMessage, isReplyToolCollapsed: () => false,
       getReplyTimeline: () => [], getReplyElapsedMs: () => undefined,
       canEditUserMessage: (message: MessageItem) => canEditUserMessage(message, {
-        sessionId, waiting: waiting.value, hasActiveContextCheckpoint: compacted.value, failedUserMessageIds: new Set(),
+        sessionId, waiting: waiting.value, compactedUntilSeq: compactedUntilSeq.value, failedUserMessageIds: new Set(),
       }),
     } as unknown as ChatMessageContext)
     return () => h(ChatMessageList, {
@@ -456,10 +457,14 @@ it('hides the edit action after compaction and reuses the typing row when stream
   await nextTick()
   expect(root.querySelector('.assistant-typing-placeholder')).toBeNull()
   expect(getButton(root, 'Edit message')).toBeDefined()
-  compacted.value = true
+  compactedUntilSeq.value = 1
   await nextTick()
   expect(getButton(root, 'Edit message')).toBeUndefined()
   expect(getButton(root, 'Copy message')).toBeDefined()
+  messages.value.push({ ...user, id: 'recent', seq: 3 })
+  await nextTick()
+  expect(getButton(root.querySelector('[data-message-id="recent"]')!, 'Edit message')).toBeDefined()
+  expect(getButton(root.querySelector('[data-message-id="user"]')!, 'Edit message')).toBeUndefined()
 })
 
 async function mountComposer(value = 'first second', options: { isStreaming?: boolean; workingDirectory?: string } = {}) {

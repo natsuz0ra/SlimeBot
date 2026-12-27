@@ -135,7 +135,7 @@ export interface SessionHistoryReplyTimingItem {
 
 export interface SessionHistoryPayload {
   messages: MessageItem[]
-  hasActiveContextCheckpoint?: boolean
+  compactedUntilSeq?: number
   toolCallsByAssistantMessageId: Record<string, SessionHistoryToolCallItem[]>
   thinkingByAssistantMessageId: Record<string, SessionHistoryThinkingItem[]>
   replyTimingByAssistantMessageId?: Record<string, SessionHistoryReplyTimingItem>
@@ -192,6 +192,7 @@ export interface ContextUsageData {
   usedPercent: number
   availablePercent: number
   isCompacted: boolean
+  compactedUntilSeq?: number
   compactedAt?: string
   inputBudget?: number
   outputReserve?: number

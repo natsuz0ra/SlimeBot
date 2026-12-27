@@ -175,12 +175,18 @@ func (s *ChatService) RunTurn(ctx context.Context, req ChatTurnRequest, callback
 		return nil, err
 	}
 	if req.EditMessageID != "" {
-		active, err := s.store.HasActiveContextCheckpoint(ctx, sessionID)
+		untilSeq, err := s.store.ActiveContextCompactedUntilSeq(ctx, sessionID)
 		if err != nil {
 			return nil, err
 		}
-		if active {
-			return nil, apperrors.ErrCompactedMessageEdit
+		if untilSeq > 0 {
+			targetSeq, err := s.store.GetSessionMessageSeq(ctx, sessionID, strings.TrimSpace(req.EditMessageID))
+			if err != nil {
+				return nil, err
+			}
+			if targetSeq <= untilSeq {
+				return nil, apperrors.ErrCompactedMessageEdit
+			}
 		}
 	}
 	s.cancelPromptSuggestion(sessionID)

@@ -28,6 +28,8 @@ test('findLatestEditableUserMessageId returns the latest persisted user message'
   ]
 
   assert.equal(findLatestEditableUserMessageId(messages, false, new Set()), 'u2')
+  assert.equal(findLatestEditableUserMessageId(messages, false, new Set(), 2), 'u2')
+  assert.equal(findLatestEditableUserMessageId(messages, false, new Set(), 3), '')
 })
 
 test('findLatestEditableUserMessageId blocks legacy and routed message platform sessions', () => {
@@ -150,7 +152,8 @@ test('allows any persisted user message when idle and excludes platform or optim
   assert.equal(canEditUserMessage(message('local', 'user'), idle), false)
   assert.equal(canEditUserMessage(message('failed', 'user', 4), idle), false)
   assert.equal(canEditUserMessage(first, { ...idle, waiting: true }), false)
-  assert.equal(canEditUserMessage(first, { ...idle, hasActiveContextCheckpoint: true }), false)
+  assert.equal(canEditUserMessage(first, { ...idle, compactedUntilSeq: 1 }), false)
+  assert.equal(canEditUserMessage(message('u2', 'user', 3), { ...idle, compactedUntilSeq: 2 }), true)
   assert.equal(canEditUserMessage(first, { ...idle, sessionId: 'im-platform-session' }), false)
   assert.equal(canEditUserMessage({ ...first, sessionId: 'im-platform-session:telegram:chat' }, idle), false)
 })

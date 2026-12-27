@@ -175,6 +175,7 @@ func (s *ChatService) buildContextMessagesDetailed(ctx context.Context, sessionI
 		meterTools = append(meterTools, contextReadToolDef())
 	}
 	usage := buildContextUsage(sessionID, meterConfig, msgs, history, toolRecords, compression.compacted, compression.compactedAt, meterTools)
+	usage.CompactedUntilSeq = snapshot.CompactedUntilSeq
 	usage.UsedTokens = contextsvc.Estimate(msgs, meterTools)
 	cp := compression.lastCheckpoint
 	if compression.lastAttempt != nil {

@@ -291,14 +291,19 @@ func TestHandleEditedChatStream_UpdatesExistingUserAndPrunesOldAssistant(t *test
 		t.Fatalf("provider latest user = %q, want edited question; messages=%+v", latestUser, provider.messages)
 	}
 
-	t.Run("rejects edit after context compaction", func(t *testing.T) {
+	t.Run("blocks edits through the compaction boundary", func(t *testing.T) {
 		head, err := repo.GetContextHead(ctx, session.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
+		entries, revision, err := repo.AppendContextEntries(ctx, session.ID, "", "", user.Seq, head.HistoryRevision,
+			[]domain.ChatMessage{{Role: "user", Content: "edited question", SourceKind: "direct_user", SourceMessageID: user.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
 		checkpoint := domain.ContextCheckpoint{
-			ID: "compacted", ScopeID: session.ID, Status: "pending", SourceIDs: "[]",
-			HistoryRevision: head.HistoryRevision, ProjectionRevision: head.ProjectionRevision,
+			ID: "compacted", ScopeID: session.ID, Status: "pending", SourceIDs: fmt.Sprintf("[%d]", entries[0].ID),
+			HistoryRevision: revision, ProjectionRevision: head.ProjectionRevision, Summary: "Summary of the edited question",
 		}
 		if err := repo.CreateContextAttempt(ctx, &checkpoint); err != nil {
 			t.Fatal(err)
@@ -319,6 +324,29 @@ func TestHandleEditedChatStream_UpdatesExistingUserAndPrunesOldAssistant(t *test
 		after, err := repo.ListAllSessionMessages(ctx, session.ID, -1)
 		if err != nil || len(after) != 2 || after[0].Content != "edited question" || after[1].ID != messages[1].ID {
 			t.Fatalf("rejected edit changed history: %+v, err=%v", after, err)
+		}
+
+		recent, err := repo.AddMessageWithInput(ctx, domain.AddMessageInput{SessionID: session.ID, Role: "user", Content: "new question"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var usageBoundary int64
+		result, err = svc.HandleEditedChatStream(ctx, session.ID, "allowed-edit", recent.ID, "edited new question", model.ID, "off", false, "", "", AgentCallbacks{
+			OnContextUsage: func(usage ContextUsage) error {
+				usageBoundary = usage.CompactedUntilSeq
+				return nil
+			},
+		})
+		if err != nil || result == nil || result.Answer != "answer" {
+			t.Fatalf("edit after boundary: result=%+v, err=%v", result, err)
+		}
+		after, err = repo.ListAllSessionMessages(ctx, session.ID, -1)
+		if err != nil || len(after) != 4 || after[2].ID != recent.ID || after[2].Content != "edited new question" {
+			t.Fatalf("edit after boundary did not update the recent message: %+v, err=%v", after, err)
+		}
+		snapshot, err := repo.GetContextSnapshot(ctx, session.ID)
+		if err != nil || snapshot.CompactedUntilSeq != user.Seq || len(snapshot.Checkpoints) != 1 || usageBoundary != user.Seq {
+			t.Fatalf("edit after boundary changed checkpoint or usage: %+v, usage boundary=%d, err=%v", snapshot, usageBoundary, err)
 		}
 	})
 }

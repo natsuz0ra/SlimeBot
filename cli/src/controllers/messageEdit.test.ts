@@ -53,13 +53,18 @@ test("successful rollback restores exactly the remaining history and the server'
   assert.equal(state.view, "chat");
 });
 
-test("edit menu stops loading history when the session has compacted context", async () => {
-  const getSessionMessages = mock.fn(async () => ({
-    ...page([message("latest", 3)], true),
-    hasActiveContextCheckpoint: true,
-  }));
-  await assert.rejects(loadMessageEditItems({ getSessionMessages }, "session", () => true), /compacted context/);
-  assert.equal(getSessionMessages.mock.callCount(), 1);
+test("edit menu keeps messages after the compaction boundary eligible for rollback", async () => {
+  const older = page([message("older", 1)]);
+  const latest = {
+    ...page([message("covered", 2), message("latest", 3)], true),
+    compactedUntilSeq: 2,
+  };
+  const getSessionMessages = mock.fn(async (_id: string, _limit: number, before?: { createdAt: string; seq: number }) =>
+    before ? older : latest);
+  const items = await loadMessageEditItems({ getSessionMessages }, "session", () => true);
+  assert.deepEqual(items.map(item => item.title), ["#3"]);
+  assert.deepEqual((items[0]?.data as MessageEditTarget).pages, [latest, older]);
+  assert.equal(getSessionMessages.mock.callCount(), 2);
 });
 
 test("rollback sends an encoded POST and applies no local changes on 409 or 400", async (t) => {

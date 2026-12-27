@@ -5,14 +5,15 @@ import { isMessagePlatformSessionId } from './messagePlatformSessions'
 export function canEditUserMessage(message: MessageItem, options: {
   sessionId: string
   waiting: boolean
-  hasActiveContextCheckpoint?: boolean
+  compactedUntilSeq?: number
   failedUserMessageIds: ReadonlySet<string>
 }): boolean {
+  const { compactedUntilSeq = 0 } = options
   return message.role === 'user'
     && !!message.id
     && typeof message.seq === 'number'
     && !options.waiting
-    && !options.hasActiveContextCheckpoint
+    && (compactedUntilSeq <= 0 || message.seq > compactedUntilSeq)
     && !isMessagePlatformSessionId(options.sessionId)
     && !isMessagePlatformSessionId(message.sessionId)
     && !options.failedUserMessageIds.has(message.id)
@@ -34,7 +35,7 @@ export function rollbackMessagesFromUserMessage(
   }
 }
 
-export function findLatestEditableUserMessageId(messages: MessageItem[], waiting: boolean, failedMessageIds: Set<string>) {
+export function findLatestEditableUserMessageId(messages: MessageItem[], waiting: boolean, failedMessageIds: Set<string>, compactedUntilSeq = 0) {
   if (waiting) return ''
   for (let i = messages.length - 1; i >= 0; i--) {
     const item = messages[i]!
@@ -42,6 +43,7 @@ export function findLatestEditableUserMessageId(messages: MessageItem[], waiting
     if (isMessagePlatformSessionId(item.sessionId)) return ''
     if (failedMessageIds.has(item.id)) return ''
     if (typeof item.seq !== 'number') return ''
+    if (compactedUntilSeq > 0 && item.seq <= compactedUntilSeq) return ''
     return item.id
   }
   return ''

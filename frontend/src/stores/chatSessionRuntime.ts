@@ -70,7 +70,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const todoPanelOpen = ref(false)
   const promptSuggestion = ref('')
   const contextUsage = ref<ContextUsageData | null>(null)
-  const hasActiveContextCheckpoint = ref(false)
+  const compactedUntilSeq = ref(0)
   const contextCompacting = ref(false)
   const contextCompactionActivities = ref(loadCompletedCompactions(sessionId))
   let pendingCompactionCompletion: ContextCompactionActivity | undefined
@@ -88,9 +88,8 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const rollingBackMessage = ref(false)
   const historyRollbackRevision = ref(0)
   const latestEditableUserMessageId = computed(() => {
-    if (isMessagePlatformSessionId(currentSessionId.value) || hasActiveContextCheckpoint.value
-      || pendingEditMessageId.value || hasNewerHistory.value) return ''
-    return findLatestEditableUserMessageId(messages.value, waiting.value, failedUserMessageIds.value)
+    if (isMessagePlatformSessionId(currentSessionId.value) || pendingEditMessageId.value || hasNewerHistory.value) return ''
+    return findLatestEditableUserMessageId(messages.value, waiting.value, failedUserMessageIds.value, compactedUntilSeq.value)
   })
   const pendingQuestions = ref<ChatRuntimeState['pendingQuestions']>(null)
 
@@ -176,7 +175,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     return !!sessionId && message.id === latestEditableUserMessageId.value && canEditUserMessage(message, {
       sessionId,
       waiting: waiting.value,
-      hasActiveContextCheckpoint: hasActiveContextCheckpoint.value,
+      compactedUntilSeq: compactedUntilSeq.value,
       failedUserMessageIds: failedUserMessageIds.value,
     })
   }
@@ -235,10 +234,15 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     contextUsage.value = null
   }
 
+  function updateCompactedUntilSeq(seq = 0) {
+    // Editing cannot truncate compressed history. An older response may arrive after live compaction.
+    compactedUntilSeq.value = Math.max(compactedUntilSeq.value, seq)
+  }
+
   function applyContextUsage(usage: ContextUsageData, sessionId?: string) {
     const targetSessionId = sessionId || usage.sessionId
     if (!targetSessionId || targetSessionId !== currentSessionId.value) return
-    if (usage.isCompacted) hasActiveContextCheckpoint.value = true
+    updateCompactedUntilSeq(usage.compactedUntilSeq)
     if (usage.state === 'compacting') {
       startContextCompactionActivity()
     } else {
@@ -336,7 +340,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     try {
       const usage = await sessionAPI.contextUsage(sessionId, modelId)
       if (currentSessionId.value === sessionId && revision === historyRollbackRevision.value) {
-        if (usage.isCompacted) hasActiveContextCheckpoint.value = true
+        updateCompactedUntilSeq(usage.compactedUntilSeq)
         contextUsage.value = usage
       }
     } catch {
@@ -355,7 +359,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       const { compacted, ...usage } = await sessionAPI.compactContext(sessionId, modelId)
       if (!compacted) manualCompactionActivity = undefined
       if (currentSessionId.value === sessionId) {
-        if (compacted || usage.isCompacted) hasActiveContextCheckpoint.value = true
+        updateCompactedUntilSeq(usage.compactedUntilSeq)
         contextUsage.value = { ...usage, state: 'ready' }
         if (compacted) {
           completeContextCompactionActivity(usage, activity)
@@ -415,7 +419,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   }
 
   function historyBatches(sessionId: string, history: SessionHistoryPayload) {
-    if (history.hasActiveContextCheckpoint) hasActiveContextCheckpoint.value = true
+    updateCompactedUntilSeq(history.compactedUntilSeq)
     return buildReplyBatchesFromHistory(sessionId, history).map(batch => ({
       ...batch, metrics: completedMetrics.get(batch.assistantMessageId),
     }))
@@ -772,7 +776,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       onContextCompacted: (usage, sessionId) => {
         const targetSessionId = sessionId || usage.sessionId
         if (!targetSessionId || targetSessionId !== currentSessionId.value) return
-        hasActiveContextCheckpoint.value = true
+        updateCompactedUntilSeq(usage.compactedUntilSeq)
         contextUsage.value = { ...usage, sessionId: targetSessionId, state: 'ready' }
         const manual = !usage.compactionReason || usage.compactionReason === 'manual' ? manualCompactionActivity : undefined
         completeContextCompactionActivity(usage, manual)

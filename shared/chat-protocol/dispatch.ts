@@ -207,6 +207,7 @@ export interface ContextUsageData {
   availablePercent: number
   isCompacted: boolean
   compactedAt?: string
+  compactedUntilSeq?: number
   inputBudget?: number
   outputReserve?: number
   compactionBeforeTokens?: number
@@ -304,6 +305,7 @@ function normalizeContextUsage(source: ContextUsageWire, fallbackSessionId?: str
     availablePercent: Math.max(0, Math.min(100, Math.round(availablePercent))),
     isCompacted: !!source.isCompacted,
     compactedAt: source.compactedAt,
+    ...(source.compactedUntilSeq !== undefined ? { compactedUntilSeq: source.compactedUntilSeq } : {}),
     ...(source.inputBudget !== undefined ? { inputBudget: Math.max(0, source.inputBudget) } : {}),
     ...(source.outputReserve !== undefined ? { outputReserve: Math.max(0, source.outputReserve) } : {}),
     ...(source.compactionBeforeTokens !== undefined ? { compactionBeforeTokens: Math.max(0, source.compactionBeforeTokens) } : {}),

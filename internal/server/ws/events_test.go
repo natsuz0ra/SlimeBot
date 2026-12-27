@@ -148,7 +148,7 @@ func TestChatWSEventsMatchGolden(t *testing.T) {
 	capture("todo_update_no_items", callbacks.OnTodoUpdate(chatsvc.TodoUpdate{Note: " "}))
 	usage := chatsvc.ContextUsage{
 		SessionID: sid, ModelConfigID: "model-1", UsedTokens: 42, TotalTokens: 100, UsedPercent: 42, AvailablePercent: 58,
-		IsCompacted: true, CompactedAt: started.Format(time.RFC3339Nano), InputBudget: 80, OutputReserve: 20,
+		IsCompacted: true, CompactedAt: started.Format(time.RFC3339Nano), CompactedUntilSeq: 18, InputBudget: 80, OutputReserve: 20,
 		CompactionBeforeTokens: 90, CompactionAfterTokens: 42, CompactionReason: "budget", CompactionDurationMs: 20,
 		Layers: []chatsvc.ContextLayerUsage{{Layer: "recent", Tokens: 42}}, Source: "provider-reported", State: "ready",
 	}

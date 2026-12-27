@@ -253,10 +253,10 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 		},
 		ApprovalMode:       approvalMode,
 		ApprovalAllowRules: allowRules,
-		PlanMode:        planMode,
-		PlanComplete:    &planCompleted,
-		SubagentModelID: subagentModelID,
-		LatestUsage:     &latestUsage,
+		PlanMode:           planMode,
+		PlanComplete:       &planCompleted,
+		SubagentModelID:    subagentModelID,
+		LatestUsage:        &latestUsage,
 		onGeneration: func(duration time.Duration, usage *llmsvc.TokenUsage) {
 			generation += duration
 			if usage != nil && usage.OutputTokens > 0 {
@@ -277,12 +277,18 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 				p.CompactedAt = state.contextUsage.CompactedAt
 			}
 			usage := buildContextUsage(sessionID, state.modelConfig, p.Messages, nil, nil, state.contextUsage.IsCompacted || p.Compacted, p.CompactedAt)
+			usage.CompactedUntilSeq = state.contextUsage.CompactedUntilSeq
 			usage.InputBudget = p.Budget.HardInput
 			usage.OutputReserve = p.Budget.Output
 			usage.CompactionBeforeTokens = state.contextUsage.CompactionBeforeTokens
 			usage.CompactionAfterTokens = state.contextUsage.CompactionAfterTokens
 			usage.CompactionReason = state.contextUsage.CompactionReason
 			if p.Compacted {
+				untilSeq, err := s.store.ActiveContextCompactedUntilSeq(ctx, sessionID)
+				if err != nil {
+					return err
+				}
+				usage.CompactedUntilSeq = untilSeq
 				usage.CompactionBeforeTokens = p.CompactionBeforeTokens
 				usage.CompactionAfterTokens = p.CompactionAfterTokens
 				usage.CompactionReason = p.Reason

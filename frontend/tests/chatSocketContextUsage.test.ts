@@ -25,6 +25,7 @@ test('dispatchChatSocketMessage routes context_usage payloads', () => {
     usedPercent: 42,
     availablePercent: 58,
     isCompacted: true,
+    compactedUntilSeq: 10,
     compactedAt: '2026-05-03T01:02:03Z',
     inputBudget: 940000,
     outputReserve: 4096,
@@ -47,6 +48,7 @@ test('dispatchChatSocketMessage routes context_usage payloads', () => {
       usedPercent: 42,
       availablePercent: 58,
       isCompacted: true,
+      compactedUntilSeq: 10,
       compactedAt: '2026-05-03T01:02:03Z',
       inputBudget: 940000,
       outputReserve: 4096,
@@ -98,6 +100,7 @@ test('dispatchChatSocketMessage routes context_compacted with nested usage', () 
       usedPercent: 24,
       availablePercent: 76,
       isCompacted: true,
+      compactedUntilSeq: 16,
     },
   }), handlers)
 
@@ -105,6 +108,7 @@ test('dispatchChatSocketMessage routes context_compacted with nested usage', () 
   assert.equal(calls[0]!.sessionId, 'sid-1')
   assert.equal(calls[0]!.usage.usedPercent, 24)
   assert.equal(calls[0]!.usage.isCompacted, true)
+  assert.equal(calls[0]!.usage.compactedUntilSeq, 16)
 })
 
 test('dispatchChatSocketMessage routes auto approval review events', () => {

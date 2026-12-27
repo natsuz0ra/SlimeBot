@@ -80,7 +80,7 @@ const team = {
 const contextUsage = {
   ...session, modelConfigId: optional(string), usedTokens: number, totalTokens: number,
   usedPercent: optional(number), availablePercent: optional(number), isCompacted: optional(boolean),
-  compactedAt: optional(string), inputBudget: optional(number), outputReserve: optional(number),
+  compactedAt: optional(string), compactedUntilSeq: optional(number), inputBudget: optional(number), outputReserve: optional(number),
   compactionBeforeTokens: optional(number), compactionAfterTokens: optional(number),
   compactionReason: optional(string), compactionDurationMs: optional(number), compactionFailure: optional(string),
   layers: optional(nullable(array(contextLayer))), source: optional(oneOf('', 'estimated', 'provider-reported')),

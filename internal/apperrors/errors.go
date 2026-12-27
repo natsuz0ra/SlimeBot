@@ -11,7 +11,7 @@ var (
 	ErrInvalidInput = errors.New("invalid input")
 	// ErrConflict means the request conflicts with current resource state.
 	ErrConflict             = errors.New("conflict")
-	ErrCompactedMessageEdit = errors.New("当前会话已进行上下文压缩，暂不支持编辑历史消息")
+	ErrCompactedMessageEdit = errors.New("该消息已被上下文压缩覆盖，暂不支持编辑")
 	// ErrUnauthorized means authentication is absent or invalid.
 	ErrUnauthorized = errors.New("unauthorized")
 	// ErrForbidden means the authenticated caller lacks permission.

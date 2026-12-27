@@ -93,10 +93,11 @@ type ContextCheckpoint struct {
 }
 
 type ContextSnapshot struct {
-	Head        ContextHead
-	Entries     []ContextEntry
-	Checkpoints []ContextCheckpoint
-	LastAttempt *ContextCheckpoint `gorm:"-"`
+	CompactedUntilSeq int64
+	Head              ContextHead
+	Entries           []ContextEntry
+	Checkpoints       []ContextCheckpoint
+	LastAttempt       *ContextCheckpoint `gorm:"-"`
 }
 type ContextSeed struct {
 	MessageID  string

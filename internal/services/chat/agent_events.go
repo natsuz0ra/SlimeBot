@@ -157,6 +157,7 @@ type ContextUsage struct {
 	UsedPercent            int                 `json:"usedPercent"`
 	AvailablePercent       int                 `json:"availablePercent"`
 	IsCompacted            bool                `json:"isCompacted"`
+	CompactedUntilSeq      int64               `json:"compactedUntilSeq,omitempty"`
 	CompactedAt            string              `json:"compactedAt,omitempty"`
 	InputBudget            int                 `json:"inputBudget,omitempty"`
 	OutputReserve          int                 `json:"outputReserve,omitempty"`

@@ -139,6 +139,9 @@ func TestCompactContextCommitsManualCheckpointWithoutFabricatingUserInput(t *tes
 	if err != nil || len(snapshot.Checkpoints) != 1 || snapshot.Checkpoints[0].Reason != "manual" {
 		t.Fatalf("manual checkpoint missing: %#v err=%v", snapshot.Checkpoints, err)
 	}
+	if result.CompactedUntilSeq <= 0 || result.CompactedUntilSeq != snapshot.CompactedUntilSeq || result.CompactedUntilSeq >= 8 {
+		t.Fatalf("manual compaction boundary = %d, snapshot = %d", result.CompactedUntilSeq, snapshot.CompactedUntilSeq)
+	}
 	var users []string
 	for _, entry := range snapshot.Entries {
 		message, err := entry.Message()

@@ -44,6 +44,13 @@ func (r *Repository) GetContextSnapshot(ctx context.Context, scope string) (doma
 		if err := tx.Where("scope_id = ? AND active = ? AND status = ?", scope, true, "committed").Order("created_at asc, id asc").Find(&s.Checkpoints).Error; err != nil {
 			return err
 		}
+		if len(s.Checkpoints) > 0 {
+			untilSeq, err := activeContextCompactedUntilSeq(tx, scope)
+			if err != nil {
+				return err
+			}
+			s.CompactedUntilSeq = untilSeq
+		}
 		var attempt domain.ContextCheckpoint
 		if err := tx.Where("scope_id = ?", scope).Order("updated_at desc, id desc").Take(&attempt).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -253,24 +260,36 @@ func (r *Repository) CommitContextCheckpoint(ctx context.Context, c *domain.Cont
 	})
 }
 
-func (r *Repository) HasActiveContextCheckpoint(ctx context.Context, scope string) (bool, error) {
-	return hasActiveContextCheckpoint(r.dbWithContext(ctx), scope)
+func (r *Repository) ActiveContextCompactedUntilSeq(ctx context.Context, scope string) (int64, error) {
+	return activeContextCompactedUntilSeq(r.dbWithContext(ctx), scope)
 }
 
-func hasActiveContextCheckpoint(tx *gorm.DB, scope string) (bool, error) {
-	var exists bool
-	active := tx.Model(&domain.ContextCheckpoint{}).Select("1").
-		Where("scope_id = ? AND active = ? AND status = ?", scope, true, "committed")
-	err := tx.Raw("SELECT EXISTS (?)", active).Scan(&exists).Error
-	return exists, err
+func activeContextCompactedUntilSeq(tx *gorm.DB, scope string) (int64, error) {
+	var untilSeq int64
+	// Expand the ID arrays in SQLite so large checkpoints do not hit the bind parameter limit.
+	err := tx.Raw(`
+		SELECT COALESCE(MAX(message_seq), 0)
+		FROM context_entries
+		WHERE scope_id = ? AND id IN (
+			SELECT source.value
+			FROM context_checkpoints AS checkpoint
+			JOIN json_each(CASE WHEN json_valid(checkpoint.source_ids) THEN checkpoint.source_ids ELSE '[]' END) AS source
+			WHERE checkpoint.scope_id = ? AND checkpoint.active = ? AND checkpoint.status = ?
+			  AND typeof(source.key) = 'integer' AND source.type = 'integer'
+		)
+	`, scope, scope, true, "committed").Scan(&untilSeq).Error
+	return untilSeq, err
 }
 
-func checkContextMessageEdit(tx *gorm.DB, scope string) error {
-	active, err := hasActiveContextCheckpoint(tx, scope)
-	if active {
+func checkContextMessageEdit(tx *gorm.DB, scope string, targetSeq int64) error {
+	untilSeq, err := activeContextCompactedUntilSeq(tx, scope)
+	if err != nil {
+		return err
+	}
+	if untilSeq > 0 && targetSeq <= untilSeq {
 		return apperrors.ErrCompactedMessageEdit
 	}
-	return err
+	return nil
 }
 
 func invalidateContext(tx *gorm.DB, scope string, fromSeq int64) error {

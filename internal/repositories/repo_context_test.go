@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"gorm.io/gorm"
@@ -39,7 +40,7 @@ func TestCheckpointTransactionRollsBackHeadAndReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Head.ProjectionRevision != 2 || snapshot.Head.HistoryRevision != 7 || len(snapshot.Checkpoints) != 1 || snapshot.Checkpoints[0].ID != old.ID {
+	if snapshot.Head.ProjectionRevision != 2 || snapshot.Head.HistoryRevision != 7 || len(snapshot.Checkpoints) != 1 || snapshot.Checkpoints[0].ID != old.ID || snapshot.CompactedUntilSeq != 0 {
 		t.Fatalf("failed commit changed active projection: %+v", snapshot)
 	}
 	if err := repo.FinishContextAttempt(ctx, newCP.ID, "failed", "storage failure"); err != nil {
@@ -90,7 +91,7 @@ func TestInvalidateContextPreservesCheckpointsBeforeTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Checkpoints) != 1 || snapshot.Checkpoints[0].ID != "early" || len(snapshot.Entries) != 1 || snapshot.Entries[0].ID != 20 {
+	if len(snapshot.Checkpoints) != 1 || snapshot.Checkpoints[0].ID != "early" || len(snapshot.Entries) != 1 || snapshot.Entries[0].ID != 20 || snapshot.CompactedUntilSeq != 1 {
 		t.Fatalf("unexpected projection after truncation: %+v", snapshot)
 	}
 	for id, status := range map[string]string{"descendant": "superseded", "direct": "superseded", "failed": "failed", "other-scope": "committed"} {
@@ -104,7 +105,38 @@ func TestInvalidateContextPreservesCheckpointsBeforeTruncation(t *testing.T) {
 	}
 }
 
-func TestUserMessageEditsRejectActiveContextCheckpoint(t *testing.T) {
+func TestActiveContextCompactedUntilSeqUsesOnlyCommittedActiveSourcesInScope(t *testing.T) {
+	db := NewSQLiteDBTest(t, "checkpoint_boundary")
+	repo := New(db)
+	ctx := context.Background()
+	entries := []domain.ContextEntry{
+		{ID: 10, ScopeID: "session", MessageSeq: 8, Payload: "{}"},
+		{ID: 20, ScopeID: "session", MessageSeq: 4, Payload: "{}"},
+		{ID: 30, ScopeID: "session", MessageSeq: 12, Payload: "{}"},
+		{ID: 40, ScopeID: "other", MessageSeq: 19, Payload: "{}"},
+	}
+	if err := db.Create(&entries).Error; err != nil {
+		t.Fatal(err)
+	}
+	checkpoints := []domain.ContextCheckpoint{
+		{ID: "active-later", ScopeID: "session", SourceIDs: "[10,40,99]", Status: "committed", Active: true},
+		{ID: "active-earlier", ScopeID: "session", SourceIDs: "[20]", Status: "committed", Active: true},
+		{ID: "inactive", ScopeID: "session", SourceIDs: "[30]", Status: "committed"},
+		{ID: "pending", ScopeID: "session", SourceIDs: "[30]", Status: "pending", Active: true},
+		{ID: "missing", ScopeID: "other", SourceIDs: "[10,99]", Status: "committed", Active: true},
+	}
+	if err := db.Create(&checkpoints).Error; err != nil {
+		t.Fatal(err)
+	}
+	for scope, want := range map[string]int64{"session": 8, "other": 0, "unknown": 0} {
+		actual, err := repo.ActiveContextCompactedUntilSeq(ctx, scope)
+		if err != nil || actual != want {
+			t.Fatalf("scope %s: boundary=%d, want %d, err=%v", scope, actual, want, err)
+		}
+	}
+}
+
+func TestUserMessageEditsOnlyRejectCoveredMessages(t *testing.T) {
 	db := NewSQLiteDBTest(t, "compacted_rollback")
 	repo := New(db)
 	ctx := context.Background()
@@ -113,7 +145,11 @@ func TestUserMessageEditsRejectActiveContextCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	user, _ := addRollbackTestTurn(t, repo, session.ID, "original")
-	checkpoint := domain.ContextCheckpoint{ScopeID: session.ID, ID: "active", SourceIDs: "[]", Status: "committed", Active: true}
+	source := domain.ContextEntry{ScopeID: session.ID, MessageSeq: user.Seq, SourceMessageID: user.ID, Payload: "{}"}
+	if err := db.Create(&source).Error; err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := domain.ContextCheckpoint{ScopeID: session.ID, ID: "active", SourceIDs: fmt.Sprintf("[%d]", source.ID), Status: "committed", Active: true}
 	if err := db.Create(&checkpoint).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -126,5 +162,15 @@ func TestUserMessageEditsRejectActiveContextCheckpoint(t *testing.T) {
 	messages, err := repo.ListAllSessionMessages(ctx, session.ID, -1)
 	if err != nil || len(messages) != 2 || messages[0].ID != user.ID {
 		t.Fatalf("rejected rollback changed history: %+v, err = %v", messages, err)
+	}
+
+	recent, _ := addRollbackTestTurn(t, repo, session.ID, "recent")
+	edited, err := repo.UpdateUserMessageAndPruneAfter(ctx, session.ID, recent.ID, "edited recent")
+	if err != nil || edited.Content != "edited recent" {
+		t.Fatalf("edit after boundary: message=%+v err=%v", edited, err)
+	}
+	snapshot, err := repo.GetContextSnapshot(ctx, session.ID)
+	if err != nil || snapshot.CompactedUntilSeq != user.Seq || len(snapshot.Checkpoints) != 1 || snapshot.Checkpoints[0].ID != checkpoint.ID {
+		t.Fatalf("edit after boundary changed compacted projection: %+v, err=%v", snapshot, err)
 	}
 }

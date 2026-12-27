@@ -197,6 +197,24 @@ it('honors instant hover', () => {
   expect(visibleTooltip()?.textContent).toBe('Tooltip')
 })
 
+it('refreshes a visible tooltip and repositions it when its binding changes during hover', async () => {
+  const text = ref('Downloading 5%')
+  const { container } = mount(() => withDirectives(h('button'), [[tooltipDirective, text.value]]))
+  const button = container.querySelector('button')!
+  vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(400, 64, 32, 32))
+  hover(button)
+  vi.advanceTimersByTime(TOOLTIP_HOVER_DELAY_MS)
+  const tooltip = visibleTooltip() as HTMLElement
+  expect(tooltip.textContent).toBe('Downloading 5%')
+  vi.spyOn(tooltip, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 240, 24))
+  const originalLeft = tooltip.style.left
+  text.value = 'Downloading v3.0.0 · 50% (1.0 MiB / 2.0 MiB)'
+  await nextTick()
+  expect(visibleTooltip()).toBe(tooltip)
+  expect(tooltip.textContent).toBe(text.value)
+  expect(tooltip.style.left).not.toBe(originalLeft)
+})
+
 it('suppresses a tooltip while text fits and rechecks size before showing', () => {
   const { button } = mountTrigger({ modifiers: { truncate: true } })
   setDimensions(button, { clientWidth: 100, scrollWidth: 101 })

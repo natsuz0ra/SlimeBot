@@ -59,6 +59,20 @@ export function isUpdateJobActive(phase: UpdatePhase): boolean {
   return phase === 'checking' || phase === 'downloading' || phase === 'installing' || phase === 'restarting'
 }
 
+export function quickUpdateAction(update: UpdateCheckResult | null, phase: UpdatePhase) {
+  if (phase === 'installing' || phase === 'restarting') return 'none'
+  if (update && !update.canApply) return 'settings'
+  if (phase === 'ready') return 'install'
+  if (phase === 'idle' && update?.updateAvailable) return 'download'
+  return 'settings'
+}
+
+export function formatUpdateBytes(value: number): string {
+  if (value < 1024) return `${value} B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`
+  return `${(value / 1024 / 1024).toFixed(1)} MiB`
+}
+
 export function updateJobStatusLabelKey(phase: UpdatePhase): string {
   if (phase === 'checking') return 'updateChecking'
   if (phase === 'downloading') return 'updateDownloading'

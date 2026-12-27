@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CalendarClock, ChevronDown, ChevronUp, CircleArrowUp, Folder, MessageSquareText, Moon, PanelLeftClose, Pin, Plus, Search, SlidersHorizontal, SquarePen, Sun } from 'lucide-vue-next'
+import { ArrowDown, CalendarClock, ChevronDown, ChevronUp, CircleAlert, CircleArrowUp, Folder, MessageSquareText, Moon, PanelLeftClose, Pin, Plus, RotateCw, Search, SlidersHorizontal, SquarePen, Sun } from 'lucide-vue-next'
 import type { SessionItem } from '@/api/chat'
 import PlatformIcon from '@/components/ui/PlatformIcon.vue'
 import AppLogo from '@/components/ui/AppLogo.vue'
@@ -14,6 +14,8 @@ import { groupPlatformSessions, isMessagePlatformSessionId } from '@/utils/messa
 import { detectMacPlatform, formatActionShortcut, formatTooltipWithShortcut } from '@/utils/shortcuts'
 import { useShortcutSettings } from '@/composables/useShortcutSettings'
 import { useResizablePanel } from '@/composables/home/useResizablePanel'
+import type { UpdateJobStatus } from '@/types/update'
+import { formatUpdateBytes } from '@/utils/updateStatus'
 
 const INITIAL_GROUP_SESSION_COUNT = 6
 
@@ -25,6 +27,8 @@ const props = defineProps<{
   hasUpdateNotice: boolean
   updateAvailable?: boolean
   updateLatestVersion?: string
+  updateCanApply?: boolean
+  updateJob: UpdateJobStatus
   setSidebarListRef: (el: unknown) => void
   draftSessionIds?: string[]
 }>()
@@ -58,6 +62,31 @@ const searchTooltip = computed(() =>
 const settingsTooltip = computed(() =>
   formatTooltipWithShortcut(t('settings'), formatActionShortcut('toggle-settings', isMac, isDesktop, shortcutOverrides.value)),
 )
+const updateLoading = computed(() => props.updateJob.phase === 'downloading' || props.updateJob.phase === 'checking')
+const updateInstalling = computed(() => props.updateJob.phase === 'installing' || props.updateJob.phase === 'restarting')
+const updateButtonState = computed(() => {
+  if (updateLoading.value) return 'download'
+  if (updateInstalling.value) return 'installing'
+  if (props.updateJob.phase === 'ready' || props.updateJob.phase === 'failed') return props.updateJob.phase
+  return props.updateAvailable ? 'available' : ''
+})
+const updateTooltip = computed(() => {
+  const job = props.updateJob
+  const version = job.phase === 'idle' ? props.updateLatestVersion : job.target || props.updateLatestVersion
+  const versionSuffix = version ? ` ${version}` : ''
+  if (job.phase === 'checking') return t('updateQuickChecking')
+  if (job.phase === 'downloading') {
+    const downloaded = formatUpdateBytes(job.downloadedBytes)
+    return job.totalBytes > 0
+      ? t('updateQuickProgress', { version: versionSuffix, percent: job.progressPercent, downloaded, total: formatUpdateBytes(job.totalBytes) })
+      : t('updateQuickUnknownTotal', { version: versionSuffix, downloaded })
+  }
+  if (job.phase === 'ready') return version ? t('updateQuickReadyVersion', { version }) : t('updateQuickReady')
+  if (updateInstalling.value) return t('updateQuickInstalling', { version: versionSuffix })
+  if (job.phase === 'failed') return t('updateQuickFailed')
+  if (props.updateCanApply === false) return t('updateManualOnly')
+  return version ? t('updateQuickActionVersion', { version }) : t('updateQuickAction')
+})
 
 const collapsed = ref<string[]>([])
 const platformCollapsed = ref(true)
@@ -346,16 +375,49 @@ function togglePlatformSessions(platform: string) {
           <span class="font-medium truncate">{{ t('settings') }}</span>
           <span v-if="hasUpdateNotice" class="update-notice-dot" aria-hidden="true" />
         </button>
-        <button
-          v-if="updateAvailable"
-          type="button"
-          class="sidebar-quick-update-btn w-8 h-8 flex items-center justify-center rounded-full transition-all duration-150 cursor-pointer flex-shrink-0"
-          v-tooltip="updateLatestVersion ? t('updateQuickActionVersion', { version: updateLatestVersion }) : t('updateQuickAction')"
-          :aria-label="updateLatestVersion ? t('updateQuickActionVersion', { version: updateLatestVersion }) : t('updateQuickAction')"
-          @click="emit('quickUpdate')"
+        <span
+          v-if="updateButtonState"
+          class="sidebar-quick-update-slot"
+          :data-installing="updateInstalling"
+          :data-dark="isDark"
+          v-tooltip="updateInstalling ? updateTooltip : undefined"
         >
-          <CircleArrowUp :size="18" :stroke-width="2" aria-hidden="true" />
-        </button>
+          <button
+            type="button"
+            class="sidebar-quick-update-btn"
+            :data-state="updateButtonState"
+            :disabled="updateInstalling"
+            :aria-label="updateTooltip"
+            v-tooltip="updateInstalling ? undefined : updateTooltip"
+            @click="emit('quickUpdate')"
+          >
+            <template v-if="updateLoading">
+              <svg
+                class="sidebar-update-ring"
+                :class="{ 'sidebar-update-ring-indeterminate': updateJob.totalBytes <= 0 }"
+                viewBox="0 0 32 32"
+                fill="none"
+                stroke-width="2"
+                aria-hidden="true"
+              >
+                <circle class="sidebar-update-ring-track" cx="16" cy="16" r="14" />
+                <circle
+                  v-if="updateJob.totalBytes <= 0 || updateJob.progressPercent > 0"
+                  class="sidebar-update-ring-arc"
+                  cx="16" cy="16" r="14"
+                  pathLength="100"
+                  stroke-linecap="round"
+                  :stroke-dasharray="`${updateJob.totalBytes > 0 ? updateJob.progressPercent : 24} 100`"
+                />
+              </svg>
+              <ArrowDown :size="14" :stroke-width="2" aria-hidden="true" />
+            </template>
+            <RotateCw v-else-if="updateButtonState === 'ready'" :size="15" :stroke-width="2" aria-hidden="true" />
+            <LoadingSpinner v-else-if="updateInstalling" size-class="size-4 motion-reduce:animate-none" tone="current" />
+            <CircleAlert v-else-if="updateButtonState === 'failed'" :size="17" :stroke-width="2" aria-hidden="true" />
+            <CircleArrowUp v-else :size="18" :stroke-width="2" aria-hidden="true" />
+          </button>
+        </span>
         <button
           type="button"
           class="sidebar-theme-btn sb-text-muted w-9 h-9 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
@@ -417,15 +479,79 @@ function togglePlatformSessions(platform: string) {
   background: #ef4444;
   box-shadow: 0 0 0 2px var(--sidebar-bg);
 }
+.sidebar-quick-update-slot {
+  display: flex;
+  flex: 0 0 32px;
+  height: 32px;
+}
+.sidebar-quick-update-slot[data-installing="true"] {
+  cursor: not-allowed;
+}
 .sidebar-quick-update-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.sidebar-quick-update-btn:disabled {
+  pointer-events: none;
+}
+.sidebar-quick-update-btn[data-state="available"] {
   color: var(--tool-success-dot);
   background: var(--tool-success-bg);
-  border: 1px solid var(--tool-success-border);
+  border-color: var(--tool-success-border);
 }
-.sidebar-quick-update-btn:hover {
+.sidebar-quick-update-btn[data-state="available"]:hover {
   color: var(--tool-success-text);
   background: var(--tool-success-bg-hover);
-  transform: translateY(-0.5px);
+}
+.sidebar-quick-update-btn[data-state="download"],
+.sidebar-quick-update-btn[data-state="installing"] {
+  color: var(--sb-brand);
+  background: var(--primary-alpha-08);
+}
+.sidebar-quick-update-slot[data-dark="true"] .sidebar-quick-update-btn[data-state="download"],
+.sidebar-quick-update-slot[data-dark="true"] .sidebar-quick-update-btn[data-state="installing"] {
+  background: var(--tool-running-bg);
+}
+.sidebar-quick-update-btn[data-state="ready"] {
+  color: white;
+  background: #16a34a;
+}
+.sidebar-quick-update-slot[data-dark="true"] .sidebar-quick-update-btn[data-state="ready"] {
+  color: #052e16;
+  background: #4ade80;
+}
+.sidebar-quick-update-btn[data-state="failed"] {
+  color: var(--tool-error-text);
+  background: var(--tool-error-bg);
+  border-color: var(--tool-error-border);
+}
+.sidebar-update-ring {
+  position: absolute;
+  inset: -1px;
+  width: 32px;
+  height: 32px;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+.sidebar-update-ring-track { stroke: var(--primary-alpha-18); }
+.sidebar-update-ring-arc {
+  stroke: var(--sb-brand);
+  transition: stroke-dasharray 180ms ease-out;
+}
+.sidebar-update-ring-indeterminate { animation: sidebar-update-spin 1.15s linear infinite; }
+@keyframes sidebar-update-spin {
+  to { transform: rotate(270deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-quick-update-btn, .sidebar-update-ring-arc { transition: none; }
+  .sidebar-update-ring-indeterminate { animation: none; }
 }
 .sidebar-quick-update-btn:focus-visible,
 .sidebar-theme-btn:focus-visible {

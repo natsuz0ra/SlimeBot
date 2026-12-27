@@ -44,7 +44,6 @@ import { useSettingsConfirmDialog } from '@/composables/settings/useSettingsConf
 import { useSettingsWebSearch } from '@/composables/settings/useSettingsWebSearch'
 import { useLanguagePreference, type LanguageCode } from '@/composables/useLanguagePreference'
 import { createWebSandboxModeOptions, toWebSandboxMode } from '@/utils/sandboxSettings'
-import type { UpdateCheckResult } from '@/types/update'
 
 const emit = defineEmits<{
   llmChanged: []
@@ -54,7 +53,6 @@ const emit = defineEmits<{
 const props = defineProps<{
   hasUpdateNotice: boolean
   markUpdateNoticeRead: () => void
-  setUpdateCheckResult: (result: UpdateCheckResult) => void
   initialTab?: SettingsTabKey
   focusedSkillId?: string
   workingDirectory?: string
@@ -757,7 +755,7 @@ watch(tab, (nextTab) => {
           @retry="refreshPlatforms(true)"
         />
 
-        <SettingsUpdateTab v-if="tab === 'update'" @update-check-loaded="props.setUpdateCheckResult" />
+        <SettingsUpdateTab v-if="tab === 'update'" />
 
         <SettingsPrivacyTab v-if="tab === 'privacy'" />
         <SettingsUsageTab

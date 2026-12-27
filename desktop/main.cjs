@@ -23,7 +23,7 @@ const autoUpdateBuild = Boolean(desktopPackage.slimebotAutoUpdate) || signedBuil
 const PREVIEW_RELEASE_API = 'https://api.github.com/repos/natsuz0ra/SlimeBot/releases/latest'
 const PREVIEW_RELEASE_WEB = 'https://github.com/natsuz0ra/SlimeBot/releases/latest'
 const PREVIEW_RELEASE_TAG_PATH = '/natsuz0ra/SlimeBot/releases/tag/'
-const PREVIEW_RELEASE_TTL = 15 * 60 * 1000
+const PREVIEW_RELEASE_TTL = 10 * 60 * 1000
 const PREVIEW_USER_AGENT = 'SlimeBot-Desktop'
 const previewReleaseCache = { release: null, api: null, checkedAt: 0, rateLimitedUntil: 0, pending: null }
 

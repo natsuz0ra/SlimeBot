@@ -49,7 +49,7 @@ import { extractTerminalCommand, canStageTerminalCommand } from '@/utils/termina
 import { acpAPI } from '@/api/acp'
 import { messagePlatformAPI } from '@/api/messagePlatform'
 import { skillsAPI } from '@/api/skills'
-import { updateAPI } from '@/api/update'
+import { isUpdateJobActive, quickUpdateAction } from '@/utils/updateStatus'
 import { sessionAPI, type HistoryNavItem, type SessionItem } from '@/api/chat'
 import { checkpointAPI } from '@/api/checkpoints'
 import { inspectionState, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, shouldToggleCloseAgentInspector, subscribeBrowserReveal, workspaceAccess, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
@@ -786,24 +786,41 @@ const {
   hasUpdateAvailable,
   hasUnreadUpdate,
   checkForUpdate,
-  setUpdateCheckResult,
   markUpdateNoticeRead,
+  updateJob,
+  startingBackgroundDownload,
+  startBackgroundDownload,
 } = useUpdateNotice()
 const quickInstallJob = ref<UpdateJobStatus | null>(null)
+let quickDownloadRequested = false
+
+watch(() => updateJob.value.phase, phase => {
+  if (!quickDownloadRequested || isUpdateJobActive(phase)) return
+  quickDownloadRequested = false
+  if (phase === 'failed') toast.error(updateJob.value.error || t('updateApplyFailed'))
+})
+
 async function triggerQuickUpdate() {
   const update = updateCheckResult.value
+  switch (quickUpdateAction(update, updateJob.value.phase)) {
+    case 'none':
+      return
+    case 'settings':
+      openSettings('update')
+      return
+    case 'install':
+      quickInstallJob.value = updateJob.value
+      return
+  }
+
+  if (startingBackgroundDownload.value) return
+  markUpdateNoticeRead()
+  quickDownloadRequested = true
   try {
-    if (update?.updateAvailable && update.canApply) {
-      let job = await updateAPI.job()
-      if (job.phase === 'idle' || job.phase === 'failed') {
-        job = await updateAPI.apply(update.latest)
-      }
-      if (job.phase === 'ready') quickInstallJob.value = job
-    }
+    await startBackgroundDownload(update?.latest)
   } catch (err: unknown) {
+    quickDownloadRequested = false
     toast.error(err instanceof Error ? err.message : t('updateApplyFailed'))
-  } finally {
-    openSettings('update')
   }
 }
 const {
@@ -1053,6 +1070,8 @@ onUnmounted(() => {
           :has-update-notice="hasUnreadUpdate"
           :update-available="hasUpdateAvailable"
           :update-latest-version="updateLatestVersion"
+          :update-can-apply="updateCheckResult?.canApply"
+          :update-job="updateJob"
           :set-sidebar-list-ref="sessions.setSidebarListRef"
           :draft-session-ids="sessions.draftSessionIds"
           @create-session="createSession"
@@ -1501,7 +1520,6 @@ onUnmounted(() => {
       :working-directory="sessions.currentSession?.workingDirectory ?? ''"
       :has-update-notice="hasUnreadUpdate"
       :mark-update-notice-read="markUpdateNoticeRead"
-      :set-update-check-result="setUpdateCheckResult"
       @refresh-model-options="models.refreshModelOptions"
       @open-session="openSessionFromSettings"
     />

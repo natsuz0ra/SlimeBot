@@ -3,7 +3,6 @@ import { useI18n } from 'vue-i18n'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import SettingsPanel from '@/components/settings/SettingsPanel.vue'
 import type { SettingsTabKey } from '@/types/settings'
-import type { UpdateCheckResult } from '@/types/update'
 
 defineProps<{
   visible: boolean
@@ -12,7 +11,6 @@ defineProps<{
   workingDirectory?: string
   hasUpdateNotice: boolean
   markUpdateNoticeRead: () => void
-  setUpdateCheckResult: (result: UpdateCheckResult) => void
 }>()
 const emit = defineEmits<{
   'update:visible': [visible: boolean]
@@ -28,7 +26,6 @@ const { t } = useI18n()
     <SettingsPanel
       :has-update-notice="hasUpdateNotice"
       :mark-update-notice-read="markUpdateNoticeRead"
-      :set-update-check-result="setUpdateCheckResult"
       :initial-tab="initialTab"
       :focused-skill-id="focusedSkillId"
       :working-directory="workingDirectory"

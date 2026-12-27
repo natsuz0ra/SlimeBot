@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	defaultCheckTTL     = 30 * time.Minute
+	defaultCheckTTL     = 10 * time.Minute
 	maxStaleRelease     = 24 * time.Hour
 	releaseCheckTimeout = 45 * time.Second
 )

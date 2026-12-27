@@ -118,25 +118,17 @@ test('update settings tab renders succeeded progress as complete', () => {
   assert.doesNotMatch(source, /width: `\$\{job\.value\.totalBytes > 0 \? progressPercent\.value : 42\}%`/)
 })
 
-test('update settings tab treats terminal jobs as history when a new update is available', () => {
+test('update settings tab keeps failures visible and treats successful jobs as history when a new update is available', () => {
   const source = readFileSync(resolve(import.meta.dirname, '../src/components/settings/SettingsUpdateTab.vue'), 'utf8')
 
   assert.match(source, /const hasActiveUpdateJob = computed/)
-  assert.match(source, /const shouldShowTerminalJob = computed/)
+  assert.match(source, /const shouldShowTerminalJob = computed\(\(\) => readyToInstall\.value \|\| job\.value\.phase === 'failed' \|\| \(!hasUpdate\.value && job\.value\.phase === 'succeeded'\)\)/)
   assert.match(source, /statusText[\s\S]*updateJobStatusLabelKey\(job\.value\.phase\)/)
   assert.doesNotMatch(source, /statusText[\s\S]*hasActiveUpdateJob\.value && job\.value\.message[\s\S]*return job\.value\.message/)
   assert.doesNotMatch(source, /return job\.value\.message \|\| ''/)
-  assert.match(source, /canApplyUpdate[\s\S]*!hasActiveUpdateJob\.value/)
+  assert.match(source, /canApplyUpdate[^\n]*!applying\.value/)
   assert.match(source, /showProgress[\s\S]*hasActiveUpdateJob\.value[\s\S]*shouldShowTerminalJob\.value/)
   assert.doesNotMatch(source, /showApplyAction = computed\(\(\) => hasUpdate\.value && job\.value\.phase !== 'succeeded' && job\.value\.phase !== 'failed'\)/)
-})
-
-test('update settings tab resumes polling when an active job already exists', () => {
-  const source = readFileSync(resolve(import.meta.dirname, '../src/components/settings/SettingsUpdateTab.vue'), 'utf8')
-
-  assert.match(source, /async function loadJob\([^)]*pollIfActive/)
-  assert.match(source, /if \(applying\.value && pollIfActive\)[\s\S]*startPolling\(\)/)
-  assert.match(source, /await loadJob\(true\)/)
 })
 
 test('update settings tab uses one primary update action without duplicate progress text', () => {
@@ -154,11 +146,11 @@ test('both ready update entry points use the same modal with locked dismissal wh
   const home = readFileSync(resolve(import.meta.dirname, '../src/pages/HomePage.vue'), 'utf8')
   const settings = readFileSync(resolve(import.meta.dirname, '../src/components/settings/SettingsUpdateTab.vue'), 'utf8')
   const dialog = readFileSync(resolve(import.meta.dirname, '../src/components/settings/UpdateInstallDialog.vue'), 'utf8')
-  assert.match(home, /job.phase === 'ready'\) quickInstallJob.value = job/)
+  assert.match(home, /case 'install':\s+quickInstallJob.value = updateJob.value/)
   assert.match(home, /<UpdateInstallDialog\s+v-if="quickInstallJob"/)
   assert.match(settings, /<UpdateInstallDialog\s+v-model:visible="installDialogVisible"/)
   assert.match(dialog, /variant="glass"\s+width="420px"/)
-  assert.match(dialog, /:show-close="!submitting"\s+:close-on-mask="!submitting"\s+:close-on-esc="!submitting"/)
+  assert.match(dialog, /:show-close="true"\s+:close-disabled="submitting"\s+:close-on-mask="!submitting"\s+:close-on-esc="!submitting"/)
   assert.match(dialog, /\{\{ current \}\} → \{\{ latest \}\}/)
   assert.match(dialog, /isWindows \? 'updateConfirmImpactWindows' : 'updateConfirmImpact'/)
   assert.match(dialog, /t\('updateInstallLater'\)/)

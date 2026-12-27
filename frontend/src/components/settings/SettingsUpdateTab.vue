@@ -1,34 +1,35 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleAlert, CircleCheck, Download, ExternalLink, RefreshCw } from 'lucide-vue-next'
 
 import { updateAPI } from '@/api/update'
 import UpdateInstallDialog from '@/components/settings/UpdateInstallDialog.vue'
-import type { UpdateCheckResult, UpdateJobStatus } from '@/types/update'
-import { isUpdateJobActive, normalizeUpdateJob, selectLocalizedReleaseNotes, updateJobProgressPercent, updateJobStatusLabelKey, updatePhaseTone } from '@/utils/updateStatus'
+import { useUpdateNotice } from '@/composables/useUpdateNotice'
+import { formatUpdateBytes, isUpdateJobActive, selectLocalizedReleaseNotes, updateJobProgressPercent, updateJobStatusLabelKey, updatePhaseTone } from '@/utils/updateStatus'
 import { renderMarkdown } from '@/utils/markdown'
 
 const { t, locale } = useI18n()
 const isDesktop = Boolean(window.slimebotDesktop)
-const emit = defineEmits<{
-  updateCheckLoaded: [result: UpdateCheckResult]
-}>()
-
 const version = `v${__APP_VERSION__}`
-const checkResult = ref<UpdateCheckResult | null>(null)
-const job = ref<UpdateJobStatus>(normalizeUpdateJob(null))
+const {
+  checkResult,
+  updateJob: job,
+  startingBackgroundDownload,
+  refreshUpdateJob,
+  setUpdateCheckResult,
+  startBackgroundDownload,
+} = useUpdateNotice()
 const checking = ref(false)
-const applying = ref(false)
 const installDialogVisible = ref(false)
 const errorMessage = ref('')
-let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const hasUpdate = computed(() => Boolean(checkResult.value?.updateAvailable))
 const hasActiveUpdateJob = computed(() => isUpdateJobActive(job.value.phase))
+const applying = computed(() => hasActiveUpdateJob.value || startingBackgroundDownload.value)
 const readyToInstall = computed(() => job.value.phase === 'ready')
-const shouldShowTerminalJob = computed(() => readyToInstall.value || (!hasUpdate.value && (job.value.phase === 'succeeded' || job.value.phase === 'failed')))
-const canApplyUpdate = computed(() => (readyToInstall.value || Boolean(checkResult.value?.canApply)) && !checking.value && !applying.value && !hasActiveUpdateJob.value)
+const shouldShowTerminalJob = computed(() => readyToInstall.value || job.value.phase === 'failed' || (!hasUpdate.value && job.value.phase === 'succeeded'))
+const canApplyUpdate = computed(() => (readyToInstall.value || Boolean(checkResult.value?.canApply)) && !checking.value && !applying.value)
 const releaseNotes = computed(() => {
   const notes = selectLocalizedReleaseNotes(checkResult.value?.releaseNotes || '', locale.value)
   if (!notes) return ''
@@ -64,12 +65,12 @@ const progressLabel = computed(() => {
     if (job.value.totalBytes > 0) {
       return t('updateDownloadProgress', {
         percent: progressPercent.value,
-        downloaded: formatBytes(job.value.downloadedBytes),
-        total: formatBytes(job.value.totalBytes),
+        downloaded: formatUpdateBytes(job.value.downloadedBytes),
+        total: formatUpdateBytes(job.value.totalBytes),
       })
     }
     if (job.value.downloadedBytes > 0) {
-      return t('updateDownloadUnknownTotal', { downloaded: formatBytes(job.value.downloadedBytes) })
+      return t('updateDownloadUnknownTotal', { downloaded: formatUpdateBytes(job.value.downloadedBytes) })
     }
   }
   if (job.value.phase === 'installing') return t('updateInstalling')
@@ -78,16 +79,20 @@ const progressLabel = computed(() => {
   if (job.value.phase === 'failed') return job.value.error || t('updateFailed')
   return ''
 })
-const versionLine = computed(() => {
-  if (!checkResult.value?.latest || !hasUpdate.value) return checkResult.value?.current || version
-  return `${checkResult.value.current || version} → ${checkResult.value.latest}`
+const currentVersionText = computed(() => checkResult.value?.current || job.value.current || version)
+const latestVersion = computed(() => {
+  if ((hasActiveUpdateJob.value || readyToInstall.value) && job.value.target) return job.value.target
+  return checkResult.value?.latest || job.value.target
 })
-const currentVersionText = computed(() => checkResult.value?.current || version)
-const latestVersionText = computed(() => checkResult.value?.latest || '-')
-const heroTitle = computed(() => versionLine.value)
+const latestVersionText = computed(() => latestVersion.value || '-')
+const heroTitle = computed(() => {
+  const showTarget = hasUpdate.value || hasActiveUpdateJob.value || readyToInstall.value || job.value.phase === 'failed'
+  return showTarget && latestVersion.value ? `${currentVersionText.value} → ${latestVersion.value}` : currentVersionText.value
+})
 const heroDescription = computed(() => {
   if (checking.value) return t('updateChecking')
   if (errorMessage.value) return errorMessage.value
+  if (hasActiveUpdateJob.value || shouldShowTerminalJob.value) return ''
   if (!checkResult.value) return t('updateNotChecked')
   if (!hasUpdate.value) return t('updateAlreadyLatest')
   if (!checkResult.value.canApply) return checkResult.value.reason || t('updateManualOnly')
@@ -102,42 +107,12 @@ const primaryActionIcon = computed(() => hasUpdate.value || readyToInstall.value
 const showManualCommand = computed(() => Boolean(manualHint.value || (checkResult.value && hasUpdate.value && !checkResult.value.canApply)))
 const releaseSummaryVisible = computed(() => Boolean(releaseNotes.value))
 
-function stopPolling() {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-async function loadJob(pollIfActive = false) {
-  job.value = await updateAPI.job()
-  applying.value = isUpdateJobActive(job.value.phase)
-  if (applying.value && pollIfActive) {
-    startPolling()
-    return
-  }
-  if (!applying.value) {
-    stopPolling()
-  }
-}
-
-function startPolling() {
-  stopPolling()
-  pollTimer = setInterval(() => {
-    void loadJob().catch(() => {
-      applying.value = false
-      stopPolling()
-    })
-  }, 1500)
-}
-
 async function checkUpdate(force = true) {
   checking.value = true
   errorMessage.value = ''
   try {
-    checkResult.value = await updateAPI.check(force)
-    emit('updateCheckLoaded', checkResult.value)
-    await loadJob(true)
+    setUpdateCheckResult(await updateAPI.check(force))
+    await refreshUpdateJob()
   } catch (err: unknown) {
     const response = err as { response?: { data?: { error?: string } } }
     errorMessage.value = response.response?.data?.error || t('updateCheckFailed')
@@ -148,15 +123,12 @@ async function checkUpdate(force = true) {
 
 async function applyUpdate() {
   if (!checkResult.value?.latest || !canApplyUpdate.value) return
-  applying.value = true
   errorMessage.value = ''
   try {
-    job.value = await updateAPI.apply(checkResult.value.latest)
-    startPolling()
+    await startBackgroundDownload(checkResult.value.latest)
   } catch (err: unknown) {
     const response = err as { response?: { data?: { error?: string } } }
     errorMessage.value = response.response?.data?.error || t('updateApplyFailed')
-    applying.value = false
   }
 }
 
@@ -172,17 +144,10 @@ async function runPrimaryUpdateAction() {
   await checkUpdate(true)
 }
 
-function formatBytes(value: number): string {
-  if (value < 1024) return `${value} B`
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`
-  return `${(value / 1024 / 1024).toFixed(1)} MiB`
-}
-
-onMounted(() => {
-  void checkUpdate(false)
+onMounted(async () => {
+  await refreshUpdateJob().catch(() => {})
+  if (!applying.value && !readyToInstall.value) await checkUpdate(false)
 })
-
-onUnmounted(stopPolling)
 </script>
 
 <template>
@@ -197,7 +162,7 @@ onUnmounted(stopPolling)
         <div class="update-hero-main">
           <div class="update-hero-copy">
             <div class="update-version-line">{{ heroTitle }}</div>
-            <div class="update-hero-desc">{{ heroDescription }}</div>
+            <div v-if="heroDescription" class="update-hero-desc">{{ heroDescription }}</div>
           </div>
 
           <span class="update-status-pill" :data-tone="statusTone">

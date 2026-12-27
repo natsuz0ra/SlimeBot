@@ -5,6 +5,7 @@ import { CircleAlert, Download } from 'lucide-vue-next'
 import { updateAPI } from '@/api/update'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import { useUpdateNotice } from '@/composables/useUpdateNotice'
 import { useChatStore } from '@/stores/chat'
 
 const props = defineProps<{
@@ -18,6 +19,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const store = useChatStore()
+const { updateJob, setUpdateJob } = useUpdateNotice()
 const isWindows = window.slimebotDesktop?.platform === 'win32'
 const applying = ref(false)
 const submitting = computed(() => applying.value || store.appClosing)
@@ -40,8 +42,11 @@ async function installUpdate() {
   applying.value = true
   errorMessage.value = ''
   store.setAppClosing(true)
+  const readyJob = updateJob.value
+  if (readyJob.phase === 'ready') setUpdateJob({ ...readyJob, phase: 'installing', error: '' })
   try {
     const job = await updateAPI.apply(props.latest, true)
+    setUpdateJob(job)
     if ((job.phase === 'installing' || job.phase === 'restarting') && store.appClosing) {
       awaitingRestart = true
       return
@@ -49,6 +54,7 @@ async function installUpdate() {
     errorMessage.value = job.error || t('updateApplyFailed')
     store.setAppClosing(false)
   } catch {
+    if (readyJob.phase === 'ready' && updateJob.value.phase === 'installing') setUpdateJob(readyJob)
     errorMessage.value = t('updateApplyFailed')
     store.setAppClosing(false)
   } finally {
@@ -63,7 +69,8 @@ async function installUpdate() {
     :title="t('updateConfirmTitle')"
     variant="glass"
     width="420px"
-    :show-close="!submitting"
+    :show-close="true"
+    :close-disabled="submitting"
     :close-on-mask="!submitting"
     :close-on-esc="!submitting"
     @update:visible="emit('update:visible', $event)"

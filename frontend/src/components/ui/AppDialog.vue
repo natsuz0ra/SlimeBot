@@ -19,6 +19,7 @@ const props = withDefaults(
     width?: string
     hideFooter?: boolean
     showClose?: boolean
+    closeDisabled?: boolean
     showCancel?: boolean
     closeOnMask?: boolean
     closeOnEsc?: boolean
@@ -34,6 +35,7 @@ const props = withDefaults(
     width: '480px',
     hideFooter: false,
     showClose: true,
+    closeDisabled: false,
     showCancel: true,
     closeOnMask: true,
     closeOnEsc: true,
@@ -172,10 +174,11 @@ onUnmounted(() => {
             >{{ title }}</span>
             <button
               v-if="showClose"
+              :disabled="closeDisabled"
               :aria-label="t('close')"
               type="button"
               class="w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer dialog-close-btn"
-              @click="close"
+              @click="!closeDisabled && close()"
             >
               <X :size="15" :stroke-width="1.75" aria-hidden="true" />
             </button>
@@ -242,9 +245,13 @@ onUnmounted(() => {
 .dialog-close-btn {
   color: var(--text-muted);
 }
-.dialog-close-btn:hover {
+.dialog-close-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+.dialog-close-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
 }
 
 .dialog-confirm-primary {

@@ -7,6 +7,7 @@ import { useChatContext } from '@/composables/chat/useChatContext'
 import { getReplyToolSegmentActivity, summarizeReplyTools, type ReplyToolSegmentStep } from '@/utils/replyActivity'
 import { buildLightweightToolGroupSummary } from '@/utils/toolDisplay'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
+import ChatCollapse from '@/components/chat/ChatCollapse.vue'
 import PendingApprovalDock from '@/components/chat/PendingApprovalDock.vue'
 import { getSegmentApprovals } from '@/utils/toolApprovals'
 import ToolCallInline from '@/components/chat/ToolCallInline.vue'
@@ -56,7 +57,7 @@ const summary = computed(() => {
 
 <template>
   <section class="reply-tool-segment" :class="{ 'reply-tool-segment--expanded': expanded }">
-    <button ref="summaryButton" type="button" class="reply-tool-segment-summary" :id="`${id}-label`" :aria-controls="expanded ? id : undefined"
+    <button ref="summaryButton" type="button" class="reply-tool-segment-summary" :id="`${id}-label`" :aria-controls="id"
       :aria-expanded="expanded" @click="emit('toggle')">
       <component :is="counts.commands ? Terminal : Wrench" :size="13" aria-hidden="true" />
       <span class="reply-tool-segment-title" v-tooltip.truncate="summary">{{ summary }}</span>
@@ -68,24 +69,20 @@ const summary = computed(() => {
       <TriangleAlert v-else-if="hasFailure" class="reply-tool-failed" :size="13" :aria-label="t('replyToolIssues')" />
       <ChevronRight class="reply-tool-segment-chevron" :size="13" aria-hidden="true" />
     </button>
-    <Transition name="reply-tool-expand" @after-enter="emit('expanded')">
-      <div v-if="expanded" class="reply-tool-segment-body">
-        <div class="reply-tool-segment-body-inner">
-          <div :id="id" class="reply-tool-segment-steps" :class="{ 'reply-tool-segment-steps--collapsible': steps.length > 1 }" role="region" :aria-labelledby="`${id}-label`">
-            <div v-for="step in steps" :key="step.id" class="reply-tool-step">
-              <ThinkingBlock v-if="step.kind === 'thinking'" class="reply-tool-segment-thinking" :content="step.entry.content"
-                :done="step.entry.done" :duration-ms="step.entry.durationMs" />
-              <ToolCallInline v-else :message-id="messageId" :item="step.item"
-                :nested-tools="ctx.getSubagentChildTools(messageId, step.item.toolCallId)"
-                @approve="ctx.approveToolCall($event, true)" @reject="ctx.approveToolCall($event, false)" />
-            </div>
-          </div>
-          <button v-if="steps.length > 1" type="button" class="reply-tool-collapse" @click="collapseFromEnd">
-            {{ t('replyToolCollapse') }}
-          </button>
+    <ChatCollapse :id="id" :open="expanded" role="region" :aria-labelledby="`${id}-label`" @settled="expanded && emit('expanded')">
+      <div class="reply-tool-segment-steps" :class="{ 'reply-tool-segment-steps--collapsible': steps.length > 1 }">
+        <div v-for="step in steps" :key="step.id" class="reply-tool-step">
+          <ThinkingBlock v-if="step.kind === 'thinking'" class="reply-tool-segment-thinking" :content="step.entry.content"
+            :done="step.entry.done" :duration-ms="step.entry.durationMs" />
+          <ToolCallInline v-else :message-id="messageId" :item="step.item"
+            :nested-tools="ctx.getSubagentChildTools(messageId, step.item.toolCallId)"
+            @approve="ctx.approveToolCall($event, true)" @reject="ctx.approveToolCall($event, false)" />
         </div>
       </div>
-    </Transition>
+      <button v-if="steps.length > 1" type="button" class="reply-tool-collapse" @click="collapseFromEnd">
+        {{ t('replyToolCollapse') }}
+      </button>
+    </ChatCollapse>
     <PendingApprovalDock v-if="!expanded && pending.length" :approvals="pending" @decision="decide" />
   </section>
 </template>
@@ -106,8 +103,6 @@ const summary = computed(() => {
 .reply-tool-running { width: 13px; height: 13px; flex: 0 0 13px; color: var(--sb-brand); animation: spin 1s linear infinite; will-change: transform; contain: layout style paint; }
 .reply-tool-segment-chevron { transition: transform 150ms ease; }
 .reply-tool-segment--expanded .reply-tool-segment-chevron { transform: rotate(90deg); }
-.reply-tool-segment-body { display: grid; grid-template-rows: 1fr; min-width: 0; overflow: hidden; }
-.reply-tool-segment-body-inner { min-width: 0; min-height: 0; overflow: hidden; }
 .reply-tool-segment-steps { display: flex; flex-direction: column; padding: 0 6px 6px; }
 .reply-tool-segment-steps--collapsible { padding-bottom: 0; }
 .reply-tool-step { min-width: 0; padding-block: 3px; }
@@ -116,11 +111,6 @@ const summary = computed(() => {
 .reply-tool-step + .reply-tool-step { border-top: 1px solid var(--border-subtle); }
 .reply-tool-collapse { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 30px; padding: 7px 8px 5px; border-radius: 8px; text-align: center; font-size: 12px; line-height: 1.3; cursor: pointer; }
 .reply-tool-collapse:not(:disabled):hover { color: var(--text-primary); background: var(--bg-hover); }
-.reply-tool-expand-enter-active,
-.reply-tool-expand-leave-active { transition: grid-template-rows 200ms var(--ease-out-expo); }
-.reply-tool-expand-enter-from,
-.reply-tool-expand-leave-to { grid-template-rows: 0fr; }
-.reply-tool-expand-leave-active { pointer-events: none; }
 .reply-tool-segment-thinking { flex-shrink: 0; }
 .reply-tool-segment-steps :deep(.reply-tool-segment-thinking.thinking-block) {
   border-radius: 8px;
@@ -170,8 +160,6 @@ const summary = computed(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   .reply-tool-running { animation: none; }
-  .reply-tool-segment-chevron,
-  .reply-tool-expand-enter-active,
-  .reply-tool-expand-leave-active { transition: none; }
+  .reply-tool-segment-chevron { transition: none; }
 }
 </style>

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { Check, ChevronDown, Copy, ExternalLink, FolderOpen, Loader2, Puzzle, Quote, TextSelect } from 'lucide-vue-next'
+import { ChevronDown, Copy, ExternalLink, FolderOpen, Puzzle, Quote, TextSelect } from 'lucide-vue-next'
 import type { HistoryNavItem, MessageItem } from '@/api/chat'
 import ChatHistoryNav from '@/components/chat/ChatHistoryNav.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
+import ContextCompactionNotice from '@/components/chat/ContextCompactionNotice.vue'
 import MessageSelectionPopover from '@/components/chat/MessageSelectionPopover.vue'
 import AppContextMenu, { type AppContextMenuItem } from '@/components/ui/AppContextMenu.vue'
 import { provideChatContext, useChatContext } from '@/composables/chat/useChatContext'
@@ -272,12 +273,16 @@ const steeringOwners = computed(() => {
   }
   return owners
 })
+function isPendingSteering(message: MessageItem) {
+  return message.role === 'user' && !!store.activeTurnId && message.steeringTurnId === store.activeTurnId
+}
+
 const visibleMessages = computed(() => {
   const visible = props.messages.filter(message => !steeringOwners.value.has(message.id))
   if (!store.activeTurnId) return visible
-  const pending = visible.filter(message => message.steeringTurnId === store.activeTurnId)
+  const pending = visible.filter(isPendingSteering)
   if (!pending.length) return visible
-  const ordered = visible.filter(message => message.steeringTurnId !== store.activeTurnId)
+  const ordered = visible.filter(message => !isPendingSteering(message))
   const replyIndex = ordered.findIndex(message => store.isStreamingMessage(message.id))
   if (replyIndex < 0) return visible
   ordered.splice(replyIndex + 1, 0, ...pending)
@@ -294,14 +299,19 @@ const messageRows = computed(() => {
   const rows = new Map(visibleMessages.value.map(item => [item.id, {
     item, activities: [] as typeof store.contextCompactionActivities,
   }]))
-  const unanchored: typeof store.contextCompactionActivities = []
+  const persistedRows = new Map([...rows.values()].flatMap(row => row.item.persistedId ? [[row.item.persistedId, row] as const] : []))
+  const beforeMessages: typeof store.contextCompactionActivities = []
   for (const activity of store.contextCompactionActivities) {
+    if (activity.replyPosition) continue
     const anchor = activity.afterMessageId
-    const row = anchor ? rows.get(steeringOwners.value.get(anchor) ?? anchor) : undefined
-    const activities = row?.activities ?? unanchored
-    activities.push(activity)
+    if (!anchor) {
+      if (!store.hasMoreHistory) beforeMessages.push(activity)
+      continue
+    }
+    const row = rows.get(steeringOwners.value.get(anchor) ?? anchor) ?? persistedRows.get(anchor)
+    row?.activities.push(activity)
   }
-  return unanchored.length ? [...rows.values(), { item: null, activities: unanchored }] : [...rows.values()]
+  return beforeMessages.length ? [{ item: null, activities: beforeMessages }, ...rows.values()] : [...rows.values()]
 })
 const history = computed<Array<HistoryNavItem | MessageItem>>(() => {
   const nav = props.historyNavItems
@@ -475,7 +485,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
     <div ref="content" class="chat-messages-body flex min-w-0 flex-col gap-5 max-w-[760px] mx-auto">
       <div
         v-for="{ item, activities } in messageRows"
-        :key="item?.id ?? 'unanchored-compaction'"
+        :key="item?.id ?? 'compaction-before-messages'"
         :data-message-id="item?.id"
         :data-persisted-message-id="item?.persistedId"
         :data-history-message="item?.role === 'user' ? item.id : undefined"
@@ -485,6 +495,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
         <ChatMessageItem
           v-if="item"
           :item="item"
+          :pending-steering="isPendingSteering(item)"
           :search-active="isSearchTarget(item)"
           :animate="!prependedMessageIds.has(item.id)"
           :focused="item.id === focusedMessageId || item.id === highlightedMessageId"
@@ -508,13 +519,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
               { name: skillActivities.get(item.id)!.skillName }) }}</span>
           </button>
         </div>
-        <div v-for="activity in activities" :key="activity.id" class="context-compaction-activity" role="status">
-          <span class="context-compaction-label">
-            <Loader2 v-if="activity.state === 'compacting'" :size="14" class="animate-spin-icon" aria-hidden="true" />
-            <Check v-else :size="14" aria-hidden="true" />
-            {{ t(activity.state === 'compacting' ? 'contextCompactingActivity' : 'contextCompactedActivity') }}
-          </span>
-        </div>
+        <ContextCompactionNotice v-for="activity in activities" :key="activity.id" :state="activity.state" class="message-compaction-activity" />
       </div>
       <div v-if="hasNewerHistory" class="history-newer-bar">
         <button type="button" class="history-newer-btn" :disabled="loadingNewerMessages" @click="emit('loadNewer')">{{ t('chatSearchNewer') }}</button>
@@ -571,19 +576,19 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 <style scoped>
 .chat-messages-body { padding-block-end: var(--chat-composer-height, 0px); }
 .messages-section.is-following-bottom { overflow-anchor: none; }
-.skill-activity, .context-compaction-activity {
+.message-compaction-activity { margin-top: 16px; }
+.skill-activity {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-top: 16px;
 }
-.skill-activity::before, .skill-activity::after,
-.context-compaction-activity::before, .context-compaction-activity::after {
+.skill-activity::before, .skill-activity::after {
   content: '';
   flex: 1;
   border-top: 1px solid var(--border-subtle);
 }
-.skill-activity-button, .context-compaction-label {
+.skill-activity-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -594,7 +599,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
   overflow-wrap: anywhere;
 }
 .skill-activity-button { cursor: pointer; }
-.skill-activity-button svg, .context-compaction-label svg { flex-shrink: 0; }
+.skill-activity-button svg { flex-shrink: 0; }
 .skill-activity-button:hover, .skill-activity-button:focus-visible { color: var(--sb-brand); }
 .message-anchor {
   position: relative;

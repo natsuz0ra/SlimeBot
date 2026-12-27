@@ -21,7 +21,8 @@ test('ThinkingBlock renders a one-line preview while running and gates full cont
 
   assert.match(source, /getThinkingPreviewLine/)
   assert.match(source, /thinking-preview/)
-  assert.match(source, /v-if="hasVisibleContent && done && expanded"/)
+  assert.match(source, /canToggle = computed\(\(\) => props\.done && hasVisibleContent\.value\)/)
+  assert.match(source, /<ChatCollapse v-if="canToggle"[^>]*:open="expanded"/)
   assert.match(source, /subagentThinkingLabel/)
   assert.match(source, /subagentThoughtFor/)
   assert.match(source, /\.thinking-chevron\s*\{[\s\S]*margin-left:\s*auto/)

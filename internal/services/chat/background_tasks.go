@@ -120,9 +120,16 @@ type SessionSyncEvent struct {
 }
 
 type sessionReplay struct {
-	events  []json.RawMessage
-	bytes   int
-	started bool
+	events   []json.RawMessage
+	bytes    int
+	started  bool
+	turnID   string
+	steering map[steeringReplayEvent]struct{}
+}
+
+type steeringReplayEvent struct {
+	messageID string
+	kind      string
 }
 type backgroundRuntime struct {
 	service      *ChatService
@@ -371,13 +378,24 @@ func (b *backgroundRuntime) publishLocked(sessionID, kind string, owned json.Raw
 			b.replay[sessionID] = current
 		}
 		current.started = true
+		var start struct {
+			TurnID string `json:"turnId"`
+		}
+		if json.Unmarshal(owned, &start) == nil {
+			current.turnID = start.TurnID
+		}
+	case "steer_accepted", "steer_applied":
+		if current != nil {
+			current.rememberSteering(kind, owned)
+		}
+		current = nil
 	case "done", "error":
 		delete(b.replay, sessionID)
 		current = nil
 	case "skill_learned", "session_sync":
 		current = nil
 	}
-	if current != nil && len(current.events) < 400 && current.bytes+len(owned) <= 4<<20 {
+	if current != nil && len(current.events)-len(current.steering) < 400 && current.bytes+len(owned) <= 4<<20 {
 		current.events = append(current.events, owned)
 		current.bytes += len(owned)
 	}
@@ -389,6 +407,28 @@ func (b *backgroundRuntime) publishLocked(sessionID, kind string, owned json.Raw
 			close(ch)
 		}
 	}
+}
+
+func (r *sessionReplay) rememberSteering(kind string, event json.RawMessage) {
+	var payload struct {
+		Change struct {
+			TurnID    string `json:"turnId"`
+			MessageID string `json:"messageId"`
+		} `json:"change"`
+	}
+	if json.Unmarshal(event, &payload) != nil || r.turnID == "" || payload.Change.TurnID != r.turnID || payload.Change.MessageID == "" {
+		return
+	}
+	key := steeringReplayEvent{messageID: payload.Change.MessageID, kind: kind}
+	if _, exists := r.steering[key]; exists {
+		return
+	}
+	// The turn inbox bounds unique changes. Keep their state transitions even if streamed output fills the replay buffer.
+	if r.steering == nil {
+		r.steering = make(map[steeringReplayEvent]struct{})
+	}
+	r.steering[key] = struct{}{}
+	r.events = append(r.events, event)
 }
 
 func (b *backgroundRuntime) task(sessionID string, task backgroundTask) {

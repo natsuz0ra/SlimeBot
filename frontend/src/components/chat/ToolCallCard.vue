@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { mdiCheck, mdiClose } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
+import ChatCollapse from '@/components/chat/ChatCollapse.vue'
 import ToolCallHeader from '@/components/chat/ToolCallHeader.vue'
 import ToolApprovalWarning from '@/components/chat/ToolApprovalWarning.vue'
 import FileToolDisplay from '@/components/chat/FileToolDisplay.vue'
@@ -35,6 +36,7 @@ const { t } = useI18n()
 const isOutputExpanded = ref(false)
 const isCollapsed = ref(props.item.toolName === 'ask_questions')
 const subagentTimelineExpanded = ref(false)
+const subagentTimelineId = useId()
 const { toolIcon, toolLabel, toolCommandLabel, toolReason, toolSummary, statusLabel, statusDotClass, statusTextClass } = useToolCallDisplay(
   () => props.item,
   (key) => t(key),
@@ -247,6 +249,7 @@ function toggleSubagentTimeline() {
         type="button"
         class="tool-result-summary tool-result-summary--button"
         :aria-expanded="subagentTimelineExpanded ? 'true' : 'false'"
+        :aria-controls="subagentTimelineId"
         @click="toggleSubagentTimeline"
       >
         <span class="tool-result-label">{{ t('subagentToolCallsThinkingTitle') }}</span>
@@ -267,8 +270,8 @@ function toggleSubagentTimeline() {
           <path d="M4 6l4 4 4-4" />
         </svg>
       </button>
-      <Transition name="tool-subagent-expand">
-        <div v-if="subagentTimelineExpanded" class="subagent-timeline-list">
+      <ChatCollapse :id="subagentTimelineId" :open="subagentTimelineExpanded">
+        <div class="subagent-timeline-list">
           <template v-for="timelineRow in subagentTimelineRows" :key="timelineRow.kind === 'lightweight_tool_group' ? timelineRow.id : timelineRow.item.id">
             <LightweightToolGroup
               v-if="timelineRow.kind === 'lightweight_tool_group'"
@@ -291,7 +294,7 @@ function toggleSubagentTimeline() {
             />
           </template>
         </div>
-      </Transition>
+      </ChatCollapse>
     </section>
 
     <section v-if="showRunSubagentResult" class="tool-section mt-2.5">
@@ -884,26 +887,6 @@ details[open] > .tool-result-summary .tool-result-arrow {
   transform: rotate(0deg);
 }
 
-.tool-subagent-expand-enter-active {
-  transition: opacity 180ms ease, max-height 250ms ease;
-}
-
-.tool-subagent-expand-leave-active {
-  transition: opacity 120ms ease, max-height 180ms ease;
-}
-
-.tool-subagent-expand-enter-from,
-.tool-subagent-expand-leave-to {
-  opacity: 0;
-  max-height: 0;
-}
-
-.tool-subagent-expand-enter-to,
-.tool-subagent-expand-leave-from {
-  opacity: 1;
-  max-height: 500px;
-}
-
 .tool-header--clickable {
   cursor: pointer;
   border-radius: inherit;
@@ -995,9 +978,7 @@ details[open] > .tool-result-summary .tool-result-arrow {
   }
 
   .tool-result-arrow,
-  .tool-collapse-arrow,
-  .tool-subagent-expand-enter-active,
-  .tool-subagent-expand-leave-active {
+  .tool-collapse-arrow {
     transition: none;
   }
 }

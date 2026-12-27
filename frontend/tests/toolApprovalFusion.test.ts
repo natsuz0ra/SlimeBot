@@ -202,7 +202,7 @@ test('ThinkingBlock supports live subagent reasoning content before completion',
 
   assert.match(thinkingBlockSource, /variant\?: 'default' \| 'subagent'/)
   assert.match(thinkingBlockSource, /thinking-preview/)
-  assert.match(thinkingBlockSource, /v-if="hasVisibleContent && done && expanded"/)
+  assert.match(thinkingBlockSource, /<ChatCollapse v-if="canToggle"[^>]*:open="expanded"/)
   assert.match(thinkingBlockSource, /subagentThinkingLabel/)
   assert.match(thinkingBlockSource, /subagentThoughtFor/)
   assert.match(thinkingBlockSource, /\.thinking-chevron\s*\{[\s\S]*margin-left:\s*auto/)
@@ -211,8 +211,6 @@ test('ThinkingBlock supports live subagent reasoning content before completion',
   assert.match(thinkingBlockSource, /<path d="M4 6l4 4 4-4" \/>/)
   assert.match(thinkingBlockSource, /\.thinking-chevron\s*\{[\s\S]*width:\s*14px[\s\S]*height:\s*14px[\s\S]*rotate\(-90deg\)/)
   assert.match(thinkingBlockSource, /\.thinking-chevron--open\s*\{[\s\S]*rotate\(0deg\)/)
-  assert.match(thinkingBlockSource, /\.thinking-expand-enter-active,[\s\S]*\.thinking-expand-leave-active\s*\{[\s\S]*grid-template-rows 200ms var\(--ease-out-expo\)/)
-  assert.match(thinkingBlockSource, /\.thinking-content-shell\s*\{[\s\S]*grid-template-rows:\s*1fr/)
   assert.doesNotMatch(thinkingBlockSource, /Sub-agent thought/)
 })
 
@@ -230,14 +228,13 @@ test('ToolCallCard renders subagent thinking entries with the shared ThinkingBlo
   assert.match(toolCallCardSource, /v-for="timelineRow in subagentTimelineRows"/)
   assert.match(toolCallCardSource, /variant="subagent"/)
   assert.match(toolCallCardSource, /tool-result-summary--button/)
-  assert.match(toolCallCardSource, /<Transition name="tool-subagent-expand">/)
+  assert.match(toolCallCardSource, /<ChatCollapse :id="subagentTimelineId" :open="subagentTimelineExpanded">/)
   assert.match(toolCallHeaderSource, /<svg[\s\S]*class="tool-collapse-arrow"[\s\S]*viewBox="0 0 16 16"/)
   assert.match(toolCallCardSource, /<svg[\s\S]*class="tool-result-arrow"[\s\S]*viewBox="0 0 16 16"/)
   assert.match(toolCallCardSource, /<path d="M4 6l4 4 4-4" \/>/)
   assert.match(toolCallCardSource, /\.tool-collapse-arrow\s*\{[\s\S]*width:\s*14px[\s\S]*height:\s*14px[\s\S]*rotate\(-90deg\)/)
   assert.match(toolCallCardSource, /\.tool-collapse-arrow--open\s*\{[\s\S]*rotate\(0deg\)/)
   assert.match(toolCallCardSource, /\.tool-result-arrow--open\s*\{[\s\S]*rotate\(0deg\)/)
-  assert.match(toolCallCardSource, /\.tool-subagent-expand-enter-active\s*\{[\s\S]*opacity 180ms ease, max-height 250ms ease/)
 })
 
 test('ToolCallCard collapses subagent tool calls and thinking when the outer card collapses', () => {
@@ -254,7 +251,7 @@ test('ToolCallInline keeps subagent tool calls collapsed by default with the sha
 
   assert.match(toolCallInlineSource, /subagentTimelineExpanded = ref\(false\)/)
   assert.match(toolCallInlineSource, /inline-subagent-tool-calls-thinking/)
-  assert.match(toolCallInlineSource, /<Transition name="inline-expand">/)
+  assert.match(toolCallInlineSource, /<ChatCollapse :id="subagentTimelineId" :open="subagentTimelineExpanded">/)
   assert.match(toolCallInlineSource, /<svg[\s\S]*class="inline-tool-chevron"[\s\S]*viewBox="0 0 16 16"[\s\S]*width="14"[\s\S]*height="14"/)
   assert.match(toolCallInlineSource, /<svg[\s\S]*class="inline-subagent-chevron"[\s\S]*viewBox="0 0 16 16"/)
   assert.match(toolCallInlineSource, /<path d="M4 6l4 4 4-4" \/>/)
@@ -314,15 +311,11 @@ test('AssistantMessageBody renders the parent reply collapse bar and visible tim
   assert.match(assistantBodySource, /\.reply-collapse-arrow--open\s*\{[\s\S]*rotate\(0deg\)/)
 })
 
-test('assistant reply rows collapse with their spacing and never animate history moves', () => {
+test('assistant reply rows keep their spacing without animating row layout or history moves', () => {
   const source = readFileSync(resolve(import.meta.dirname, '../src/components/chat/AssistantMessageBody.vue'), 'utf8')
 
-  assert.doesNotMatch(source, /\bTransitionGroup\b|\.reply-segment-move\b/)
-  assert.match(source, /<Transition v-for="row in renderedRows" :key="row\.id" name="reply-segment"(?: :css="!searchActive")?>\s*<div\s+v-if="row\.visible"/)
-  assert.match(source, /\.assistant-reply-segment\s*\{[^}]*grid-template-rows:\s*1fr;[^}]*margin-top:\s*var\(--reply-segment-spacing\);/)
-  assert.match(source, /\.assistant-reply-segment-inner\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/)
-  assert.match(source, /\.reply-segment-enter-active,\s*\.reply-segment-leave-active\s*\{[^}]*grid-template-rows ([^,]+),\s*margin-top \1;/)
-  assert.match(source, /\.reply-segment-enter-from,\s*\.reply-segment-leave-to\s*\{[^}]*grid-template-rows:\s*0fr;[^}]*margin-top:\s*0;/)
+  assert.doesNotMatch(source, /<Transition|grid-template-rows|transition:\s*margin-top/)
+  assert.match(source, /\.assistant-reply-segment\s*\{[^}]*margin-top:\s*var\(--reply-segment-spacing\);/)
 })
 
 test('i18n includes subagent thinking and combined tool-call labels', () => {

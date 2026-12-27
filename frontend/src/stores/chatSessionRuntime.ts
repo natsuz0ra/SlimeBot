@@ -14,6 +14,8 @@ import { withAttachmentPreviews } from '@/utils/attachmentPreviews'
 import { canEditUserMessage, findLatestEditableUserMessageId, rollbackMessagesFromUserMessage } from '@/utils/messageEditing'
 import { createClientId } from '@/utils/uuid'
 import { useToast } from '@/composables/useToast'
+import { captureReplyPosition, loadCompletedCompactions, saveCompletedCompactions, type ContextCompactionActivity } from '@/utils/contextCompactionTimeline'
+import { omitTodoUpdateTimeline } from '@/utils/replyActivity'
 import {
   reduceChatRuntimeChunks,
   reduceChatRuntimeEvent,
@@ -22,13 +24,6 @@ import {
   type ChatRuntimeReducerDeps,
   type ChatRuntimeState,
 } from './chatSessionReducer'
-
-interface ContextCompactionActivity {
-  id: string
-  afterMessageId?: string
-  state: 'compacting' | 'completed'
-  compactedAt?: string
-}
 
 export function createChatSessionRuntime(sessionId: string | undefined, callbacks: {
   onCompleted: (id: string) => void
@@ -76,7 +71,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
   const promptSuggestion = ref('')
   const contextUsage = ref<ContextUsageData | null>(null)
   const contextCompacting = ref(false)
-  const contextCompactionActivities = ref<ContextCompactionActivity[]>([])
+  const contextCompactionActivities = ref(loadCompletedCompactions(sessionId))
   let pendingCompactionCompletion: ContextCompactionActivity | undefined
   let manualCompactionActivity: ContextCompactionActivity | undefined
   const toast = useToast()
@@ -141,7 +136,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     })
   }
 
-  function resetSessionRuntimeState() {
+  function resetSessionRuntimeState(preserveCompletedCompactions = false) {
     flushBufferedChunks()
     turnBatches.clear()
     replyBatches.value = []
@@ -152,7 +147,9 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     failedUserMessageIds.value.clear()
     pendingQuestions.value = null
     pendingEditMessageId.value = ''
-    contextCompactionActivities.value = []
+    contextCompactionActivities.value = preserveCompletedCompactions
+      ? contextCompactionActivities.value.filter(activity => activity.state === 'completed')
+      : []
     pendingCompactionCompletion = undefined
     manualCompactionActivity = undefined
     clearRuntimeTodos()
@@ -185,7 +182,11 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       const rolledBack = rollbackMessagesFromUserMessage(messages.value, replyBatches.value, result.messageId)
       const keptMessages = rolledBack?.messages ?? messages.value.filter((item) => typeof item.seq === 'number' && item.seq < result.seq)
       const keptIds = new Set(keptMessages.map((item) => item.id))
+      const removedIds = new Set(messages.value.filter(item => !keptIds.has(item.id)).map(item => item.persistedId ?? item.id))
       messages.value = keptMessages
+      contextCompactionActivities.value = contextCompactionActivities.value.filter(activity =>
+        !activity.afterMessageId || !removedIds.has(activity.afterMessageId))
+      saveCompletedCompactions(sessionId, contextCompactionActivities.value)
       replyBatches.value = rolledBack?.replyBatches ?? replyBatches.value.filter((batch) => keptIds.has(batch.assistantMessageId))
       currentBatchId.value = ''
       turnBatches.clear()
@@ -242,17 +243,24 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     return contextCompactionActivities.value.find(activity => activity.state === 'compacting')
   }
 
-  function newContextCompactionActivity(): ContextCompactionActivity {
-    return {
-      id: createClientId(), afterMessageId: messages.value[messages.value.length - 1]?.id, state: 'compacting',
-    }
+  function newContextCompactionActivity(inTurn: boolean): ContextCompactionActivity {
+    flushBufferedChunks()
+    const batch = inTurn ? getCurrentBatch() : undefined
+    const assistantIndex = batch ? messages.value.findIndex(message => message.id === batch.assistantMessageId) : -1
+    const replyPosition = batch && assistantIndex >= 0
+      ? captureReplyPosition(omitTodoUpdateTimeline(batch.timeline, batch.toolCalls))
+      : undefined
+    const index = assistantIndex < 0 ? messages.value.length - 1 : assistantIndex - (replyPosition ? 0 : 1)
+    const message = messages.value[index]
+    return { id: createClientId(), afterMessageId: message?.persistedId ?? message?.id, state: 'compacting',
+      ...(replyPosition ? { replyPosition } : {}) }
   }
 
   function startContextCompactionActivity() {
     const active = activeContextCompactionActivity()
     if (active) return active
     if (!contextCompacting.value) manualCompactionActivity = undefined
-    const activity = newContextCompactionActivity()
+    const activity = newContextCompactionActivity(!contextCompacting.value)
     contextCompactionActivities.value.push(activity)
     return activity
   }
@@ -270,6 +278,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     const priorCompletion = activities.find(item => item.id === started?.id && item.state === 'completed')
     if (priorCompletion && (!compactedAt || !priorCompletion.compactedAt)) {
       priorCompletion.compactedAt ||= compactedAt
+      saveCompletedCompactions(currentSessionId.value, activities)
       return
     }
 
@@ -277,13 +286,25 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     const activity = started ?? (pending && pending.compactedAt === compactedAt ? pending : activeContextCompactionActivity())
     if (pending?.id === activity?.id) pendingCompactionCompletion = undefined
     const completed: ContextCompactionActivity = {
-      ...(activity ?? newContextCompactionActivity()),
+      ...(activity ?? newContextCompactionActivity(usage.compactionReason !== 'manual' && usage.compactionReason !== 'idle')),
       ...(priorCompletion ? { id: createClientId() } : {}),
       state: 'completed', compactedAt,
     }
     const index = activities.findIndex(item => item.id === completed.id)
     if (index >= 0) activities[index] = completed
     else activities.push(completed)
+    saveCompletedCompactions(currentSessionId.value, activities)
+  }
+
+  function replaceCompactionAnchor(previousId: string | undefined, persistedId: string) {
+    if (!previousId || previousId === persistedId) return
+    let updatedCompletion = false
+    for (const activity of [...contextCompactionActivities.value, pendingCompactionCompletion, manualCompactionActivity]) {
+      if (activity?.afterMessageId !== previousId) continue
+      activity.afterMessageId = persistedId
+      if (activity.state === 'completed') updatedCompletion = true
+    }
+    if (updatedCompletion) saveCompletedCompactions(currentSessionId.value, contextCompactionActivities.value)
   }
 
   function clearContextCompactionStatus() {
@@ -522,7 +543,9 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onUserMessage: (data, sessionId) => {
         if (sessionId !== currentSessionId.value) return
+        const local = [...messages.value].reverse().find(message => message.role === 'user')
         applyRuntimeEvent({ type: 'user_message', data, sessionId })
+        if (local && !messages.value.some(message => message.id === local.id)) replaceCompactionAnchor(local.id, data.messageId)
         if (!historyNavItems.value.some(item => item.id === data.messageId)) {
           const message = messages.value.find(item => item.id === data.messageId)
           historyNavItems.value.push({
@@ -633,6 +656,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         clearContextCompactionStatus()
         turnBatches.delete(activeTurnId.value)
         const batchId = currentBatchId.value
+        if (meta?.assistantMessageId) replaceCompactionAnchor(getCurrentBatch()?.assistantMessageId, meta.assistantMessageId)
         applyRuntimeEvent({ type: 'done', sessionId, answer, meta })
         const completed = replyBatches.value.find(batch => batch.id === batchId)
         if (completed && !meta?.isInterrupted && !meta?.isStopPlaceholder &&
@@ -729,7 +753,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
         if (!targetSessionId || targetSessionId !== currentSessionId.value) return
         contextUsage.value = { ...usage, sessionId: targetSessionId, state: 'ready' }
         const manual = !usage.compactionReason || usage.compactionReason === 'manual' ? manualCompactionActivity : undefined
-        completeContextCompactionActivity(usage, usage.compactedAt ? undefined : manual)
+        completeContextCompactionActivity(usage, manual)
         if (manual) manualCompactionActivity = undefined
       },
       onPlanStart: (sessionId) => {
@@ -756,10 +780,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
       },
       onClose: () => {
         if (!connectionRequested.value) return
-        if (!contextCompacting.value) clearContextCompactionStatus()
-        reconnecting = true
-        applyRuntimeEvent({ type: 'connection_closed' })
-        clearRuntimeTodos()
+        prepareReconnect()
       },
       onStatusChange: (status, error) => {
         connectionStatus.value = status
@@ -773,9 +794,16 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     })
   }
 
+  function prepareReconnect() {
+    if (!contextCompacting.value) clearContextCompactionStatus()
+    reconnecting = true
+    applyRuntimeEvent({ type: 'connection_closed' })
+    clearRuntimeTodos()
+  }
+
   function closeSocket(reconnectOnResume = false) {
     flushBufferedChunks()
-    if (reconnectOnResume) reconnecting = true
+    if (reconnectOnResume) prepareReconnect()
     connectionRequested.value = false
     ws.close()
   }
@@ -791,7 +819,7 @@ export function createChatSessionRuntime(sessionId: string | undefined, callback
     sessionId: currentSessionId, ws, connectSocket, closeSocket, connectionRequested, modelRetry, mcpWarnings,
     dismissMCPWarning: () => applyRuntimeEvent({ type: 'dismiss_mcp_warning' }),
     messages, learnedSkills, historyNavItems, activeTurnId, backgroundTaskList, backgroundTaskCount, removeBackgroundTask, waiting, streamingStarted, hasMoreHistory, loadingOlderHistory, loadingNewerMessages, focusedMessageId, hasNewerHistory, connectionStatus, connectionError, planGenerating, runtimeTodos, runtimeTodoNote, runtimeTodoUpdatedAt, todoPanelOpen, promptSuggestion, contextUsage, contextCompacting, contextCompactionActivities, replyBatches, currentBatchId, assistantErrorIds, failedUserMessageIds, pendingPlanConfirmation, pendingEditMessageId, pendingQuestions,
-    resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
+    resetSessionRuntimeState, clearPromptSuggestion, clearContextUsage, refreshContextUsage, compactContext, replaceCompactionAnchor, clearRuntimeTodos, applyRuntimeTodoUpdate, toggleTodoPanel, resetHistoryState, materializeMessages, rebuildReplyBatchesFromHistory, mergeReplyBatchesFromHistory, isStreamingMessage, isAssistantErrorMessage, isFailedUserMessage, pushFailedUserMessage,
     isSocketReady, pendingApprovalToolCallIds, latestEditableUserMessageId,
     rollingBackMessage, historyRollbackRevision, isEditableUserMessage, rollbackMessageForEdit,
   }

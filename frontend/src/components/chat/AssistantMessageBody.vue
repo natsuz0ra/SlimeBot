@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { Transition, computed, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, reactive, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, Check, Copy, CornerUpLeft, GitFork, Loader2 } from 'lucide-vue-next'
 import ReplyToolSegment from '@/components/chat/ReplyToolSegment.vue'
+import ChatCollapse from '@/components/chat/ChatCollapse.vue'
 import HtmlRenderCard from '@/components/chat/HtmlRenderCard.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import PlanBlock from '@/components/chat/PlanBlock.vue'
 import TypingDots from '@/components/chat/TypingDots.vue'
 import AgentTeamBlock from '@/components/chat/AgentTeamBlock.vue'
 import MessageImagePreviews from '@/components/chat/MessageImagePreviews.vue'
+import ContextCompactionNotice from '@/components/chat/ContextCompactionNotice.vue'
 import WebCitationsBar from '@/components/chat/WebCitationsBar.vue'
 import { getAssistantMessageImages, renderMarkdown } from '@/utils/markdown'
 import { formatMessageTime } from '@/utils/messageTime'
@@ -26,6 +28,7 @@ import { useToast } from '@/composables/useToast'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { cleanAssistantReply } from '@/utils/composerReply'
 import { getBatchApprovalToolCallIds, getSegmentApprovals } from '@/utils/toolApprovals'
+import { placeReplyCompactions } from '@/utils/contextCompactionTimeline'
 
 const props = defineProps<{
   item: MessageItem
@@ -37,6 +40,7 @@ const store = useChatStore()
 const { t } = useI18n()
 const toast = useToast()
 const { handleMarkdownClick, handleMarkdownError, sendToTerminal } = useMarkdownCodeCopy()
+const timelineId = useId()
 const elapsedTick = ref(0)
 let elapsedTimer: ReturnType<typeof setInterval> | undefined
 
@@ -61,9 +65,9 @@ const fullTimeline = computed(() => {
   const timeline = ctx.getReplyTimeline(id)
   if (timeline.length === 0 && ctx.isAssistantErrorMessage(id)) {
     const notice: ReplyTimelineEntry = { id, kind: 'notice', tone: 'error', content }
-    return [notice]
+    return placeReplyCompactions([notice], store.contextCompactionActivities ?? [], props.item)
   }
-  return embedAgentTeamsInTimeline(timeline, agentTeams.value)
+  return embedAgentTeamsInTimeline(placeReplyCompactions(timeline, store.contextCompactionActivities ?? [], props.item), agentTeams.value)
 })
 const htmlRenders = computed(() => collectHtmlRenders(replyBatch.value?.toolCalls ?? [], props.item.sessionId))
 const webCitations = computed(() => collectWebCitations(replyBatch.value?.toolCalls ?? []))
@@ -134,7 +138,7 @@ const renderedRows = computed(() => {
   let previous: { kind: string; activity: boolean } | undefined
   return rows.map(row => {
     const kind = row.kind === 'collapse_bar' ? 'collapse_bar' : row.kind === 'tools' ? 'tools' : row.entry.kind
-    // Use visible neighbors so spacing can settle during the leave animation.
+    // Hidden rows do not contribute to the spacing of their visible neighbors.
     let spacing = 0
     if (row.visible) {
       if (!previous) {
@@ -155,6 +159,63 @@ const renderedRows = computed(() => {
     return { ...row, segmentKind: kind, spacing }
   })
 })
+type TimelineRow = (typeof renderedRows.value)[number]
+type TimelinePart =
+  | { kind: 'row'; id: string; rows: [TimelineRow] }
+  | { kind: 'fold'; id: string; groupId: string; open: boolean; rows: TimelineRow[] }
+
+const timeline = computed(() => {
+  const parts: TimelinePart[] = []
+  const controls = new Map<string, string[]>()
+  for (const row of renderedRows.value) {
+    if (row.kind === 'collapse_bar') controls.set(row.groupId, [])
+    if (!row.groupId || row.alwaysVisible) {
+      parts.push({ kind: 'row', id: row.id, rows: [row] })
+      continue
+    }
+
+    // Keep approvals, plans and notices at their original timeline positions.
+    const previousPart = parts[parts.length - 1]
+    if (previousPart?.kind === 'fold' && previousPart.groupId === row.groupId) {
+      previousPart.rows.push(row)
+      continue
+    }
+
+    const id = `${timelineId}-activity-${encodeURIComponent(row.id)}`
+    parts.push({ kind: 'fold', id, groupId: row.groupId, open: row.visible, rows: [row] })
+    controls.get(row.groupId)?.push(id)
+  }
+  return { parts, controls }
+})
+
+function settleCollapse() {
+  if (!props.searchActive) ctx.settleToolExpansion?.()
+}
+
+function isLastFold(part: Extract<TimelinePart, { kind: 'fold' }>) {
+  const ids = timeline.value.controls.get(part.groupId)
+  return ids?.[ids.length - 1] === part.id
+}
+
+const markdownOptions = computed(() => ({
+  codeCopyButton: true,
+  terminalLabel: sendToTerminal ? t('terminalStage') : undefined,
+  sessionId: props.item.sessionId,
+  streaming: isStreaming.value,
+}))
+const replyMarkdownCache = new Map<string, string>()
+watch([sections, markdownOptions, () => props.item.id], () => replyMarkdownCache.clear())
+
+function renderReplyMarkdown(content: string) {
+  const options = markdownOptions.value
+  if (options.streaming) return renderMarkdown(content, options)
+  const cached = replyMarkdownCache.get(content)
+  if (cached !== undefined) return cached
+  const html = renderMarkdown(content, options)
+  replyMarkdownCache.set(content, html)
+  return html
+}
+
 const assistantImages = computed(() => getAssistantMessageImages(
   renderedRows.value.flatMap(row => row.visible && row.kind === 'entry' && row.entry.kind === 'text' ? [row.entry.content] : []),
   props.item.sessionId,
@@ -280,108 +341,121 @@ onUnmounted(() => {
 <template>
   <div class="assistant-reply-body min-w-0 text-sm leading-relaxed w-full">
     <div v-if="renderedRows.length > 0" class="assistant-reply-timeline">
-      <Transition v-for="row in renderedRows" :key="row.id" name="reply-segment" :css="!searchActive">
+      <component
+        :is="part.kind === 'fold' ? ChatCollapse : 'div'"
+        v-for="part in timeline.parts"
+        :key="part.id"
+        class="assistant-reply-part"
+        v-bind="part.kind === 'fold' ? {
+          id: part.id,
+          open: part.open,
+          animate: !searchActive && !isStreaming,
+          onSettled: isLastFold(part) ? settleCollapse : undefined,
+        } : {}"
+      >
         <div
-          v-if="row.visible"
+          v-for="row in part.rows"
+          :key="row.id"
           class="assistant-reply-segment"
           :class="[`assistant-reply-segment--${row.segmentKind}`, { 'assistant-reply-segment--activity': row.activity }]"
           :style="{ '--reply-segment-spacing': `${row.spacing}px` }"
         >
-          <div class="assistant-reply-segment-inner">
-            <button
-              v-if="row.kind === 'collapse_bar'"
-              type="button"
-              class="reply-collapse-bar"
-              :aria-expanded="row.expanded ? 'true' : 'false'"
-              :disabled="isStreaming || searchActive"
-              @click="toggleCollapseGroup(row.groupId)"
+          <button
+            v-if="row.kind === 'collapse_bar'"
+            type="button"
+            class="reply-collapse-bar"
+            :aria-expanded="row.expanded ? 'true' : 'false'"
+            :aria-controls="timeline.controls.get(row.groupId)?.join(' ') || undefined"
+            :disabled="isStreaming || searchActive"
+            @click="toggleCollapseGroup(row.groupId)"
+          >
+            <span class="reply-collapse-time">{{ collapseBarLabel(row) }}</span>
+            <svg
+              class="reply-collapse-arrow"
+              :class="{ 'reply-collapse-arrow--open': row.expanded }"
+              viewBox="0 0 16 16"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
             >
-              <span class="reply-collapse-time">{{ collapseBarLabel(row) }}</span>
-              <svg
-                class="reply-collapse-arrow"
-                :class="{ 'reply-collapse-arrow--open': row.expanded }"
-                viewBox="0 0 16 16"
-                width="14"
-                height="14"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M4 6l4 4 4-4" />
-              </svg>
-              <time
-                v-if="row.useTotalElapsed && timestampVisibility.showCollapseBarTimestamp && messageTime"
-                class="reply-collapse-timestamp"
-                :datetime="item.createdAt"
-                v-tooltip="messageTime.full"
-              >{{ messageTime.label }}</time>
-            </button>
+              <path d="M4 6l4 4 4-4" />
+            </svg>
+            <time
+              v-if="row.useTotalElapsed && timestampVisibility.showCollapseBarTimestamp && messageTime"
+              class="reply-collapse-timestamp"
+              :datetime="item.createdAt"
+              v-tooltip="messageTime.full"
+            >{{ messageTime.label }}</time>
+          </button>
 
-            <ReplyToolSegment
-              v-else-if="row.kind === 'tools'"
-              :message-id="item.id"
-              :items="toolSegments.get(row.id)?.items ?? []"
-              :steps="toolSegments.get(row.id)?.steps ?? []"
-              :expanded="expandedSegments.has(row.id)"
-              @toggle="toggleToolSegment(row.id)"
-              @expanded="ctx.settleToolExpansion?.()"
-            />
+          <ReplyToolSegment
+            v-else-if="row.kind === 'tools'"
+            :message-id="item.id"
+            :items="toolSegments.get(row.id)?.items ?? []"
+            :steps="toolSegments.get(row.id)?.steps ?? []"
+            :expanded="expandedSegments.has(row.id)"
+            @toggle="toggleToolSegment(row.id)"
+            @expanded="ctx.settleToolExpansion?.()"
+          />
 
-            <AgentTeamBlock
-              v-else-if="row.entry.kind === 'agent_team'"
-              :team="row.entry.team"
-              :tool-calls="replyBatch?.toolCalls ?? []"
-              @approve="ctx.approveToolCall($event, true)"
-              @reject="ctx.approveToolCall($event, false)"
-            />
+          <AgentTeamBlock
+            v-else-if="row.entry.kind === 'agent_team'"
+            :team="row.entry.team"
+            :tool-calls="replyBatch?.toolCalls ?? []"
+            @approve="ctx.approveToolCall($event, true)"
+            @reject="ctx.approveToolCall($event, false)"
+          />
 
-            <HtmlRenderCard
-              v-else-if="row.entry.kind === 'html_render'"
-              :session-id="item.sessionId"
-              :render="row.entry.render"
-            />
+          <HtmlRenderCard
+            v-else-if="row.entry.kind === 'html_render'"
+            :session-id="item.sessionId"
+            :render="row.entry.render"
+          />
 
-            <ThinkingBlock
-              v-else-if="row.entry.kind === 'thinking'"
-              :content="row.entry.content"
-              :done="row.entry.done"
-              :duration-ms="row.entry.durationMs"
-            />
+          <ThinkingBlock
+            v-else-if="row.entry.kind === 'thinking'"
+            :content="row.entry.content"
+            :done="row.entry.done"
+            :duration-ms="row.entry.durationMs"
+          />
 
-            <div
-              v-else-if="row.entry.kind === 'text'"
-              class="bubble-markdown sb-text-primary"
-              :class="{ 'assistant-process-text sb-scrollbar': row.activity }"
-              v-html="renderMarkdown(row.entry.content, { codeCopyButton: true, terminalLabel: sendToTerminal ? t('terminalStage') : undefined, sessionId: item.sessionId, streaming: isStreaming })"
-              @click="handleMarkdownClick"
-              @error.capture="handleMarkdownError"
-            />
+          <div
+            v-else-if="row.entry.kind === 'text'"
+            class="bubble-markdown sb-text-primary"
+            :class="{ 'assistant-process-text sb-scrollbar': row.activity }"
+            v-html="renderReplyMarkdown(row.entry.content)"
+            @click="handleMarkdownClick"
+            @error.capture="handleMarkdownError"
+          />
 
-            <template v-else-if="row.entry.kind === 'notice'">
-              <div v-if="row.entry.tone === 'error'" class="assistant-error-card" role="alert">
-                <AlertCircle class="assistant-error-icon" :size="16" aria-hidden="true" />
-                <div class="min-w-0">
-                  <div class="assistant-error-title">{{ t('assistantReplyFailed') }}</div>
-                  <div class="assistant-error-detail">{{ row.entry.content }}</div>
-                </div>
+          <template v-else-if="row.entry.kind === 'notice'">
+            <div v-if="row.entry.tone === 'error'" class="assistant-error-card" role="alert">
+              <AlertCircle class="assistant-error-icon" :size="16" aria-hidden="true" />
+              <div class="min-w-0">
+                <div class="assistant-error-title">{{ t('assistantReplyFailed') }}</div>
+                <div class="assistant-error-detail">{{ row.entry.content }}</div>
               </div>
-              <div v-else class="assistant-context-notice">{{ row.entry.content }}</div>
-            </template>
+            </div>
+            <div v-else class="assistant-context-notice">{{ row.entry.content }}</div>
+          </template>
 
-            <PlanBlock
-              v-else-if="row.entry.kind === 'plan'"
-              :content="row.entry.content"
-              :generating="row.entry.generating ?? false"
-              :active-target="currentSessionHasPendingPlanConfirmation && row.entry.id === lastReadyPlanId"
-            />
+          <ContextCompactionNotice v-else-if="row.entry.kind === 'context_compaction'" :state="row.entry.state" />
 
-            <slot v-else-if="row.entry.kind === 'steering'" name="steering" :message-id="row.entry.messageId" />
-          </div>
+          <PlanBlock
+            v-else-if="row.entry.kind === 'plan'"
+            :content="row.entry.content"
+            :generating="row.entry.generating ?? false"
+            :active-target="currentSessionHasPendingPlanConfirmation && row.entry.id === lastReadyPlanId"
+          />
+
+          <slot v-else-if="row.entry.kind === 'steering'" name="steering" :message-id="row.entry.messageId" />
         </div>
-      </Transition>
+      </component>
     </div>
     <MessageImagePreviews :key="item.id" :images="assistantImages" />
 
@@ -524,19 +598,15 @@ onUnmounted(() => {
   border-color: var(--danger-alpha-24);
 }
 
-.assistant-reply-segment {
-  display: grid;
-  grid-template-rows: 1fr;
+.assistant-reply-part {
+  display: flow-root;
   min-width: 0;
-  margin-top: var(--reply-segment-spacing);
-  overflow: hidden;
-  transition: margin-top 200ms var(--ease-out-expo);
 }
 
-.assistant-reply-segment-inner {
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
+.assistant-reply-segment {
+  display: flow-root;
+  margin-top: var(--reply-segment-spacing);
+  overflow: clip;
 }
 
 .reply-collapse-bar {
@@ -569,7 +639,7 @@ onUnmounted(() => {
 
 .reply-collapse-bar:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 .reply-collapse-time {
@@ -770,34 +840,13 @@ onUnmounted(() => {
   padding: 4px 8px;
 }
 
-.assistant-reply-segment--steering,
-.assistant-reply-segment--steering .assistant-reply-segment-inner { overflow: visible; }
-
-.reply-segment-enter-active,
-.reply-segment-leave-active {
-  transition:
-    grid-template-rows 200ms var(--ease-out-expo),
-    margin-top 200ms var(--ease-out-expo);
-}
-
-.reply-segment-enter-from,
-.reply-segment-leave-to {
-  grid-template-rows: 0fr;
-  margin-top: 0;
-}
-
-.reply-segment-leave-active {
-  pointer-events: none;
-}
+.assistant-reply-segment--steering { overflow: visible; }
 
 @media (prefers-reduced-motion: reduce) {
   .reply-collapse-bar,
   .reply-collapse-arrow,
   .reply-collapse-timestamp,
-  .assistant-message-meta,
-  .assistant-reply-segment,
-  .reply-segment-enter-active,
-  .reply-segment-leave-active {
+  .assistant-message-meta {
     transition: none;
   }
 }

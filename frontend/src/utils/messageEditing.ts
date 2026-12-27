@@ -82,6 +82,7 @@ export function reconcilePersistedUserMessages(
   messages: MessageItem[],
   persistedUsers: PersistedUserMessageRef[],
   failedMessageIds: Set<string>,
+  onPersisted?: (previousId: string, persistedId: string) => void,
 ): boolean {
   const optimisticIndices: number[] = []
   const existingPersistedIds = new Set<string>()
@@ -116,6 +117,7 @@ export function reconcilePersistedUserMessages(
       seq: matched.seq,
       createdAt: matched.createdAt || current.createdAt,
     }
+    onPersisted?.(current.id, matched.id)
     changed = true
   }
   return changed

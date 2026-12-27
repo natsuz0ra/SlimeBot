@@ -14,7 +14,7 @@ import {
   mdiPencilOutline,
 } from '@mdi/js'
 import { computed, nextTick, ref, unref, useId, watch } from 'vue'
-import { CornerUpLeft, Quote } from 'lucide-vue-next'
+import { Clock, CornerUpLeft, Quote } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import type { MessageAttachmentItem, MessageItem } from '@/api/chat'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
@@ -44,6 +44,7 @@ const props = withDefaults(defineProps<{
   animate?: boolean
   focused?: boolean
   searchActive?: boolean
+  pendingSteering?: boolean
 }>(), {
   animate: true,
 })
@@ -117,14 +118,22 @@ watch(userMessageContentRef, (content, _, onCleanup) => {
     measuredCollapsible.value = null
     return
   }
-  measureUserMessage()
-  if (typeof ResizeObserver === 'undefined') return
-  const observer = new ResizeObserver(measureUserMessage)
+  if (typeof ResizeObserver === 'undefined') {
+    measureUserMessage()
+    return
+  }
+  const observer = new ResizeObserver(([entry]) => {
+    if (entry?.contentRect.width) {
+      measuredCollapsible.value = shouldCollapseUserMessageHeight(Math.round(entry.contentRect.height))
+    }
+  })
   observer.observe(content)
   onCleanup(() => observer.disconnect())
 }, { flush: 'post' })
 
-watch([() => props.item.id, () => props.item.content], measureUserMessage, { flush: 'post' })
+watch(() => props.item.content, () => {
+  if (typeof ResizeObserver === 'undefined') measureUserMessage()
+}, { flush: 'post' })
 
 async function toggleUserMessage() {
   if (!isCollapsible.value) return
@@ -295,7 +304,7 @@ function onEditMessage() {
                 :class="{ 'user-message-body--collapsed': isCollapsed }"
                 :style="isCollapsed ? { maxHeight: `${USER_MESSAGE_COLLAPSED_MAX_HEIGHT_PX}px` } : undefined"
               >
-                <div ref="userMessageContentRef" class="user-message-content">
+                <div :key="item.id" ref="userMessageContentRef" class="user-message-content">
                   <UserMarkdown
                     v-if="userMarkdown"
                     :content="userMessage.body"
@@ -321,6 +330,10 @@ function onEditMessage() {
             <MessageImagePreviews :key="item.id" :images="userImages" />
           </div>
         </template>
+      </div>
+      <div v-if="item.role === 'user' && pendingSteering" class="user-message-steering-status" role="status">
+        <Clock :size="12" class="shrink-0" aria-hidden="true" />
+        <span>{{ t('steerPending') }}</span>
       </div>
       <div v-if="item.role === 'user'" class="user-message-actions">
         <time v-if="messageTime" class="message-timestamp" :datetime="item.createdAt" v-tooltip="messageTime.full">{{ messageTime.label }}</time>
@@ -394,6 +407,10 @@ function onEditMessage() {
   outline-offset: 1px;
 }
 
+.user-message-content {
+  display: flow-root;
+}
+
 .user-message-body--collapsed {
   position: relative;
   overflow: hidden;
@@ -447,6 +464,18 @@ function onEditMessage() {
   width: min(100%, 180px);
   height: 30px;
   pointer-events: auto;
+}
+
+.user-message-steering-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding-inline: 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  user-select: none;
 }
 
 .user-message-actions {

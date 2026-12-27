@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { computed, createApp, h, nextTick, reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { sessionAPI, type MessageItem } from '../src/api/chat'
+import { sessionAPI, type MessageItem, type ToolCallItem } from '../src/api/chat'
 import { apiClient } from '../src/api/client'
 import AssistantMessageBody from '../src/components/chat/AssistantMessageBody.vue'
+import MessageImagePreviews from '../src/components/chat/MessageImagePreviews.vue'
+import { getAssistantMessageImages } from '../src/utils/markdown'
+import { getUserMessageImages } from '../src/utils/messageFileReferences'
 import WebCitationsBar from '../src/components/chat/WebCitationsBar.vue'
 import SettingsWebSearchDialog from '../src/components/settings/SettingsWebSearchDialog.vue'
 import type { WebSearchMode, WebSearchProvider } from '../src/types/settings'
+import type { ReplyTimelineEntry } from '../src/types/chat'
 import BackgroundTasksBar from '../src/components/chat/BackgroundTasksBar.vue'
 import ChatComposer from '../src/components/chat/ChatComposer.vue'
 import SessionSearchBar from '../src/components/chat/SessionSearchBar.vue'
@@ -17,6 +21,7 @@ import { provideChatContext, type ChatMessageContext } from '../src/composables/
 import { useHomeSessionActions } from '../src/composables/home/useHomeSessionActions'
 import { i18n } from '../src/i18n'
 import { useChatStore } from '../src/stores/chat'
+import { createEmptyChatRuntimeState, reduceChatRuntimeEvent, type ChatRuntimeEvent } from '../src/stores/chatSessionReducer'
 import type { ComposerReplyReference } from '../src/utils/composerReply'
 import { getAssistantSelection, getMessageSelection, getMessageSelectionTarget, quotePopoverPosition } from '../src/utils/messageSelection'
 
@@ -26,18 +31,6 @@ vi.mock('../src/stores/chat', () => ({ useChatStore: vi.fn() }))
 vi.mock('../src/composables/chat/useVoiceInput', () => ({
   useVoiceInput: () => ({ state: 'idle', cancel: vi.fn() }),
 }))
-vi.mock('../src/components/chat/ChatMessageItem.vue', () => ({
-  default: {
-    props: ['item'],
-    render() {
-      return h('div', { class: this.item.role === 'assistant' ? 'assistant-message-item' : 'user-message-item' }, [
-        h('div', { class: this.item.role === 'assistant' ? 'bubble-markdown' : 'user-message-content' }, this.item.content),
-        h('input'),
-      ])
-    },
-  },
-}))
-
 const clipboard = { writeText: vi.fn(), readText: vi.fn() }
 const mounted = new Set<() => void>()
 
@@ -86,6 +79,20 @@ function getButton(container: ParentNode, name: string) {
   return Array.from(container.querySelectorAll('button')).find(button =>
     button.getAttribute('aria-label') === name || button.textContent?.trim().startsWith(name))
 }
+
+it('hides unavailable inferred images and keeps the fallback for explicit file references', async () => {
+  const inferred = mount({ render: () => h(MessageImagePreviews, {
+    images: getAssistantMessageImages(['./out/missing.png'], 'session'),
+  }) })
+  const explicit = mount({ render: () => h(MessageImagePreviews, {
+    images: getUserMessageImages('@./out/missing.png', 'session'),
+  }) })
+  inferred.querySelector('img')!.dispatchEvent(new Event('error'))
+  explicit.querySelector('img')!.dispatchEvent(new Event('error'))
+  await nextTick()
+  expect(inferred.querySelector('.message-image-grid')).toBeNull()
+  expect(explicit.querySelector('[role="status"]')?.textContent).toContain('Image unavailable: missing.png')
+})
 
 it('shows four web sources and expands the remaining external links', async () => {
   const sources = Array.from({ length: 6 }, (_, n) => ({
@@ -217,8 +224,102 @@ it('places copy, fork and reply immediately before the timestamp of a collapsed 
   expect(root.querySelector('.assistant-message-meta')).toBeNull()
 })
 
-async function mountComposer(value = 'first second') {
+it('folds contiguous reply activity together and keeps intervening notices and approvals in order', async () => {
+  vi.stubGlobal('CSS', { supports: () => true })
+  const matchMedia = vi.fn(() => ({ matches: true }))
+  vi.stubGlobal('matchMedia', matchMedia)
+  mounted.add(() => vi.unstubAllGlobals())
+  const collapsed = ref(true)
+  const searchActive = ref(false)
+  const settleToolExpansion = vi.fn()
+  const jumpToElement = vi.fn()
+  const item: MessageItem = {
+    id: 'reply', sessionId: 'session', role: 'assistant', content: 'Answer', createdAt: '2026-12-14T12:34:00Z',
+  }
+  const tools = new Map<string, ToolCallItem>()
+  const timeline: ReplyTimelineEntry[] = []
+  for (let index = 0; index < 24; index++) {
+    const toolCallId = `tool-${index}`
+    tools.set(toolCallId, { toolCallId, toolName: 'exec', command: 'run', params: {}, requiresApproval: false, status: 'completed' })
+    timeline.push(
+      { id: `thought-${index}`, kind: 'thinking', content: 'Thought', done: true },
+      { id: toolCallId, kind: 'tool_start', toolCallId },
+      { id: `progress-${index}`, kind: 'text', content: `Progress ${index}` },
+    )
+  }
+  tools.set('pending', { toolCallId: 'pending', toolName: 'exec', command: 'run', params: {}, requiresApproval: true, status: 'pending' })
+  timeline.push(
+    { id: 'notice', kind: 'notice', content: 'Pinned notice' },
+    { id: 'pending', kind: 'tool_start', toolCallId: 'pending' },
+    { id: 'after-approval', kind: 'text', content: 'More progress' },
+    { id: 'last-thought', kind: 'thinking', content: 'Last thought', done: true },
+    { id: 'answer', kind: 'text', content: 'Answer' },
+  )
+  vi.mocked(useChatStore).mockReturnValue({ replyBatches: [] } as unknown as ReturnType<typeof useChatStore>)
+
+  const root = mount({
+    setup() {
+      provideChatContext({
+        waiting: ref(false), isStreamingMessage: () => false, isEmptyPlaceholder: () => false,
+        isReplyToolCollapsed: () => collapsed.value, toggleReplyCollapsed: () => { collapsed.value = !collapsed.value },
+        getReplyTimeline: () => timeline, getReplyToolItem: (_id: string, toolId: string) => tools.get(toolId),
+        getSubagentChildTools: () => [], getReplyElapsedMs: () => undefined, settleToolExpansion, jumpToElement,
+      } as unknown as ChatMessageContext)
+      return () => h(AssistantMessageBody, { item, searchActive: searchActive.value })
+    },
+  })
+  const toggle = root.querySelector<HTMLButtonElement>('.reply-collapse-bar')!
+  const ids = toggle.getAttribute('aria-controls')!.split(' ')
+  expect(ids).toHaveLength(2)
+  const [first, last] = ids.map(id => document.getElementById(id)!)
+  const notice = root.querySelector('.assistant-context-notice')!
+  const approval = root.querySelector('[data-pending-tool-call-id="pending"]')!
+  expect(notice.textContent).toBe('Pinned notice')
+  expect(approval).not.toBeNull()
+  expect(first.hasAttribute('inert')).toBe(true)
+  expect(root.querySelectorAll('.assistant-process-text')).toHaveLength(0)
+
+  toggle.click()
+  await nextTick()
+  expect(matchMedia).toHaveBeenCalledWith('(prefers-reduced-motion: reduce)')
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(first.hasAttribute('inert')).toBe(false)
+  expect(first.querySelectorAll('.assistant-reply-segment')).toHaveLength(48)
+  expect(last.querySelectorAll('.thinking-block')).toHaveLength(1)
+  expect(first.nextElementSibling?.contains(notice)).toBe(true)
+  expect(last.previousElementSibling?.contains(approval)).toBe(true)
+  expect(settleToolExpansion).toHaveBeenCalledTimes(1)
+
+  const toolSummary = first.querySelector<HTMLButtonElement>('.reply-tool-segment-summary')!
+  toolSummary.click()
+  await nextTick()
+  expect(toolSummary.getAttribute('aria-expanded')).toBe('true')
+  expect(settleToolExpansion).toHaveBeenCalledTimes(2)
+  first.querySelector<HTMLButtonElement>('.reply-tool-collapse')!.click()
+  await nextTick()
+  expect(document.activeElement).toBe(toolSummary)
+  expect(jumpToElement).toHaveBeenCalledWith(toolSummary)
+  expect(toolSummary.getAttribute('aria-expanded')).toBe('false')
+
+  toggle.click()
+  await nextTick()
+  expect(first.hasAttribute('inert')).toBe(true)
+  expect(first.querySelector('.assistant-reply-segment')).toBeNull()
+  expect(notice.isConnected && approval.isConnected).toBe(true)
+  expect(root.textContent).toContain('Answer')
+  expect(settleToolExpansion).toHaveBeenCalledTimes(3)
+
+  searchActive.value = true
+  await nextTick()
+  expect(toggle.disabled).toBe(true)
+  expect(first.querySelectorAll('.assistant-process-text')).toHaveLength(24)
+  expect(settleToolExpansion).toHaveBeenCalledTimes(3)
+})
+
+async function mountComposer(value = 'first second', options: { isStreaming?: boolean; workingDirectory?: string } = {}) {
   const model = ref(value)
+  const isStreaming = ref(options.isStreaming ?? false)
+  const pendingFiles = ref<File[]>([])
   const sessionId = ref('chat')
   const replyReference = ref<ComposerReplyReference | null>(null)
   const composer = ref<InstanceType<typeof ChatComposer> | null>(null)
@@ -226,18 +327,62 @@ async function mountComposer(value = 'first second') {
     render: () => h(ChatComposer, {
       ref: composer, modelValue: model.value, replyReference: replyReference.value, sessionId: sessionId.value,
       'onUpdate:modelValue': text => { model.value = text }, onClearReplyReference: () => { replyReference.value = null },
+      onFilesChange: files => { pendingFiles.value = files },
       selectedModelId: 'model', selectedThinkingLevel: 'off', selectedSubagentModelId: '',
       modelSelectOptions: [], thinkingSelectOptions: [], subagentModelSelectOptions: [], modelOptionsCount: 0,
-      sendDisabled: false, sendBlocked: false, stopDisabled: true, isStreaming: false,
-      pendingFiles: [], placeholder: 'Write a message', planMode: false, approvalMode: 'standard',
-      workingDirectory: '', workspaceEditable: false, stopBackgroundTask: async () => false,
+      sendDisabled: false, sendBlocked: false, stopDisabled: true, isStreaming: isStreaming.value,
+      pendingFiles: pendingFiles.value, placeholder: 'Write a message', planMode: false, approvalMode: 'standard',
+      workingDirectory: options.workingDirectory ?? '', workspaceEditable: false, stopBackgroundTask: async () => false,
       stopBackgroundTasks: () => false,
     }),
   })
   await nextTick()
   await nextTick()
-  return { root, model, sessionId, replyReference, composer, editor: root.querySelector<HTMLElement>('[contenteditable]')! }
+  return { root, model, sessionId, replyReference, composer, pendingFiles, isStreaming, editor: root.querySelector<HTMLElement>('[contenteditable]')! }
 }
+
+it('accepts dropped assets, path references, pasted files and picked files while streaming', async () => {
+  const image = new File(['image'], 'drop.png', { type: 'image/png' })
+  const workspaceFile = new File(['notes'], 'notes final.md')
+  const externalFile = new File(['PDF'], 'manual.pdf')
+  const paths = new Map([[image, '/workspace/drop.png'], [workspaceFile, '/workspace/docs/notes final.md'], [externalFile, '/outside/manual.pdf']])
+  vi.stubGlobal('slimebotDesktop', { getPathForFile: (file: File) => paths.get(file) ?? '' })
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  mounted.add(() => vi.unstubAllGlobals())
+  const { root, model, composer, pendingFiles, isStreaming, editor } = await mountComposer('', { isStreaming: true, workingDirectory: '/workspace' })
+  const dropped = [image, workspaceFile, externalFile]
+  composer.value!.addDroppedFiles({ files: { length: dropped.length, item: (index: number) => dropped[index] } } as DataTransfer)
+  await nextTick()
+
+  expect(pendingFiles.value).toEqual([image])
+  expect(model.value).toContain('@"docs/notes final.md" @/outside/manual.pdf')
+  expect(root.textContent).toContain('You can send these attachments after the current response finishes')
+
+  const pasted = new File(['paste'], 'paste.png', { type: 'image/png' })
+  const pasteEvent = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(pasteEvent, 'clipboardData', { value: { files: [pasted], getData: () => '' } })
+  editor.dispatchEvent(pasteEvent)
+  await nextTick()
+  expect(pasteEvent.defaultPrevented).toBe(true)
+
+  const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
+  const picker = vi.spyOn(input, 'click').mockImplementation(() => {})
+  root.querySelector<HTMLButtonElement>('.attach-btn')!.click()
+  expect(picker).toHaveBeenCalledOnce()
+  const picked = new File(['picked'], 'picked.png', { type: 'image/png' })
+  Object.defineProperty(input, 'files', { value: [picked] })
+  input.dispatchEvent(new Event('change'))
+  await nextTick()
+  expect(pendingFiles.value).toEqual([image, pasted, picked])
+
+  isStreaming.value = false
+  await nextTick()
+  expect(pendingFiles.value).toEqual([image, pasted, picked])
+  expect(root.textContent).not.toContain('You can send these attachments after the current response finishes')
+})
 
 function firstTextNode(editor: HTMLElement): Node {
   return editor.querySelector('p')?.firstChild ?? editor.firstChild!
@@ -496,19 +641,23 @@ it('offers read-only chat copy, scoped Select All and quoting only in editable c
     setup() {
       provideChatContext({
         isMessagePlatformSession: computed(() => readOnly.value), quoteMessageSelection: onQuote,
+        canEditUserMessage: () => false, isFailedUserMessage: () => false,
+        isStreamingMessage: () => false, isReplyToolCollapsed: () => false, isEmptyPlaceholder: () => false,
+        getReplyTimeline: () => [{ id: 'answer', kind: 'text', content: 'A prior reply' }],
+        getReplyElapsedMs: () => undefined,
       } as unknown as ChatMessageContext)
       return () => h(ChatMessageList, {
         messages, showScrollToBottom: false, loadingOlderHistory: false, setMessagesRef: () => {},
       })
     },
   })
-  const assistant = root.querySelector<HTMLElement>('.bubble-markdown')!
-  const user = root.querySelector<HTMLElement>('.user-message-content')!
+  const assistant = root.querySelector<HTMLElement>('.bubble-markdown p')!
+  const user = root.querySelector<HTMLElement>('.user-message-content span')!
 
   let menu = await openMenu(assistant)
   expect(getButton(menu, 'Copy')!.disabled).toBe(true)
   getButton(menu, 'Select all')!.click()
-  expect(document.getSelection()?.toString()).toBe('A prior reply')
+  expect(document.getSelection()?.toString().trim()).toBe('A prior reply')
 
   select(assistant.firstChild!, 2, assistant.firstChild!, 7)
   menu = await openMenu(assistant)
@@ -528,10 +677,93 @@ it('offers read-only chat copy, scoped Select All and quoting only in editable c
   expect(document.getSelection()?.toString()).toBe('A question')
   await nextTick()
 
+  const input = document.createElement('input')
+  user.append(input)
   const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
-  root.querySelector('input')!.dispatchEvent(event)
+  input.dispatchEvent(event)
   expect(event.defaultPrevented).toBe(false)
   expect(document.querySelector('.app-context-menu')).toBeNull()
+})
+
+const steeringChange = { messageId: 'guidance', submissionId: 'input', turnId: 'turn', content: 'Run the tests.' }
+
+function mountSteeringSession() {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  mounted.add(() => vi.unstubAllGlobals())
+  let nextId = 0
+  const state = ref(createEmptyChatRuntimeState())
+  const reduce = (event: ChatRuntimeEvent) => {
+    state.value = reduceChatRuntimeEvent(state.value, event, {
+      createId: () => `runtime-${++nextId}`, now: () => 0,
+      formatAssistantError: error => error, stoppedPlaceholder: () => 'Stopped.',
+    })
+  }
+  const currentBatch = () => state.value.replyBatches.find(batch => batch.id === state.value.currentBatchId)
+  const isStreamingMessage = (id: string) => currentBatch()?.assistantMessageId === id
+  vi.mocked(useChatStore).mockReturnValue({
+    currentSessionId: 'chat', learnedSkills: [], contextCompactionActivities: [], isStreamingMessage,
+    get activeTurnId() { return state.value.activeTurnId },
+    get messages() { return state.value.messages },
+    get replyBatches() { return state.value.replyBatches },
+  } as unknown as ReturnType<typeof useChatStore>)
+  const root = mount({
+    setup() {
+      provideChatContext({
+        waiting: computed(() => state.value.waiting),
+        canEditUserMessage: () => false, isFailedUserMessage: () => false,
+        isStreamingMessage, isReplyToolCollapsed: () => false, isEmptyPlaceholder: () => false,
+        isAssistantErrorMessage: () => false, getReplyElapsedMs: () => undefined,
+        getReplyTimeline: (id: string) => state.value.replyBatches.find(batch => batch.assistantMessageId === id)?.timeline ?? [],
+      } as unknown as ChatMessageContext)
+      return () => h(ChatMessageList, {
+        messages: state.value.messages, showScrollToBottom: false, loadingOlderHistory: false, setMessagesRef: () => {},
+      })
+    },
+  })
+  reduce({ type: 'start', sessionId: 'chat', meta: { turnId: steeringChange.turnId } })
+  reduce({ type: 'chunk', chunk: 'Working on it.' })
+  return {
+    root, reduce,
+    status: () => root.querySelector('[data-message-id="guidance"] [role="status"]'),
+    accept: () => reduce({ type: 'steering', sessionId: 'chat', data: steeringChange }),
+  }
+}
+
+it('shows pending guidance after acceptance and moves it into the reply without the status when applied', async () => {
+  const { root, reduce, status, accept } = mountSteeringSession()
+  expect(status()).toBeNull()
+  accept()
+  await nextTick()
+  expect(status()?.textContent?.trim()).toBe('Waiting for AI to receive')
+  i18n.global.locale.value = 'zh-CN'
+  await nextTick()
+  expect(status()?.textContent?.trim()).toBe('等待接收')
+  expect(root.querySelector('.assistant-reply-timeline [data-message-id="guidance"]')).toBeNull()
+
+  reduce({ type: 'steering_applied', sessionId: 'chat', data: steeringChange })
+  await nextTick()
+  expect(status()).toBeNull()
+  expect(root.querySelector('.assistant-reply-timeline [data-message-id="guidance"]')?.textContent).toContain(steeringChange.content)
+  expect(root.querySelectorAll('[data-message-id="guidance"]')).toHaveLength(1)
+})
+
+it.each<[string, ChatRuntimeEvent]>([
+  ['completion', { type: 'done', sessionId: 'chat', answer: 'Finished.' }],
+  ['interruption', { type: 'done', sessionId: 'chat', meta: { isInterrupted: true } }],
+  ['failure', { type: 'error', sessionId: 'chat', error: 'Request failed.' }],
+  ['disconnect', { type: 'connection_closed' }],
+])('removes the pending guidance status on %s', async (_label, event) => {
+  const { root, reduce, status, accept } = mountSteeringSession()
+  accept()
+  await nextTick()
+  expect(status()).not.toBeNull()
+  reduce(event)
+  await nextTick()
+  expect(status()).toBeNull()
+  expect(root.querySelector('[data-message-id="guidance"]')?.textContent).toContain(steeringChange.content)
 })
 
 it('posts an encoded session ID and optional fork body', async () => {

@@ -4,9 +4,10 @@ import { getToolCallCommandLabel, getToolCallLabel, getToolCallStatusLabel } fro
 import { findAgentTeamPendingTool, type EmbeddedTimelineEntry } from './agentTeam'
 import { buildLightweightToolDisplay, type LightweightToolDisplay } from './toolDisplay'
 import type { HtmlRender } from './htmlRender'
+import type { ReplyCompactionEntry } from './contextCompactionTimeline'
 
 type HtmlRenderEntry = { kind: 'html_render'; id: string; render: HtmlRender }
-type TimelineEntry = EmbeddedTimelineEntry<ReplyTimelineEntry> | HtmlRenderEntry
+type TimelineEntry = EmbeddedTimelineEntry<ReplyTimelineEntry | ReplyCompactionEntry> | HtmlRenderEntry
 type DisplayEntry = Exclude<TimelineEntry, { kind: 'tool_result' }>
 type ReplyThinkingStep = { kind: 'thinking'; id: string; entry: Extract<TimelineEntry, { kind: 'thinking' }> }
 type ReplyActivityStep = ReplyThinkingStep | { kind: 'tool'; id: string; toolCallId: string }
@@ -51,12 +52,12 @@ export function omitTodoUpdateTimeline(timeline: ReplyTimelineEntry[], tools: To
   return timeline.filter(entry => !('toolCallId' in entry) || !hiddenIds.has(entry.toolCallId))
 }
 
-function isReplyOutput(entry: TimelineEntry): entry is Extract<TimelineEntry, { kind: 'text' | 'plan' | 'notice' | 'html_render' }> {
-  return entry.kind === 'text' || entry.kind === 'plan' || entry.kind === 'notice' || entry.kind === 'html_render'
+function isReplyOutput(entry: TimelineEntry): entry is Extract<TimelineEntry, { kind: 'text' | 'plan' | 'notice' | 'html_render' | 'context_compaction' }> {
+  return entry.kind === 'text' || entry.kind === 'plan' || entry.kind === 'notice' || entry.kind === 'html_render' || entry.kind === 'context_compaction'
 }
 
 export function splitReplyActivity(
-  timeline: EmbeddedTimelineEntry<ReplyTimelineEntry>[],
+  timeline: EmbeddedTimelineEntry<ReplyTimelineEntry | ReplyCompactionEntry>[],
   renders: ReadonlyMap<string, HtmlRender> = new Map(),
   nativeSearchIds?: ReadonlySet<string>,
 ) {
@@ -143,7 +144,7 @@ export function getReplyRows(
   function staysVisible(row: ReplyActivityRow) {
     if (row.kind === 'tools') return toolSegments.get(row.id)?.needsApproval ?? false
     const entry = row.entry
-    if (entry.kind === 'notice' || entry.kind === 'plan' || entry.kind === 'steering' || entry.kind === 'html_render') return true
+    if ((isReplyOutput(entry) && entry.kind !== 'text') || entry.kind === 'steering') return true
     return entry.kind === 'agent_team' && entry.team.members.some(member => findAgentTeamPendingTool(member, tools))
   }
 

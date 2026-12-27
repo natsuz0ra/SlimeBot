@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
+import ChatCollapse from '@/components/chat/ChatCollapse.vue'
 import type { LightweightToolDisplay } from '@/utils/toolDisplay'
 import { buildLightweightToolGroupSummary } from '@/utils/toolDisplay'
 import { getToolCallLabel, getToolCallStatusLabel, getToolCallStatusTone } from '@/composables/chat/useToolCallDisplay'
@@ -14,6 +15,7 @@ const props = defineProps<{
 
 const { locale, t } = useI18n()
 const expanded = ref(false)
+const listId = useId()
 
 const summary = computed(() =>
   buildLightweightToolGroupSummary(props.items, locale.value.startsWith('zh') ? 'zh' : 'en'),
@@ -48,6 +50,7 @@ function toggleExpanded() {
       type="button"
       class="light-tool-summary"
       :aria-expanded="expanded ? 'true' : 'false'"
+      :aria-controls="listId"
       @click="toggleExpanded"
     >
       <MdiIcon :path="mdiFileSearchOutline" :size="14" class="light-tool-icon" />
@@ -61,33 +64,29 @@ function toggleExpanded() {
       />
     </button>
 
-    <Transition name="tool-subagent-expand">
-      <div v-if="expanded" class="light-tool-list-shell">
-        <div class="light-tool-list-inner">
-          <div class="light-tool-list">
-            <div v-for="item in items" :key="item.toolCallId" class="light-tool-item">
-              <span
-                :class="[
-                  'light-tool-status',
-                  `light-tool-status--${getToolCallStatusTone(item.status)}`,
-                  isActiveStatus(item.status) ? 'light-tool-status--active' : '',
-                ]"
-                :aria-label="getToolCallStatusLabel(item.status, (key) => t(key))"
-              >
-                <template v-if="statusSymbol(item.status)">{{ statusSymbol(item.status) }}</template>
-                <span v-else-if="isActiveStatus(item.status)" class="light-tool-running-dot" aria-hidden="true" />
-                <span v-else>{{ getToolCallStatusLabel(item.status, (key) => t(key)) }}</span>
-              </span>
-              <span class="light-tool-item-label">{{ toolLabel(item.toolName) }}</span>
-              <span class="light-tool-item-main">
-                <span class="light-tool-item-target" v-tooltip.truncate="item.target">{{ item.target }}</span>
-                <span v-if="item.error" class="light-tool-error">{{ item.error }}</span>
-              </span>
-            </div>
-          </div>
+    <ChatCollapse :id="listId" :open="expanded">
+      <div class="light-tool-list">
+        <div v-for="item in items" :key="item.toolCallId" class="light-tool-item">
+          <span
+            :class="[
+              'light-tool-status',
+              `light-tool-status--${getToolCallStatusTone(item.status)}`,
+              isActiveStatus(item.status) ? 'light-tool-status--active' : '',
+            ]"
+            :aria-label="getToolCallStatusLabel(item.status, (key) => t(key))"
+          >
+            <template v-if="statusSymbol(item.status)">{{ statusSymbol(item.status) }}</template>
+            <span v-else-if="isActiveStatus(item.status)" class="light-tool-running-dot" aria-hidden="true" />
+            <span v-else>{{ getToolCallStatusLabel(item.status, (key) => t(key)) }}</span>
+          </span>
+          <span class="light-tool-item-label">{{ toolLabel(item.toolName) }}</span>
+          <span class="light-tool-item-main">
+            <span class="light-tool-item-target" v-tooltip.truncate="item.target">{{ item.target }}</span>
+            <span v-if="item.error" class="light-tool-error">{{ item.error }}</span>
+          </span>
         </div>
       </div>
-    </Transition>
+    </ChatCollapse>
   </section>
 </template>
 
@@ -281,33 +280,6 @@ function toggleExpanded() {
   line-height: 1.45;
 }
 
-.light-tool-list-shell {
-  display: grid;
-  grid-template-rows: 1fr;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.light-tool-list-inner {
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.tool-subagent-expand-enter-active,
-.tool-subagent-expand-leave-active {
-  transition: grid-template-rows 200ms var(--ease-out-expo);
-}
-
-.tool-subagent-expand-enter-from,
-.tool-subagent-expand-leave-to {
-  grid-template-rows: 0fr;
-}
-
-.tool-subagent-expand-leave-active {
-  pointer-events: none;
-}
-
 @keyframes light-tool-running-breathe {
   0%,
   100% {
@@ -352,9 +324,7 @@ function toggleExpanded() {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .light-tool-chevron,
-  .tool-subagent-expand-enter-active,
-  .tool-subagent-expand-leave-active {
+  .light-tool-chevron {
     transition: none;
   }
 

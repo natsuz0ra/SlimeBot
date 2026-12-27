@@ -530,11 +530,7 @@ test('LightweightToolGroup left-aligns expanded items and uses status icons', ()
   assert.match(source, /var\(--tool-error-dot/)
   assert.match(source, /padding: 0 10px 10px 10px;/)
   assert.match(source, /grid-template-columns: 18px auto minmax\(0, 1fr\);/)
-  assert.match(source, /<Transition name="tool-subagent-expand">/)
   assert.match(source, /runningOverride/)
-  assert.match(source, /transition: grid-template-rows 200ms var\(--ease-out-expo\);/)
-  assert.match(source, /\.light-tool-list-shell\s*\{[^}]*overflow: hidden;/)
-  assert.match(source, /\.light-tool-list-inner\s*\{[^}]*min-height: 0;[^}]*overflow: hidden;/)
   assert.match(source, /linear-gradient\(/)
   assert.match(source, /position: relative;/)
   assert.match(source, /\.light-tool-group--running\s*\{[\s\S]*animation: light-tool-running-breathe 2\.3s ease-in-out infinite;/)
@@ -576,79 +572,15 @@ test('reply tool summary and activity labels stay vertically aligned with their 
   assert.match(source, /\.reply-tool-running\s*\{[^}]*width:\s*13px;[^}]*height:\s*13px;[^}]*flex:\s*0 0 13px;/)
 })
 
-test('tool and thinking expandables use grid row transitions and honor reduced motion', () => {
-  const cases = [
-    {
-      file: 'ReplyToolSegment.vue',
-      transition: 'reply-tool-expand',
-      shell: 'reply-tool-segment-body',
-      inner: 'reply-tool-segment-body-inner',
-      wrappers: 1,
-    },
-    {
-      file: 'ThinkingBlock.vue',
-      transition: 'thinking-expand',
-      shell: 'thinking-content-shell',
-      inner: 'thinking-content-inner',
-      wrappers: 1,
-    },
-    {
-      file: 'ToolCallInline.vue',
-      transition: 'inline-expand',
-      shell: 'inline-expand-shell',
-      inner: 'inline-expand-inner',
-      wrappers: 2,
-    },
-    {
-      file: 'LightweightToolGroup.vue',
-      transition: 'tool-subagent-expand',
-      shell: 'light-tool-list-shell',
-      inner: 'light-tool-list-inner',
-      wrappers: 1,
-    },
-  ]
+test('chat disclosure panels share a height transition that honors reduced motion', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../src/components/chat/ChatCollapse.vue'), 'utf8')
 
-  for (const { file, transition, shell, inner, wrappers } of cases) {
-    const source = readFileSync(resolve(import.meta.dirname, `../src/components/chat/${file}`), 'utf8')
-    const transitionCount = (source.match(new RegExp(`<Transition name="${transition}"[^>]*>`, 'g')) ?? []).length
-    const shellCount = (source.match(new RegExp(`class="${shell}"`, 'g')) ?? []).length
-    const innerCount = (source.match(new RegExp(`class="${inner}"`, 'g')) ?? []).length
-
-    assert.equal(transitionCount, wrappers, `${file} should wrap every expandable in a transition`)
-    assert.equal(shellCount, wrappers, `${file} should render the outer grid wrapper`)
-    assert.equal(innerCount, wrappers, `${file} should render the inner clipping wrapper`)
-    assert.match(
-      source,
-      new RegExp(`\\.${shell}\\s*\\{[^}]*display:\\s*grid;[^}]*grid-template-rows:\\s*1fr;[^}]*overflow:\\s*hidden;`),
-      `${file} should animate an outer grid row`,
-    )
-    assert.match(
-      source,
-      new RegExp(`\\.${inner}\\s*\\{[^}]*min-width:\\s*0;[^}]*min-height:\\s*0;[^}]*overflow:\\s*hidden;`),
-      `${file} should clip the grid child`,
-    )
-    assert.match(
-      source,
-      new RegExp(`\\.${transition}-enter-active,\\s*\\.${transition}-leave-active\\s*\\{[^}]*transition:\\s*grid-template-rows 200ms var\\(--ease-out-expo\\);`),
-      `${file} should use the shared grid timing`,
-    )
-    assert.match(
-      source,
-      new RegExp(`\\.${transition}-enter-from,\\s*\\.${transition}-leave-to\\s*\\{[^}]*grid-template-rows:\\s*0fr;`),
-      `${file} should collapse to a zero fraction row`,
-    )
-    assert.match(
-      source,
-      new RegExp(`\\.${transition}-leave-active\\s*\\{[^}]*pointer-events:\\s*none;`),
-      `${file} should disable interactions while leaving`,
-    )
-    assert.match(
-      source,
-      new RegExp(`@media \\(prefers-reduced-motion: reduce\\)[\\s\\S]*\\.${transition}-enter-active,[\\s\\S]*\\.${transition}-leave-active\\s*\\{[^}]*transition:\\s*none;`),
-      `${file} should disable expand transitions for reduced motion`,
-    )
-    assert.doesNotMatch(source, /max-height:\s*500px/, `${file} should not use the old max-height animation`)
-  }
+  assert.match(source, /@media \(prefers-reduced-motion: no-preference\)/)
+  assert.match(source, /@supports \(interpolate-size: allow-keywords\)/)
+  assert.match(source, /transition: height 200ms/)
+  assert.match(source, /height: auto;/)
+  assert.match(source, /height: 0;/)
+  assert.doesNotMatch(source, /grid-template-rows|max-height/)
 })
 
 test('ToolExecutionDetailDialog does not force lightweight groups into running state', () => {

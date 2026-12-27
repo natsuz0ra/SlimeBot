@@ -618,15 +618,21 @@ export function reduceChatRuntimeEvent(
     case 'steering_applied': {
       const id = event.data.messageId
       if (!id) return state
-      const targetsActiveTurn = Boolean(state.currentBatchId && state.activeTurnId && state.activeTurnId === event.data.turnId)
+      const batch = currentBatch(state)
+      const targetsActiveTurn = !!batch && !!state.activeTurnId && state.activeTurnId === event.data.turnId
       const applied = event.type === 'steering_applied'
       if (applied && !targetsActiveTurn) return state
-      const known = state.messages.some(message => message.id === id)
-      if (!applied && known) return state
-      const next = mutableState(state)
-      const batch = currentBatch(next)
-      if (!known) {
-        const index = targetsActiveTurn && batch ? next.messages.findIndex(message => message.id === batch.assistantMessageId) : -1
+      if (targetsActiveTurn && batch.timeline.some(entry => entry.kind === 'steering' && entry.messageId === id)) return state
+      const known = state.messages.find(message => message.id === id)
+      if (!applied && known && (!targetsActiveTurn || known.steeringTurnId === state.activeTurnId)) return state
+      const next = applied ? mutableState(state) : { ...state }
+      if (known) {
+        // On refresh, a persisted bubble can already exist when its acceptance is replayed.
+        const message = cloneMessage(next, id)!
+        if (applied) delete message.steeringTurnId
+        else message.steeringTurnId = state.activeTurnId
+      } else {
+        const index = targetsActiveTurn ? next.messages.findIndex(message => message.id === batch.assistantMessageId) : -1
         next.messages = next.messages.slice()
         next.messages.splice(index < 0 ? next.messages.length : index, 0, {
           id,
@@ -634,12 +640,13 @@ export function reduceChatRuntimeEvent(
           role: 'user',
           content: event.data.content || '',
           createdAt: event.data.createdAt || new Date(deps.now()).toISOString(),
-          ...(targetsActiveTurn && !applied ? { steeringTurnId: event.data.turnId } : {}),
+          ...(targetsActiveTurn && !applied ? { steeringTurnId: state.activeTurnId } : {}),
         })
       }
-      if (applied && batch && !batch.timeline.some(entry => entry.kind === 'steering' && entry.messageId === id)) {
-        finishOpenThinkingEntries(batch, deps.now())
-        batch.timeline.push({ id: `steering:${id}`, kind: 'steering', messageId: id })
+      if (applied) {
+        const liveBatch = currentBatch(next)!
+        finishOpenThinkingEntries(liveBatch, deps.now())
+        liveBatch.timeline.push({ id: `steering:${id}`, kind: 'steering', messageId: id })
       }
       return next
     }
@@ -659,6 +666,14 @@ export function reduceChatRuntimeEvent(
     case 'connection_closed': {
       const next = mutableState(state)
       next.mcpWarnings = []
+      if (state.activeTurnId && state.messages.some(message => message.steeringTurnId === state.activeTurnId)) {
+        next.messages = state.messages.map(message => {
+          if (message.steeringTurnId !== state.activeTurnId) return message
+          const pending = { ...message }
+          delete pending.steeringTurnId
+          return pending
+        })
+      }
       next.activeTurnId = ''
       next.waiting = false
       next.streamingStarted = false

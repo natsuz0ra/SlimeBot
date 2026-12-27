@@ -468,6 +468,52 @@ func TestBackgroundContinuationCanLaunchAnotherWake(t *testing.T) {
 	}
 }
 
+func TestSubscribeSessionEventsReplaysSteeringAfterStreamLimit(t *testing.T) {
+	s, sid, _, _, _, _ := backgroundFixture(t, &backgroundCaptureProvider{})
+	s.PublishSessionEvent(sid, map[string]string{"type": "start", "turnId": "active"})
+	for range 400 {
+		s.PublishSessionEvent(sid, map[string]string{"type": "chunk", "content": "streamed text"})
+	}
+	publishSteering := func(kind, turnID, messageID string) {
+		s.PublishSessionEvent(sid, map[string]any{
+			"type": kind, "change": SteeringMessage{TurnID: turnID, MessageID: messageID},
+		})
+	}
+	publishSteering("steer_accepted", "active", "applied")
+	publishSteering("steer_applied", "active", "applied")
+	publishSteering("steer_accepted", "active", "applied")
+	publishSteering("steer_accepted", "active", "pending")
+	publishSteering("steer_accepted", "previous", "stale")
+
+	events, unsubscribe := s.SubscribeSessionEvents(sid)
+	defer unsubscribe()
+	var replayed []string
+	for len(events) > 0 {
+		if raw, ok := (<-events).(json.RawMessage); ok {
+			var payload struct {
+				Type   string          `json:"type"`
+				Change SteeringMessage `json:"change"`
+			}
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload.Change.MessageID != "" {
+				replayed = append(replayed, payload.Type+":"+payload.Change.MessageID)
+			}
+		}
+	}
+	if got := strings.Join(replayed, ","); got != "steer_accepted:applied,steer_applied:applied,steer_accepted:pending" {
+		t.Fatalf("unexpected steering replay: %s", got)
+	}
+
+	s.PublishSessionEvent(sid, map[string]string{"type": "done"})
+	finished, closeFinished := s.SubscribeSessionEvents(sid)
+	defer closeFinished()
+	if len(finished) != 1 {
+		t.Fatalf("finished turn should only send the background snapshot, got %d events", len(finished))
+	}
+}
+
 func TestSubscribeSessionEventsSkipsCompletedTasksAndStopTargetsSingleTask(t *testing.T) {
 	p := &backgroundCaptureProvider{}
 	s, sid, _, _, _, _ := backgroundFixture(t, p)

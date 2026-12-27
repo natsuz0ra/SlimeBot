@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getThinkingPreviewLine, getThinkingPreviewLineIndex } from '@/utils/thinkingPreview'
+import ChatCollapse from '@/components/chat/ChatCollapse.vue'
 
 const props = withDefaults(defineProps<{
   content: string
@@ -14,6 +15,7 @@ const props = withDefaults(defineProps<{
 
 const { t } = useI18n()
 const expanded = ref(false)
+const contentId = useId()
 
 const durationText = computed(() => {
   if (!props.durationMs) return ''
@@ -44,6 +46,7 @@ const canToggle = computed(() => props.done && hasVisibleContent.value)
       type="button"
       class="thinking-summary"
       :aria-expanded="canToggle ? expanded : undefined"
+      :aria-controls="canToggle ? contentId : undefined"
       @click="canToggle && (expanded = !expanded)"
     >
       <svg
@@ -83,15 +86,11 @@ const canToggle = computed(() => props.done && hasVisibleContent.value)
       </svg>
     </button>
 
-    <Transition name="thinking-expand">
-      <div v-if="hasVisibleContent && done && expanded" class="thinking-content-shell">
-        <div class="thinking-content-inner">
-          <div class="thinking-content">
-            <pre class="thinking-content-text sb-scrollbar">{{ content }}</pre>
-          </div>
-        </div>
+    <ChatCollapse v-if="canToggle" :id="contentId" :open="expanded">
+      <div class="thinking-content">
+        <pre class="thinking-content-text sb-scrollbar">{{ content }}</pre>
       </div>
-    </Transition>
+    </ChatCollapse>
   </div>
 </template>
 
@@ -228,33 +227,6 @@ const canToggle = computed(() => props.done && hasVisibleContent.value)
   scrollbar-gutter: stable;
 }
 
-.thinking-content-shell {
-  display: grid;
-  grid-template-rows: 1fr;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.thinking-content-inner {
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.thinking-expand-enter-active,
-.thinking-expand-leave-active {
-  transition: grid-template-rows 200ms var(--ease-out-expo);
-}
-
-.thinking-expand-enter-from,
-.thinking-expand-leave-to {
-  grid-template-rows: 0fr;
-}
-
-.thinking-expand-leave-active {
-  pointer-events: none;
-}
-
 .thinking-preview-slide-enter-active,
 .thinking-preview-slide-leave-active {
   transition: opacity 160ms ease, transform 160ms ease;
@@ -280,9 +252,7 @@ const canToggle = computed(() => props.done && hasVisibleContent.value)
   }
 
   .thinking-preview-slide-enter-active,
-  .thinking-preview-slide-leave-active,
-  .thinking-expand-enter-active,
-  .thinking-expand-leave-active {
+  .thinking-preview-slide-leave-active {
     transition: none;
   }
 }

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue'
+import { computed, inject, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CHAT_CONTEXT_KEY } from '@/composables/chat/useChatContext'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import ToolApprovalWarning from '@/components/chat/ToolApprovalWarning.vue'
 import FileToolDisplay from '@/components/chat/FileToolDisplay.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
+import ChatCollapse from '@/components/chat/ChatCollapse.vue'
 import type { ToolCallItem } from '@/api/chat'
 import { buildSubagentTimeline } from '@/utils/subagentTimeline'
 import { buildLightweightToolDisplay, buildLightweightToolRows, buildToolResultDisplay, filterToolParamsForDetail, formatDisplayText, formatToolParams, parseAskQuestionsReadableAnswers, webSearchBadgeKey } from '@/utils/toolDisplay'
@@ -32,6 +33,8 @@ const { t } = useI18n()
 const openAgentDetails = inject(CHAT_CONTEXT_KEY, undefined)?.openAgentDetails
 const expanded = ref(false)
 const subagentTimelineExpanded = ref(false)
+const detailsId = useId()
+const subagentTimelineId = useId()
 const { toolIcon, toolLabel, toolCommandLabel, toolReason, toolSummary } = useToolCallDisplay(() => props.item, (key) => t(key))
 
 const statusIcon = computed(() => {
@@ -166,6 +169,7 @@ function toggleSubagentTimeline() {
         type="button"
         class="inline-tool-row"
         :aria-expanded="expanded"
+        :aria-controls="detailsId"
         @click="toggleExpanded"
       >
         <MdiIcon :path="toolIcon" :size="13" class="inline-tool-icon" />
@@ -222,10 +226,8 @@ function toggleSubagentTimeline() {
     <button v-if="openAgentDetails && (isRunSubagent || item.toolName === 'spawn_agent')" type="button"
       class="inline-agent-link" @click="openAgentDetails(spawnedAgentId, isRunSubagent && messageId ? { messageId, toolCallId: item.toolCallId } : undefined)">{{ t('desktopAgentDetails') }}</button>
 
-    <Transition name="inline-expand">
-      <div v-if="expanded" class="inline-expand-shell">
-        <div class="inline-expand-inner">
-          <div class="inline-tool-detail">
+    <ChatCollapse :id="detailsId" :open="expanded">
+      <div class="inline-tool-detail">
         <p v-if="toolReason" class="mt-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
           <strong class="me-1">{{ t('toolCallIntent') }}</strong>{{ toolReason }}
         </p>
@@ -259,6 +261,7 @@ function toggleSubagentTimeline() {
             type="button"
             class="inline-subagent-summary"
             :aria-expanded="subagentTimelineExpanded ? 'true' : 'false'"
+            :aria-controls="subagentTimelineId"
             @click="toggleSubagentTimeline"
           >
             <span class="inline-section-title">{{ t('subagentToolCallsThinkingTitle') }}</span>
@@ -279,10 +282,8 @@ function toggleSubagentTimeline() {
               <path d="M4 6l4 4 4-4" />
             </svg>
           </button>
-          <Transition name="inline-expand">
-            <div v-if="subagentTimelineExpanded" class="inline-expand-shell">
-              <div class="inline-expand-inner">
-                <div class="inline-subagent-timeline-list">
+          <ChatCollapse :id="subagentTimelineId" :open="subagentTimelineExpanded">
+            <div class="inline-subagent-timeline-list">
               <template v-for="timelineRow in subagentTimelineRows" :key="timelineRow.kind === 'lightweight_tool_group' ? timelineRow.id : timelineRow.item.id">
                 <LightweightToolGroup
                   v-if="timelineRow.kind === 'lightweight_tool_group'"
@@ -303,10 +304,8 @@ function toggleSubagentTimeline() {
                   @reject="emit('reject', $event)"
                 />
               </template>
-                </div>
-              </div>
             </div>
-          </Transition>
+          </ChatCollapse>
         </section>
 
         <section v-if="showResult && !isFileToolCall" class="inline-section">
@@ -389,10 +388,8 @@ function toggleSubagentTimeline() {
             {{ t('toolCallReject') }}
           </button>
         </div>
-          </div>
-        </div>
       </div>
-    </Transition>
+    </ChatCollapse>
   </div>
   </div>
 </template>
@@ -891,45 +888,12 @@ function toggleSubagentTimeline() {
   color: var(--color-danger);
 }
 
-/* --- Transitions --- */
-
-.inline-expand-shell {
-  display: grid;
-  grid-template-rows: 1fr;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.inline-expand-inner {
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.inline-expand-enter-active,
-.inline-expand-leave-active {
-  transition: grid-template-rows 200ms var(--ease-out-expo);
-}
-
-.inline-expand-enter-from,
-.inline-expand-leave-to {
-  grid-template-rows: 0fr;
-}
-
-.inline-expand-leave-active {
-  pointer-events: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .inline-spinner {
     animation: none;
   }
   .inline-tool-chevron,
   .inline-subagent-chevron {
-    transition: none;
-  }
-  .inline-expand-enter-active,
-  .inline-expand-leave-active {
     transition: none;
   }
 }

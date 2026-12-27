@@ -15,6 +15,7 @@ import { markToolApprovalDecision } from '@/utils/toolApprovals'
 import { parseSecretRequest, SECRET_TOOL, type SecretValues } from '../../../shared/chat-protocol/secretRequest.js'
 import { acpAgentIdFromEngine } from '@/utils/acp'
 import { clampOlderHistoryPageSize } from '@/utils/historyPagination'
+import { saveCompletedCompactions } from '@/utils/contextCompactionTimeline'
 import { createChatSessionRuntime } from './chatSessionRuntime'
 
 const INITIAL_HISTORY_PAGE_SIZE = 20
@@ -162,7 +163,7 @@ export const useChatStore = defineStore('chat', () => {
     historyReloads.delete(id)
     if (!history) return
     runtime.messages.value = materializeHistory(id, history.messages)
-    runtime.resetSessionRuntimeState()
+    runtime.resetSessionRuntimeState(true)
     runtime.resetHistoryState()
     runtime.clearContextUsage()
     runtime.hasMoreHistory.value = history.hasMore
@@ -202,7 +203,7 @@ export const useChatStore = defineStore('chat', () => {
       const items = await sessionAPI.historyNav(id)
       if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision) return
       runtime.historyNavItems.value = items
-      reconcilePersistedUserMessages(runtime.messages.value, items, runtime.failedUserMessageIds.value)
+      reconcilePersistedUserMessages(runtime.messages.value, items, runtime.failedUserMessageIds.value, runtime.replaceCompactionAnchor)
       return
     } catch {
       // Fall through to lightweight recent-messages reconciliation if history-nav is unavailable.
@@ -215,7 +216,7 @@ export const useChatStore = defineStore('chat', () => {
       const payload = await sessionAPI.history(id, { limit: 6 })
       if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision) return
       const persistedUsers = (payload.messages || []).filter((msg) => msg.role === 'user')
-      reconcilePersistedUserMessages(runtime.messages.value, persistedUsers, runtime.failedUserMessageIds.value)
+      reconcilePersistedUserMessages(runtime.messages.value, persistedUsers, runtime.failedUserMessageIds.value, runtime.replaceCompactionAnchor)
     } catch {
       // Non-fatal.
     }
@@ -263,6 +264,7 @@ export const useChatStore = defineStore('chat', () => {
 
   async function deleteSession(id: string) {
     await sessionAPI.remove(id)
+    saveCompletedCompactions(id, [])
     const runtime = sessionRuntimes.get(id)
     if (currentSessionId.value === id) resetToNewSession()
     if (runtime?.waiting.value) runtime.ws.sendStop(id)
@@ -536,7 +538,7 @@ export const useChatStore = defineStore('chat', () => {
       focusedMessageId.value = target?.messageId || ''
       hasNewerHistory.value = newer?.hasMore || false
       searchSelection.value = selected
-      resetSessionRuntimeState()
+      resetSessionRuntimeState(true)
       rebuildReplyBatchesFromHistory(id, history)
       connectSocket()
       markSessionRead(id)

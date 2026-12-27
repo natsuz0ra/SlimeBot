@@ -3,6 +3,7 @@ import { after, before, beforeEach, test, type TestContext } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRenderer, nextTick, ssrContextKey, watch, type ComponentOptions } from 'vue'
 import { createServer, type ViteDevServer } from 'vite'
+import { placeReplyCompactions } from '../src/utils/contextCompactionTimeline'
 
 let server: ViteDevServer
 let useChatStore: typeof import('../src/stores/chat').useChatStore
@@ -46,6 +47,7 @@ before(async () => {
 after(async () => { await server.close() })
 beforeEach(() => {
   const storage = new Map<string, string>()
+  const sessionStorage = new Map<string, string>()
   storage.set('slimebot:auth:token', 'test-token')
   Object.assign(globalThis, {
     WebSocket: MockWebSocket,
@@ -54,6 +56,7 @@ beforeEach(() => {
     window: {
       slimebotDesktop: {},
       localStorage: { getItem: (key: string) => storage.get(key) || null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
+      sessionStorage: { getItem: (key: string) => sessionStorage.get(key) ?? null, setItem: (key: string, value: string) => sessionStorage.set(key, value), removeItem: (key: string) => sessionStorage.delete(key) },
       setInterval: () => 1, clearInterval: () => {}, setTimeout: () => 2, clearTimeout: () => {},
     },
   })
@@ -269,6 +272,67 @@ for (const cached of [false, true]) {
     assert.equal(store.waiting, true)
   })
 }
+
+test('replays steering onto a bubble already loaded from history after refresh or reconnect', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'historyNav', async () => [])
+  let retry!: () => void
+  Object.assign(window, { setTimeout: (callback: () => void) => { retry = callback; return 1 } })
+  const guidance = { id: 'guide', sessionId: 'a', role: 'user', content: 'Run the tests.', seq: 2, createdAt: '' } as const
+  histories.set('a', { messages: [guidance], toolCallsByAssistantMessageId: {}, hasMore: false })
+  const change = { messageId: guidance.id, content: guidance.content, turnId: 'turn-a', submissionId: 'steer-1' }
+  const original = await select(store, 'a')
+  original.emit('start', 'a')
+  original.emit('steer_accepted', 'a', { change })
+  assert.equal(store.messages.find(message => message.id === guidance.id)?.steeringTurnId, change.turnId)
+  original.close()
+  assert.equal(store.activeTurnId, '')
+  assert.equal(store.messages.find(message => message.id === guidance.id)?.steeringTurnId, undefined)
+
+  retry()
+  const reconnected = MockWebSocket.instances.at(-1)!
+  reconnected.open()
+  reconnected.emit('background_tasks', 'a', { tasks: [] })
+  reconnected.emit('start', 'a')
+  reconnected.emit('steer_accepted', 'a', { change })
+  assert.equal(store.messages.find(message => message.id === guidance.id)?.steeringTurnId, change.turnId)
+  reconnected.emit('steer_applied', 'a', { change })
+  // The acceptance can arrive again after application when the sender retries.
+  reconnected.emit('steer_accepted', 'a', { change })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.messages.filter(message => message.id === guidance.id).length, 1)
+  assert.equal(store.messages.find(message => message.id === guidance.id)?.steeringTurnId, undefined)
+  assert.deepEqual(store.replyBatches[0]?.timeline, [{ id: 'steering:guide', kind: 'steering', messageId: 'guide' }])
+})
+
+test('a turn that ends while the desktop connection is suspended leaves no pending guidance on resume', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'historyNav', async () => [])
+  const original = await select(store, 'a')
+  const guidance = { id: 'guide', sessionId: 'a', role: 'user', content: 'Run the tests.', seq: 2, createdAt: '' } as const
+  original.emit('start', 'a')
+  original.emit('steer_accepted', 'a', {
+    change: { messageId: guidance.id, content: guidance.content, turnId: 'turn-a', submissionId: 'steer-1' },
+  })
+  assert.equal(store.messages.find(message => message.id === guidance.id)?.steeringTurnId, 'turn-a')
+  store.setAppClosing(true)
+
+  const answer = { ...guidance, id: 'answer', role: 'assistant' as const, content: 'Finished.', seq: 3 }
+  histories.set('a', { messages: [guidance, answer], toolCallsByAssistantMessageId: {}, hasMore: false })
+  store.setAppClosing(false)
+  const resumed = MockWebSocket.instances.at(-1)!
+  resumed.open()
+  resumed.emit('background_tasks', 'a', { tasks: [] })
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(store.activeTurnId, '')
+  assert.equal(store.waiting, false)
+  assert.deepEqual(store.messages.map(message => [message.id, message.steeringTurnId]), [
+    [guidance.id, undefined], [answer.id, undefined],
+  ])
+})
 
 test('reconnect restores missing history while a replayed turn is still streaming', async t => {
   const store = useChatStore()
@@ -805,7 +869,7 @@ for (const outcome of ['noop', 'failed'] as const) {
   })
 }
 
-test('automatic context compaction completes in the stream and idle completion can arrive without a start', async t => {
+test('automatic compaction before assistant output follows the user message through a history reload', async t => {
   const store = useChatStore()
   t.after(() => store.disconnectSocket())
   const socket = await select(store, 'a')
@@ -816,20 +880,90 @@ test('automatic context compaction completes in the stream and idle completion c
   assert.equal(store.contextCompactionActivities.length, 1)
   const started = { ...store.contextCompactionActivities[0] }
   assert.equal(started.state, 'compacting')
-  assert.equal(started.afterMessageId, store.messages.at(-1)?.id)
+  assert.equal(started.afterMessageId, store.messages.at(-2)?.id)
+  assert.equal(started.replyPosition, undefined)
+  socket.emit('user_message', 'a', {
+    messageId: 'user-db-a', submissionId: store.messages.at(-2)?.clientSubmissionId,
+    content: 'Hello', seq: 1, createdAt: '2026-04-29T01:02:02Z',
+  })
   socket.emit('context_compacted', 'a', { usage: compactedUsage })
-  socket.emit('done', 'a', { answer: 'Hello' })
+  socket.emit('done', 'a', { answer: 'Hello', assistantMessageId: 'assistant-db-a' })
+  await store.selectSession('a')
 
   assert.deepEqual(store.contextCompactionActivities, [{
-    ...started, state: 'completed', compactedAt: compactedUsage.compactedAt,
+    ...started, afterMessageId: 'user-db-a', state: 'completed', compactedAt: compactedUsage.compactedAt,
   }])
-  assert.equal(store.replyBatches.some(batch => batch.timeline.some(entry => entry.kind === 'notice')), false)
+  assert.equal(store.messages.at(-2)?.id, 'user-db-a')
   socket.emit('context_compacted', 'a', { usage: {
     ...compactedUsage, compactedAt: '2026-04-29T02:02:03Z', compactionReason: 'idle',
   } })
   assert.equal(store.contextCompactionActivities.length, 2)
   assert.equal(store.contextCompactionActivities[1]?.state, 'completed')
   assert.equal(store.contextCompactionActivities[1]?.afterMessageId, store.messages.at(-1)?.id)
+})
+
+test('compaction completion without a start can precede the first assistant output', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const socket = await select(store, 'a')
+  await store.sendMessage('Hello', 'model')
+  socket.emit('start', 'a')
+  socket.emit('context_compacted', 'a', { usage: compactedUsage })
+  assert.equal(store.contextCompactionActivities[0]?.afterMessageId, store.messages.at(-2)?.id)
+  assert.equal(store.contextCompactionActivities[0]?.replyPosition, undefined)
+})
+
+test('automatic compaction between streamed chunks keeps its place after the assistant message is saved', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const socket = await select(store, 'a')
+  await store.sendMessage('Hello', 'model')
+  socket.emit('start', 'a')
+  const liveId = store.messages.at(-1)!.id
+  socket.emit('chunk', 'a', { content: 'Before. ' })
+  socket.emit('context_usage', 'a', { ...contextUsage, state: 'compacting' })
+  assert.equal(store.contextCompactionActivities[0]?.afterMessageId, liveId)
+  const projectedReply = () => placeReplyCompactions(store.replyBatches.at(-1)!.timeline, store.contextCompactionActivities, store.messages.at(-1)!)
+    .map(entry => 'content' in entry ? entry.content.trim() : entry.kind === 'context_compaction' ? entry.state : entry.kind)
+  assert.deepEqual(projectedReply(), ['Before.', 'compacting'])
+
+  socket.emit('context_usage', 'a', compactedUsage)
+  socket.emit('context_compacted', 'a', { usage: compactedUsage })
+  socket.emit('chunk', 'a', { content: 'After.' })
+  assert.deepEqual(projectedReply(), ['Before.', 'completed', 'After.'])
+  socket.emit('done', 'a', { answer: 'Before. After.', assistantMessageId: 'assistant-db-a' })
+  assert.equal(store.contextCompactionActivities[0]?.afterMessageId, 'assistant-db-a')
+  assert.deepEqual(projectedReply(), ['Before.', 'completed', 'After.'])
+
+  await store.selectSession('a')
+  assert.equal(store.messages.at(-1)?.id, 'assistant-db-a')
+  assert.deepEqual(projectedReply(), ['Before.', 'completed', 'After.'])
+
+  store.disconnectSocket()
+  setActivePinia(createPinia())
+  const refreshedStore = useChatStore()
+  t.after(() => refreshedStore.disconnectSocket())
+  await select(refreshedStore, 'a')
+  const restored = placeReplyCompactions(refreshedStore.replyBatches.at(-1)!.timeline, refreshedStore.contextCompactionActivities, refreshedStore.messages.at(-1)!)
+  assert.deepEqual(restored.map(entry => entry.kind), ['text', 'context_compaction', 'text'])
+  assert.deepEqual(refreshedStore.contextCompactionActivities, store.contextCompactionActivities)
+})
+
+test('automatic compaction follows parallel tools even if history lists their results in a different order', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const socket = await select(store, 'a')
+  await store.sendMessage('Hello', 'model')
+  socket.emit('start', 'a')
+  socket.emit('tool_call_start', 'a', { toolCallId: 'read-id', toolName: 'read', requiresApproval: false })
+  socket.emit('tool_call_start', 'a', { toolCallId: 'second-read-id', toolName: 'read', requiresApproval: false })
+  socket.emit('tool_call_result', 'a', { toolCallId: 'second-read-id', status: 'completed', output: 'second result' })
+  socket.emit('tool_call_result', 'a', { toolCallId: 'read-id', status: 'completed', output: 'result' })
+  socket.emit('context_usage', 'a', { ...contextUsage, state: 'compacting' })
+  socket.emit('context_compacted', 'a', { usage: compactedUsage })
+  socket.emit('done', 'a', { answer: '<!-- TOOL_CALL:read-id -->\n<!-- TOOL_CALL:second-read-id -->\nAnswer.', assistantMessageId: 'assistant-db-a' })
+  const reply = placeReplyCompactions(store.replyBatches.at(-1)!.timeline, store.contextCompactionActivities, store.messages.at(-1)!)
+  assert.deepEqual(reply.map(entry => entry.kind), ['tool_start', 'tool_result', 'tool_start', 'tool_result', 'context_compaction', 'text'])
 })
 
 for (const end of ['context_usage', 'done', 'error'] as const) {
@@ -1023,6 +1157,34 @@ test('a send with attachments stays bound to its session while upload awaits', a
   await store.selectSession('a')
   assert.equal(store.messages.at(-1)?.content, 'file for A')
   store.disconnectSocket()
+})
+
+test('file references can steer an active turn and pending uploads send with the next turn', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  const socket = await select(store, 'a')
+  await store.sendMessage('Start', 'model')
+  socket.emit('start', 'a')
+
+  const references = '@"docs/notes final.md" @/outside/manual.pdf'
+  assert.equal(await store.sendMessage(references, 'model'), true)
+  assert.equal(socket.sent.at(-1)?.type, 'steer')
+  assert.equal(socket.sent.at(-1)?.content, references)
+  assert.equal(store.messages.some(message => message.content === references), false)
+
+  const photo = new File(['image'], 'drop.png', { type: 'image/png' })
+  const upload = t.mock.method(sessionAPI, 'uploadAttachments', async () => ({ items: [{
+    id: 'upload-id', name: 'drop.png', ext: 'png', sizeBytes: photo.size, mimeType: photo.type, iconType: 'image',
+  }] }))
+  assert.equal(await store.sendMessage('Next', 'model', [photo]), false)
+  assert.equal(upload.mock.callCount(), 0)
+
+  socket.emit('done', 'a', { answer: 'Done' })
+  assert.equal(await store.sendMessage(references, 'model', [photo]), true)
+  assert.deepEqual(upload.mock.calls[0]?.arguments, ['a', [photo]])
+  assert.equal(socket.sent.at(-1)?.type, 'chat')
+  assert.deepEqual(socket.sent.at(-1)?.attachmentIds, ['upload-id'])
+  assert.equal(socket.sent.at(-1)?.content, references)
 })
 
 test('a newly created session adopts the already connected draft channel', async () => {

@@ -42,31 +42,31 @@ Configure and run **26 messaging platforms** from one gateway with per-platform 
 
 ## Screenshots
 
-The desktop screenshots use v2.1.0. The CLI preview uses the v2.3.3 Ink components with a sample session.
+The desktop screenshots use v2.8.0. The CLI preview uses the v2.3.3 Ink components with a sample session.
 
 ### New Chat & Working Directory
 
-![New chat with working directory picker](assets/home-preview.png)
+![New chat with working directory picker](assets/home-preview-en.png)
 
 ### Chat Workbench, Todo Progress & Prompt Suggestions
 
-![Chat workbench with image attachment, right utility rail, todo progress, and composer prompt suggestion](assets/chat-navigation-preview.png)
+![Chat workbench with image attachment, right utility rail, todo progress, and composer prompt suggestion](assets/chat-navigation-preview-en.png)
 
 ### Workspace Diff Inspector & File Browser
 
-![Workspace inspector showing Git changes and unified diff](assets/workspace-inspector-preview.png)
+![Workspace inspector showing Git changes and unified diff](assets/workspace-inspector-preview-en.png)
 
 ### Task Center
 
-![Scheduled tasks and execution overview in the Task Center](assets/task-center-preview.png)
+![Scheduled tasks and execution overview in the Task Center](assets/task-center-preview-en.png)
 
 ### Messaging Platform Gateways
 
-![Multi-platform messaging gateway configuration in Settings](assets/platforms-settings-preview.png)
+![Multi-platform messaging gateway configuration in Settings](assets/platforms-settings-preview-en.png)
 
 ### Privacy & Local Masking
 
-![Privacy and local masking settings](assets/privacy-settings-preview.png)
+![Privacy and local masking settings](assets/privacy-settings-preview-en.png)
 
 ### CLI TUI
 

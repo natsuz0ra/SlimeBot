@@ -136,6 +136,11 @@ func preparePrefix(head domain.ContextHead, live []llm.ChatMessage, options Pref
 		if update.PrefixMetaJSON == head.PrefixMetaJSON {
 			update.PrefixMetaJSON = ""
 		}
+	} else if anchor := readCacheClock(head.CacheStateJSON).Anchor; anchor != nil {
+		// A prefix refresh invalidates provider cache warmth. Its measured usage
+		// still applies when the request route and projected history match.
+		state, _ := json.Marshal(PromptCacheClock{Anchor: anchor})
+		update.CacheStateJSON = string(state)
 	}
 	return frozen, seeds, []domain.ContextPrefixUpdate{update}
 }

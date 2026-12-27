@@ -145,6 +145,7 @@ type Prepared struct {
 	Messages               []llm.ChatMessage
 	Budget                 Budget
 	InputTokens            int
+	EmergencyPruned        bool
 	Compacted              bool
 	CompactedAt            string
 	BeforeTokens           int
@@ -199,7 +200,7 @@ func (s *Service) Begin(ctx context.Context, scope, request string, prefix []llm
 		if frozen, ok := FrozenPrefix(snap.Head, prefixOptions.WorkingDirectory, getPrefixLayer(prefix, "system")); ok {
 			prefix = frozen
 		} else {
-			cacheClock = PromptCacheClock{}
+			cacheClock = PromptCacheClock{Anchor: cacheClock.Anchor}
 		}
 	}
 	seq := int64(0)
@@ -284,44 +285,44 @@ func (r *Run) appendAt(ctx context.Context, seq int64, messages []llm.ChatMessag
 }
 
 const (
-	minCalibrationRatio = 1.0
-	maxCalibrationRatio = 2.5
+	calibrationEstimatorVersion = 1
+	minCalibrationHistory       = 4096
+	minCalibrationRatio         = 0.6
+	maxCalibrationRatio         = 1.35
 )
 
 func clampCalibrationRatio(ratio float64) float64 {
-	if ratio < minCalibrationRatio {
-		return minCalibrationRatio
-	}
-	if ratio > maxCalibrationRatio {
-		return maxCalibrationRatio
-	}
-	return ratio
+	return min(maxCalibrationRatio, max(minCalibrationRatio, ratio))
 }
 
-func (r *Run) Calibrate(usage llm.TokenUsage, provider string, estimated int) {
-	actual := usage.InputContextTokens(provider)
-	if actual <= 0 || estimated <= 0 {
+func (r *Run) recordCalibration(ctx context.Context, actual, fixed, history int) {
+	// Tool and system overhead varies by provider. Learn a history multiplier
+	// only when history dominates that fixed cost.
+	if actual <= fixed || history < minCalibrationHistory || history < 2*fixed {
 		return
 	}
-	observed := clampCalibrationRatio(float64(actual) / float64(estimated))
+	observed := clampCalibrationRatio(float64(actual-fixed) / float64(history))
+	store, ok := r.service.store.(calibrationStore)
+	if ok && r.provider != "" && r.model != "" {
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		sample := domain.ContextCalibration{
+			Provider: r.provider, Model: r.model, Ratio: observed, Samples: 1, EstimatorVersion: calibrationEstimatorVersion,
+		}
+		if err := store.SaveContextCalibration(writeCtx, &sample); err == nil {
+			r.calibration = clampCalibrationRatio(sample.Ratio)
+			r.calibrationSample = sample.Samples
+			return
+		} else {
+			logging.Warn("context_calibration_save_failed", "scope", r.scope, "err", err)
+		}
+	}
 	if r.calibrationSample == 0 {
 		r.calibration = observed
-	} else if observed > r.calibration {
-		r.calibration = clampCalibrationRatio(r.calibration*0.75 + observed*0.25)
 	} else {
-		r.calibration = clampCalibrationRatio(r.calibration*0.85 + observed*0.15)
+		r.calibration += domain.ContextCalibrationSampleWeight * (observed - r.calibration)
 	}
 	r.calibrationSample++
-	store, ok := r.service.store.(calibrationStore)
-	if !ok || r.provider == "" || r.model == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	calibration := domain.ContextCalibration{Provider: r.provider, Model: r.model, Ratio: r.calibration, Samples: r.calibrationSample}
-	if err := store.SaveContextCalibration(ctx, &calibration); err != nil {
-		logging.Warn("context_calibration_save_failed", "scope", r.scope, "err", err)
-	}
 }
 
 func (r *Run) loadCalibration(ctx context.Context, c llm.ModelRuntimeConfig) {
@@ -329,24 +330,48 @@ func (r *Run) loadCalibration(ctx context.Context, c llm.ModelRuntimeConfig) {
 		return
 	}
 	r.calibrationLoaded = true
-	r.provider = c.Provider
+	r.provider = llm.NormalizeProviderName(c.Provider)
 	r.model = c.Model
 	store, ok := r.service.store.(calibrationStore)
 	if !ok {
 		return
 	}
-	calibration, found, err := store.LoadContextCalibration(ctx, c.Provider, c.Model)
+	calibration, found, err := store.LoadContextCalibration(ctx, r.provider, r.model)
 	if err != nil {
 		logging.Warn("context_calibration_load_failed", "scope", r.scope, "err", err)
 		return
 	}
-	if found && calibration.Ratio >= 1 {
+	if found && calibration.EstimatorVersion == calibrationEstimatorVersion && calibration.Ratio > 0 {
 		r.calibration = clampCalibrationRatio(calibration.Ratio)
 		r.calibrationSample = calibration.Samples
 	}
 }
-func (r *Run) measure(ms []llm.ChatMessage, ts []llm.ToolDef) int {
-	return int(float64(Estimate(ms, ts))*r.calibration + 0.5)
+
+func (r *Run) scaleHistory(tokens int) int {
+	return int(float64(tokens)*r.calibration + 0.5)
+}
+
+func (r *Run) fixedPromptTokens(system, runtime []llm.ChatMessage, tools []llm.ToolDef) int {
+	systemText, systemMedia := estimateMessages(system, r.provider)
+	runtimeText, runtimeMedia := estimateMessages(runtime, r.provider)
+	return promptOverhead + systemText + systemMedia + runtimeText + runtimeMedia + estimateTools(tools)
+}
+
+func (r *Run) measure(messages []llm.ChatMessage, tools []llm.ToolDef, hardInput int) int {
+	system, history, runtime := splitPrompt(messages)
+	fixed := r.fixedPromptTokens(system, runtime, tools)
+	text, media := estimateMessages(history, r.provider)
+	return r.measureWithHistory(fixed+media, text, hardInput)
+}
+
+func (r *Run) measureWithHistory(base, history, hardInput int) int {
+	estimated := base + r.scaleHistory(history)
+	// Preserve the raw cost of unmeasured history at the hard limit, including
+	// new messages appended after a measured provider anchor.
+	if raw := base + history; hardInput > 0 && raw > hardInput {
+		return max(raw, estimated)
+	}
+	return estimated
 }
 
 func (r *Run) view(c llm.ModelRuntimeConfig, tools []llm.ToolDef, prune bool) ([]item, []llm.ChatMessage, error) {
@@ -440,7 +465,7 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 	if err != nil {
 		return p, err
 	}
-	p.BeforeTokens = r.measurePressure(messages, tools)
+	p.BeforeTokens = r.measurePressure(messages, tools, b.HardInput)
 	tokens := p.BeforeTokens
 	r.emergencyPruned = false
 	if !r.cachePrepared && !force && reason == "" {
@@ -453,7 +478,7 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 			if err != nil {
 				return p, err
 			}
-			tokens = r.measure(messages, tools)
+			tokens = r.measure(messages, tools, b.HardInput)
 		}
 	}
 	r.cachePrepared = true
@@ -462,8 +487,9 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		if err != nil {
 			return err
 		}
-		if prunedTokens := r.measure(prunedMessages, tools); prunedTokens < r.measure(messages, tools) {
-			items, messages, tokens = prunedItems, prunedMessages, prunedTokens
+		prunedTokens := r.measure(prunedMessages, tools, b.HardInput)
+		if saved := r.measure(messages, tools, b.HardInput) - prunedTokens; saved > 0 {
+			items, messages, tokens = prunedItems, prunedMessages, max(prunedTokens, tokens-saved)
 			r.emergencyPruned = true
 		}
 		return nil
@@ -504,14 +530,15 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		if err != nil {
 			return p, err
 		}
-		inputLimit := int(float64(summaryBudget.HardInput-1024) / r.calibration)
-		start, end := region(items, inputLimit, max(256, (b.Window-b.Output)*16/100), force || tokens > b.HardInput)
+		inputLimit := int(float64(summaryBudget.HardInput-1024) / max(1, r.calibration))
+		start, end := region(items, r.provider, inputLimit, max(256, (b.Window-b.Output)*16/100), force || tokens > b.HardInput)
 		if end <= start {
 			break
 		}
 		selected := items[start:end]
 		ids := uniqueIDs(selected)
-		before := Estimate(rawMessages(selected), nil)
+		selectedText, selectedMedia := estimateMessages(rawMessages(selected), r.provider)
+		before := promptOverhead + selectedText + selectedMedia
 		minGain := max(96, before/20)
 		state := r.managedState(512, ids...)
 		tail := r.projectionTail(true, state)
@@ -599,7 +626,7 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 			candidateMessages = append(candidateMessages, tail...)
 			if err := validatePairing(candidateMessages); err != nil {
 				summaryErr = reject("摘要投影破坏工具配对")
-			} else if r.measure(messages, tools)-r.measure(candidateMessages, tools) < minGain {
+			} else if r.measure(messages, tools, 0)-r.measure(candidateMessages, tools, 0) < minGain {
 				summaryErr = reject("摘要及状态没有足够净收益")
 			}
 		}
@@ -636,6 +663,7 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 				r.snapshot.Head.ProjectionRevision++
 				r.snapshot.Head.CacheStateJSON = ""
 				r.cacheClock.LastHitAt = time.Time{}
+				r.cacheClock.Anchor = nil
 				r.requestCacheTTL = "5m"
 				r.snapshot.Head.CompactionFailures = 0
 				r.snapshot.Head.CompactionCooldownUntil = nil
@@ -680,7 +708,7 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		if err != nil {
 			return p, err
 		}
-		tokens = r.measure(messages, tools)
+		tokens = r.measure(messages, tools, b.HardInput)
 		if tokens <= b.Target {
 			break
 		}
@@ -692,6 +720,7 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 	}
 	p.Messages = messages
 	p.InputTokens = tokens
+	p.EmergencyPruned = r.emergencyPruned
 	if p.InputTokens > b.HardInput {
 		return p, fmt.Errorf("上下文仍超过输入预算（估算 %d / %d，输出预留 %d）；当前输入和必要工具步骤已保留，请缩小输入或使用更大的上下文窗口", p.InputTokens, b.HardInput, b.Output)
 	}
@@ -828,17 +857,17 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 		return []llm.ChatMessage{systemMsg, {Role: "user", Content: instruction + text}}
 	}
 	messages := buildMessages(transcript.String())
-	if r.measure(messages, nil) > b.HardInput {
+	if r.measure(messages, nil, b.HardInput) > b.HardInput {
 		// JSON escaping and envelope metadata inflate transcript size relative to raw
 		// message estimates; proportionally cap each item's text fields so oversized
 		// tool outputs or steps can still be summarized instead of failing outright.
-		overhead := r.measure(buildMessages(""), nil)
+		overhead := r.measure(buildMessages(""), nil, b.HardInput)
 		available := b.HardInput - overhead
 		if available <= 0 {
 			return "", "", fmt.Errorf("摘要输入超过预算，无法安全处理该步骤")
 		}
 		perItemLimit := max(128, (available*2)/max(1, len(items)))
-		for attempt := 0; attempt < 4 && r.measure(messages, nil) > b.HardInput; attempt++ {
+		for attempt := 0; attempt < 4 && r.measure(messages, nil, b.HardInput) > b.HardInput; attempt++ {
 			var shrunk strings.Builder
 			for _, it := range items {
 				sm := summaryMessage(it.message, it.ids[0])
@@ -849,7 +878,7 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 			messages = buildMessages(shrunk.String())
 			perItemLimit = max(64, perItemLimit/2)
 		}
-		if r.measure(messages, nil) > b.HardInput {
+		if r.measure(messages, nil, b.HardInput) > b.HardInput {
 			return "", "", fmt.Errorf("摘要输入超过预算，无法安全处理该步骤")
 		}
 	}

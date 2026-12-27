@@ -38,7 +38,7 @@ func TestManualReasonPersistsAndCalibrationReloads(t *testing.T) {
 		t.Fatalf("manual reason was not persisted: %#v err=%v", snapshot.Checkpoints, err)
 	}
 
-	run.Calibrate(llm.TokenUsage{InputTokens: 200}, llm.ProviderOpenAI, 100)
+	run.recordCalibration(t.Context(), 8500, 0, 10000)
 	reloaded, err := New(repo, nil).Begin(context.Background(), scope, "next-request", nil, reloadSeeds(t, repo, scope))
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestManualReasonPersistsAndCalibrationReloads(t *testing.T) {
 	if _, err := reloaded.Prepare(context.Background(), config(), nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if reloaded.calibration < 2 || reloaded.calibrationSample != 1 {
+	if reloaded.calibration != 0.85 || reloaded.calibrationSample != 1 {
 		t.Fatalf("calibration did not survive reload: ratio=%v samples=%d", reloaded.calibration, reloaded.calibrationSample)
 	}
 }

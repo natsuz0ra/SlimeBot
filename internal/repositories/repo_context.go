@@ -101,7 +101,7 @@ func (r *Repository) SyncContextSeeds(ctx context.Context, scope string, seeds [
 				fields := map[string]any{"history_revision": gorm.Expr("history_revision + 1"), "updated_at": time.Now()}
 				if update.ResetCache {
 					fields["frozen_prefix_json"] = update.FrozenPrefixJSON
-					fields["cache_state_json"] = ""
+					fields["cache_state_json"] = update.CacheStateJSON
 				}
 				if update.PrefixMetaJSON != "" {
 					fields["prefix_meta_json"] = update.PrefixMetaJSON

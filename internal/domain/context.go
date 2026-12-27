@@ -51,20 +51,24 @@ type ContextHead struct {
 type ContextPrefixUpdate struct {
 	HistoryRevision, ProjectionRevision int64
 	FrozenPrefixJSON, PrefixMetaJSON    string
+	CacheStateJSON                      string
 	UserMessageID                       string
 	ResetCache                          bool
 }
 
-// ContextCalibration persists the conservative local-to-provider token ratio.
+// ContextCalibration persists the ratio between estimated and measured history tokens.
 // It is keyed only by provider and model; endpoint credentials are never stored.
 type ContextCalibration struct {
-	ID        string  `gorm:"primaryKey;size:64"`
-	Provider  string  `gorm:"size:32;not null;index:idx_context_calibration_route,unique,priority:1"`
-	Model     string  `gorm:"size:256;not null;index:idx_context_calibration_route,unique,priority:2"`
-	Ratio     float64 `gorm:"not null;default:1"`
-	Samples   int64   `gorm:"not null;default:0"`
-	UpdatedAt time.Time
+	ID               string  `gorm:"primaryKey;size:64"`
+	Provider         string  `gorm:"size:32;not null;index:idx_context_calibration_route,unique,priority:1"`
+	Model            string  `gorm:"size:256;not null;index:idx_context_calibration_route,unique,priority:2"`
+	Ratio            float64 `gorm:"not null;default:1"`
+	Samples          int64   `gorm:"not null;default:0"`
+	EstimatorVersion int     `gorm:"not null;default:0"`
+	UpdatedAt        time.Time
 }
+
+const ContextCalibrationSampleWeight = 0.25
 
 type ContextCheckpoint struct {
 	ParentIDs          string `gorm:"type:text"`

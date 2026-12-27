@@ -726,6 +726,7 @@ func (a *AgentService) RunAgentLoop(
 		// 0 sends them as prepared, 1..len(imageShrinkLevels) send smaller copies, the last level sends text only.
 		imageDegrade := 0
 		modelRetries := 0
+		var wireMessages []llmsvc.ChatMessage
 		requestModel := func() (*llmsvc.StreamResult, error) {
 			requestCtx := llmsvc.WithPromptCacheScope(ctx, contextRun.PromptCacheScope(modelConfig, cacheScope))
 			if nativeSearch != "" {
@@ -740,6 +741,7 @@ func (a *AgentService) RunAgentLoop(
 					wire = degraded
 				}
 			}
+			wireMessages = wire
 			for {
 				if err := requestCtx.Err(); err != nil {
 					return nil, err
@@ -811,7 +813,7 @@ func (a *AgentService) RunAgentLoop(
 			if recoverErr != nil {
 				return "", recoverErr
 			}
-			if recovered.InputTokens < prepared.InputTokens {
+			if recovered.Compacted || (recovered.EmergencyPruned && !prepared.EmergencyPruned) || recovered.InputTokens < prepared.InputTokens {
 				overflowRecoveries++
 				messages = recovered.Messages
 				prepared = recovered
@@ -826,7 +828,7 @@ func (a *AgentService) RunAgentLoop(
 		actualNative := llmsvc.ResolveWebSearchPlan(modelConfig, &llmsvc.ThinkingRefusals)
 		actualToolDefs := llmsvc.SearchToolDefs(modelConfig, actualNative, toolDefs)
 		if err != nil || result == nil {
-			logAgentPromptCache(i+1, opts.Depth, contextRun.RecordPromptUsage(ctx, nil, modelConfig, messages, actualToolDefs))
+			logAgentPromptCache(i+1, opts.Depth, contextRun.RecordPromptUsage(ctx, nil, modelConfig, wireMessages, actualToolDefs))
 		}
 		if err != nil {
 			return "", fmt.Errorf("agent LLM call failed at iteration %d: %w", i+1, err)
@@ -835,7 +837,7 @@ func (a *AgentService) RunAgentLoop(
 			return "", fmt.Errorf("模型返回空响应")
 		}
 
-		cache := contextRun.RecordPromptUsage(ctx, result, modelConfig, messages, actualToolDefs)
+		cache := contextRun.RecordPromptUsage(ctx, result, modelConfig, wireMessages, actualToolDefs)
 		logAgentPromptCache(i+1, opts.Depth, cache)
 		if result.TokenUsage != nil && !result.TokenUsage.IsZero() {
 			if opts.LatestUsage != nil {

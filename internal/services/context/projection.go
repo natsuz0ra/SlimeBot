@@ -197,13 +197,14 @@ func compactionAnchors(items []item) (user, current int) {
 }
 
 // region selects complete steps around the current task and retains its latest step.
-func region(items []item, maxTokens, retain int, force bool) (int, int) {
+func region(items []item, provider string, maxTokens, retain int, force bool) (int, int) {
 	// Prefix costs avoid rescanning the entire transcript for every step boundary.
 	costs := make([]int, len(items)+1)
 	for i, it := range items {
-		costs[i+1] = costs[i] + Estimate([]llm.ChatMessage{it.message}, nil) - 3
+		text, media := estimateMessages([]llm.ChatMessage{it.message}, provider)
+		costs[i+1] = costs[i] + text + media
 	}
-	estimateRange := func(start, end int) int { return 3 + costs[end] - costs[start] }
+	estimateRange := func(start, end int) int { return promptOverhead + costs[end] - costs[start] }
 	user, current := compactionAnchors(items)
 	spans := [][2]int{{0, user}, {user + 1, current}, {current + 1, len(items)}}
 	for spanIndex, span := range spans {

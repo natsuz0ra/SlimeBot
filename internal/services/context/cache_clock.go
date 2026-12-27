@@ -14,25 +14,49 @@ import (
 )
 
 type PromptCacheClock struct {
-	RouteHash              string
-	LastHitAt              time.Time
-	TTLSeconds             int
-	Tier                   string
-	LastAnchorPromptTokens int
-	LastAnchorEntryID      int64
-	ProjectionRevision     int64
-	SystemHash             string
-	ToolsHash              string
-	HistoryHash            string
-	HistoryLen             int
-	RuntimeTokens          int
-	CacheRead              int
-	CacheWrite             int
+	promptFingerprint
+	RouteHash  string
+	LastHitAt  time.Time
+	TTLSeconds int
+	Tier       string
+	CacheRead  int
+	CacheWrite int
+	Anchor     *promptUsageAnchor `json:",omitempty"`
+}
+
+type promptFingerprint struct {
+	SystemHash  string
+	ToolsHash   string
+	HistoryHash string
+	HistoryLen  int
+}
+
+type promptUsageAnchor struct {
+	promptFingerprint
+	RouteHash          string
+	EntryID            int64
+	ProjectionRevision int64
+	InputTokens        int
+	FixedTokens        int
 }
 
 func readCacheClock(raw string) PromptCacheClock {
-	var clock PromptCacheClock
-	_ = json.Unmarshal([]byte(raw), &clock)
+	var state struct {
+		PromptCacheClock
+		LastAnchorPromptTokens int
+		LastAnchorEntryID      int64
+		ProjectionRevision     int64
+	}
+	if json.Unmarshal([]byte(raw), &state) != nil {
+		return PromptCacheClock{}
+	}
+	clock := state.PromptCacheClock
+	if clock.Anchor == nil && state.LastAnchorPromptTokens > 0 && state.LastAnchorEntryID > 0 {
+		clock.Anchor = &promptUsageAnchor{
+			promptFingerprint: clock.promptFingerprint, RouteHash: clock.RouteHash, EntryID: state.LastAnchorEntryID,
+			ProjectionRevision: state.ProjectionRevision, InputTokens: state.LastAnchorPromptTokens,
+		}
+	}
 	return clock
 }
 
@@ -95,25 +119,37 @@ func toolHash(tools []llm.ToolDef) string {
 	return digest(string(data))
 }
 
-func (c PromptCacheClock) prefixMatches(systemHash, toolsHash string, history []llm.ChatMessage) bool {
-	return c.ToolsHash == toolsHash && c.SystemHash == systemHash && c.historyMatches(history)
-}
-
-func (c PromptCacheClock) historyMatches(history []llm.ChatMessage) bool {
+func (c promptFingerprint) historyMatches(history []llm.ChatMessage) bool {
 	return c.HistoryLen >= 0 && c.HistoryLen <= len(history) && c.HistoryHash == messageHash(history[:c.HistoryLen])
 }
 
-func (r *Run) measurePressure(messages []llm.ChatMessage, tools []llm.ToolDef) int {
-	clock := r.cacheClock
-	if clock.LastAnchorPromptTokens > 0 && clock.LastAnchorEntryID > 0 && clock.RouteHash == r.routeHash &&
-		clock.ProjectionRevision == r.snapshot.Head.ProjectionRevision {
+func (r *Run) measurePressure(messages []llm.ChatMessage, tools []llm.ToolDef, hardInput int) int {
+	anchor := r.cacheClock.Anchor
+	if anchor != nil && anchor.InputTokens > 0 && anchor.EntryID > 0 &&
+		anchor.RouteHash == r.routeHash && anchor.ProjectionRevision == r.snapshot.Head.ProjectionRevision {
 		system, history, runtime := splitPrompt(messages)
-		if clock.prefixMatches(messageHash(system), toolHash(tools), history) {
-			return clock.LastAnchorPromptTokens + max(0, r.measure(history[clock.HistoryLen:], nil)-r.measure(nil, nil)) +
-				max(0, Estimate(runtime, nil)-3-clock.RuntimeTokens)
+		if anchor.historyMatches(history) {
+			fixed := r.fixedPromptTokens(system, runtime, tools)
+			baseline := anchor.FixedTokens
+			if baseline == 0 {
+				// Legacy anchors lack fixed costs. Charge changed components
+				// in full until the next measured request supplies a baseline.
+				var unchangedSystem []llm.ChatMessage
+				var unchangedTools []llm.ToolDef
+				if anchor.SystemHash == messageHash(system) {
+					unchangedSystem = system
+				}
+				if anchor.ToolsHash == toolHash(tools) {
+					unchangedTools = tools
+				}
+				baseline = r.fixedPromptTokens(unchangedSystem, nil, unchangedTools)
+			}
+			text, media := estimateMessages(history[anchor.HistoryLen:], r.provider)
+			base := max(promptOverhead, anchor.InputTokens+fixed-baseline) + media
+			return r.measureWithHistory(base, text, hardInput)
 		}
 	}
-	return r.measure(messages, tools)
+	return r.measure(messages, tools, hardInput)
 }
 
 type PromptCacheTelemetry struct {
@@ -143,18 +179,26 @@ func (r *Run) RecordPromptUsage(ctx context.Context, result *llm.StreamResult, c
 	if result == nil {
 		return telemetry
 	}
+	provider := llm.NormalizeProviderName(config.Provider)
+	if result.TokenUsage != nil {
+		usage := result.TokenUsage
+		telemetry.InputTokens = usage.InputContextTokens(provider)
+		telemetry.CacheRead, telemetry.CacheWrite = usage.CacheReadInputTokens, usage.CacheCreationInputTokens
+	}
+	if r.routeHash != RouteHash(config) {
+		return telemetry
+	}
 	clock := PromptCacheClock{
-		RouteHash: r.routeHash, ProjectionRevision: r.snapshot.Head.ProjectionRevision, SystemHash: telemetry.SystemHash,
-		ToolsHash: telemetry.ToolsHash, HistoryHash: telemetry.HistoryPrefixHash, HistoryLen: len(history),
-		RuntimeTokens: Estimate(runtime, nil) - 3,
+		RouteHash: r.routeHash, Anchor: previous.Anchor,
+		promptFingerprint: promptFingerprint{
+			SystemHash: telemetry.SystemHash, ToolsHash: telemetry.ToolsHash,
+			HistoryHash: telemetry.HistoryPrefixHash, HistoryLen: len(history),
+		},
 	}
 	if telemetry.Reason == "" || telemetry.Reason == "cold_ttl" {
 		clock.LastHitAt, clock.TTLSeconds, clock.Tier = previous.LastHitAt, previous.TTLSeconds, previous.Tier
 	}
 	if result.TokenUsage != nil {
-		usage := *result.TokenUsage
-		telemetry.InputTokens = usage.InputContextTokens(config.Provider)
-		telemetry.CacheRead, telemetry.CacheWrite = usage.CacheReadInputTokens, usage.CacheCreationInputTokens
 		clock.CacheRead, clock.CacheWrite = telemetry.CacheRead, telemetry.CacheWrite
 		if clock.CacheRead > 0 || clock.CacheWrite > 0 {
 			clock.LastHitAt = now
@@ -164,13 +208,17 @@ func (r *Run) RecordPromptUsage(ctx context.Context, result *llm.StreamResult, c
 			}
 		}
 		if telemetry.InputTokens > 0 && !r.emergencyPruned && len(r.snapshot.Entries) > 0 {
-			clock.LastAnchorPromptTokens = telemetry.InputTokens
-			clock.LastAnchorEntryID = r.snapshot.Entries[len(r.snapshot.Entries)-1].ID
+			fixed := r.fixedPromptTokens(system, runtime, tools)
+			clock.Anchor = &promptUsageAnchor{
+				promptFingerprint: clock.promptFingerprint, RouteHash: r.routeHash,
+				EntryID: r.snapshot.Entries[len(r.snapshot.Entries)-1].ID, ProjectionRevision: r.snapshot.Head.ProjectionRevision,
+				InputTokens: telemetry.InputTokens, FixedTokens: fixed,
+			}
+			text, media := estimateMessages(history, provider)
+			if media == 0 {
+				r.recordCalibration(ctx, telemetry.InputTokens, fixed, text)
+			}
 		}
-		r.Calibrate(usage, config.Provider, Estimate(messages, tools))
-	} else if clock.ProjectionRevision == previous.ProjectionRevision && previous.HistoryHash == clock.HistoryHash &&
-		previous.SystemHash == clock.SystemHash && previous.ToolsHash == clock.ToolsHash && previous.RouteHash == clock.RouteHash {
-		clock.LastAnchorPromptTokens, clock.LastAnchorEntryID = previous.LastAnchorPromptTokens, previous.LastAnchorEntryID
 	}
 	if result.PromptCacheTTL != "" {
 		r.requestCacheTTL = result.PromptCacheTTL

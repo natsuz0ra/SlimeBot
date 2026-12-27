@@ -29,16 +29,22 @@ func (r *Repository) LoadContextCalibration(ctx context.Context, provider, model
 	return calibration, err == nil, err
 }
 
-// SaveContextCalibration updates the latest conservative ratio and sample count.
+// SaveContextCalibration merges a new observation into the persisted moving
+// average and returns the merged ratio and sample count in calibration.
 func (r *Repository) SaveContextCalibration(ctx context.Context, calibration *domain.ContextCalibration) error {
 	calibration.ID = contextCalibrationID(calibration.Provider, calibration.Model)
 	calibration.UpdatedAt = time.Now()
+	weight := domain.ContextCalibrationSampleWeight
 	return r.dbWithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "provider"}, {Name: "model"}},
 		DoUpdates: clause.Assignments(map[string]any{
-			"ratio":      gorm.Expr("MAX(context_calibrations.ratio, excluded.ratio)"),
-			"samples":    gorm.Expr("context_calibrations.samples + 1"),
-			"updated_at": calibration.UpdatedAt,
+			"ratio": gorm.Expr(`CASE WHEN context_calibrations.estimator_version = excluded.estimator_version
+				THEN context_calibrations.ratio * ? + excluded.ratio * ? ELSE excluded.ratio END`, 1-weight, weight),
+			"samples": gorm.Expr(`CASE WHEN context_calibrations.estimator_version = excluded.estimator_version
+				THEN context_calibrations.samples + 1 ELSE excluded.samples END`),
+			"estimator_version": gorm.Expr("excluded.estimator_version"),
+			"updated_at":        calibration.UpdatedAt,
 		}),
-	}).Create(calibration).Error
+		Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("excluded.estimator_version >= context_calibrations.estimator_version")}},
+	}, clause.Returning{Columns: []clause.Column{{Name: "ratio"}, {Name: "samples"}}}).Create(calibration).Error
 }

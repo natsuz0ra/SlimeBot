@@ -63,10 +63,10 @@ func TestAnchoredPressureAndPinningSurviveReload(t *testing.T) {
 	}
 	defer reload.Close()
 	next, err := reload.Prepare(ctx, cfg, tools, false)
-	if want := 420 + reload.measure([]llm.ChatMessage{reply}, nil) - reload.measure(nil, nil); err != nil || next.InputTokens != want {
+	if want := 420 + reload.measure([]llm.ChatMessage{reply}, nil, 0) - promptOverhead; err != nil || next.InputTokens != want {
 		t.Fatalf("reloaded anchor = %d, want %d, err=%v", next.InputTokens, want, err)
 	}
-	if reload.cacheClock.LastAnchorEntryID != run.snapshot.Entries[0].ID || !service.CacheFresh(ctx, run.scope, cfg, time.Now()) {
+	if reload.cacheClock.Anchor == nil || reload.cacheClock.Anchor.EntryID != run.snapshot.Entries[0].ID || !service.CacheFresh(ctx, run.scope, cfg, time.Now()) {
 		t.Fatal("provider anchor or warm clock was not persisted")
 	}
 	available := []llm.ToolDef{{Name: "a"}, {Name: "d"}, {Name: "e"}}
@@ -79,8 +79,8 @@ func TestAnchoredPressureAndPinningSurviveReload(t *testing.T) {
 		t.Fatalf("pinned = %v, unavailable = %v", got, blocked)
 	}
 	changed, err := reload.Prepare(ctx, cfg, pinned, false)
-	if err != nil || changed.InputTokens != reload.measure(changed.Messages, pinned) {
-		t.Fatalf("a new tool schema incorrectly reused the usage anchor: %d, %v", changed.InputTokens, err)
+	if want := next.InputTokens + estimateTools(pinned) - estimateTools(tools); err != nil || changed.InputTokens != want {
+		t.Fatalf("changed tool estimate = %d, want %d, err=%v", changed.InputTokens, want, err)
 	}
 }
 

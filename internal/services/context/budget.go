@@ -3,11 +3,14 @@ package contextsvc
 import (
 	"encoding/json"
 	"fmt"
-	llm "slimebot/internal/services/llm"
 	"unicode"
+
+	llm "slimebot/internal/services/llm"
 )
 
 type Budget struct{ Window, Output, Safety, HardInput, Pressure, Target int }
+
+const promptOverhead = 3
 
 func RequestBudget(c llm.ModelRuntimeConfig) (Budget, error) {
 	c, err := llm.ResolveRequestConfig(c)
@@ -25,51 +28,81 @@ func RequestBudget(c llm.ModelRuntimeConfig) (Budget, error) {
 	return b, nil
 }
 
-// EstimateText is conservative for CJK/emoji and inexpensive enough for every step.
+// EstimateText approximates text across tokenizers. Common Han characters
+// average closer to one token, while supplementary characters can cost more.
 func EstimateText(s string) int {
-	ascii, other := 0, 0
+	ascii, han, other := 0, 0, 0
 	for _, r := range s {
 		if r < 128 {
 			ascii++
-		} else if unicode.Is(unicode.Han, r) || r > 0xffff {
+		} else if r > 0xffff {
 			other += 2
+		} else if unicode.Is(unicode.Han, r) {
+			han++
 		} else {
 			other++
 		}
 	}
-	return (ascii+2)/3 + other
+	return (ascii+2)/3 + han + (han+3)/4 + other
 }
+
+// Estimate includes all stored message fields for callers without a wire protocol.
 func Estimate(messages []llm.ChatMessage, tools []llm.ToolDef) int {
-	total := 3
+	text, media := estimateMessages(messages, "")
+	return promptOverhead + text + media + estimateTools(tools)
+}
+
+func estimateMessages(messages []llm.ChatMessage, provider string) (text, media int) {
 	for _, m := range messages {
-		total += 8 + EstimateText(m.Role) + EstimateText(m.ToolCallID) + EstimateText(m.ReasoningContent)
+		text += 8 + EstimateText(m.Role) + EstimateText(m.ToolCallID)
+		if provider == "" {
+			text += EstimateText(m.ReasoningContent) + estimateThinkingBlocks(m.ThinkingBlocks)
+		} else if m.Role == "assistant" {
+			// Anthropic replays thinking blocks, OpenAI-compatible requests
+			// replay reasoning_content, and Gemini replays tool signatures.
+			switch provider {
+			case llm.ProviderAnthropic:
+				text += estimateThinkingBlocks(m.ThinkingBlocks)
+			case llm.ProviderOpenAI, llm.ProviderDeepSeek:
+				text += EstimateText(m.ReasoningContent)
+			}
+		}
 		if len(m.ContentParts) == 0 {
-			total += EstimateText(m.Content)
+			text += EstimateText(m.Content)
 		}
 		for _, t := range m.ToolCalls {
-			total += 12 + EstimateText(t.ID) + EstimateText(t.Name) + EstimateText(t.Arguments)
-		}
-		for _, t := range m.ThinkingBlocks {
-			total += EstimateText(t.Thinking) + EstimateText(t.Signature) + EstimateText(t.RedactedData)
+			text += 12 + EstimateText(t.ID) + EstimateText(t.Name) + EstimateText(t.Arguments)
 		}
 		for _, p := range m.ContentParts {
 			switch p.Type {
 			case llm.ChatMessageContentPartTypeText:
-				total += EstimateText(p.Text)
+				text += EstimateText(p.Text)
 			case llm.ChatMessageContentPartTypeImage:
 				if p.ImageDetail == "low" {
-					total += 85
+					media += 85
 				} else {
-					total += 8192
+					media += 8192
 				}
 			default:
-				total += EstimateText(p.Text) + EstimateText(p.Filename) + len(p.FileDataBase64)/2 + len(p.InputAudioData)/100
+				media += 1 + EstimateText(p.Text) + EstimateText(p.Filename) + len(p.FileDataBase64)/2 + len(p.InputAudioData)/100
 			}
 		}
 	}
-	if len(tools) > 0 {
-		b, _ := json.Marshal(tools)
-		total += 16 + EstimateText(string(b))
+	return text, media
+}
+
+func estimateThinkingBlocks(blocks []llm.ThinkingBlockInfo) int {
+	total := 0
+	for _, t := range blocks {
+		total += EstimateText(t.Thinking) + EstimateText(t.Signature) + EstimateText(t.RedactedData)
 	}
 	return total
+}
+
+func estimateTools(tools []llm.ToolDef) int {
+	if len(tools) == 0 {
+		return 0
+	}
+	b, _ := json.Marshal(tools)
+	return 16 + EstimateText(string(b))
 }

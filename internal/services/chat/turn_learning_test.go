@@ -55,7 +55,7 @@ func TestMemoryReviewSkipsNonRetryableTurnAndContinues(t *testing.T) {
 		name, goal string
 	}{
 		{"privacy block", "privacy blocked"},
-		{"single turn exceeds input budget", strings.Repeat("界", 1000)},
+		{"single turn exceeds input budget", strings.Repeat("abc", 2000)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reviews []string
@@ -101,8 +101,8 @@ func TestMemoryReviewBudgetSplitRetriesOnlyUncommittedSecondHalf(t *testing.T) {
 		return learningTestAnswer(`[]`), nil
 	}))
 	svc, store, id, add := memoryReviewFixture(t, factory)
-	first := add("First convention: " + strings.Repeat("界", 350))
-	second := add("Second convention: " + strings.Repeat("界", 350))
+	first := add("First convention: " + strings.Repeat("abc", 700))
+	second := add("Second convention: " + strings.Repeat("abc", 700))
 	pending := svc.reviewMemoryTurns(t.Context(), store, id, []learningTurn{first, second})
 	if len(pending) != 1 || pending[0].messageID != second.messageID {
 		t.Fatalf("split left the wrong retry queue: %v", pending)

@@ -832,15 +832,15 @@ func TestManualCompactionBypassesNegativeCache(t *testing.T) {
 
 func TestCalibrationEMADecaysAfterSpike(t *testing.T) {
 	r := Ephemeral(nil, nil)
-	r.Calibrate(llm.TokenUsage{InputTokens: 200}, llm.ProviderOpenAI, 100)
-	if r.calibration != 2.0 {
-		t.Fatalf("expected initial sample calibration 2.0, got %v", r.calibration)
+	r.recordCalibration(t.Context(), 20000, 0, 10000)
+	if r.calibration != maxCalibrationRatio {
+		t.Fatalf("expected initial sample to respect the cap, got %v", r.calibration)
 	}
-	for i := 0; i < 20; i++ {
-		r.Calibrate(llm.TokenUsage{InputTokens: 100}, llm.ProviderOpenAI, 100)
+	for range 20 {
+		r.recordCalibration(t.Context(), 8500, 0, 10000)
 	}
-	if r.calibration >= 1.1 {
-		t.Fatalf("expected calibration to decay back toward 1.0 after normal samples, got %v", r.calibration)
+	if r.calibration <= 0.85 || r.calibration >= 0.86 {
+		t.Fatalf("expected calibration to converge toward 0.85, got %v", r.calibration)
 	}
 }
 

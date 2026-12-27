@@ -139,6 +139,15 @@ test('Windows link preprocessing leaves examples inside code spans intact', () =
   assert.doesNotMatch(html, /markdown-file-link/)
 })
 
+test('space-containing link destinations preserve code and distinguish local paths from URLs', () => {
+  const local = renderMarkdown('[guide](./docs/user guide.md#L2) [wrapped](<./docs/other guide.md> "Title")')
+  assert.match(local, /data-local-file-path="\.\/docs\/user guide\.md" data-line-start="2"/)
+  assert.match(local, /data-local-file-path="\.\/docs\/other guide\.md"/)
+  const example = '[guide](./docs/user guide.md)'
+  assert.ok(renderMarkdown('\x60' + example + '\x60').includes('<code>' + example + '</code>'))
+  assert.doesNotMatch(renderMarkdown('[web](https://example.com/user guide.md)'), /<a [^>]*>web<\/a>/)
+})
+
 test('automatic links stop at Chinese punctuation without splitting the following sources together', () => {
   const html = renderMarkdown('主要来源：中国天气网（weather.com.cn/weather/101280701.shtml）、中央气象台（nmc.cn）、和风天气（qweather.com）。')
 

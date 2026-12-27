@@ -28,7 +28,7 @@ export interface ResolvedMarkdownImage {
   inferred?: boolean
 }
 
-export function resolveMarkdownImageSrc(rawSrc: string, sessionId?: string): ResolvedMarkdownImage | null {
+export function resolveMarkdownImageSrc(rawSrc: string, sessionId?: string, encodedPath = false): ResolvedMarkdownImage | null {
   const trimmed = rawSrc.trim()
   if (!trimmed) return null
 
@@ -60,7 +60,14 @@ export function resolveMarkdownImageSrc(rawSrc: string, sessionId?: string): Res
     return null
   }
 
-  const normalized = trimmed.replace(/\\/g, '/').split(/[?#]/, 1)[0] ?? trimmed
+  let normalized = trimmed.replace(/\\/g, '/').split(/[?#]/, 1)[0] ?? trimmed
+  if (encodedPath) {
+    try {
+      normalized = decodeURIComponent(normalized)
+    } catch {
+      return null
+    }
+  }
   return {
     src: `/api/sessions/${encodeURIComponent(sessionId)}/workspace/image?path=${encodeURIComponent(normalized)}`,
     originalSrc: normalized,
@@ -280,7 +287,7 @@ md.renderer.rules.image = (tokens, idx, _options, env: MarkdownRenderEnv) => {
   const rawSrc = token.attrGet('src') ?? ''
   const title = (token.attrGet('title') ?? '').trim()
   const alt = (token.content || token.children?.map((child) => child.content).join('') || '').trim()
-  const resolved = resolveMarkdownImageSrc(rawSrc, env?.sessionId)
+  const resolved = resolveMarkdownImageSrc(rawSrc, env?.sessionId, true)
 
   if (!resolved) {
     const label = alt || rawSrc
@@ -319,7 +326,7 @@ md.renderer.rules.fence = (tokens, idx, _options, env: MathRenderEnv) => {
 }
 
 /**
- * Normalizes Windows paths in Markdown link and image destinations
+ * Normalizes local paths in Markdown link and image destinations
  * and Hermes-style standalone `MEDIA:<path>` lines outside fenced code blocks.
  */
 function preprocessMarkdownPaths(text: string): string {
@@ -356,13 +363,19 @@ function preprocessMarkdownPaths(text: string): string {
       }
     }
 
-    if (line.includes('](') && line.includes('\\')) {
+    if (line.includes('](') && (line.includes('\\') || line.includes('/'))) {
       lines[i] = line.replace(
-        /(?<!\x60)(\x60+)(?!\x60)[^\n]*?(?<!\x60)\1(?!\x60)|(!?\[[^\]\n]*\]\()\s*((?:[a-zA-Z]:|[\w.-]+)\\(?:[^()\n]|\([^()\n]*\))+)\)/g,
+        /(?<!\x60)(\x60+)(?!\x60)[^\n]*?(?<!\x60)\1(?!\x60)|(!?\[[^\]\n]*\]\()\s*((?:[^()\n]|\([^()\n]*\))+)\)/g,
         (match, _backticks: string | undefined, label: string | undefined, destination: string | undefined) => {
           if (!label || !destination) return match
           const title = /\s+(?:"[^"]*"|'[^']*')\s*$/.exec(destination)
           const path = (title ? destination.slice(0, title.index) : destination).trim()
+          const windowsDrive = WINDOWS_ABS_PATH_RE.test(path)
+          if (/^(?:<|\/\/)/.test(path) || (!windowsDrive && /^[a-z][a-z0-9+.-]*:/i.test(path))) return match
+          const localPath = windowsDrive || /^(?:\.{1,2})?[\\/]/.test(path)
+            || (/[\\/]/.test(path) && RASTER_IMAGE_EXT_RE.test(path))
+          const backslashPath = /^(?:[a-zA-Z]:|[\w.-]+)\\/.test(path)
+          if (!backslashPath && (!localPath || !/[ \t\\]/.test(path))) return match
           const normalized = path.replace(/\\/g, '/').replace(/</g, '%3C').replace(/>/g, '%3E')
           return `${label}<${normalized}>${title?.[0] ?? ''})`
         },
@@ -458,7 +471,7 @@ export function getAssistantMessageImages(parts: readonly string[], sessionId?: 
         if (token.type === 'link_open') linkDepth++
         else if (token.type === 'link_close') linkDepth--
         else if (token.type === 'image') {
-          const image = resolveMarkdownImageSrc(token.attrGet('src') ?? '', sessionId)
+          const image = resolveMarkdownImageSrc(token.attrGet('src') ?? '', sessionId, true)
           if (image) renderedImages.add(image.src)
         } else if (token.type === 'text' && linkDepth === 0) {
           for (const match of token.content.matchAll(BARE_IMAGE_CANDIDATE_RE)) {

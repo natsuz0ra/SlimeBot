@@ -139,6 +139,16 @@ test('markdown links omit underline and images render with safe sources and ligh
   assert.equal(resolveMarkdownImageSrc('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', 'sess-1'), null)
 })
 
+test('local image destinations with forward slashes preserve spaces, Unicode and optional titles', () => {
+  const path = 'H:/图片/样图 34.jpg'
+  const html = renderMarkdown('![Example](' + path + ' "Image title") ![Relative](dir/my file.png \'Relative title\')', { sessionId: 'sess-1' })
+  assert.ok(html.includes('src="/api/sessions/sess-1/workspace/image?path=' + encodeURIComponent(path) + '"'))
+  assert.ok(html.includes('data-image-original="' + path + '"'))
+  assert.match(html, /src="\/api\/sessions\/sess-1\/workspace\/image\?path=dir%2Fmy%20file\.png"/)
+  assert.match(html, /title="Image title"/)
+  assert.match(html, /title="Relative title"/)
+})
+
 test('renderMarkdown skips auto-highlight on unlabeled fences during streaming and highlights once settled', () => {
   const source = '```\nfunction add(a, b) { return a + b }\n```'
   const streamingHtml = renderMarkdown(source, { streaming: true })

@@ -1,7 +1,7 @@
 <p align="center">
   <img src="assets/title.png" alt="SlimeBot Logo" width="420" />
   <br /><br />
-  <a href="README.md">简体中文</a> | <strong>English</strong>
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 # SlimeBot

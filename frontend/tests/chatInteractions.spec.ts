@@ -29,8 +29,16 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.
 vi.mock('../src/composables/useToast', () => ({ useToast: () => toast }))
 vi.mock('../src/stores/chat', () => ({ useChatStore: vi.fn() }))
 vi.mock('../src/composables/chat/useVoiceInput', () => ({
-  useVoiceInput: () => ({ state: 'idle', cancel: vi.fn() }),
+  useVoiceInput: () => ({
+    state: voiceState,
+    audioLevels: voiceLevels,
+    elapsedSeconds: 0,
+    cancel: () => { voiceState.value = 'idle' },
+    onClick: () => { voiceState.value = voiceState.value === 'idle' ? 'recording' : 'idle' },
+  }),
 }))
+const voiceState = ref<'idle' | 'recording'>('idle')
+const voiceLevels = ref(Array<number>(12).fill(0))
 const clipboard = { writeText: vi.fn(), readText: vi.fn() }
 const mounted = new Set<() => void>()
 
@@ -39,6 +47,8 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true })
   clipboard.writeText.mockResolvedValue(undefined)
   clipboard.readText.mockResolvedValue('Pasted')
+  voiceState.value = 'idle'
+  voiceLevels.value = Array<number>(12).fill(0)
 })
 
 afterEach(() => {
@@ -446,6 +456,32 @@ it('shows reply and quote references directly above the composer and dismisses t
   getButton(banner, 'Remove reference')!.click()
   await nextTick()
   expect(root.querySelector('.composer-reply-reference')).toBeNull()
+})
+
+it('opens and collapses the same voice capsule with twelve integer-height waveform bars', async () => {
+  const { root } = await mountComposer()
+  const trigger = root.querySelector<HTMLButtonElement>('.composer-voice-trigger')!
+  const capsule = root.querySelector<HTMLElement>('.composer-voice-expand')!
+  expect(capsule.hasAttribute('inert')).toBe(true)
+  trigger.click()
+  await nextTick()
+  expect(capsule.parentElement?.classList.contains('composer-voice-pill')).toBe(true)
+  expect(capsule.hasAttribute('inert')).toBe(false)
+  const bars = capsule.querySelectorAll<HTMLElement>('.composer-voice-wave > span')
+  expect(bars).toHaveLength(12)
+  expect(bars[0]?.style.height).toBe('3px')
+  voiceLevels.value[0] = 0.56
+  await nextTick()
+  expect(bars[0]?.style.height).toBe('9px')
+  expect(bars[0]?.style.opacity).toBe('0.71')
+
+  capsule.querySelector<HTMLButtonElement>('.composer-voice-cancel')!.click()
+  await nextTick()
+  expect(capsule.hasAttribute('inert')).toBe(true)
+  trigger.click()
+  await nextTick()
+  expect(root.querySelector('.composer-voice-expand')).toBe(capsule)
+  expect(capsule.hasAttribute('inert')).toBe(false)
 })
 
 it('cuts, copies, pastes and selects all using the captured composer range', async () => {

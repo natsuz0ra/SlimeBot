@@ -116,7 +116,11 @@ async function composerFixture(t: TestContext, gesture: VoiceOptions['gesture'],
   }
   let dialog = false
   const send = t.mock.fn()
-  const fixture = rendererFixture(t, { slimebotDesktop: { speech } }, {
+  const fixture = rendererFixture(t, {
+    document: { hidden: true },
+    setTimeout: (callback: () => void, delay: number) => { if (delay === 0) queueMicrotask(callback); return 1 },
+    slimebotDesktop: { speech },
+  }, {
     querySelector: (selector: string) => selector === '[role="dialog"]' && dialog ? {} : null,
   }, {
     AudioWorkletNode: Worklet, AudioContext,

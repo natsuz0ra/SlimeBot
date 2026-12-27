@@ -24,7 +24,7 @@ interface Recording {
 }
 
 const maxRecordingSeconds = 300
-const silentLevels = Array<number>(28).fill(0)
+const silentLevels = Array<number>(12).fill(0)
 const captureStartTimeout = 30_000
 const captureFinishTimeout = 10_000
 
@@ -352,6 +352,12 @@ export function useVoiceInput(sessionId: () => string, onTranscript: (text: stri
     state.value = 'recording'
     setDeadline(run, captureStartTimeout, 'voiceCaptureTimeout')
     try {
+      // Let the composer paint the recording controls before opening the audio device.
+      await new Promise<void>(resolve => {
+        if (window.document?.hidden) window.setTimeout(resolve, 0)
+        else window.requestAnimationFrame(() => { window.setTimeout(resolve, 0) })
+      })
+      if (active !== run) return
       let status: VoiceStatus | null | undefined
       const pending = statusPromiseProject === run.project ? statusPromise : undefined
       if (pending) status = await pending

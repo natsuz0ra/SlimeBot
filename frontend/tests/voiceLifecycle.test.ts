@@ -34,7 +34,10 @@ const flush = () => new Promise<void>(resolve => setImmediate(resolve))
 
 function mountVoice(t: TestContext, voiceStatus: () => VoiceStatus | Promise<VoiceStatus>, windowProperties = {}, behavior: Parameters<typeof useVoiceInput>[3] = {}) {
   const browser = Object.assign(new EventTarget(), {
-    setInterval: () => 1, clearInterval: () => {}, setTimeout: () => 2, clearTimeout: () => {},
+    document: { hidden: true },
+    setInterval: () => 1, clearInterval: () => {},
+    setTimeout: (callback: () => void, delay: number) => { if (delay === 0) queueMicrotask(callback); return 2 },
+    clearTimeout: () => {},
     requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
   }, windowProperties)
   const statusProjects: Array<string | undefined> = []
@@ -96,6 +99,40 @@ function installNativeAudio(t: TestContext) {
   })
   return { worklet: () => current! }
 }
+
+test('recording state and waveform are ready before the first paint and audio startup is cancellable', async t => {
+  const frames: FrameRequestCallback[] = []
+  const afterFrame: Array<() => void> = []
+  const getUserMedia = t.mock.fn(async () => ({ getTracks: () => [{ stop() {} }] }))
+  t.mock.getter(globalThis, 'navigator', () => ({ mediaDevices: { getUserMedia } }) as unknown as Navigator)
+  installNativeAudio(t)
+  const speech = { begin: t.mock.fn(async () => ({})), cancel: async () => ({}) }
+  const { capture } = mountVoice(t, () => initialStatus, {
+    document: { hidden: false },
+    requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
+    setTimeout: (callback: () => void, delay: number) => delay === 0 ? afterFrame.push(callback) : 0,
+    slimebotDesktop: { speech },
+  })
+  await flush()
+
+  capture.toggle()
+  assert.equal(capture.state.value, 'recording')
+  assert.deepEqual(capture.audioLevels.value, Array(12).fill(0))
+  assert.equal(getUserMedia.mock.callCount(), 0)
+  frames.shift()!(0)
+  assert.equal(getUserMedia.mock.callCount(), 0)
+  capture.cancel()
+  afterFrame.shift()!()
+  await flush()
+  assert.equal(getUserMedia.mock.callCount(), 0)
+
+  capture.toggle()
+  frames.shift()!(0)
+  afterFrame.shift()!()
+  await flush()
+  assert.equal(getUserMedia.mock.callCount(), 1)
+  assert.equal(speech.begin.mock.callCount(), 1)
+})
 
 test('native PCM streams previews and completes cleanup even without the optional silence model', async t => {
   const stopTrack = t.mock.fn()
@@ -301,7 +338,10 @@ test('native initialization remains bounded by the capture startup deadline', as
     feed: async () => ({ committed: '', tentative: '' }), finish: async () => ({ text: '' }), cancel: async () => ({}),
   }
   const { capture } = mountVoice(t, () => initialStatus, {
-    setTimeout: (callback: () => void) => { timeouts.push(callback); return timeouts.length },
+    setTimeout: (callback: () => void, delay: number) => {
+      if (delay === 0) { queueMicrotask(callback); return 0 }
+      return timeouts.push(callback)
+    },
     slimebotDesktop: { speech },
   })
   await flush()

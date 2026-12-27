@@ -571,130 +571,6 @@ watch(() => voiceInput.state, (state) => {
   }
 })
 
-function prefersReducedMotion() {
-  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-}
-
-function onVoiceBeforeEnter(el: Element) {
-  if (prefersReducedMotion()) return
-  const node = el as HTMLElement
-  node.style.transition = 'none'
-  node.style.width = 'auto'
-  node.style.opacity = '0'
-}
-
-function onVoiceEnter(el: Element, done: () => void) {
-  const node = el as HTMLElement
-  if (prefersReducedMotion()) {
-    done()
-    return
-  }
-  const targetWidth = Math.ceil(node.getBoundingClientRect().width)
-  const inner = node.firstElementChild as HTMLElement | null
-  node.style.width = '0px'
-  node.style.opacity = '0'
-  if (inner) {
-    inner.style.transition = 'none'
-    inner.style.transform = 'translateX(8px)'
-  }
-  let settled = false
-  let timerId = 0
-  const finish = () => {
-    if (settled) return
-    settled = true
-    window.clearTimeout(timerId)
-    node.removeEventListener('transitionend', onEnd)
-    done()
-  }
-  const onEnd = (event: TransitionEvent) => {
-    if (event.target === node && event.propertyName === 'width') finish()
-  }
-  node.addEventListener('transitionend', onEnd)
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      if (settled) return
-      node.style.transition = 'width 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease 40ms'
-      node.style.width = `${targetWidth}px`
-      node.style.opacity = '1'
-      if (inner) {
-        inner.style.transition = 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1)'
-        inner.style.transform = 'translateX(0)'
-      }
-      timerId = window.setTimeout(finish, 420)
-    })
-  })
-}
-
-function onVoiceAfterEnter(el: Element) {
-  const node = el as HTMLElement
-  const inner = node.firstElementChild as HTMLElement | null
-  node.style.transition = ''
-  node.style.width = ''
-  node.style.opacity = ''
-  if (inner) {
-    inner.style.transition = ''
-    inner.style.transform = ''
-  }
-}
-
-function onVoiceBeforeLeave(el: Element) {
-  if (prefersReducedMotion()) return
-  const node = el as HTMLElement
-  const inner = node.firstElementChild as HTMLElement | null
-  node.style.transition = 'none'
-  node.style.width = `${Math.ceil(node.getBoundingClientRect().width)}px`
-  node.style.opacity = '1'
-  if (inner) {
-    inner.style.transition = 'none'
-    inner.style.transform = 'translateX(0)'
-  }
-}
-
-function onVoiceLeave(el: Element, done: () => void) {
-  const node = el as HTMLElement
-  if (prefersReducedMotion()) {
-    done()
-    return
-  }
-  const inner = node.firstElementChild as HTMLElement | null
-  let settled = false
-  let timerId = 0
-  const finish = () => {
-    if (settled) return
-    settled = true
-    window.clearTimeout(timerId)
-    node.removeEventListener('transitionend', onEnd)
-    done()
-  }
-  const onEnd = (event: TransitionEvent) => {
-    if (event.target === node && event.propertyName === 'width') finish()
-  }
-  node.addEventListener('transitionend', onEnd)
-  requestAnimationFrame(() => {
-    if (settled) return
-    node.style.transition = 'width 280ms cubic-bezier(0.4, 0, 0.2, 1), opacity 180ms ease'
-    node.style.width = '0px'
-    node.style.opacity = '0'
-    if (inner) {
-      inner.style.transition = 'transform 260ms cubic-bezier(0.4, 0, 0.2, 1)'
-      inner.style.transform = 'translateX(8px)'
-    }
-    timerId = window.setTimeout(finish, 330)
-  })
-}
-
-function onVoiceAfterLeave(el: Element) {
-  const node = el as HTMLElement
-  const inner = node.firstElementChild as HTMLElement | null
-  node.style.transition = ''
-  node.style.width = ''
-  node.style.opacity = ''
-  if (inner) {
-    inner.style.transition = ''
-    inner.style.transform = ''
-  }
-}
-
 function onEditorBlur() {
   const ed = editor.value
   if (ed) {
@@ -1268,52 +1144,49 @@ onUnmounted(() => {
         </button>
         <div class="composer-voice-controls flex h-8 shrink-0 items-center"
           :class="{ 'composer-voice-pill': voiceInput.state !== 'idle' }">
-          <Transition
-            :css="false"
-            @before-enter="onVoiceBeforeEnter"
-            @enter="onVoiceEnter"
-            @after-enter="onVoiceAfterEnter"
-            @before-leave="onVoiceBeforeLeave"
-            @leave="onVoiceLeave"
-            @after-leave="onVoiceAfterLeave"
+          <div
+            class="composer-voice-expand"
+            :inert="voiceInput.state === 'idle' || undefined"
           >
-            <div v-if="voiceInput.state !== 'idle'" class="composer-voice-expand">
-              <div class="composer-voice-expand-inner">
-                <button
-                  type="button"
-                  class="composer-voice-cancel flex size-6 items-center justify-center rounded-full cursor-pointer"
-                  v-tooltip="t('voiceCancelRecording')"
-                  :aria-label="t('voiceCancelRecording')"
-                  @pointerdown.prevent
-                  @click="onVoiceCancelClick"
-                >
-                  <MdiIcon :path="mdiClose" :size="13" />
-                </button>
-                <Transition name="voice-stage-fade" mode="out-in">
-                  <div v-if="lastVoiceStage === 'recording'" key="recording" class="composer-voice-stage">
-                    <span class="composer-voice-dot" aria-hidden="true" />
-                    <span v-if="voiceInput.interimTranscript" class="composer-voice-preview" role="status">
-                      {{ voiceInput.interimTranscript }}
-                    </span>
-                    <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(voiceInput.elapsedSeconds) }}</span>
-                    <span class="composer-voice-wave" aria-hidden="true">
-                      <span v-for="(level, index) in voiceInput.audioLevels" :key="index" :style="{ transform: `scaleY(${0.18 + level * 0.82})` }" />
-                    </span>
-                  </div>
-                  <div v-else key="transcribing" class="composer-voice-stage">
-                    <span class="composer-voice-transcribing" role="status">
-                      <LoadingSpinner size-class="w-3 h-3" aria-hidden="true" />
-                      <span class="truncate">{{ t('voiceTranscribing') }}</span>
-                    </span>
-                    <button v-if="voiceInput.canSkipPostProcessing" type="button" class="composer-voice-skip"
-                      v-tooltip="t('voiceSkipCleanup')" @pointerdown.prevent @click="voiceInput.skipPostProcessing">
-                      {{ t('voiceSkipCleanup') }}
-                    </button>
-                  </div>
-                </Transition>
-              </div>
+            <div class="composer-voice-expand-inner">
+              <button
+                type="button"
+                class="composer-voice-cancel flex size-6 items-center justify-center rounded-full cursor-pointer"
+                v-tooltip="t('voiceCancelRecording')"
+                :aria-label="t('voiceCancelRecording')"
+                @pointerdown.prevent
+                @click="onVoiceCancelClick"
+              >
+                <MdiIcon :path="mdiClose" :size="13" />
+              </button>
+              <Transition name="voice-stage-fade" mode="out-in">
+                <div v-if="lastVoiceStage === 'recording'" key="recording" class="composer-voice-stage">
+                  <span class="composer-voice-dot" aria-hidden="true" />
+                  <span v-if="voiceInput.interimTranscript" class="composer-voice-preview" role="status">
+                    {{ voiceInput.interimTranscript }}
+                  </span>
+                  <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(voiceInput.elapsedSeconds) }}</span>
+                  <span class="composer-voice-wave" aria-hidden="true">
+                    <span
+                      v-for="(level, index) in voiceInput.audioLevels"
+                      :key="index"
+                      :style="{ height: `${Math.round(3 + level * 11)}px`, opacity: (0.45 + level * 0.47).toFixed(2) }"
+                    />
+                  </span>
+                </div>
+                <div v-else key="transcribing" class="composer-voice-stage">
+                  <span class="composer-voice-transcribing" role="status">
+                    <LoadingSpinner size-class="w-3 h-3" aria-hidden="true" />
+                    <span class="truncate">{{ t('voiceTranscribing') }}</span>
+                  </span>
+                  <button v-if="voiceInput.canSkipPostProcessing" type="button" class="composer-voice-skip"
+                    v-tooltip="t('voiceSkipCleanup')" @pointerdown.prevent @click="voiceInput.skipPostProcessing">
+                    {{ t('voiceSkipCleanup') }}
+                  </button>
+                </div>
+              </Transition>
             </div>
-          </Transition>
+          </div>
           <button
             v-if="voiceInput.state !== 'transcribing'"
             ref="voiceButtonRef"
@@ -1495,30 +1368,54 @@ onUnmounted(() => {
 .composer-voice-controls {
   border: 1px solid transparent;
   border-radius: 999px;
+  padding-block: 2px;
   transition:
+    padding-inline 280ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .composer-voice-expand {
-  overflow: hidden;
-  will-change: width, opacity;
+  display: grid;
+  grid-template-columns: 0fr;
+  align-items: center;
+  height: 100%;
+  opacity: 0;
+  transition: grid-template-columns 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
 }
 
 .composer-voice-expand-inner {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
   gap: 6px;
-  padding-inline-end: 6px;
   white-space: nowrap;
-  will-change: transform;
+  transform: translateX(6px);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.composer-voice-pill .composer-voice-expand {
+  grid-template-columns: 1fr;
+  opacity: 1;
+}
+
+.composer-voice-pill .composer-voice-expand-inner {
+  transform: translateX(0);
+}
+
+.composer-voice-cancel,
+.composer-voice-stage {
+  flex-shrink: 0;
 }
 
 .composer-voice-stage {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding-inline-end: 6px;
 }
 
 .voice-stage-fade-enter-active,
@@ -1578,7 +1475,7 @@ onUnmounted(() => {
 }
 
 .composer-voice-pill {
-  padding: 2px 3px;
+  padding-inline: 3px;
   border-color: var(--input-border);
   border-radius: 999px;
   background: var(--bg-subtle);
@@ -1622,22 +1519,23 @@ onUnmounted(() => {
 .composer-voice-wave {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  width: clamp(50px, 12vw, 98px);
+  gap: 2px;
+  width: 46px;
   height: 16px;
 }
 
 .composer-voice-wave span {
-  width: 1.5px;
-  height: 100%;
-  border-radius: 2px;
+  width: 2px;
+  flex-shrink: 0;
+  border-radius: 999px;
   background: currentColor;
-  opacity: .72;
-  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: height 110ms cubic-bezier(0.22, 1, 0.36, 1), opacity 110ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .composer-voice-controls,
+  .composer-voice-expand,
+  .composer-voice-expand-inner,
   .composer-voice-trigger,
   .composer-voice-wave span,
   .voice-stage-fade-enter-active,
@@ -1658,11 +1556,13 @@ onUnmounted(() => {
   white-space: nowrap;
   color: var(--text-secondary);
   font-size: 12px;
+  line-height: 1;
 }
 
 .composer-voice-timer {
   min-width: 25px;
   font-size: 11px;
+  line-height: 1;
   text-align: center;
 }
 

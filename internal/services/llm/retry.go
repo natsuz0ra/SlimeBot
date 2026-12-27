@@ -113,6 +113,7 @@ func ClassifyRetryError(ctx context.Context, err error) (retryable bool, reason 
 
 	switch {
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), containsAnyPhrase(message, []string{
+		"unexpected end of json input",
 		"stream ended before completion", "stream ended before message completion", "stream ended without a completion", "stream returned no candidate",
 	}):
 		return true, "Connection closed early", 0, 0

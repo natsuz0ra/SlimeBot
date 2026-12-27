@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -41,6 +42,7 @@ func TestClassifyModelRetryStatus(t *testing.T) {
 func TestClassifyModelRetryTransportAndStreamErrors(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
+	truncatedFrame := json.Unmarshal([]byte(`{"type":"content_block_delta"`), new(map[string]any))
 	for _, tt := range []struct {
 		name   string
 		err    error
@@ -48,6 +50,9 @@ func TestClassifyModelRetryTransportAndStreamErrors(t *testing.T) {
 	}{
 		{"eof", io.EOF, "Connection closed early"},
 		{"incomplete", io.ErrUnexpectedEOF, "Connection closed early"},
+		{"truncated JSON frame", truncatedFrame, "Connection closed early"},
+		{"truncated JSON on bad request", WithRetryStatus(truncatedFrame, &http.Response{StatusCode: 400}), ""},
+		{"malformed JSON", json.Unmarshal([]byte(`{"type":!}`), new(map[string]any)), ""},
 		{"reset", syscall.ECONNRESET, "Connection reset"},
 		{"refused", syscall.ECONNREFUSED, "Connection refused"},
 		{"pipe", syscall.EPIPE, "Connection closed"},

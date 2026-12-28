@@ -126,7 +126,7 @@ watch(() => props.historicalAgents.length, count => {
 </template>
 
 <style scoped>
-.utility-rail { position: absolute; top: 0; right: 12px; z-index: 12; width: var(--utility-rail-width, 206px); max-height: 100%; padding: 12px 2px 12px 6px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; pointer-events: none; }
+.utility-rail { position: absolute; top: 0; right: 12px; z-index: 12; width: var(--utility-rail-width, 206px); max-height: 100%; padding: 12px 2px 12px 6px; display: flex; flex-direction: column; --rail-gap: 10px; gap: var(--rail-gap); overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; pointer-events: none; }
 .utility-rail::-webkit-scrollbar { display: none; }
 .utility-rail--resizing { transition: none !important; }
 .utility-rail-resize-handle { position: absolute; top: 12px; left: 0; bottom: 12px; width: 7px; z-index: 14; cursor: col-resize; pointer-events: auto; }

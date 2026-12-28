@@ -1428,10 +1428,13 @@ onUnmounted(() => {
             >
               <template #top>
                 <Transition name="session-find-rail">
-                  <SessionSearchBar v-if="sessionSearchVisible && store.currentSessionId" :key="store.currentSessionId" ref="sessionSearchBar"
-                    mode="rail"
-                    :session-id="store.currentSessionId" :open-match="openSessionMatch"
-                    @close="closeSessionFind()" @clear="clearSessionFind" />
+                  <div v-if="sessionSearchVisible && store.currentSessionId" :key="store.currentSessionId" class="session-find-slot">
+                    <div class="session-find-clip">
+                      <SessionSearchBar ref="sessionSearchBar" mode="rail"
+                        :session-id="store.currentSessionId" :open-match="openSessionMatch"
+                        @close="closeSessionFind()" @clear="clearSessionFind" />
+                    </div>
+                  </div>
                 </Transition>
               </template>
               <template #progress>

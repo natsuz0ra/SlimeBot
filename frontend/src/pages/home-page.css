@@ -356,27 +356,23 @@ textarea::placeholder {
 .utility-rail-enter-from,
 .utility-rail-leave-to { transform: translateX(10px); opacity: 0; }
 
+.session-find-slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  flex: none;
+}
+.session-find-clip { min-width: 0; min-height: 0; }
 .session-find-rail-enter-active,
 .session-find-rail-leave-active {
-  overflow: hidden;
-  transition:
-    opacity 160ms ease,
-    transform 200ms var(--ease-out-expo),
-    max-height 200ms var(--ease-out-expo),
-    margin-bottom 200ms var(--ease-out-expo),
-    padding-top 200ms var(--ease-out-expo),
-    padding-bottom 200ms var(--ease-out-expo);
+  overflow: clip;
+  transition: grid-template-rows 200ms ease, margin-bottom 200ms ease, opacity 160ms ease;
 }
-.session-find-rail-enter-to,
-.session-find-rail-leave-from { max-height: 72px; }
 .session-find-rail-enter-from,
 .session-find-rail-leave-to {
+  grid-template-rows: 0fr;
+  margin-bottom: calc(-1 * var(--rail-gap));
   opacity: 0;
-  transform: translateY(-6px);
-  max-height: 0;
-  margin-bottom: -10px;
-  padding-top: 0;
-  padding-bottom: 0;
 }
 
 .session-find-float-enter-active,

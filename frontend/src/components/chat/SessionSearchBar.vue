@@ -222,7 +222,9 @@ function handleKey(event: KeyboardEvent) {
 }
 
 .session-find-count {
-  flex-shrink: 0;
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding-inline: 3px;
   color: var(--text-muted);
   font-family: var(--font-mono);

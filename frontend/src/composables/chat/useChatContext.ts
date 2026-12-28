@@ -19,6 +19,7 @@ export interface ChatMessageContext {
   settleToolExpansion?: () => void
   openWorkspaceDiff?: (path: string) => void
   openWorkspaceFile?: (path: string, lineStart?: number, lineEnd?: number) => void
+  findWorkspaceDirectories?: (paths: string[], signal: AbortSignal) => Promise<Set<string>>
   openAgentDetails?: (id?: string, tool?: ToolCallLocation) => void
   sendToTerminal?: (code: string, language: string) => void
   waiting: ComputedRef<boolean>

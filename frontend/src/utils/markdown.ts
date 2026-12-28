@@ -139,7 +139,7 @@ const md = new MarkdownIt({
 })
 md.use(mathSyntax)
 const defaultValidateLink = md.validateLink
-md.validateLink = url => defaultValidateLink(url) || (/^file:\/\//i.test(url) && !!parseLocalFileLink(url))
+md.validateLink = url => defaultValidateLink(url) || (/^file:\/\//i.test(url) && !!parseLocalFileLink(url, true))
 
 const imagePreviewMarkdown = new MarkdownIt({ html: false }).use(mathSyntax)
 imagePreviewMarkdown.validateLink = md.validateLink
@@ -214,7 +214,7 @@ interface MarkdownRenderEnv {
   terminalLabel?: string
   sessionId?: string
   streaming?: boolean
-  fileReferences?: 'clickable' | 'static'
+  fileReferences?: 'clickable' | 'static' | 'plan'
 }
 
 interface MathRenderEnv extends MarkdownRenderEnv {
@@ -240,6 +240,7 @@ md.inline.ruler.before('escape', 'message_file_reference', (state, silent) => {
     ? candidate.replace(/_+$/, '') : candidate
   const reference = splitMessageFileReferences(raw)[0]
   if (reference?.kind !== 'reference') return false
+  if (env.fileReferences === 'plan' && !/[\\/]/.test(reference.path)) return false
   if (!silent) state.push('message_file_reference', '', 0).meta = reference
   state.pos += raw.length
   return true
@@ -248,6 +249,10 @@ md.inline.ruler.before('escape', 'message_file_reference', (state, silent) => {
 md.renderer.rules.message_file_reference = (tokens, index, _options, env: MarkdownRenderEnv) => {
   const { path, name } = tokens[index]!.meta as { path: string; name: string }
   const tooltip = path === name ? name : name + '\n' + path
+  if (env.fileReferences === 'plan') {
+    return '<a href="#" class="markdown-file-link" data-local-file-path="' + escapeHtml(path)
+      + '" data-sb-tooltip="' + escapeHtml(tooltip) + '">' + escapeHtml(name) + '</a>'
+  }
   const clickable = env.fileReferences === 'clickable'
   const tag = clickable ? 'button' : 'span'
   const action = clickable ? ' type="button" data-message-file-path="' + escapeHtml(path) + '"' : ''
@@ -264,7 +269,8 @@ const defaultLinkOpenRule =
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const linkToken = tokens[idx]
   if (linkToken) {
-    const localFile = parseLocalFileLink(linkToken.attrGet('href') ?? '')
+    const href = linkToken.attrGet('href') ?? ''
+    const localFile = parseLocalFileLink(href, env.fileReferences === 'plan' || /^file:\/\//i.test(href))
     if (localFile) {
       const { path, lineStart, lineEnd } = localFile
       linkToken.attrSet('href', '#')

@@ -870,6 +870,34 @@ provideChatContext({
   },
   sendToTerminal,
   openWorkspaceFile,
+  async findWorkspaceDirectories(paths, signal) {
+    const directory = workspaceDirectory.value
+    const id = store.currentSessionId
+    const result = new Set<string>()
+    if (!directory || !id || !access.canRefresh(directory)) return result
+    const windows = platform === 'win32'
+    const key = (path: string) => windows ? path.toLowerCase() : path
+    const targets = new Map<string, string>()
+    const parents = new Set<string>()
+    for (const path of paths) {
+      const relative = resolveWorkspacePath(directory, path, windows)
+      if (!relative) continue
+      targets.set(path, key(relative))
+      parents.add(relative.substring(0, relative.lastIndexOf('/')))
+    }
+    const directories = new Set<string>()
+    for (const parent of parents) {
+      if (signal.aborted) break
+      const entries = await workspaceAPI.tree(id, parent, true, signal, directory).catch(() => [])
+      for (const entry of entries) {
+        if (entry.isDirectory) directories.add(key(entry.path))
+      }
+    }
+    for (const [path, relative] of targets) {
+      if (directories.has(relative)) result.add(path)
+    }
+    return result
+  },
   openWorkspaceDiff: path => openInspector('diff', path),
   openAgentDetails: (id, tool) => {
     if (shouldToggleCloseAgentInspector(

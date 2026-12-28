@@ -440,9 +440,23 @@ button.message-file-token:focus-visible {
   color: var(--text-secondary);
 }
 
+.plan-block-body a.markdown-file-link::before {
+  content: '';
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: 3px;
+  vertical-align: -0.15em;
+}
+
+.plan-block-body a.markdown-file-link::before,
 .message-file-token-icon--markdown {
   background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z M14 2v6h6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.plan-block-body a.markdown-file-link:is(.is-directory, [data-local-file-path$="/"], [data-local-file-path$="\\"])::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' d='M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'/%3E%3C/svg%3E");
 }
 
 .message-file-token-link {

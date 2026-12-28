@@ -16,7 +16,7 @@ export function decodeFileUrlToPath(rawUrl: string): string | undefined {
   }
 }
 
-export function parseLocalFileLink(href: string): LocalFileTarget | undefined {
+export function parseLocalFileLink(href: string, allowDirectory = false): LocalFileTarget | undefined {
   const target = href.trim()
   if (!target || /^(?:#|\/\/|(?:https?|mailto|tel|javascript|vbscript|data):)/i.test(target)) return
 
@@ -38,8 +38,10 @@ export function parseLocalFileLink(href: string): LocalFileTarget | undefined {
   }
   if (!path || /[\x00-\x1f\x7f]/.test(path)) return
   path = path.replace(/\\/g, '/')
-  const pathWithoutDrive = path.replace(/^[a-z]:\//i, '/')
-  if (pathWithoutDrive.includes(':') || (!fileUrl && path.startsWith('//')) || /(?:^|\/)\.{0,2}$/.test(path)) return
+  const checkedPath = allowDirectory && !lines ? path.replace(/\/+$/, '') : path
+  const pathWithoutDrive = checkedPath.replace(/^[a-z]:\//i, '/')
+  if (!pathWithoutDrive) return
+  if (pathWithoutDrive.includes(':') || (!fileUrl && path.startsWith('//')) || /(?:^|\/)\.{0,2}$/.test(checkedPath)) return
 
   if (!lines) return { path }
   const lineStart = Number(lines[1])

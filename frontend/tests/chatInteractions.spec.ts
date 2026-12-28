@@ -16,6 +16,7 @@ import ChatComposer from '../src/components/chat/ChatComposer.vue'
 import ChatCollapse from '../src/components/chat/ChatCollapse.vue'
 import ContextUsagePopover from '../src/components/chat/ContextUsagePopover.vue'
 import SessionSearchBar from '../src/components/chat/SessionSearchBar.vue'
+import PlanBlock from '../src/components/chat/PlanBlock.vue'
 import { findMessageSearchRanges } from '../src/utils/sessionSearchHighlight'
 import ChatMessageList from '../src/components/chat/ChatMessageList.vue'
 import MessageSelectionPopover from '../src/components/chat/MessageSelectionPopover.vue'
@@ -65,6 +66,26 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.clearAllMocks()
   vi.useRealTimers()
+})
+
+it('distinguishes plan directories from extensionless files, line links and web links', async () => {
+  const findWorkspaceDirectories = vi.fn(async () => new Set(['.github', 'src/lib']))
+  const openWorkspaceFile = vi.fn()
+  const root = mount({
+    setup() {
+      provideChatContext({ findWorkspaceDirectories, openWorkspaceFile } as unknown as ChatMessageContext)
+      return () => h(PlanBlock, {
+        content: '[config](.github) [build](Makefile) [docs](docs/) [line](src/a.ts#L3) [web](https://example.com/) @src/lib',
+      })
+    },
+  })
+  await nextTick()
+  expect(findWorkspaceDirectories).toHaveBeenCalledWith(['.github', 'Makefile', 'src/lib'], expect.any(AbortSignal))
+  const links = [...root.querySelectorAll<HTMLAnchorElement>('a.markdown-file-link')]
+  expect(links.filter(link => link.classList.contains('is-directory')).map(link => link.textContent)).toEqual(['config', 'lib'])
+  expect(links[2]?.dataset.localFilePath).toBe('docs/')
+  links[3]?.click()
+  expect(openWorkspaceFile).toHaveBeenCalledWith('src/a.ts', 3, undefined)
 })
 
 it('animates repeated returns to the bottom despite late scrollend and media loads', async () => {

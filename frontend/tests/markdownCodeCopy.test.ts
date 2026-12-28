@@ -91,7 +91,7 @@ test('renderMarkdown does not add copy controls for inline code', () => {
 test('PlanBlock enables copy controls for fenced code blocks', () => {
   const source = readFileSync(resolve(projectRoot, 'src/components/chat/PlanBlock.vue'), 'utf8')
 
-  assert.match(source, /renderMarkdown\(content,\s*\{\s*codeCopyButton:\s*true\b/)
+  assert.match(source, /renderMarkdown\(props.content,\s*\{\s*codeCopyButton:\s*true\b/)
   assert.match(source, /@click="handleMarkdownClick"/)
 })
 

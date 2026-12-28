@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, inject, ref, watchPostEffect } from 'vue'
+import { CHAT_CONTEXT_KEY } from '@/composables/chat/useChatContext'
 import { useI18n } from 'vue-i18n'
 import { renderMarkdown } from '@/utils/markdown'
 import { useMarkdownCodeCopy } from '@/composables/chat/useMarkdownCodeCopy'
@@ -18,6 +19,11 @@ const { t } = useI18n()
 const { handleMarkdownClick, handleMarkdownLoad, handleMarkdownError, sendToTerminal } = useMarkdownCodeCopy()
 const hasBody = computed(() => props.content.trim().length > 0)
 const expanded = ref(false)
+const body = ref<HTMLElement>()
+const chat = inject(CHAT_CONTEXT_KEY, undefined)
+const html = computed(() => renderMarkdown(props.content, {
+  codeCopyButton: true, fileReferences: 'plan', terminalLabel: sendToTerminal ? t('terminalStage') : undefined,
+}))
 
 const showBody = computed(() => {
   if (!props.generating) return hasBody.value
@@ -25,6 +31,19 @@ const showBody = computed(() => {
 })
 
 const headerClickable = computed(() => props.generating && hasBody.value)
+
+watchPostEffect(onCleanup => {
+  if (!body.value || props.generating || !html.value || !chat?.findWorkspaceDirectories) return
+  const links = Array.from(body.value.querySelectorAll<HTMLAnchorElement>('a[data-local-file-path]:not([data-line-start])'))
+    .filter(link => !/[\\/]$/.test(link.dataset.localFilePath!))
+  if (!links.length) return
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  void chat.findWorkspaceDirectories(links.map(link => link.dataset.localFilePath!), request.signal).then(directories => {
+    if (request.signal.aborted) return
+    for (const link of links) link.classList.toggle('is-directory', directories.has(link.dataset.localFilePath!))
+  })
+})
 
 function toggleExpand() {
   if (headerClickable.value) expanded.value = !expanded.value
@@ -66,8 +85,9 @@ function toggleExpand() {
     <Transition name="plan-expand">
       <div
         v-if="showBody"
+        ref="body"
         class="plan-block-body bubble-markdown"
-        v-html="renderMarkdown(content, { codeCopyButton: true, terminalLabel: sendToTerminal ? t('terminalStage') : undefined })"
+        v-html="html"
         @click="handleMarkdownClick"
         @load.capture="handleMarkdownLoad"
         @error.capture="handleMarkdownError"

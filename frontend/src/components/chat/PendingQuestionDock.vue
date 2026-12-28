@@ -255,16 +255,17 @@ function handleCancel() {
           <button
             v-if="hasMultiple && currentIndex > 0"
             type="button"
-            class="approval-btn approval-btn--reject"
+            class="approval-btn qa-nav-btn"
             @click="goToQuestion(currentIndex - 1)"
           >
-            {{ t('qaPrevQuestion') }}
+            <ChevronLeft :size="13" aria-hidden="true" />
+            <span>{{ t('qaPrevQuestion') }}</span>
           </button>
           <button
             v-if="!isLastQuestion"
             type="button"
             class="approval-btn"
-            :class="allAnswered ? 'approval-btn--reject' : 'approval-btn--approve'"
+            :class="allAnswered ? 'qa-nav-btn' : 'approval-btn--approve'"
             :disabled="!currentAnswered"
             @click="goNext"
           >
@@ -278,7 +279,7 @@ function handleCancel() {
             :disabled="!allAnswered"
             @click="goToConfirm"
           >
-            {{ allAnswered ? t('qaSubmit') : t('qaNext') }}
+            <span>{{ allAnswered ? t('qaSubmit') : t('qaNext') }}</span>
           </button>
         </template>
         <button
@@ -287,7 +288,7 @@ function handleCancel() {
           class="approval-btn approval-btn--approve"
           @click="handleSubmit"
         >
-          {{ t('qaSubmit') }}
+          <span>{{ t('qaSubmit') }}</span>
         </button>
       </div>
     </div>
@@ -605,6 +606,26 @@ function handleCancel() {
 
 .approval-btn {
   gap: 3px;
+  min-height: 28px;
+  padding: 0 11px;
+  line-height: 1;
+}
+
+.approval-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.qa-nav-btn {
+  background: var(--input-bg);
+  border: 1px solid var(--border-default, var(--border-subtle));
+  color: var(--text-secondary);
+}
+
+.qa-nav-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--border-strong, var(--border-default));
+  background: var(--bg-hover);
 }
 
 .approval-btn:disabled {

@@ -361,7 +361,8 @@
 .bubble-markdown h2 { font-size: 1.12em; }
 .bubble-markdown h3 { font-size: 1em; }
 .bubble-markdown table {
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   margin: 10px 0;
   display: block;
   width: max-content;
@@ -382,9 +383,20 @@
   border-radius: 4px;
 }
 .bubble-markdown th, .bubble-markdown td {
-  border: 1px solid var(--border-default);
+  border-right: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-default);
   padding: 6px 10px;
   text-align: left;
+}
+.bubble-markdown th:first-child,
+.bubble-markdown td:first-child {
+  border-left: 1px solid var(--border-default);
+}
+.bubble-markdown thead tr:first-child > th,
+.bubble-markdown thead tr:first-child > td,
+.bubble-markdown tbody:first-child tr:first-child > th,
+.bubble-markdown tbody:first-child tr:first-child > td {
+  border-top: 1px solid var(--border-default);
 }
 .bubble-markdown th {
   background: var(--bg-subtle);

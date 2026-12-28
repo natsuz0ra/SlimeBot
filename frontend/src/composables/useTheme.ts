@@ -3,6 +3,7 @@ import { nextTick, ref } from 'vue'
 const STORAGE_KEY = 'slimebot:theme'
 const THEME_SWITCHING_CLASS = 'theme-switching'
 const THEME_CIRCLE_TRANSITION_CLASS = 'theme-circle-transition'
+const THEME_CIRCLE_CAPTURING_CLASS = 'theme-circle-capturing'
 const THEME_TRANSITION_DURATION_MS = 220
 const THEME_CIRCLE_TRANSITION_DURATION_MS = 460
 const THEME_CIRCLE_TRANSITION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
@@ -126,11 +127,11 @@ function setThemeSwitchingClass(active: boolean) {
 
 function setThemeCircleClass(active: boolean) {
   if (active) {
-    document.documentElement.classList.add(THEME_CIRCLE_TRANSITION_CLASS)
+    document.documentElement.classList.add(THEME_CIRCLE_TRANSITION_CLASS, THEME_CIRCLE_CAPTURING_CLASS)
     isThemeTransitioning.value = true
     return
   }
-  document.documentElement.classList.remove(THEME_CIRCLE_TRANSITION_CLASS)
+  document.documentElement.classList.remove(THEME_CIRCLE_TRANSITION_CLASS, THEME_CIRCLE_CAPTURING_CLASS)
   if (!document.documentElement.classList.contains(THEME_SWITCHING_CLASS)) {
     isThemeTransitioning.value = false
   }
@@ -175,10 +176,14 @@ function applyResolvedTheme(
     return
   }
 
-  const commitTheme = () => {
+  const syncDesktopTitleBar = () => {
+    void window.slimebotDesktop?.setTitleBarTheme(theme).catch(() => {})
+  }
+
+  const commitTheme = (syncTitleBar = true) => {
     isDark.value = nextIsDark
     applyTheme(theme)
-    void window.slimebotDesktop?.setTitleBarTheme(theme).catch(() => {})
+    if (syncTitleBar) syncDesktopTitleBar()
   }
 
   if (!options?.animate || prefersReducedMotion()) {
@@ -206,7 +211,7 @@ function applyResolvedTheme(
     let transition: ViewTransition
     try {
       transition = startViewTransition(async () => {
-        commitTheme()
+        commitTheme(false)
         await nextTick()
       })
     } catch {
@@ -222,6 +227,7 @@ function applyResolvedTheme(
     void transition.ready
       .then(() => {
         if (seq !== transitionSeq) return
+        document.documentElement.classList.remove(THEME_CIRCLE_CAPTURING_CLASS)
         document.documentElement.animate(
           {
             clipPath: [
@@ -243,6 +249,7 @@ function applyResolvedTheme(
       if (seq !== transitionSeq) return
       activeViewTransition = null
       setThemeCircleClass(false)
+      syncDesktopTitleBar()
     })
     return
   }

@@ -110,9 +110,9 @@ html.theme-switching *::after {
   transition-timing-function: var(--theme-transition-easing);
 }
 
-html.theme-circle-transition *,
-html.theme-circle-transition *::before,
-html.theme-circle-transition *::after {
+html.theme-circle-capturing *,
+html.theme-circle-capturing *::before,
+html.theme-circle-capturing *::after {
   transition: none !important;
 }
 
@@ -128,6 +128,7 @@ html.theme-circle-transition::view-transition-old(root) {
 
 html.theme-circle-transition::view-transition-new(root) {
   z-index: 2;
+  will-change: clip-path;
 }
 
 @media (prefers-reduced-motion: reduce) {

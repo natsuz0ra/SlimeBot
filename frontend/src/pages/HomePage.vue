@@ -5,7 +5,6 @@ import { isAxiosError } from 'axios'
 import { apiClient } from '@/api/client'
 import { Archive, ArchiveRestore, CalendarClock, Download, GitFork, List, PanelBottom, PanelLeftOpen, PanelRight, Paperclip, Pencil, Pin, PinOff, Trash2, TriangleAlert, X } from 'lucide-vue-next'
 
-import QuestionAnswerDrawer from '@/components/chat/QuestionAnswerDrawer.vue'
 import SecretRequestDrawer from '@/components/chat/SecretRequestDrawer.vue'
 import TodoPanel from '@/components/chat/TodoPanel.vue'
 import ChatComposer from '@/components/chat/ChatComposer.vue'
@@ -246,7 +245,10 @@ const gitFailed = ref(false)
 const gitAccessDenied = ref(false)
 const workspaceDirectory = computed(() => store.currentWorkingDirectory.trim())
 const previewDirectory = computed(() => workspaceDirectory.value || requestedFile.value?.directory || '')
-const layout = computed(() => inspectionState(railVisible.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen))
+const terminalMaximized = computed(() => terminal.isOpen && terminal.isMaximized)
+const layout = computed(() => inspectionState(
+  railVisible.value && !terminalMaximized.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen,
+))
 const platform = window.slimebotDesktop?.platform
 const access = workspaceAccess(platform)
 const editorAvailable = ref(false)
@@ -342,6 +344,12 @@ function toggleLeftSidebar() {
 }
 
 function toggleUtilityRail() {
+  if (terminalMaximized.value) {
+    terminal.isMaximized = false
+    railVisible.value = true
+    if (inspectorTab.value) void closeInspector()
+    return
+  }
   if (inspectorTab.value) void closeInspector()
   else railVisible.value = !railVisible.value
 }
@@ -913,7 +921,6 @@ const hasModalOpen = computed(() => Boolean(
   || checkpointSessionId.value
   || exportSession.value
   || privacyMappingTarget.value
-  || store.pendingQuestions
   || props.desktopCloseDialogVisible
   || imageLightboxState.visible,
 ))
@@ -1156,7 +1163,7 @@ onUnmounted(() => {
         >
           <div class="desktop-chat-column">
         <div
-          v-show="!(terminal.isOpen && terminal.isMaximized)"
+          v-show="!terminalMaximized"
           class="chat-content-shell relative"
           :style="{ '--chat-composer-height': `${composerFooterHeight}px` }"
           :class="[
@@ -1499,13 +1506,6 @@ onUnmounted(() => {
       </div>
     </Transition>
 
-    <QuestionAnswerDrawer
-      :visible="!!store.pendingQuestions"
-      :questions="store.pendingQuestions?.questions ?? []"
-      :tool-call-id="store.pendingQuestions?.toolCallId ?? ''"
-      @submit="store.submitQuestionAnswers"
-      @cancel="store.cancelQuestionAnswers"
-    />
     <SecretRequestDrawer
       v-if="store.pendingSecret"
       :key="`${store.currentSessionId}:${store.pendingSecret.toolCallId}`"

@@ -96,12 +96,16 @@ function flushStagedCommand() {
 defineExpose({ stage })
 
 watch(() => [store.isOpen, store.activeTabId, store.enabled] as const, ([open, id, enabled]) => {
+  if (!open) {
+    pending.value = undefined
+    return
+  }
   dispose()
   selection.value = selectedOutput.value = false
   reconnecting.value = false
   error.value = ''
-  if (pending.value && (!open || pending.value.id !== id)) pending.value = undefined
-  if (!open || !id || !enabled || !canvas.value) return
+  if (pending.value && pending.value.id !== id) pending.value = undefined
+  if (!id || !enabled || !canvas.value) return
   const terminal = new Terminal({
     theme: theme.value,
     fontFamily: getComputedStyle(canvas.value).getPropertyValue('--font-mono').trim(),
@@ -228,13 +232,10 @@ function drag(event: PointerEvent) {
 </script>
 
 <template>
-  <section
-    v-show="store.isOpen"
-    class="terminal-drawer"
-    :class="{ maximized: store.isMaximized }"
-    :style="{ '--terminal-height': `${store.heightPx}px`, '--terminal-bg': theme.background }"
-    :aria-label="t('terminalTitle')"
-  >
+  <Transition name="terminal-slide" @after-leave="dispose">
+    <div v-show="store.isOpen" class="terminal-slot" :class="{ maximized: store.isMaximized }"
+      :inert="!store.isOpen" :style="{ '--terminal-height': `${store.heightPx}px`, '--terminal-bg': theme.background }">
+  <section class="terminal-drawer" :aria-label="t('terminalTitle')">
     <div
       v-if="!store.isMaximized" class="terminal-handle" role="separator" tabindex="0"
       :aria-label="t('terminalResize')" aria-orientation="horizontal"
@@ -286,11 +287,24 @@ function drag(event: PointerEvent) {
       <button v-if="store.activeTab?.status === 'exited'" type="button" class="terminal-icon" :disabled="store.busy" @click="newTab(true)">{{ t('terminalRestart') }}</button>
     </div>
   </section>
+    </div>
+  </Transition>
 </template>
 
 <style scoped>
-.terminal-drawer { position: relative; display: flex; flex: 0 0 min(var(--terminal-height), 75dvh); min-height: 0; flex-direction: column; border-top: 1px solid var(--border-default); background: var(--bg-base); }
-.terminal-drawer.maximized { flex: 1; }
+.terminal-slot { flex: 0 0 min(var(--terminal-height), 75dvh); min-height: 0; }
+.terminal-slot.maximized { position: absolute; inset: 0; z-index: 13; }
+.terminal-drawer { position: relative; display: flex; height: min(var(--terminal-height), 75dvh); min-height: 0; flex-direction: column; border-top: 1px solid var(--border-default); background: var(--bg-base); }
+.maximized .terminal-drawer { height: 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  /* Clip a full-size terminal so xterm does not resize the PTY on every frame. */
+  .terminal-slide-enter-active, .terminal-slide-leave-active {
+    overflow: clip;
+    transition: flex-basis 220ms var(--ease-out-expo), opacity 180ms ease, transform 220ms var(--ease-out-expo);
+  }
+  .terminal-slide-enter-from, .terminal-slide-leave-to { flex-basis: 0; opacity: 0; }
+  .maximized.terminal-slide-enter-from, .maximized.terminal-slide-leave-to { transform: translateY(24px); }
+}
 .terminal-handle { position: absolute; z-index: 2; top: -3px; width: 100%; height: 5px; cursor: row-resize; touch-action: none; }
 .terminal-handle:hover, .terminal-handle:focus-visible { border-bottom: 2px solid var(--sb-brand); }
 .terminal-bar, .terminal-tools, .terminal-tabs, .terminal-tab, .terminal-tab > button:first-child, .terminal-extra-menu { display: flex; align-items: center; gap: 4px; min-width: 0; }

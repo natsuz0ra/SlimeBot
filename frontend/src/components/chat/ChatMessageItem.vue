@@ -471,15 +471,23 @@ function onEditMessage() {
 }
 
 .user-message-steering-status {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 4px;
   margin-top: 4px;
   padding-inline: 4px;
   color: var(--text-secondary);
   font-size: 11px;
-  line-height: 16px;
+  line-height: 1;
   user-select: none;
+}
+
+.user-message-steering-status svg {
+  display: block;
+}
+
+.user-message-steering-status span {
+  padding-top: 1px;
 }
 
 .user-message-actions {

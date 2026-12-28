@@ -5,8 +5,8 @@ const THEME_SWITCHING_CLASS = 'theme-switching'
 const THEME_CIRCLE_TRANSITION_CLASS = 'theme-circle-transition'
 const THEME_CIRCLE_CAPTURING_CLASS = 'theme-circle-capturing'
 const THEME_TRANSITION_DURATION_MS = 220
-const THEME_CIRCLE_TRANSITION_DURATION_MS = 460
-const THEME_CIRCLE_TRANSITION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
+const THEME_CIRCLE_TRANSITION_DURATION_MS = 400
+const THEME_CIRCLE_TRANSITION_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 type ResolvedTheme = 'dark' | 'light'
@@ -213,6 +213,9 @@ function applyResolvedTheme(
       transition = startViewTransition(async () => {
         commitTheme(false)
         await nextTick()
+        // Flush styles while transitions are disabled so removing the capture class never triggers a mid- or end-animation recalc.
+        void document.documentElement.offsetHeight
+        document.documentElement.classList.remove(THEME_CIRCLE_CAPTURING_CLASS)
       })
     } catch {
       setThemeCircleClass(false)
@@ -227,7 +230,6 @@ function applyResolvedTheme(
     void transition.ready
       .then(() => {
         if (seq !== transitionSeq) return
-        document.documentElement.classList.remove(THEME_CIRCLE_CAPTURING_CLASS)
         document.documentElement.animate(
           {
             clipPath: [

@@ -203,8 +203,19 @@ const {
   maxWidth: () => (typeof window === 'undefined' ? 360 : Math.min(360, Math.round(window.innerWidth * 0.35))),
   edge: 'left',
 })
-const inspectorTab = ref<InspectorTab | null>(readLayoutInspectorTab())
-const preferredInspectorWide = ref(inspectorTab.value !== null && readLayoutBoolean(INSPECTOR_WIDE_STORAGE_KEY, false))
+const hasChatSession = computed(() => Boolean(store.currentSessionId))
+const sessionInspectorTab = ref<InspectorTab | null>(readLayoutInspectorTab())
+// A draft starts clear, but an explicit file preview or /workspace can still open it.
+const draftInspectorTab = ref<InspectorTab | null>(null)
+watch(hasChatSession, () => { draftInspectorTab.value = null })
+const inspectorTab = computed({
+  get: () => hasChatSession.value ? sessionInspectorTab.value : draftInspectorTab.value,
+  set: (tab: InspectorTab | null) => {
+    if (hasChatSession.value) sessionInspectorTab.value = tab
+    else draftInspectorTab.value = tab
+  },
+})
+const preferredInspectorWide = ref(sessionInspectorTab.value !== null && readLayoutBoolean(INSPECTOR_WIDE_STORAGE_KEY, false))
 const browserWide = ref<boolean>()
 const inspectorWide = computed({
   get: () => browserWide.value ?? preferredInspectorWide.value,
@@ -225,7 +236,7 @@ onMounted(() => {
 })
 onUnmounted(() => unsubscribeBrowserReveal?.())
 watch(railVisible, (value) => writeLayoutItem(RAIL_VISIBLE_STORAGE_KEY, String(value)))
-watch(inspectorTab, (value) => writeLayoutItem(INSPECTOR_TAB_STORAGE_KEY, value === 'diff' || value === 'agents' || value === 'files' ? value : null))
+watch(sessionInspectorTab, (value) => writeLayoutItem(INSPECTOR_TAB_STORAGE_KEY, value === 'diff' || value === 'agents' || value === 'files' ? value : null))
 watch([browserSessionId, inspectorTab], () => { browserWide.value = undefined }, { flush: 'sync' })
 watch(preferredInspectorWide, (value) => writeLayoutItem(INSPECTOR_WIDE_STORAGE_KEY, String(value)))
 const inspectorButton = ref<HTMLButtonElement>()
@@ -247,7 +258,7 @@ const workspaceDirectory = computed(() => store.currentWorkingDirectory.trim())
 const previewDirectory = computed(() => workspaceDirectory.value || requestedFile.value?.directory || '')
 const terminalMaximized = computed(() => terminal.isOpen && terminal.isMaximized)
 const layout = computed(() => inspectionState(
-  railVisible.value && !terminalMaximized.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen,
+  hasChatSession.value && railVisible.value && !terminalMaximized.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen,
 ))
 const platform = window.slimebotDesktop?.platform
 const access = workspaceAccess(platform)
@@ -329,13 +340,13 @@ async function closeInspector() {
   focusedAgent.value = undefined
   selectedTool.value = undefined
   inspectorWide.value = false
-  railVisible.value = true
+  if (hasChatSession.value) railVisible.value = true
   await nextTick()
   inspectorButton.value?.focus()
 }
 
 function toggleLeftSidebar() {
-  if (inspectorWide.value) {
+  if (inspectorTab.value && inspectorWide.value) {
     inspectorWide.value = false
     ui.drawerOpen = true
   } else {
@@ -1169,14 +1180,14 @@ onUnmounted(() => {
           @reset-acp-session="resetACPSession"
         >
           <template #right>
-            <button type="button" class="desktop-icon" :aria-pressed="layout.rail" :aria-label="t('desktopUtilityRail')"
+            <button v-if="hasChatSession" type="button" class="desktop-icon" :aria-pressed="layout.rail" :aria-label="t('desktopUtilityRail')"
               v-tooltip="t('desktopUtilityRail')" @click="toggleUtilityRail"><List :size="16" aria-hidden="true" /></button>
             <button type="button" class="desktop-icon" :aria-pressed="terminal.isOpen" v-tooltip="terminalTooltip"
               :aria-label="t('terminalTitle')" @click="toggleTerminal">
               <PanelBottom :size="16" aria-hidden="true" />
               <span v-if="terminal.hasRunning && !terminal.isOpen" class="terminal-header-dot" />
             </button>
-            <button ref="inspectorButton" type="button" class="desktop-icon" :aria-pressed="Boolean(inspectorTab)"
+            <button v-if="hasChatSession" ref="inspectorButton" type="button" class="desktop-icon" :aria-pressed="Boolean(inspectorTab)"
               :aria-label="t('desktopOpenInspector')" v-tooltip="t('desktopOpenInspector')"
               @click="inspectorTab ? closeInspector() : openInspector('launcher')"><PanelRight :size="16" aria-hidden="true" /></button>
           </template>

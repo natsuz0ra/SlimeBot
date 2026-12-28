@@ -9,7 +9,7 @@ export function getBatchApprovalToolCallIds(items: ToolCallItem[]) {
 }
 
 export function isNewManualApproval(previous: ToolCallItem | undefined, next: ToolCallItem | undefined) {
-  return Boolean(next && isBatchApprovableTool(next) &&
+  return Boolean(next && (isBatchApprovableTool(next) || (next.status === 'pending' && next.toolName === 'ask_questions')) &&
     (!previous || previous.status === 'reviewing' || previous.status === 'executing'))
 }
 

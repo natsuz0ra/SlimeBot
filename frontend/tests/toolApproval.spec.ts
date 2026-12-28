@@ -5,6 +5,7 @@ import ToolCallCard from '../src/components/chat/ToolCallCard.vue'
 import ToolCallInline from '../src/components/chat/ToolCallInline.vue'
 import ReplyToolSegment from '../src/components/chat/ReplyToolSegment.vue'
 import { provideChatContext, type ChatMessageContext } from '../src/composables/chat/useChatContext'
+import { isBatchApprovableTool, isNewManualApproval } from '../src/utils/toolApprovals'
 import { i18n } from '../src/i18n'
 
 for (const [name, component] of [['card', ToolCallCard], ['inline', ToolCallInline]] as const) {
@@ -271,4 +272,18 @@ it('auto-advances on option select or custom Enter and shows submit on every ste
     root.remove()
     app.unmount()
   }
+})
+
+it('triggers manual approval notification for pending ask_questions without including it in batch approvals', () => {
+  const qaTool: ToolCallItem = {
+    toolCallId: 'qa-notify',
+    toolName: 'ask_questions',
+    command: 'ask',
+    status: 'pending',
+    requiresApproval: true,
+    params: { questions: JSON.stringify([{ id: 'q1', question: 'Ready?', options: ['Yes'] }]) },
+  }
+  expect(isBatchApprovableTool(qaTool)).toBe(false)
+  expect(isNewManualApproval(undefined, qaTool)).toBe(true)
+  expect(isNewManualApproval(qaTool, qaTool)).toBe(false)
 })

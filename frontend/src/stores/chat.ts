@@ -48,12 +48,18 @@ export const useChatStore = defineStore('chat', () => {
     if (path) window.localStorage.setItem('slimebot:last-working-directory', path)
     else window.localStorage.removeItem('slimebot:last-working-directory')
   }
-  function notifyDesktop(sessionId: string, kind: DesktopFocusSession['kind'], body: string) {
+  function notifyDesktop(
+    sessionId: string,
+    kind: DesktopFocusSession['kind'],
+    body: string,
+    titleKey?: 'notifyToolApproval' | 'notifyAskQuestions' | 'notifyReplyDone',
+  ) {
     const desktop = typeof window !== 'undefined' ? window.slimebotDesktop : undefined
     if (!desktop?.notify) return
     const name = sessionMetadata.get(sessionId)?.name || sessions.value.find(session => session.id === sessionId)?.name
       || i18n.global.t('newSession')
-    const title = i18n.global.t(kind === 'approval' ? 'notifyToolApproval' : 'notifyReplyDone', { name })
+    const key = titleKey ?? (kind === 'approval' ? 'notifyToolApproval' : 'notifyReplyDone')
+    const title = i18n.global.t(key, { name })
     const summary = [...body.replace(/\s+/g, ' ').trim()]
     void desktop.notify({ title, body: summary.length > 80 ? summary.slice(0, 80).join('') + '…' : summary.join(''), sessionId, kind }).catch(() => {})
   }
@@ -70,6 +76,12 @@ export const useChatStore = defineStore('chat', () => {
       onSessionsChanged: loadSessions,
       onManualApproval: (sessionId, tool) => {
         if (!tool.teamRunId && isSessionVisible(sessionId)) liveManualApproval.value = { sessionId, toolCallId: tool.toolCallId }
+        if (tool.toolName === 'ask_questions') {
+          const questions = parseAskQuestionsQuestions(tool.params?.questions)
+          const firstQuestion = questions?.[0]?.question || i18n.global.t('qaStepQuestions')
+          notifyDesktop(sessionId, 'approval', firstQuestion, 'notifyAskQuestions')
+          return
+        }
         const label = getToolCallLabel(tool.toolName, key => i18n.global.t(key))
         const summary = buildToolCallSummary(tool)
         notifyDesktop(sessionId, 'approval', [label, summary || tool.command].filter(Boolean).join(' · '))

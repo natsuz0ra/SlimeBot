@@ -95,7 +95,7 @@ test('model retry events affect only their own active session', async t => {
   assert.equal(store.modelRetry, null)
 })
 
-test('live manual approvals notify once after reduction and ignore replay or background sessions', async t => {
+test('live questions and manual approvals notify once after reduction and ignore replay or background sessions', async t => {
   const store = useChatStore()
   t.after(() => store.disconnectSocket())
   t.mock.method(sessionAPI, 'historyNav', async () => [])
@@ -104,7 +104,11 @@ test('live manual approvals notify once after reduction and ignore replay or bac
   const notifications: string[] = []
   const stop = watch(() => store.liveManualApproval, value => {
     if (value) {
-      assert.ok(store.pendingApprovalToolCallIds.includes(value.toolCallId))
+      if (value.toolCallId === 'question') {
+        assert.equal(store.pendingQuestions?.toolCallId, value.toolCallId)
+      } else {
+        assert.ok(store.pendingApprovalToolCallIds.includes(value.toolCallId))
+      }
       notifications.push(value.toolCallId)
     }
   }, { flush: 'sync' })
@@ -114,7 +118,12 @@ test('live manual approvals notify once after reduction and ignore replay or bac
   socket.emit('start', 'a')
   socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'replayed', startedAt: '2026-04-29T01:02:03Z' })
   socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'secret', toolName: 'request_secret', startedAt: live })
-  socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'question', toolName: 'ask_questions', startedAt: live })
+  const question = {
+    ...manual, toolCallId: 'question', toolName: 'ask_questions', startedAt: live,
+    params: { questions: JSON.stringify([{ id: 'q', question: 'Continue?', options: ['yes'] }]) },
+  }
+  socket.emit('tool_call_start', 'a', question)
+  socket.emit('tool_call_start', 'a', question)
   socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'team', teamRunId: 'team-run', startedAt: live })
   socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'manual', startedAt: live })
   socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'manual', startedAt: live })
@@ -122,11 +131,11 @@ test('live manual approvals notify once after reduction and ignore replay or bac
   socket.emit('tool_call_review', 'a', { ...manual, toolCallId: 'review', reviewStatus: 'needs_user' })
   socket.emit('tool_call_approval_required', 'a', { ...manual, toolCallId: 'review', reviewStatus: 'needs_user', requiredAt: live })
   socket.emit('tool_call_approval_required', 'a', { ...manual, toolCallId: 'review', reviewStatus: 'needs_user', requiredAt: live })
-  assert.deepEqual(notifications, ['manual', 'review'])
+  assert.deepEqual(notifications, ['question', 'manual', 'review'])
   await select(store, 'b')
   socket.emit('tool_call_start', 'a', { ...manual, toolCallId: 'background', startedAt: live })
   await store.selectSession('a')
-  assert.deepEqual(notifications, ['manual', 'review'])
+  assert.deepEqual(notifications, ['question', 'manual', 'review'])
 })
 
 test('model retry flushes queued animation frame chunks before rolling them back', async t => {

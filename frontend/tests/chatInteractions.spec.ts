@@ -22,6 +22,7 @@ import MessageSelectionPopover from '../src/components/chat/MessageSelectionPopo
 import { provideChatContext, type ChatMessageContext } from '../src/composables/chat/useChatContext'
 import { useResizablePanel } from '../src/composables/home/useResizablePanel'
 import { useHomeSessionActions } from '../src/composables/home/useHomeSessionActions'
+import { useHomeScroll } from '../src/composables/home/useHomeScroll'
 import { i18n } from '../src/i18n'
 import { useChatStore } from '../src/stores/chat'
 import { createEmptyChatRuntimeState, reduceChatRuntimeEvent, type ChatRuntimeEvent } from '../src/stores/chatSessionReducer'
@@ -64,6 +65,59 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.clearAllMocks()
   vi.useRealTimers()
+})
+
+it('animates repeated returns to the bottom despite late scrollend and media loads', async () => {
+  vi.useFakeTimers()
+  const store = reactive({ currentSessionId: 'chat', messages: [], replyBatches: [] }) as unknown as ReturnType<typeof useChatStore>
+  let scroll!: ReturnType<typeof useHomeScroll>
+  mount({
+    setup() {
+      scroll = useHomeScroll({ store, isEmptySession: ref(false) })
+      return () => h('div')
+    },
+  })
+  const el = document.createElement('div')
+  let height = 2000
+  Object.defineProperties(el, {
+    clientHeight: { value: 500 },
+    scrollHeight: { get: () => height },
+  })
+  el.scrollTo = vi.fn(() => { el.scrollTop = height - 500 })
+  scroll.setMessagesRef(el)
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(64)
+  for (let round = 1; round <= 4; round++) {
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -800 }))
+    el.scrollTop = 700
+    el.dispatchEvent(new Event('scroll'))
+    await scroll.scrollToBottomByButton()
+    el.dispatchEvent(new Event('scrollend'))
+    await vi.advanceTimersByTimeAsync(80)
+    expect(el.scrollTop).toBeGreaterThan(700)
+    expect(el.scrollTop).toBeLessThan(height - 500)
+    if (round === 4) {
+      const before = el.scrollTop
+      height += 400
+      el.dispatchEvent(new Event('load'))
+      expect(el.scrollTop).toBe(before)
+    }
+    await vi.advanceTimersByTimeAsync(500)
+    expect(el.scrollTop).toBe(height - 500)
+  }
+
+  el.dispatchEvent(new WheelEvent('wheel', { deltaY: -800 }))
+  el.scrollTop = 700
+  el.dispatchEvent(new Event('scroll'))
+  await scroll.scrollToBottomByButton()
+  await vi.advanceTimersByTimeAsync(80)
+  el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+  const interrupted = el.scrollTop - 100
+  el.scrollTop = interrupted
+  el.dispatchEvent(new Event('scroll'))
+  await vi.advanceTimersByTimeAsync(500)
+  expect(el.scrollTop).toBe(interrupted)
+  expect(scroll.showScrollToBottom.value).toBe(true)
 })
 
 function mount(setup: Parameters<typeof createApp>[0], install?: (app: ReturnType<typeof createApp>) => void) {

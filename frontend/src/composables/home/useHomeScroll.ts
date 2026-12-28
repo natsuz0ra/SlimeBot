@@ -41,8 +41,7 @@ export function useHomeScroll(options: {
   let programmaticJumpTarget: HTMLElement | null = null
   let programmaticJumpUntil = 0
   let programmaticJumpCleanup: (() => void) | null = null
-  let smoothBottomScrolling = false
-  let smoothBottomCleanup: (() => void) | null = null
+  let smoothBottomFrame: number | null = null
   let readingRevision = 0
   let approvalFrame: number | undefined
   const queuedApprovals = new Set<string>()
@@ -125,9 +124,8 @@ export function useHomeScroll(options: {
   }
 
   function clearSmoothBottomScroll() {
-    smoothBottomScrolling = false
-    smoothBottomCleanup?.()
-    smoothBottomCleanup = null
+    if (smoothBottomFrame !== null) cancelAnimationFrame(smoothBottomFrame)
+    smoothBottomFrame = null
   }
 
   function findVisibleMessageAnchor(el: HTMLElement): { el: HTMLElement; topOffset: number } | null {
@@ -235,11 +233,7 @@ export function useHomeScroll(options: {
         previousGeometry = current
         return
       }
-      if (smoothBottomScrolling) {
-        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-        previousGeometry = geometry(el)
-        return
-      }
+      if (smoothBottomFrame !== null) return
     }
     autoStickToBottom.value = true
     const reducedMotion = typeof window !== 'undefined'
@@ -253,42 +247,23 @@ export function useHomeScroll(options: {
       return
     }
 
-    smoothBottomScrolling = true
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-    previousGeometry = geometry(el)
-
-    let settled = false
-    const settle = () => {
-      if (settled) return
-      settled = true
-      clearSmoothBottomScroll()
+    // A scrollend from the preceding wheel gesture can arrive after the click.
+    // Own the animation and distribute any new content over the remaining frames.
+    const duration = Math.min(480, 220 + Math.sqrt(el.scrollHeight - el.clientHeight - el.scrollTop) * 3)
+    let start: number | undefined
+    let remaining = 1
+    const step = (now: number) => {
+      smoothBottomFrame = null
       if (!isFollowingLatest() || prependAnchor || messagesRef.value !== el) return
-      if (!isChatAtBottom(geometry(el))) {
-        el.scrollTo({ top: el.scrollHeight, behavior: 'instant' })
-        previousGeometry = geometry(el)
-      }
+      start ??= now
+      const nextRemaining = Math.max(0, 1 - (now - start) / duration) ** 3
+      const distance = el.scrollHeight - el.clientHeight - el.scrollTop
+      el.scrollTop += distance * (1 - nextRemaining / remaining)
+      previousGeometry = geometry(el)
+      remaining = nextRemaining
+      if (remaining > 0) smoothBottomFrame = requestAnimationFrame(step)
     }
-
-    let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(settle, 240)
-    const maxTimer = setTimeout(settle, 1800)
-    const onScroll = () => {
-      if (!smoothBottomScrolling) return
-      if (isChatAtBottom(geometry(el))) {
-        settle()
-        return
-      }
-      if (idleTimer !== null) clearTimeout(idleTimer)
-      idleTimer = setTimeout(settle, 180)
-    }
-    const onScrollEnd = () => settle()
-    el.addEventListener('scroll', onScroll, { passive: true })
-    el.addEventListener('scrollend', onScrollEnd, { once: true })
-    smoothBottomCleanup = () => {
-      if (idleTimer !== null) clearTimeout(idleTimer)
-      clearTimeout(maxTimer)
-      el.removeEventListener('scroll', onScroll)
-      el.removeEventListener('scrollend', onScrollEnd)
-    }
+    smoothBottomFrame = requestAnimationFrame(step)
   }
 
   function queueScrollMessagesToBottom(force = false) {
@@ -326,6 +301,7 @@ export function useHomeScroll(options: {
     clearPrependAnchor()
     clearProgrammaticJump()
     clearSmoothBottomScroll()
+    clearSessionBottomSettle()
     const reloadedHistory = store.hasNewerHistory
     if (reloadedHistory) await store.selectSession(sessionId, undefined, stillRequested)
     if (!stillRequested()) return

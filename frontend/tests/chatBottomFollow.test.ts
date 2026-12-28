@@ -34,5 +34,4 @@ test('scrollToBottomByButton uses smooth scrolling when already on the latest hi
   const fnBody = source.match(/function scrollToBottomByButton\(\)\s*\{([\s\S]*?)\n  \}/)?.[1] ?? ''
   assert.match(fnBody, /returnToLatest\([\s\S]*,\s*true\)/)
   assert.match(source, /scrollMessagesToBottom\(true,\s*smooth\s*&&\s*!reloadedHistory\)/)
-  assert.match(source, /el\.scrollTo\(\{\s*top:\s*el\.scrollHeight,\s*behavior:\s*'smooth'\s*\}\)/)
 })

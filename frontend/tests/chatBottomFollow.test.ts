@@ -28,3 +28,11 @@ test('home scroll observes border-box composer padding changes and settles on se
   assert.match(source, /observe\(content,\s*\{\s*box:\s*'border-box'\s*\}\)/)
   assert.match(source, /queueScrollMessagesToBottom\(true\)\s*scheduleSessionBottomSettle\(\)/)
 })
+
+test('scrollToBottomByButton uses smooth scrolling when already on the latest history window', () => {
+  const source = readFileSync(new URL('../src/composables/home/useHomeScroll.ts', import.meta.url), 'utf8')
+  const fnBody = source.match(/function scrollToBottomByButton\(\)\s*\{([\s\S]*?)\n  \}/)?.[1] ?? ''
+  assert.match(fnBody, /returnToLatest\([\s\S]*,\s*true\)/)
+  assert.match(source, /scrollMessagesToBottom\(true,\s*smooth\s*&&\s*!reloadedHistory\)/)
+  assert.match(source, /el\.scrollTo\(\{\s*top:\s*el\.scrollHeight,\s*behavior:\s*'smooth'\s*\}\)/)
+})

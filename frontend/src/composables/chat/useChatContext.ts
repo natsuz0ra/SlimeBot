@@ -15,6 +15,7 @@ export interface ChatMessageContext {
   quoteMessageSelection?: (messageId: string, text: string) => void
   jumpToMessageById?: (messageId: string) => void
   jumpToElement?: (target: HTMLElement) => void
+  isFollowingLatest?: () => boolean
   settleToolExpansion?: () => void
   openWorkspaceDiff?: (path: string) => void
   openWorkspaceFile?: (path: string, lineStart?: number, lineEnd?: number) => void

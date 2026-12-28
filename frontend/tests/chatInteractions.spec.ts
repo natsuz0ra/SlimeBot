@@ -237,7 +237,7 @@ it('places copy, fork and reply immediately before the timestamp of a collapsed 
   expect(root.querySelector('.assistant-message-meta')).toBeNull()
 })
 
-it('folds contiguous reply activity together and keeps intervening notices and approvals in order', async () => {
+it.each([true, false])('folds reply activity in order and handles end collapse when following latest is %s', async following => {
   vi.stubGlobal('CSS', { supports: () => true })
   const matchMedia = vi.fn(() => ({ matches: true }))
   vi.stubGlobal('matchMedia', matchMedia)
@@ -277,6 +277,7 @@ it('folds contiguous reply activity together and keeps intervening notices and a
         isReplyToolCollapsed: () => collapsed.value, toggleReplyCollapsed: () => { collapsed.value = !collapsed.value },
         getReplyTimeline: () => timeline, getReplyToolItem: (_id: string, toolId: string) => tools.get(toolId),
         getSubagentChildTools: () => [], getReplyElapsedMs: () => undefined, settleToolExpansion, jumpToElement,
+        isFollowingLatest: () => following,
       } as unknown as ChatMessageContext)
       return () => h(AssistantMessageBody, { item, searchActive: searchActive.value })
     },
@@ -312,7 +313,8 @@ it('folds contiguous reply activity together and keeps intervening notices and a
   first.querySelector<HTMLButtonElement>('.reply-tool-collapse')!.click()
   await nextTick()
   expect(document.activeElement).toBe(toolSummary)
-  expect(jumpToElement).toHaveBeenCalledWith(toolSummary)
+  if (following) expect(jumpToElement).not.toHaveBeenCalled()
+  else expect(jumpToElement).toHaveBeenCalledWith(toolSummary)
   expect(toolSummary.getAttribute('aria-expanded')).toBe('false')
 
   toggle.click()

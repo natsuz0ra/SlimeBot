@@ -219,6 +219,7 @@ export function useHomeChatPage() {
 
   const scroll = reactive({
     showScrollToBottom: scrollState.showScrollToBottom,
+    isFollowingLatest: scrollState.isFollowingLatest,
     setMessagesRef: scrollState.setMessagesRef,
     scrollToBottomByButton: scrollState.scrollToBottomByButton,
     jumpToMessage: scrollState.jumpToMessage,

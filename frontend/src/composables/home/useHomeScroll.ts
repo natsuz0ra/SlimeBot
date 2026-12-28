@@ -41,6 +41,8 @@ export function useHomeScroll(options: {
   let programmaticJumpTarget: HTMLElement | null = null
   let programmaticJumpUntil = 0
   let programmaticJumpCleanup: (() => void) | null = null
+  let smoothBottomScrolling = false
+  let smoothBottomCleanup: (() => void) | null = null
   let readingRevision = 0
   let approvalFrame: number | undefined
   const queuedApprovals = new Set<string>()
@@ -120,6 +122,12 @@ export function useHomeScroll(options: {
     programmaticJumpUntil = 0
     programmaticJumpCleanup?.()
     programmaticJumpCleanup = null
+  }
+
+  function clearSmoothBottomScroll() {
+    smoothBottomScrolling = false
+    smoothBottomCleanup?.()
+    smoothBottomCleanup = null
   }
 
   function findVisibleMessageAnchor(el: HTMLElement): { el: HTMLElement; topOffset: number } | null {
@@ -213,7 +221,7 @@ export function useHomeScroll(options: {
     el.addEventListener('scroll', handler, { passive: true })
   }
 
-  function scrollMessagesToBottom(force = false) {
+  function scrollMessagesToBottom(force = false, smooth = false) {
     const el = messagesRef.value
     if (!el) return
     if (store.focusedMessageId || store.hasNewerHistory || prependAnchor) return
@@ -223,13 +231,64 @@ export function useHomeScroll(options: {
       if (!followAfterChatScroll(true, previousGeometry, current, false)) {
         // A scrollbar drag can move the viewport before its scroll event.
         autoStickToBottom.value = false
+        clearSmoothBottomScroll()
         previousGeometry = current
+        return
+      }
+      if (smoothBottomScrolling) {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+        previousGeometry = geometry(el)
         return
       }
     }
     autoStickToBottom.value = true
-    el.scrollTo({ top: el.scrollHeight, behavior: 'instant' })
+    const reducedMotion = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const useSmooth = smooth && !reducedMotion && !isChatAtBottom(geometry(el))
+    clearSmoothBottomScroll()
+    if (!useSmooth) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'instant' })
+      previousGeometry = geometry(el)
+      return
+    }
+
+    smoothBottomScrolling = true
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     previousGeometry = geometry(el)
+
+    let settled = false
+    const settle = () => {
+      if (settled) return
+      settled = true
+      clearSmoothBottomScroll()
+      if (!isFollowingLatest() || prependAnchor || messagesRef.value !== el) return
+      if (!isChatAtBottom(geometry(el))) {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'instant' })
+        previousGeometry = geometry(el)
+      }
+    }
+
+    let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(settle, 240)
+    const maxTimer = setTimeout(settle, 1800)
+    const onScroll = () => {
+      if (!smoothBottomScrolling) return
+      if (isChatAtBottom(geometry(el))) {
+        settle()
+        return
+      }
+      if (idleTimer !== null) clearTimeout(idleTimer)
+      idleTimer = setTimeout(settle, 180)
+    }
+    const onScrollEnd = () => settle()
+    el.addEventListener('scroll', onScroll, { passive: true })
+    el.addEventListener('scrollend', onScrollEnd, { once: true })
+    smoothBottomCleanup = () => {
+      if (idleTimer !== null) clearTimeout(idleTimer)
+      clearTimeout(maxTimer)
+      el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('scrollend', onScrollEnd)
+    }
   }
 
   function queueScrollMessagesToBottom(force = false) {
@@ -251,6 +310,7 @@ export function useHomeScroll(options: {
   async function scrollToMessage(id: string) {
     readingRevision++
     clearSessionBottomSettle()
+    clearSmoothBottomScroll()
     autoStickToBottom.value = false
     await nextTick()
     await waitForAnimationFrame()
@@ -260,25 +320,27 @@ export function useHomeScroll(options: {
     previousGeometry = geometry(messagesRef.value)
   }
 
-  async function returnToLatest(sessionId: string, stillRequested: () => boolean) {
+  async function returnToLatest(sessionId: string, stillRequested: () => boolean, smooth = false) {
     if (!stillRequested()) return
     olderHistoryBurst = undefined
     clearPrependAnchor()
     clearProgrammaticJump()
-    if (store.hasNewerHistory) await store.selectSession(sessionId, undefined, stillRequested)
+    clearSmoothBottomScroll()
+    const reloadedHistory = store.hasNewerHistory
+    if (reloadedHistory) await store.selectSession(sessionId, undefined, stillRequested)
     if (!stillRequested()) return
     store.focusedMessageId = ''
     await nextTick()
     if (stillRequested()) {
       clearPrependAnchor()
-      scrollMessagesToBottom(true)
+      scrollMessagesToBottom(true, smooth && !reloadedHistory)
     }
   }
 
   function scrollToBottomByButton() {
     const sessionId = store.currentSessionId
     const revision = readingRevision
-    if (sessionId) return returnToLatest(sessionId, () => store.currentSessionId === sessionId && readingRevision === revision)
+    if (sessionId) return returnToLatest(sessionId, () => store.currentSessionId === sessionId && readingRevision === revision, true)
   }
 
   function cancelQueuedApprovals() {
@@ -295,6 +357,7 @@ export function useHomeScroll(options: {
     clearPrependAnchor()
     clearSessionBottomSettle()
     clearProgrammaticJump()
+    clearSmoothBottomScroll()
     scrollQueued = false
     scrollQueuedForce = false
     autoStickToBottom.value = false
@@ -442,6 +505,7 @@ export function useHomeScroll(options: {
       clearPrependAnchor()
       clearSessionBottomSettle()
       clearProgrammaticJump()
+      clearSmoothBottomScroll()
       scrollInputUntil = Math.max(scrollInputUntil, performance.now() + 180)
       if (up && el.scrollTop > 1) autoStickToBottom.value = false
       if (!up && !store.hasNewerHistory && !isFollowingLatest() && isChatAtBottom(geometry(el))) {
@@ -471,6 +535,7 @@ export function useHomeScroll(options: {
       if (prependAnchor) clearPrependAnchor()
       clearSessionBottomSettle()
       clearProgrammaticJump()
+      clearSmoothBottomScroll()
       if (event.button !== 0 || event.target !== el || el.scrollHeight <= el.clientHeight) return
       const rect = el.getBoundingClientRect()
       const scrollbarWidth = Math.max(12, el.offsetWidth - el.clientWidth)
@@ -523,6 +588,7 @@ export function useHomeScroll(options: {
     clearPrependAnchor()
     clearSessionBottomSettle()
     clearProgrammaticJump()
+    clearSmoothBottomScroll()
     resetOlderHistoryScroll(el)
     if (el) {
       onCleanup(bindMessageScrollInput(el))
@@ -567,6 +633,7 @@ export function useHomeScroll(options: {
       clearPrependAnchor()
       clearSessionBottomSettle()
       clearProgrammaticJump()
+      clearSmoothBottomScroll()
       autoStickToBottom.value = !store.focusedMessageId && !store.hasNewerHistory
       resetOlderHistoryScroll(messagesRef.value)
       if (isFollowingLatest()) {
@@ -673,6 +740,7 @@ export function useHomeScroll(options: {
     clearPrependAnchor()
     clearSessionBottomSettle()
     clearProgrammaticJump()
+    clearSmoothBottomScroll()
     messagesResizeObserver?.disconnect()
     messagesResizeObserver = null
     unbindScrollFade(messagesRef.value)
@@ -688,6 +756,7 @@ export function useHomeScroll(options: {
   return {
     autoStickToBottom,
     showScrollToBottom,
+    isFollowingLatest,
     setMessagesRef,
     setSidebarListRef,
     scrollMessagesToBottom,

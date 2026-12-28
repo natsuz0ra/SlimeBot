@@ -28,8 +28,11 @@ function collapseFromEnd() {
   if (!summaryButton.value) return
   const button = summaryButton.value
   button.focus({ preventScroll: true })
-  if (ctx.jumpToElement) ctx.jumpToElement(button)
-  else button.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+  // Jumping to the summary releases the bottom lock, even when the viewport stays put.
+  if (!ctx.isFollowingLatest?.()) {
+    if (ctx.jumpToElement) ctx.jumpToElement(button)
+    else button.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+  }
   emit('toggle')
 }
 

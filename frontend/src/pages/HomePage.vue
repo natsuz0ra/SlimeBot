@@ -843,6 +843,7 @@ function referenceMessage(kind: ComposerReplyReference['kind'], messageId: strin
 }
 
 provideChatContext({
+  isFollowingLatest: scroll.isFollowingLatest,
   settleToolExpansion: scroll.settleToolExpansion,
   isMessagePlatformSession: computed(() => sessions.isMessagePlatformSession),
   forkingSession: computed(() => sessions.forkingSession),

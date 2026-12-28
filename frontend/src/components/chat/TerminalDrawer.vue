@@ -10,6 +10,7 @@ import '@xterm/xterm/css/xterm.css'
 import { connectTerminal } from '@/api/terminal'
 import { useTerminalStore } from '@/stores/terminal'
 import { canStageTerminalCommand, formatTerminalOutputForChat } from '@/utils/terminalLink'
+import { enableTerminalWebGL } from '@/utils/terminalRenderer'
 
 const props = defineProps<{ sessionId: string; cwd: string; dark: boolean; canSendOutput: boolean }>()
 const emit = defineEmits<{ output: [text: string]; error: []; staged: [] }>()
@@ -25,6 +26,7 @@ const reconnecting = ref(false)
 const error = ref('')
 const pending = ref<{ id: string; command: string }>()
 let screen: Terminal | undefined
+let rendererRequested = false
 let fitAddon: FitAddon | undefined
 let searchAddon: SearchAddon | undefined
 let socket: ReturnType<typeof connectTerminal> | undefined
@@ -55,6 +57,7 @@ function fit() {
 
 function dispose() {
   ready = false
+  rendererRequested = false
   observer?.disconnect()
   socket?.close()
   screen?.dispose()
@@ -95,6 +98,17 @@ function flushStagedCommand() {
 
 defineExpose({ stage })
 
+// Keep the renderer for the lifetime of this tab. Switching it on every resize
+// or theme change would recreate the glyph atlas during the animation.
+function prepareMaximizedRenderer() {
+  if (!screen || !store.isMaximized || !store.isOpen || rendererRequested) return
+  rendererRequested = true
+  const terminal = screen
+  void enableTerminalWebGL(terminal, () => screen === terminal)
+}
+
+watch(() => store.isMaximized, prepareMaximizedRenderer, { flush: 'post' })
+
 watch(() => [store.isOpen, store.activeTabId, store.enabled] as const, ([open, id, enabled]) => {
   if (!open) {
     pending.value = undefined
@@ -121,6 +135,7 @@ watch(() => [store.isOpen, store.activeTabId, store.enabled] as const, ([open, i
   terminal.loadAddon(searchAddon)
   terminal.loadAddon(new WebLinksAddon())
   terminal.open(canvas.value)
+  prepareMaximizedRenderer()
   terminal.onData(data => { if (ready) socket?.input(data) })
   terminal.onSelectionChange(() => { selection.value = terminal.hasSelection() })
   terminal.onWriteParsed(() => {

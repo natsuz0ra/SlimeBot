@@ -6,7 +6,6 @@ const THEME_CIRCLE_TRANSITION_CLASS = 'theme-circle-transition'
 const THEME_CIRCLE_CAPTURING_CLASS = 'theme-circle-capturing'
 const THEME_TRANSITION_DURATION_MS = 220
 const THEME_CIRCLE_TRANSITION_DURATION_MS = 400
-const THEME_CIRCLE_TRANSITION_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 type ResolvedTheme = 'dark' | 'light'
@@ -133,7 +132,11 @@ function setThemeCircleClass(active: boolean) {
     isThemeTransitioning.value = true
     return
   }
-  document.documentElement.classList.remove(THEME_CIRCLE_TRANSITION_CLASS, THEME_CIRCLE_CAPTURING_CLASS)
+  const root = document.documentElement
+  root.classList.remove(THEME_CIRCLE_TRANSITION_CLASS, THEME_CIRCLE_CAPTURING_CLASS)
+  root.style.removeProperty('--theme-reveal-origin')
+  root.style.removeProperty('--theme-reveal-radius')
+  root.style.removeProperty('--theme-reveal-duration')
   if (!document.documentElement.classList.contains(THEME_SWITCHING_CLASS)) {
     isThemeTransitioning.value = false
   }
@@ -148,12 +151,12 @@ function clearWarmupTimer() {
 
 function scheduleViewTransitionWarmup() {
   if (viewTransitionWarmedUp || typeof window === 'undefined' || prefersReducedMotion()) return
-  if (typeof document.startViewTransition !== 'function' || typeof document.documentElement.animate !== 'function') return
+  if (typeof document.startViewTransition !== 'function') return
   clearWarmupTimer()
   warmupTimer = window.setTimeout(() => {
     warmupTimer = null
     if (viewTransitionWarmedUp || activeViewTransition || prefersReducedMotion()) return
-    if (typeof document.startViewTransition !== 'function' || typeof document.documentElement.animate !== 'function') return
+    if (typeof document.startViewTransition !== 'function') return
     viewTransitionWarmedUp = true
     const seq = ++transitionSeq
     document.documentElement.classList.add(THEME_CIRCLE_TRANSITION_CLASS)
@@ -165,21 +168,7 @@ function scheduleViewTransitionWarmup() {
       return
     }
     activeViewTransition = transition
-    void transition.ready
-      .then(() => {
-        if (seq !== transitionSeq) return
-        document.documentElement.animate(
-          {
-            clipPath: ['circle(0px at 0px 0px)', 'circle(1px at 0px 0px)'],
-          },
-          {
-            duration: 1,
-            fill: 'both',
-            pseudoElement: '::view-transition-new(root)',
-          },
-        )
-      })
-      .catch(() => {})
+    void transition.ready.catch(() => {})
     void transition.finished.finally(() => {
       if (seq !== transitionSeq) return
       activeViewTransition = null
@@ -251,21 +240,24 @@ function applyResolvedTheme(
     typeof document.startViewTransition === 'function'
       ? document.startViewTransition.bind(document)
       : null
-  const canAnimateClipPath = typeof document.documentElement.animate === 'function'
 
-  const hasMaximizedTerminal = Boolean(document.querySelector('.terminal-slot.maximized:not([inert])'))
-
-  if (origin && startViewTransition && canAnimateClipPath && !hasMaximizedTerminal) {
+  if (origin && startViewTransition) {
     viewTransitionWarmedUp = true
     clearThemeTransitionTimer()
     setThemeSwitchingClass(false)
     cancelActiveViewTransition()
     const seq = ++transitionSeq
+    const root = document.documentElement
+    const radius = computeThemeRevealRadius(origin, window.innerWidth, window.innerHeight)
+    root.style.setProperty('--theme-reveal-origin', origin.x + 'px ' + origin.y + 'px')
+    root.style.setProperty('--theme-reveal-radius', radius + 'px')
+    root.style.setProperty('--theme-reveal-duration', THEME_CIRCLE_TRANSITION_DURATION_MS + 'ms')
     setThemeCircleClass(true)
 
     let transition: ViewTransition
     try {
       transition = startViewTransition(async () => {
+        if (seq !== transitionSeq) return
         commitTheme(false)
         await nextTick()
       })
@@ -277,28 +269,8 @@ function applyResolvedTheme(
     }
 
     activeViewTransition = transition
-    const endRadius = computeThemeRevealRadius(origin, window.innerWidth, window.innerHeight)
 
-    void transition.ready
-      .then(() => {
-        if (seq !== transitionSeq) return
-        document.documentElement.classList.remove(THEME_CIRCLE_CAPTURING_CLASS)
-        document.documentElement.animate(
-          {
-            clipPath: [
-              `circle(0px at ${origin.x}px ${origin.y}px)`,
-              `circle(${endRadius}px at ${origin.x}px ${origin.y}px)`,
-            ],
-          },
-          {
-            duration: THEME_CIRCLE_TRANSITION_DURATION_MS,
-            easing: THEME_CIRCLE_TRANSITION_EASING,
-            fill: 'both',
-            pseudoElement: '::view-transition-new(root)',
-          },
-        )
-      })
-      .catch(() => {})
+    void transition.ready.catch(() => {})
 
     void transition.finished.finally(() => {
       if (seq !== transitionSeq) return

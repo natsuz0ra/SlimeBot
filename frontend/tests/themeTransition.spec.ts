@@ -1,5 +1,43 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computeThemeRevealRadius, resolveThemeTransitionOrigin, useTheme } from '../src/composables/useTheme'
+import { enableTerminalWebGL } from '../src/utils/terminalRenderer'
+import type { Terminal } from '@xterm/xterm'
+
+describe('maximized terminal renderer', () => {
+  afterEach(() => vi.doUnmock('@xterm/addon-webgl'))
+
+  it('ignores stale tabs and releases the renderer on context loss', async () => {
+    const dispose = vi.fn()
+    let loseContext!: () => void
+    vi.doMock('@xterm/addon-webgl', () => ({
+      WebglAddon: class {
+        dispose = dispose
+        onContextLoss(listener: () => void) { loseContext = listener }
+      },
+    }))
+    const loadAddon = vi.fn()
+    const terminal = { loadAddon } as unknown as Terminal
+    await enableTerminalWebGL(terminal, () => false)
+    expect(loadAddon).not.toHaveBeenCalled()
+    await enableTerminalWebGL(terminal, () => true)
+    expect(loadAddon).toHaveBeenCalledOnce()
+    loseContext()
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+
+  it('cleans up a partially activated addon when WebGL is unavailable', async () => {
+    const dispose = vi.fn()
+    vi.doMock('@xterm/addon-webgl', () => ({
+      WebglAddon: class {
+        dispose = dispose
+        onContextLoss() {}
+      },
+    }))
+    const terminal = { loadAddon() { throw new Error('WebGL unavailable') } } as unknown as Terminal
+    await enableTerminalWebGL(terminal, () => true)
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+})
 
 interface Deferred<T = void> {
   promise: Promise<T>
@@ -57,7 +95,6 @@ function createFakeButton(rect: { left: number; top: number; width: number; heig
 
 describe('useTheme circular reveal transition', () => {
   const originalStartViewTransition = document.startViewTransition
-  const originalAnimate = document.documentElement.animate
 
   beforeEach(() => {
     localStorage.clear()
@@ -69,7 +106,6 @@ describe('useTheme circular reveal transition', () => {
 
   afterEach(() => {
     document.startViewTransition = originalStartViewTransition
-    document.documentElement.animate = originalAnimate
     document.documentElement.className = ''
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -85,7 +121,6 @@ describe('useTheme circular reveal transition', () => {
   it('runs a circular view transition centered on the clicked sidebar button', async () => {
     const ready = deferred<void>()
     const finished = deferred<void>()
-    const animate = vi.fn()
     const startViewTransition = vi.fn((cb: () => void | Promise<void>) => {
       void Promise.resolve(cb())
       return {
@@ -96,7 +131,6 @@ describe('useTheme circular reveal transition', () => {
       } as unknown as ViewTransition
     })
     document.startViewTransition = startViewTransition
-    document.documentElement.animate = animate
 
     const { init, toggleTheme, isDark, isThemeTransitioning } = useTheme()
     localStorage.setItem('slimebot:theme', 'light')
@@ -121,30 +155,22 @@ describe('useTheme circular reveal transition', () => {
     await Promise.resolve()
 
     const expectedRadius = Math.hypot(1200 - 38, 758)
-    expect(animate).toHaveBeenCalledWith(
-      {
-        clipPath: [
-          'circle(0px at 38px 758px)',
-          `circle(${expectedRadius}px at 38px 758px)`,
-        ],
-      },
-      expect.objectContaining({
-        pseudoElement: '::view-transition-new(root)',
-        fill: 'both',
-      }),
-    )
+    expect(document.documentElement.classList.contains('theme-circle-capturing')).toBe(true)
+    const style = document.documentElement.style
+    expect(style.getPropertyValue('--theme-reveal-origin')).toBe('38px 758px')
+    expect(style.getPropertyValue('--theme-reveal-radius')).toBe(expectedRadius + 'px')
 
     finished.resolve()
     await finished.promise
     await Promise.resolve()
     expect(document.documentElement.classList.contains('theme-circle-transition')).toBe(false)
+    expect(document.documentElement.classList.contains('theme-circle-capturing')).toBe(false)
     expect(isThemeTransitioning.value).toBe(false)
   })
 
   it('runs a circular transition from the settings theme selector and skips when resolved theme is unchanged', async () => {
     const ready = deferred<void>()
     const finished = deferred<void>()
-    const animate = vi.fn()
     const startViewTransition = vi.fn((cb: () => void | Promise<void>) => {
       void Promise.resolve(cb())
       return {
@@ -155,7 +181,6 @@ describe('useTheme circular reveal transition', () => {
       } as unknown as ViewTransition
     })
     document.startViewTransition = startViewTransition
-    document.documentElement.animate = animate
 
     const { init, setThemePreference, themePreference } = useTheme()
     localStorage.setItem('slimebot:theme', 'system')
@@ -176,15 +201,9 @@ describe('useTheme circular reveal transition', () => {
     ready.resolve()
     await ready.promise
     await Promise.resolve()
-    expect(animate).toHaveBeenCalledWith(
-      {
-        clipPath: [
-          'circle(0px at 700px 220px)',
-          `circle(${Math.hypot(700, 800 - 220)}px at 700px 220px)`,
-        ],
-      },
-      expect.objectContaining({ pseudoElement: '::view-transition-new(root)' }),
-    )
+    const style = document.documentElement.style
+    expect(style.getPropertyValue('--theme-reveal-origin')).toBe('700px 220px')
+    expect(style.getPropertyValue('--theme-reveal-radius')).toBe(Math.hypot(700, 800 - 220) + 'px')
 
     finished.resolve()
     await finished.promise
@@ -230,7 +249,6 @@ describe('useTheme circular reveal transition', () => {
     const secondReady = deferred<void>()
     const secondFinished = deferred<void>()
     const skipFirst = vi.fn()
-    const animate = vi.fn()
 
     let call = 0
     document.startViewTransition = vi.fn((cb: () => void | Promise<void>) => {
@@ -251,7 +269,6 @@ describe('useTheme circular reveal transition', () => {
         skipTransition: vi.fn(),
       } as unknown as ViewTransition
     })
-    document.documentElement.animate = animate
 
     const { init, toggleTheme, isThemeTransitioning } = useTheme()
     localStorage.setItem('slimebot:theme', 'light')
@@ -271,12 +288,12 @@ describe('useTheme circular reveal transition', () => {
     await Promise.resolve()
     expect(document.documentElement.classList.contains('theme-circle-transition')).toBe(true)
     expect(isThemeTransitioning.value).toBe(true)
-    expect(animate).not.toHaveBeenCalled()
+    expect(document.documentElement.style.getPropertyValue('--theme-reveal-origin')).toBe('30px 760px')
 
     secondReady.resolve()
     await secondReady.promise
     await Promise.resolve()
-    expect(animate).toHaveBeenCalledTimes(1)
+    expect(document.startViewTransition).toHaveBeenCalledTimes(2)
 
     secondFinished.resolve()
     await secondFinished.promise
@@ -285,30 +302,36 @@ describe('useTheme circular reveal transition', () => {
     expect(isThemeTransitioning.value).toBe(false)
   })
 
-  it('falls back to lightweight theme-switching when a maximized terminal is open', () => {
-    vi.useFakeTimers()
-    const startViewTransition = vi.fn()
-    document.startViewTransition = startViewTransition
-
+  it('starts a fresh reveal on every switch without leaving maximized terminal mode', async () => {
     const terminal = document.createElement('div')
     terminal.className = 'terminal-slot maximized'
     document.body.appendChild(terminal)
-
+    const root = document.documentElement
     try {
-      const { init, toggleTheme, isDark, THEME_TRANSITION_DURATION_MS } = useTheme()
+      const { init, toggleTheme, isDark, isThemeTransitioning } = useTheme()
       localStorage.setItem('slimebot:theme', 'light')
       init()
-
-      toggleTheme({ x: 30, y: 760 })
-      expect(startViewTransition).not.toHaveBeenCalled()
-      expect(isDark.value).toBe(true)
-      expect(document.documentElement.classList.contains('theme-switching')).toBe(true)
-
-      vi.advanceTimersByTime(THEME_TRANSITION_DURATION_MS)
-      expect(document.documentElement.classList.contains('theme-switching')).toBe(false)
+      for (let i = 0; i < 6; i++) {
+        const finished = deferred<void>()
+        document.startViewTransition = vi.fn((update: () => Promise<void>) => {
+          // The browser must see the animation when it creates the pseudo-element.
+          expect(root.style.getPropertyValue('--theme-reveal-origin')).toBe('30px 760px')
+          expect(root.style.getPropertyValue('--theme-reveal-duration')).toBe('400ms')
+          const ready = update()
+          return { ready, finished: finished.promise, updateCallbackDone: ready, skipTransition: vi.fn() }
+        }) as unknown as typeof document.startViewTransition
+        toggleTheme({ x: 30, y: 760 })
+        expect(document.startViewTransition).toHaveBeenCalledOnce()
+        expect(root.classList.contains('theme-circle-transition')).toBe(true)
+        expect(isDark.value).toBe(i % 2 === 0)
+        finished.resolve()
+        await finished.promise
+        expect(root.style.getPropertyValue('--theme-reveal-origin')).toBe('')
+        expect(root.classList.contains('theme-circle-transition')).toBe(false)
+        expect(isThemeTransitioning.value).toBe(false)
+      }
     } finally {
       terminal.remove()
-      vi.useRealTimers()
     }
   })
 })

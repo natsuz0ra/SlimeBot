@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import type { ToolCallItem } from '@/api/chat'
 import { useChatContext } from '@/composables/chat/useChatContext'
 import { getReplyToolSegmentActivity, summarizeReplyTools, type ReplyToolSegmentStep } from '@/utils/replyActivity'
-import { buildLightweightToolGroupSummary } from '@/utils/toolDisplay'
+import { buildLightweightToolGroupSummary, parseAskQuestionsQuestions } from '@/utils/toolDisplay'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import ChatCollapse from '@/components/chat/ChatCollapse.vue'
 import type { ChatRuntimeState } from '@/stores/chatSessionReducer'
@@ -50,9 +50,11 @@ const activeHint = computed(() => activity.value.activeHint)
 const pending = computed(() => getSegmentApprovals(props.items, id => ctx.getSubagentChildTools(props.messageId, id)))
 
 const questionRequest = computed(() => {
-  const request = props.pendingQuestions
-  return request && props.items.some(item => item.toolName === 'ask_questions' && item.status === 'pending' && item.toolCallId === request.toolCallId)
-    ? request : null
+  const pendingItem = props.items.find(item => item.toolName === 'ask_questions' && item.status === 'pending')
+  if (!pendingItem) return null
+  if (props.pendingQuestions?.toolCallId === pendingItem.toolCallId) return props.pendingQuestions
+  const questions = parseAskQuestionsQuestions(pendingItem.params?.questions)
+  return questions ? { toolCallId: pendingItem.toolCallId, questions } : null
 })
 
 function decide(ids: string[], approved: boolean) {

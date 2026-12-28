@@ -123,17 +123,23 @@ export function parseAskQuestionsReadableAnswers(raw: string): AskQuestionsReada
   return answers.length > 0 ? answers : null
 }
 
-export function parseAskQuestionsQuestions(raw: string): AskQuestionsQuestion[] | null {
-  const parsed = tryParseJSON(raw)
+export function parseAskQuestionsQuestions(raw: unknown): AskQuestionsQuestion[] | null {
+  const parsed = Array.isArray(raw) ? raw : typeof raw === 'string' ? tryParseJSON(raw) : null
   if (!Array.isArray(parsed)) return null
   const questions: AskQuestionsQuestion[] = []
-  for (const item of parsed) {
+  for (let i = 0; i < parsed.length; i++) {
+    const item = parsed[i]
     if (!isRecord(item)) return null
-    const id = item.id
     const question = item.question
-    const options = item.options
-    if (typeof id !== 'string' || typeof question !== 'string' || !Array.isArray(options)) return null
-    questions.push({ id, question, options: options.filter((o): o is string => typeof o === 'string'), option_descriptions: Array.isArray(item.option_descriptions) ? item.option_descriptions.filter((d: unknown): d is string => typeof d === 'string') : undefined })
+    if (typeof question !== 'string' || !question.trim()) return null
+    const id = typeof item.id === 'string' && item.id.trim() ? item.id : `q${i + 1}`
+    const options = Array.isArray(item.options)
+      ? item.options.filter((o): o is string => typeof o === 'string')
+      : []
+    const optionDescriptions = Array.isArray(item.option_descriptions)
+      ? item.option_descriptions.filter((d: unknown): d is string => typeof d === 'string')
+      : undefined
+    questions.push({ id, question, options, option_descriptions: optionDescriptions })
   }
   return questions.length > 0 ? questions : null
 }

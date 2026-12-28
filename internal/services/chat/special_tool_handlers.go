@@ -123,7 +123,25 @@ func (b *toolCallBatch) handleActivateSkill(ctx context.Context, invocation tool
 	return specialToolResult{content: result.Output}, nil
 }
 
+func normalizeAskQuestionsParam(raw any) (string, bool) {
+	if raw == nil {
+		return "", false
+	}
+	if s, ok := raw.(string); ok {
+		return s, true
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return "", false
+	}
+	return string(b), true
+}
+
 func (b *toolCallBatch) handleAskQuestions(ctx context.Context, invocation toolInvocation) (specialToolResult, error) {
+	questionsJSON, hasQuestions := normalizeAskQuestionsParam(invocation.params["questions"])
+	if hasQuestions {
+		invocation.params["questions"] = questionsJSON
+	}
 	if b.callbacks.OnToolCallStart != nil {
 		request := invocation.startRequest()
 		request.ReviewStatus = ""
@@ -135,7 +153,10 @@ func (b *toolCallBatch) handleAskQuestions(ctx context.Context, invocation toolI
 	if !approved {
 		return specialToolResult{content: rejection}, nil
 	}
-	formatted := formatAskQuestionsAnswers(fmt.Sprintf("%v", invocation.params["questions"]), answers)
+	if !hasQuestions {
+		questionsJSON = fmt.Sprintf("%v", invocation.params["questions"])
+	}
+	formatted := formatAskQuestionsAnswers(questionsJSON, answers)
 	notifyToolResult(b.callbacks, ToolCallResult{
 		ToolCallID: invocation.call.ID, ToolName: invocation.toolName, Command: invocation.command,
 		ModelFuncName: invocation.modelFuncName, RequiresApproval: invocation.requiresApproval,

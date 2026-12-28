@@ -12,6 +12,7 @@ import { buildToolCallSummary } from '@/utils/toolDisplay'
 import { renderMarkdown } from '@/utils/markdown'
 import { stripContentMarkers } from '../../../shared/chat-protocol/timeline.js'
 import { markToolApprovalDecision } from '@/utils/toolApprovals'
+import { parseAskQuestionsQuestions } from '@/utils/toolDisplay'
 import { parseSecretRequest, SECRET_TOOL, type SecretValues } from '../../../shared/chat-protocol/secretRequest.js'
 import { acpAgentIdFromEngine } from '@/utils/acp'
 import { clampOlderHistoryPageSize } from '@/utils/historyPagination'
@@ -820,7 +821,7 @@ export const useChatStore = defineStore('chat', () => {
     if (item) {
       item.status = 'executing'
     }
-    const questions = pendingQuestions.value?.questions ?? []
+    const questions = pendingQuestions.value?.questions ?? parseAskQuestionsQuestions(item?.params?.questions) ?? []
     const nullAnswers = JSON.stringify(
       questions.map((q) => ({ questionId: q.id, selectedOption: -2, customAnswer: '' })),
     )

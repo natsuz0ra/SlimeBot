@@ -155,3 +155,42 @@ it('keeps the tool segment collapsed and pages through only pending tools', asyn
     i18n.global.locale.value = 'zh-CN'
   }
 })
+
+it('renders PendingQuestionDock from pending item params when questions is an array or store state is absent', async () => {
+  const item = reactive<ToolCallItem>({
+    toolCallId: 'qa-array-1',
+    toolName: 'ask_questions',
+    command: 'ask',
+    status: 'pending',
+    requiresApproval: true,
+    params: {
+      questions: [{ id: 'q1', question: 'Target platform?', options: ['iOS', 'Android'] }],
+    },
+  })
+  const root = document.createElement('div')
+  document.body.appendChild(root)
+  const app = createApp({
+    setup() {
+      provideChatContext({
+        getSubagentChildTools: () => [],
+        approveToolCall: () => {},
+      } as unknown as ChatMessageContext)
+      return () => h(ReplyToolSegment, {
+        messageId: 'message',
+        expanded: true,
+        items: [item],
+        steps: [{ kind: 'tool', id: item.toolCallId, item }],
+        pendingQuestions: null,
+      })
+    },
+  })
+  app.use(i18n).directive('tooltip', {}).mount(root)
+  try {
+    expect(root.querySelector('.qa-dock')).not.toBeNull()
+    expect(root.textContent).toContain('Target platform?')
+    expect(root.textContent).toContain('iOS')
+  } finally {
+    root.remove()
+    app.unmount()
+  }
+})

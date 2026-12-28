@@ -19,6 +19,7 @@ import type {
   UserMessageData,
 } from '../../../shared/chat-protocol/dispatch.js'
 import { finishTurnMetrics, pauseTurnMetrics, startTurnMetrics, trackTurnOutput } from '../../../shared/chat-protocol/turnMetrics.js'
+import { parseAskQuestionsQuestions } from '../utils/toolDisplay'
 import { clearModelRetryScope } from '../../../shared/chat-protocol/dispatch.js'
 import { isOpenToolStatus, parseContentMarkers, stripContentMarkers } from '../../../shared/chat-protocol/timeline.js'
 import {
@@ -384,13 +385,9 @@ function reduceToolStart(state: ChatRuntimeState, data: ToolCallStartData, deps:
   return withCurrentBatch(state, (next, batch) => {
     finishOpenThinkingEntries(batch, deps.now())
     if (data.toolName === 'ask_questions' && data.params?.questions) {
-      try {
-        const questions = JSON.parse(String(data.params.questions)) as RuntimeQuestionItem[]
-        if (Array.isArray(questions) && questions.length > 0) {
-          next.pendingQuestions = { toolCallId: data.toolCallId, questions }
-        }
-      } catch {
-        // Malformed questions remain owned by the backend timeout path.
+      const questions = parseAskQuestionsQuestions(data.params.questions)
+      if (questions) {
+        next.pendingQuestions = { toolCallId: data.toolCallId, questions }
       }
     }
     const startedToolCall = {

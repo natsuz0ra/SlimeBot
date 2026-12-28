@@ -1311,6 +1311,9 @@ const messages = {
     qaCustomPlaceholder: '请输入你的回答...',
     qaConfirmTitle: '请确认你的回答',
     qaNotSelected: '未选择',
+    qaAnsweredProgress: '已答 {answered} / {total}',
+    qaPrevQuestion: '上一题',
+    qaNextQuestion: '下一题',
   },
   'en-US': {
     sessionFork: 'Fork',
@@ -2727,6 +2730,9 @@ const messages = {
     qaCustomPlaceholder: 'Type your answer...',
     qaConfirmTitle: 'Please confirm your answers',
     qaNotSelected: 'Not selected',
+    qaAnsweredProgress: '{answered} / {total} answered',
+    qaPrevQuestion: 'Previous',
+    qaNextQuestion: 'Next question',
   },
 }
 

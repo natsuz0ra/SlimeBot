@@ -194,3 +194,60 @@ it('renders PendingQuestionDock from pending item params when questions is an ar
     app.unmount()
   }
 })
+
+it('paginates multiple questions with inline descriptions and preserves answers across steps', async () => {
+  const questions = [
+    { id: 'q1', question: 'Primary goal?', options: ['Productivity', 'Media'], option_descriptions: ['Notes & tasks', 'Audio & video'] },
+    { id: 'q2', question: 'Platform?', options: ['Desktop', 'Mobile'] },
+  ]
+  const item = reactive<ToolCallItem>({
+    toolCallId: 'qa-multi',
+    toolName: 'ask_questions',
+    command: 'ask',
+    status: 'pending',
+    requiresApproval: true,
+    params: { questions: JSON.stringify(questions) },
+  })
+  const submitted: string[] = []
+  const root = document.createElement('div')
+  document.body.appendChild(root)
+  const app = createApp({
+    setup() {
+      provideChatContext({ getSubagentChildTools: () => [] } as unknown as ChatMessageContext)
+      return () => h(ReplyToolSegment, {
+        messageId: 'message',
+        expanded: false,
+        items: [item],
+        steps: [{ kind: 'tool', id: item.toolCallId, item }],
+        pendingQuestions: { toolCallId: item.toolCallId, questions },
+        onSubmitAnswers: (id, answers) => { submitted.push(id, answers) },
+      })
+    },
+  })
+  app.use(i18n).directive('tooltip', {}).mount(root)
+  try {
+    const dock = root.querySelector('.qa-dock')!
+    expect(dock.textContent).toContain('Primary goal?')
+    expect(dock.textContent).toContain('Notes & tasks')
+    expect(dock.textContent).not.toContain('Platform?')
+    dock.querySelectorAll<HTMLInputElement>('input[type=radio]')[0]!.click()
+    await nextTick()
+    dock.querySelector<HTMLButtonElement>('.approval-btn--approve')!.click()
+    await nextTick()
+    expect(dock.textContent).toContain('Platform?')
+    dock.querySelectorAll<HTMLInputElement>('input[type=radio]')[1]!.click()
+    await nextTick()
+    dock.querySelector<HTMLButtonElement>('.approval-btn--approve')!.click()
+    await nextTick()
+    expect(Array.from(dock.querySelectorAll('.qa-confirm-answer'), el => el.textContent)).toEqual(['Productivity', 'Mobile'])
+    dock.querySelector<HTMLButtonElement>('.approval-btn--approve')!.click()
+    await nextTick()
+    expect(submitted).toEqual(['qa-multi', JSON.stringify([
+      { questionId: 'q1', selectedOption: 0, customAnswer: '' },
+      { questionId: 'q2', selectedOption: 1, customAnswer: '' },
+    ])])
+  } finally {
+    root.remove()
+    app.unmount()
+  }
+})

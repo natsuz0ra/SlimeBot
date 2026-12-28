@@ -64,7 +64,6 @@ test('desktop tooltip triggers and the shared layer use the approval menu theme'
   assert.match(readSource('components/chat/ComposerModelMenu.vue'), /v-tooltip="t\(option\.descriptionKey\)"/)
   assert.match(readSource('components/chat/ChatComposer.vue'), /v-tooltip="`\$\{t\('uploadAttachLabel'\)\}\\n\$\{t\('uploadDropHint'\)\}`"/)
   assert.match(readSource('components/ui/TruncationTooltip.vue'), /v-tooltip:\[tooltipAnchor\]="overflow \? text : undefined"/)
-  assert.match(readSource('components/chat/PendingQuestionDock.vue'), /v-tooltip\.instant="q\.option_descriptions\[oi\]"/)
   assert.match(readSource('components/settings/SettingsMemoryTab.vue'), /v-tooltip\.instant="t\('memoryLongTermHelp'\)"/)
 })
 

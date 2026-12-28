@@ -588,13 +588,14 @@ function handleCancel() {
   align-items: center;
   justify-content: center;
   min-height: 28px;
-  padding: 0 10px;
+  padding: 1px 10px 0;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   transition: background-color 130ms ease, color 130ms ease;
 }
@@ -609,6 +610,12 @@ function handleCancel() {
   min-height: 28px;
   padding: 0 11px;
   line-height: 1;
+}
+
+.approval-btn > span {
+  display: inline-flex;
+  align-items: center;
+  padding-top: 1px;
 }
 
 .approval-btn svg {

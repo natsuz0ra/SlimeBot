@@ -491,12 +491,21 @@ function togglePlatformSessions(platform: string) {
   position: relative;
   display: grid;
   place-items: center;
+  box-sizing: border-box;
+  padding: 0;
+  line-height: 0;
   width: 32px;
   height: 32px;
   border: 1px solid transparent;
   border-radius: 50%;
   cursor: pointer;
   transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.sidebar-quick-update-btn > svg:not(.sidebar-update-ring) {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
 }
 .sidebar-quick-update-btn:disabled {
   pointer-events: none;

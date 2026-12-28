@@ -30,6 +30,8 @@ interface Window {
     paste?: () => Promise<void>
     browser?: import('@/types/desktopBrowser').DesktopBrowser
     speech?: import('@/types/desktopSpeech').DesktopSpeech
+    getPanelWidth?: (key: string) => Promise<number | null>
+    setPanelWidth?: (key: string, width: number | null) => Promise<void>
     getCloseBehavior?: () => Promise<DesktopCloseBehavior>
     setCloseBehavior?: (behavior: DesktopCloseBehavior) => Promise<DesktopCloseBehavior>
     respondClose?: (payload: { action: 'tray' | 'quit'; remember: boolean }) => Promise<void>

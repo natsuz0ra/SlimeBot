@@ -70,6 +70,8 @@ contextBridge.exposeInMainWorld('slimebotDesktop', Object.freeze({
       return () => ipcRenderer.removeListener('desktop:speech-model-changed', listener)
     },
   }),
+  getPanelWidth: key => ipcRenderer.invoke('desktop:get-panel-width', key),
+  setPanelWidth: (key, width) => ipcRenderer.invoke('desktop:set-panel-width', key, width),
   getCloseBehavior: () => ipcRenderer.invoke('desktop:get-close-behavior'),
   setCloseBehavior: behavior => ipcRenderer.invoke('desktop:set-close-behavior', behavior),
   respondClose: payload => ipcRenderer.invoke('desktop:respond-close', payload),

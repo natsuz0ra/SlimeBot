@@ -72,6 +72,25 @@ function writePreferences(patch) {
   return next
 }
 
+function registerPanelWidths() {
+  const keys = new Set(['slimebot:sidebar-width', 'slimebot:rail-width', 'slimebot:inspector-width'])
+  ipcMain.handle('desktop:get-panel-width', (event, key) => {
+    verifyRendererSender(event)
+    if (!keys.has(key)) throw new Error('Invalid panel')
+    return readPreferences().panelWidths?.[key] ?? null
+  })
+  ipcMain.handle('desktop:set-panel-width', (event, key, width) => {
+    verifyRendererSender(event)
+    if (!keys.has(key) || (width !== null && (!Number.isSafeInteger(width) || width <= 0))) {
+      throw new Error('Invalid panel width')
+    }
+    const panelWidths = { ...readPreferences().panelWidths }
+    if (width === null) delete panelWidths[key]
+    else panelWidths[key] = width
+    writePreferences({ panelWidths })
+  })
+}
+
 function readCloseBehavior() {
   const raw = readPreferences()
   return VALID_CLOSE_BEHAVIORS.has(raw?.closeBehavior) ? raw.closeBehavior : 'ask'
@@ -1160,6 +1179,7 @@ if (!app.requestSingleInstanceLock()) {
       app.setAppUserModelId(app.isPackaged ? 'com.natsuzora.slimebot.desktop' : 'com.natsuzora.slimebot.desktop.dev')
     }
     registerSecurity()
+    registerPanelWidths()
     registerMacCLI()
     if (process.platform === 'darwin' && app.isPackaged) {
       macCLIStartupPromise = macCLIOptionsWithLoginPath()

@@ -24,6 +24,7 @@ function setupDesktop(t, {
   macUpdater,
   reconnectRenderer,
   updateResources = {},
+  preferences = {},
 } = {}) {
   let now = Date.parse('2026-12-05T00:00:00Z')
   const origin = 'http://127.0.0.1:1234'
@@ -69,6 +70,12 @@ function setupDesktop(t, {
   const fetch = t.mock.fn()
   const context = {
     require: name => {
+      if (name === 'node:fs') return {
+        ...require(name),
+        mkdirSync() {},
+        readFileSync: () => JSON.stringify(preferences),
+        writeFileSync: (_, data) => Object.assign(preferences, JSON.parse(data)),
+      }
       if (name === 'electron') return electron
       if (name === 'electron-updater') return { autoUpdater }
       if (name === './package.json') return { slimebotSigned: signed, slimebotAutoUpdate: autoUpdate }
@@ -95,11 +102,13 @@ function setupDesktop(t, {
       return rendererOrigin
     }
     registerUpdates()
+    registerPanelWidths()
     registerMacCLI()
     requestQuit
   `, context, { filename: 'main.cjs' })
   runInNewContext(preloadSource, context, { filename: 'preload.cjs' })
   return {
+    desktop,
     check: desktop.updateCheck,
     job: desktop.updateJob,
     apply: desktop.updateApply,
@@ -129,6 +138,20 @@ function apiRelease(tag, headers = {}) {
 function webRelease(tag) {
   return new Response(null, { status: 302, headers: { Location: tagPath + tag } })
 }
+
+test('desktop restores each panel width after restart and resets only the requested panel', async t => {
+  const preferences = { closeBehavior: 'tray' }
+  const first = setupDesktop(t, { preferences }).desktop
+  const keys = ['slimebot:sidebar-width', 'slimebot:rail-width', 'slimebot:inspector-width']
+  for (const [index, key] of keys.entries()) await first.setPanelWidth(key, 240 + index)
+  const restored = setupDesktop(t, { preferences }).desktop
+  assert.deepEqual(await Promise.all(keys.map(key => restored.getPanelWidth(key))), [240, 241, 242])
+  await restored.setPanelWidth(keys[1], null)
+  assert.deepEqual(await Promise.all(keys.map(key => restored.getPanelWidth(key))), [240, null, 242])
+  assert.equal(preferences.closeBehavior, 'tray')
+  await assert.rejects(async () => restored.setPanelWidth('closeBehavior', 300), /Invalid panel/)
+  await assert.rejects(async () => restored.setPanelWidth(keys[0], -1), /Invalid panel/)
+})
 
 test('preview check caches API releases, honors force, and refreshes the TTL on 304', async t => {
   const app = setupDesktop(t, { env: { SLIMEBOT_GITHUB_TOKEN: ' dedicated ', GITHUB_TOKEN: 'generic' } })

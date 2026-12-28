@@ -28,21 +28,28 @@ function readStoredWidth(key: string): number | null {
 
 function writeStoredWidth(key: string, value: number | null) {
   if (typeof window === 'undefined') return
+  const normalized = value === null ? null : Math.round(value)
+  void window.slimebotDesktop?.setPanelWidth?.(key, normalized).catch(() => {})
   try {
-    if (value === null) window.localStorage.removeItem(key)
-    else window.localStorage.setItem(key, String(Math.round(value)))
+    if (normalized === null) window.localStorage.removeItem(key)
+    else window.localStorage.setItem(key, String(normalized))
   } catch {
     // Ignore storage quota or private mode errors.
   }
 }
 
 export function useResizablePanel(options: ResizablePanelOptions) {
-  const initialStored = readStoredWidth(options.storageKey)
-  const width = ref(
-    initialStored === null
-      ? options.defaultWidth
-      : clampWidth(initialStored, options.minWidth, options.maxWidth()),
-  )
+  let preferredWidth = readStoredWidth(options.storageKey) ?? options.defaultWidth
+  let interacted = false
+  const width = ref(clampWidth(preferredWidth, options.minWidth, options.maxWidth()))
+  // Desktop loopback ports change across launches, so localStorage alone cannot restore the layout.
+  if (typeof window !== 'undefined') {
+    void window.slimebotDesktop?.getPanelWidth?.(options.storageKey).then(saved => {
+      if (interacted || saved === null || !Number.isFinite(saved) || saved <= 0) return
+      preferredWidth = saved
+      clampToViewport()
+    }).catch(() => {})
+  }
   const resizing = ref(false)
   let cleanupListeners: (() => void) | null = null
 
@@ -54,6 +61,7 @@ export function useResizablePanel(options: ResizablePanelOptions) {
 
   function startResize(event: PointerEvent, currentRenderedWidth?: number) {
     if (event.button !== 0) return
+    interacted = true
     event.preventDefault()
     stopResize()
 
@@ -100,17 +108,20 @@ export function useResizablePanel(options: ResizablePanelOptions) {
       resizing.value = false
       document.body.style.cursor = prevCursor
       document.body.style.userSelect = prevUserSelect
-      writeStoredWidth(options.storageKey, width.value)
+      preferredWidth = width.value
+      writeStoredWidth(options.storageKey, preferredWidth)
     }
   }
 
   function resetWidth() {
-    width.value = options.defaultWidth
+    interacted = true
+    preferredWidth = options.defaultWidth
+    clampToViewport()
     writeStoredWidth(options.storageKey, null)
   }
 
   function clampToViewport() {
-    width.value = clampWidth(width.value, options.minWidth, options.maxWidth())
+    width.value = clampWidth(resizing.value ? width.value : preferredWidth, options.minWidth, options.maxWidth())
   }
 
   if (typeof window !== 'undefined') {

@@ -470,7 +470,7 @@ function onEditMessage() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-top: 4px;
+  margin-top: 8px;
   padding-inline: 4px;
   color: var(--text-secondary);
   font-size: 11px;

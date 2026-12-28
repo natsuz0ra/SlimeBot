@@ -623,7 +623,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 .message-anchor.search-message-focus::after {
   opacity: 1;
 }
-.steering-message { padding-block: 4px 18px; padding-inline: 4px; }
+.steering-message { padding-block: 4px 14px; padding-inline: 4px; }
 :global(.dark) .message-anchor::after {
   box-shadow: 0 0 0 1px var(--sb-brand), 0 0 0 4px var(--primary-alpha-18);
 }

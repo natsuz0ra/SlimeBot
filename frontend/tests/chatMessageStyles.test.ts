@@ -57,3 +57,11 @@ test('user message timestamps and icon buttons share a centered 26px row', () =>
   assert.match(itemSource, /\.message-action-icon\s*\{[^}]*width:\s*26px;[^}]*height:\s*26px;[^}]*line-height:\s*0;/)
   assert.match(itemSource, /\.message-action-icon :deep\(svg\)\s*\{[^}]*display:\s*block;/)
 })
+
+test('steering messages match regular user-to-reply spacing and align the pending status row', () => {
+  assert.doesNotMatch(itemSource, /:global\(\.steering-message\)\s+\.user-message-item/)
+  assert.match(listSource, /\.steering-message\s*\{\s*padding-block:\s*4px 14px;\s*padding-inline:\s*4px;\s*\}/)
+  assert.match(itemSource, /\.user-message-steering-status\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*line-height:\s*1;/)
+  assert.match(itemSource, /\.user-message-steering-status svg\s*\{\s*display:\s*block;\s*\}/)
+  assert.match(itemSource, /\.user-message-steering-status span\s*\{\s*padding-top:\s*1px;\s*\}/)
+})

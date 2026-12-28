@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowUpRight, ChevronDown, Link2 } from 'lucide-vue-next'
 import type { WebCitation } from '@/utils/toolDisplay'
@@ -33,12 +33,39 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  animation?.cancel()
   resizeObserver?.disconnect()
   resizeObserver = null
 })
 
 const hiddenCount = computed(() => Math.max(0, props.sources.length - rowLimit.value))
-const visibleSources = computed(() => expanded.value ? props.sources : props.sources.slice(0, rowLimit.value))
+const showingAll = ref(false)
+const visibleSources = computed(() => showingAll.value ? props.sources : props.sources.slice(0, rowLimit.value))
+let animation: Animation | undefined
+
+async function toggleSources() {
+  const list = listRef.value
+  const open = !expanded.value
+  expanded.value = open
+  const from = list?.getBoundingClientRect().height ?? 0
+  animation?.cancel()
+  if (!list?.animate || !from || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    showingAll.value = open
+    return
+  }
+  showingAll.value = true
+  await nextTick()
+  if (expanded.value !== open || !list.isConnected) return
+  const to = open ? list.scrollHeight : list.firstElementChild?.getBoundingClientRect().height ?? 0
+  animation = list.animate(
+    [{ height: from + 'px', overflow: 'clip' }, { height: to + 'px', overflow: 'clip' }],
+    { duration: 200, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
+  )
+  animation.onfinish = () => {
+    showingAll.value = expanded.value
+    animation = undefined
+  }
+}
 </script>
 
 <template>
@@ -54,14 +81,14 @@ const visibleSources = computed(() => expanded.value ? props.sources : props.sou
         class="web-citations-toggle"
         :aria-expanded="expanded"
         :aria-controls="listId"
-        @click="expanded = !expanded"
+        @click="toggleSources"
       >
         <span>{{ expanded ? t('webSearchHideSources') : t('webSearchShowSources', { count: hiddenCount }) }}</span>
         <ChevronDown :size="13" :class="{ expanded }" aria-hidden="true" />
       </button>
     </div>
     <ul :id="listId" ref="listRef" class="web-citations-list">
-      <li v-for="source in visibleSources" :key="source.url">
+      <li v-for="(source, index) in visibleSources" :key="source.url" :inert="!expanded && index >= rowLimit">
         <a
           :href="source.url"
           target="_blank"
@@ -170,5 +197,8 @@ const visibleSources = computed(() => expanded.value ? props.sources : props.sou
 .web-citation-domain { max-width: 96px; flex-shrink: 0; color: var(--text-primary); font-weight: 560; }
 .web-citation-title { flex: 1; min-width: 0; }
 .web-citations svg { flex-shrink: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .web-citations-toggle svg { transition: rotate 200ms var(--ease-out-expo); }
+}
 .web-citations-toggle svg.expanded { rotate: 180deg; }
 </style>

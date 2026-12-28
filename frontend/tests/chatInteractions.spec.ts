@@ -20,6 +20,7 @@ import { findMessageSearchRanges } from '../src/utils/sessionSearchHighlight'
 import ChatMessageList from '../src/components/chat/ChatMessageList.vue'
 import MessageSelectionPopover from '../src/components/chat/MessageSelectionPopover.vue'
 import { provideChatContext, type ChatMessageContext } from '../src/composables/chat/useChatContext'
+import { useResizablePanel } from '../src/composables/home/useResizablePanel'
 import { useHomeSessionActions } from '../src/composables/home/useHomeSessionActions'
 import { i18n } from '../src/i18n'
 import { useChatStore } from '../src/stores/chat'
@@ -107,6 +108,31 @@ it('hides unavailable inferred images and keeps the fallback for explicit file r
   expect(explicit.querySelector('[role="status"]')?.textContent).toContain('Image unavailable: missing.png')
 })
 
+it('restores desktop widths after a narrow startup and saves only explicit changes', async () => {
+  const setPanelWidth = vi.fn(async () => {})
+  vi.stubGlobal('slimebotDesktop', { getPanelWidth: async () => 320, setPanelWidth })
+  mounted.add(() => vi.unstubAllGlobals())
+  let max = 260
+  let panel!: ReturnType<typeof useResizablePanel>
+  mount({ setup() {
+    panel = useResizablePanel({ storageKey: 'slimebot:rail-width', defaultWidth: 206, minWidth: 180,
+      maxWidth: () => max, edge: 'left' })
+    return () => h('div')
+  } })
+  await nextTick()
+  expect(panel.width.value).toBe(260)
+  max = 360
+  window.dispatchEvent(new Event('resize'))
+  expect(panel.width.value).toBe(320)
+  expect(setPanelWidth).not.toHaveBeenCalled()
+  panel.startResize(new PointerEvent('pointerdown', { clientX: 400 }))
+  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 430 }))
+  window.dispatchEvent(new PointerEvent('pointerup'))
+  expect(setPanelWidth).toHaveBeenCalledWith('slimebot:rail-width', 290)
+  panel.resetWidth()
+  expect(setPanelWidth).toHaveBeenLastCalledWith('slimebot:rail-width', null)
+})
+
 it('shows four web sources and expands the remaining external links', async () => {
   const sources = Array.from({ length: 6 }, (_, n) => ({
     title: `Report ${n + 1}`,
@@ -128,6 +154,56 @@ it('shows four web sources and expands the remaining external links', async () =
   button.click()
   await nextTick()
   expect(container.querySelectorAll('a')).toHaveLength(4)
+})
+
+it('shows web citations only after the final assistant reply finishes', async () => {
+  const streaming = ref(true)
+  const timeline = ref<ReplyTimelineEntry[]>([
+    { id: 'ws-start', kind: 'tool_start', toolCallId: 'ws-1', toolName: 'web_search', command: 'search' },
+    { id: 'ws-res', kind: 'tool_result', toolCallId: 'ws-1', toolName: 'web_search', command: 'search', status: 'completed' },
+  ])
+  const item = reactive<MessageItem>({
+    id: 'msg-cite', sessionId: 'session', role: 'assistant',
+    content: '', createdAt: '2026-12-28T12:00:00Z',
+  })
+  const searchTool: ToolCallItem = {
+    toolCallId: 'ws-1', toolName: 'web_search', command: 'search', status: 'completed',
+    output: JSON.stringify({
+      results: [{ title: 'SlimeBot Docs', url: 'https://example.com/docs', content: 'Guide' }],
+    }),
+  }
+  vi.mocked(useChatStore).mockReturnValue({
+    replyBatches: [{ id: 'batch-1', assistantMessageId: 'msg-cite', toolCalls: [searchTool] }],
+  } as unknown as ReturnType<typeof useChatStore>)
+  const root = mount({
+    setup() {
+      provideChatContext({
+        waiting: computed(() => streaming.value), isMessagePlatformSession: computed(() => false),
+        forkingSession: computed(() => false), isStreamingMessage: () => streaming.value,
+        isReplyToolCollapsed: () => false, getReplyTimeline: () => timeline.value,
+        getReplyToolItem: (_msgId: string, id: string) => id === 'ws-1' ? searchTool : undefined,
+        getSubagentChildTools: () => [], isEmptyPlaceholder: () => false,
+        getReplyElapsedMs: () => undefined, isAssistantErrorMessage: () => false,
+      } as unknown as ChatMessageContext)
+      return () => h(AssistantMessageBody, { item })
+    },
+  })
+  expect(root.querySelector('.web-citations')).toBeNull()
+
+  timeline.value = [...timeline.value, { id: 'final', kind: 'text', content: 'Final answer.' }]
+  item.content = 'Final answer.'
+  await nextTick()
+  expect(root.querySelector('.web-citations')).toBeNull()
+
+  streaming.value = false
+  await nextTick()
+  expect(root.querySelector('.web-citations')).not.toBeNull()
+  expect(root.querySelectorAll('.web-citations a')).toHaveLength(1)
+
+  timeline.value = timeline.value.slice(0, 2)
+  item.content = ''
+  await nextTick()
+  expect(root.querySelector('.web-citations')).toBeNull()
 })
 
 it('displays search modes and saved provider key reuse in the web search dialog', async () => {

@@ -242,6 +242,14 @@ const persistedMessageId = computed(() => {
   return props.item.persistedId ?? (typeof props.item.seq === 'number' ? props.item.id : undefined)
 })
 const replyText = computed(() => cleanAssistantReply(props.item.content, ctx.getReplyTimeline(props.item.id)))
+const showWebCitations = computed(() => (
+  !isStreaming.value
+  && webCitations.value.length > 0
+  && (
+    sections.value.output.some(row => row.kind === 'entry' && (row.entry.kind === 'text' || row.entry.kind === 'plan' || row.entry.kind === 'html_render'))
+    || Boolean(replyText.value)
+  )
+))
 const showMessageActions = computed(() => !isStreaming.value && !isEmptyPlaceholder.value && Boolean(replyText.value))
 const copied = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | undefined
@@ -401,6 +409,9 @@ onUnmounted(() => {
             :items="toolSegments.get(row.id)?.items ?? []"
             :steps="toolSegments.get(row.id)?.steps ?? []"
             :expanded="expandedSegments.has(row.id)"
+            :pending-questions="replyBatch?.id === store.currentBatchId ? store.pendingQuestions : null"
+            @submit-answers="store.submitQuestionAnswers"
+            @cancel-answers="store.cancelQuestionAnswers"
             @toggle="toggleToolSegment(row.id)"
             @expanded="ctx.settleToolExpansion?.()"
           />
@@ -479,7 +490,7 @@ onUnmounted(() => {
       <TypingDots />
     </div>
 
-    <WebCitationsBar v-if="webCitations.length" :key="item.id" :sources="webCitations" />
+    <WebCitationsBar v-if="showWebCitations" :key="item.id" :sources="webCitations" />
 
     <div v-if="showMessageActions || (timestampVisibility.showBottomTimestamp && messageTime)" class="assistant-message-meta">
       <div v-if="showMessageActions" class="assistant-message-actions" role="group" :aria-label="t('messageActions')">

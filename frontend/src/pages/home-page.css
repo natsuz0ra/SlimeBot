@@ -62,7 +62,7 @@
 @media (min-width: 768px) {
   .desktop-body:not(.desktop-body--has-rail) .messages-section { padding-inline-end: 34px; }
 }
-.desktop-chat-column { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--bg-main); }
+.desktop-chat-column { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--bg-main); }
 .desktop-direct-agent { padding: 10px; overflow: auto; flex: 1; min-height: 0; }
 .desktop-panel-empty { padding: 12px; color: var(--text-secondary); font-size: 12px; }
 
@@ -206,6 +206,9 @@ textarea::placeholder {
 }
 .send-btn:hover:not(:disabled) .composer-send-icon {
   transform: translateY(-1px);
+}
+.send-btn:hover:not(:disabled) .composer-send-icon--steer {
+  transform: translateX(1px);
 }
 .stop-btn {
   background: var(--danger-alpha-12);
@@ -493,7 +496,8 @@ textarea {
     animation: none;
   }
   .send-btn:active:not(:disabled),
-  .send-btn:hover:not(:disabled) .composer-send-icon {
+  .send-btn:hover:not(:disabled) .composer-send-icon,
+  .send-btn:hover:not(:disabled) .composer-send-icon--steer {
     transform: none;
   }
 }

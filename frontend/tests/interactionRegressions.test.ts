@@ -172,7 +172,12 @@ test('the composer renders the send arrow or stop square with the matching label
     assert.match(action[1], /\brounded-full\b/)
     assert.match(action[1], new RegExp(`\\b${mode}-btn\\b`))
     assert.equal(/\sdisabled(?=[\s>])/.test(action[1]), disabled, label)
-    assert.match(action[2], mode === 'send' ? /lucide-arrow-up/ : /composer-stop-icon/)
+    const expectedIcon = mode === 'stop'
+      ? /composer-stop-icon/
+      : props.isStreaming
+        ? /lucide-corner-up-right/
+        : /lucide-arrow-up/
+    assert.match(action[2], expectedIcon)
     assert.match(action[2], /aria-hidden="true"/)
   }
 })

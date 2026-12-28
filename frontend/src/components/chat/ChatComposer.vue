@@ -4,7 +4,7 @@ import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import { mdiCheck, mdiClose, mdiMicrophoneOff, mdiMicrophoneOutline, mdiPaperclip } from '@mdi/js'
 import { useI18n } from 'vue-i18n'
-import { ArrowUp, Copy, CornerUpLeft, ClipboardPaste, Quote, Scissors, TextSelect, X } from 'lucide-vue-next'
+import { ArrowUp, Copy, CornerUpLeft, CornerUpRight, ClipboardPaste, Quote, Scissors, TextSelect, X } from 'lucide-vue-next'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
@@ -291,6 +291,7 @@ function onVoiceCancelClick() {
 
 const showStopAction = computed(() => props.isStreaming &&
   (props.sendBlocked || (voiceInput.state === 'idle' && props.sendDisabled)))
+const showSteerAction = computed(() => props.isStreaming && !showStopAction.value)
 const primaryActionDisabled = computed(() => showStopAction.value ? props.stopDisabled :
   props.sendBlocked || (voiceInput.state === 'idle' && props.sendDisabled))
 const primaryActionLabel = computed(() => {
@@ -1226,6 +1227,7 @@ onUnmounted(() => {
           @click="onPrimaryAction"
         >
           <span v-if="showStopAction" class="composer-stop-icon" aria-hidden="true" />
+          <CornerUpRight v-else-if="showSteerAction" class="composer-send-icon composer-send-icon--steer" :size="16" :stroke-width="2.2" aria-hidden="true" />
           <ArrowUp v-else class="composer-send-icon" :size="16" :stroke-width="2.2" aria-hidden="true" />
         </button>
       </div>

@@ -99,6 +99,8 @@ const isThemeTransitioning = ref<boolean>(false)
 let themeTransitionTimer: number | null = null
 let activeViewTransition: ViewTransition | null = null
 let transitionSeq = 0
+let warmupTimer: number | null = null
+let viewTransitionWarmedUp = false
 let systemThemeMedia: MediaQueryList | null = null
 let systemThemeListenerRegistered = false
 
@@ -137,7 +139,57 @@ function setThemeCircleClass(active: boolean) {
   }
 }
 
+function clearWarmupTimer() {
+  if (typeof warmupTimer === 'number') {
+    window.clearTimeout(warmupTimer)
+    warmupTimer = null
+  }
+}
+
+function scheduleViewTransitionWarmup() {
+  if (viewTransitionWarmedUp || typeof window === 'undefined' || prefersReducedMotion()) return
+  if (typeof document.startViewTransition !== 'function' || typeof document.documentElement.animate !== 'function') return
+  clearWarmupTimer()
+  warmupTimer = window.setTimeout(() => {
+    warmupTimer = null
+    if (viewTransitionWarmedUp || activeViewTransition || prefersReducedMotion()) return
+    if (typeof document.startViewTransition !== 'function' || typeof document.documentElement.animate !== 'function') return
+    viewTransitionWarmedUp = true
+    const seq = ++transitionSeq
+    document.documentElement.classList.add(THEME_CIRCLE_TRANSITION_CLASS)
+    let transition: ViewTransition
+    try {
+      transition = document.startViewTransition(() => {})
+    } catch {
+      document.documentElement.classList.remove(THEME_CIRCLE_TRANSITION_CLASS)
+      return
+    }
+    activeViewTransition = transition
+    void transition.ready
+      .then(() => {
+        if (seq !== transitionSeq) return
+        document.documentElement.animate(
+          {
+            clipPath: ['circle(0px at 0px 0px)', 'circle(1px at 0px 0px)'],
+          },
+          {
+            duration: 1,
+            fill: 'both',
+            pseudoElement: '::view-transition-new(root)',
+          },
+        )
+      })
+      .catch(() => {})
+    void transition.finished.finally(() => {
+      if (seq !== transitionSeq) return
+      activeViewTransition = null
+      document.documentElement.classList.remove(THEME_CIRCLE_TRANSITION_CLASS)
+    })
+  }, 800)
+}
+
 function cancelActiveViewTransition() {
+  clearWarmupTimer()
   transitionSeq++
   if (activeViewTransition) {
     const previous = activeViewTransition
@@ -202,6 +254,7 @@ function applyResolvedTheme(
   const canAnimateClipPath = typeof document.documentElement.animate === 'function'
 
   if (origin && startViewTransition && canAnimateClipPath) {
+    viewTransitionWarmedUp = true
     clearThemeTransitionTimer()
     setThemeSwitchingClass(false)
     cancelActiveViewTransition()
@@ -292,6 +345,7 @@ export function useTheme() {
     ensureSystemThemeListener()
     const preference = getInitialThemePreference()
     setThemePreference(preference, { force: true })
+    scheduleViewTransitionWarmup()
   }
 
   function toggleTheme(source?: ThemeTransitionSource) {

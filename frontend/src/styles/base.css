@@ -116,6 +116,10 @@ html.theme-circle-capturing *::after {
   transition: none !important;
 }
 
+html.theme-circle-transition::view-transition {
+  pointer-events: none;
+}
+
 html.theme-circle-transition::view-transition-group(root),
 html.theme-circle-transition::view-transition-old(root),
 html.theme-circle-transition::view-transition-new(root) {

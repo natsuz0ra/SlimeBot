@@ -8,7 +8,7 @@ const { runInNewContext } = require('node:vm')
 const apiUrl = 'https://api.github.com/repos/natsuz0ra/SlimeBot/releases/latest'
 const webUrl = 'https://github.com/natsuz0ra/SlimeBot/releases/latest'
 const tagPath = '/natsuz0ra/SlimeBot/releases/tag/'
-const ttl = 15 * 60 * 1000
+const ttl = 10 * 60 * 1000
 const mainSource = readFileSync(join(__dirname, 'main.cjs'), 'utf8')
 const preloadSource = readFileSync(join(__dirname, 'preload.cjs'), 'utf8')
 
@@ -247,6 +247,28 @@ test('preview check compares stable version components numerically', async t => 
     app.fetch.mock.mockImplementation(() => apiRelease(tag))
     assert.equal((await app.check(true)).updateAvailable, hasUpdate, tag)
   }
+})
+
+test('Windows check errors leave the job untouched and download failures mark it failed', async t => {
+  const app = setupDesktop(t, { version: '2.2.0', autoUpdate: true, signed: false })
+  app.autoUpdater.checkForUpdates.mock.mockImplementationOnce(async () => {
+    const error = new Error('Check unavailable')
+    app.autoUpdater.emit('error', error)
+    throw error
+  })
+  await assert.rejects(app.check(true), /Check unavailable/)
+  assert.equal((await app.job()).phase, 'idle')
+
+  app.autoUpdater.emit('update-available', { version: '2.2.1' })
+  app.autoUpdater.downloadUpdate.mock.mockImplementationOnce(async () => {
+    const error = new Error('Download interrupted')
+    app.autoUpdater.emit('error', error)
+    throw error
+  })
+  await app.apply()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal((await app.job()).phase, 'failed')
+  assert.equal((await app.job()).error, 'Download interrupted')
 })
 
 test('unsigned Windows desktop shows installer progress only after confirming the staged version', async t => {

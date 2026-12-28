@@ -858,8 +858,8 @@ function registerNativeUpdateEvents(restoreInstall) {
       void restoreInstall(error)
       return
     }
+    // Checks also emit error. Only the download promise can fail the download job.
     updateError = error?.message || String(error)
-    setJob({ phase: 'failed', error: updateError })
   })
 }
 

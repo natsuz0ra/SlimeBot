@@ -284,4 +284,31 @@ describe('useTheme circular reveal transition', () => {
     expect(document.documentElement.classList.contains('theme-circle-transition')).toBe(false)
     expect(isThemeTransitioning.value).toBe(false)
   })
+
+  it('falls back to lightweight theme-switching when a maximized terminal is open', () => {
+    vi.useFakeTimers()
+    const startViewTransition = vi.fn()
+    document.startViewTransition = startViewTransition
+
+    const terminal = document.createElement('div')
+    terminal.className = 'terminal-slot maximized'
+    document.body.appendChild(terminal)
+
+    try {
+      const { init, toggleTheme, isDark, THEME_TRANSITION_DURATION_MS } = useTheme()
+      localStorage.setItem('slimebot:theme', 'light')
+      init()
+
+      toggleTheme({ x: 30, y: 760 })
+      expect(startViewTransition).not.toHaveBeenCalled()
+      expect(isDark.value).toBe(true)
+      expect(document.documentElement.classList.contains('theme-switching')).toBe(true)
+
+      vi.advanceTimersByTime(THEME_TRANSITION_DURATION_MS)
+      expect(document.documentElement.classList.contains('theme-switching')).toBe(false)
+    } finally {
+      terminal.remove()
+      vi.useRealTimers()
+    }
+  })
 })

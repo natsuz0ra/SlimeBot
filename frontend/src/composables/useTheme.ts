@@ -253,7 +253,9 @@ function applyResolvedTheme(
       : null
   const canAnimateClipPath = typeof document.documentElement.animate === 'function'
 
-  if (origin && startViewTransition && canAnimateClipPath) {
+  const hasMaximizedTerminal = Boolean(document.querySelector('.terminal-slot.maximized:not([inert])'))
+
+  if (origin && startViewTransition && canAnimateClipPath && !hasMaximizedTerminal) {
     viewTransitionWarmedUp = true
     clearThemeTransitionTimer()
     setThemeSwitchingClass(false)

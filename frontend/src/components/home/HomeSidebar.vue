@@ -38,7 +38,7 @@ const emit = defineEmits<{
   pickSession: [sessionId: string]
   toggleSessionMenu: [sessionId: string, event: MouseEvent]
   toggleSidebar: []
-  toggleTheme: []
+  toggleTheme: [event: MouseEvent]
   quickUpdate: []
   openSettings: []
   openSearch: []
@@ -423,7 +423,7 @@ function togglePlatformSessions(platform: string) {
           class="sidebar-theme-btn sb-text-muted w-9 h-9 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0"
           v-tooltip="t('toggleTheme')"
           :aria-label="t('toggleTheme')"
-          @click="emit('toggleTheme')"
+          @click="emit('toggleTheme', $event)"
         >
           <component :is="isDark ? Sun : Moon" :size="19" :stroke-width="1.75" aria-hidden="true" />
         </button>

@@ -1,11 +1,30 @@
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 
 const STORAGE_KEY = 'slimebot:theme'
 const THEME_SWITCHING_CLASS = 'theme-switching'
+const THEME_CIRCLE_TRANSITION_CLASS = 'theme-circle-transition'
 const THEME_TRANSITION_DURATION_MS = 220
+const THEME_CIRCLE_TRANSITION_DURATION_MS = 460
+const THEME_CIRCLE_TRANSITION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 type ResolvedTheme = 'dark' | 'light'
+
+export interface ThemeTransitionOrigin {
+  x: number
+  y: number
+}
+
+export type ThemeTransitionSource =
+  | ThemeTransitionOrigin
+  | HTMLElement
+  | MouseEvent
+  | null
+  | undefined
+
+export interface ThemeChangeOptions {
+  origin?: ThemeTransitionSource
+}
 
 function getSystemTheme(): ResolvedTheme {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
@@ -29,10 +48,56 @@ function applyTheme(theme: ResolvedTheme) {
   }
 }
 
+export function resolveThemeTransitionOrigin(source?: ThemeTransitionSource): ThemeTransitionOrigin | null {
+  if (!source) return null
+  if ('x' in source && 'y' in source && typeof source.x === 'number' && typeof source.y === 'number') {
+    if (Number.isFinite(source.x) && Number.isFinite(source.y)) {
+      return { x: source.x, y: source.y }
+    }
+    return null
+  }
+
+  const isHtmlElement = (value: unknown): value is HTMLElement =>
+    typeof HTMLElement !== 'undefined' && value instanceof HTMLElement
+
+  const el = isHtmlElement(source)
+    ? source
+    : 'currentTarget' in source && isHtmlElement(source.currentTarget)
+      ? source.currentTarget
+      : 'target' in source && isHtmlElement(source.target)
+        ? source.target
+        : null
+
+  if (el) {
+    const rect = el.getBoundingClientRect()
+    if (rect.width > 0 || rect.height > 0) {
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      }
+    }
+  }
+
+  if ('clientX' in source && 'clientY' in source && (source.clientX !== 0 || source.clientY !== 0)) {
+    return { x: source.clientX, y: source.clientY }
+  }
+
+  return null
+}
+
+export function computeThemeRevealRadius(origin: ThemeTransitionOrigin, width: number, height: number): number {
+  return Math.hypot(
+    Math.max(origin.x, Math.max(0, width - origin.x)),
+    Math.max(origin.y, Math.max(0, height - origin.y)),
+  )
+}
+
 const themePreference = ref<ThemePreference>('system')
 const isDark = ref<boolean>(false)
 const isThemeTransitioning = ref<boolean>(false)
 let themeTransitionTimer: number | null = null
+let activeViewTransition: ViewTransition | null = null
+let transitionSeq = 0
 let systemThemeMedia: MediaQueryList | null = null
 let systemThemeListenerRegistered = false
 
@@ -54,7 +119,35 @@ function setThemeSwitchingClass(active: boolean) {
     return
   }
   document.documentElement.classList.remove(THEME_SWITCHING_CLASS)
-  isThemeTransitioning.value = false
+  if (!document.documentElement.classList.contains(THEME_CIRCLE_TRANSITION_CLASS)) {
+    isThemeTransitioning.value = false
+  }
+}
+
+function setThemeCircleClass(active: boolean) {
+  if (active) {
+    document.documentElement.classList.add(THEME_CIRCLE_TRANSITION_CLASS)
+    isThemeTransitioning.value = true
+    return
+  }
+  document.documentElement.classList.remove(THEME_CIRCLE_TRANSITION_CLASS)
+  if (!document.documentElement.classList.contains(THEME_SWITCHING_CLASS)) {
+    isThemeTransitioning.value = false
+  }
+}
+
+function cancelActiveViewTransition() {
+  transitionSeq++
+  if (activeViewTransition) {
+    const previous = activeViewTransition
+    activeViewTransition = null
+    try {
+      previous.skipTransition?.()
+    } catch {
+      // Ignore already-finished view transitions.
+    }
+  }
+  setThemeCircleClass(false)
 }
 
 function startThemeTransition() {
@@ -72,18 +165,103 @@ function startThemeTransition() {
   }, THEME_TRANSITION_DURATION_MS)
 }
 
-function applyResolvedTheme(theme: ResolvedTheme, options?: { animate?: boolean }) {
-  if (options?.animate) {
-    startThemeTransition()
+function applyResolvedTheme(
+  theme: ResolvedTheme,
+  options?: { animate?: boolean; force?: boolean; origin?: ThemeTransitionSource },
+) {
+  const currentTheme: ResolvedTheme = document.documentElement.classList.contains('dark') ? 'dark' : 'light'
+  const nextIsDark = theme === 'dark'
+  if (!options?.force && currentTheme === theme && isDark.value === nextIsDark) {
+    return
   }
-  isDark.value = theme === 'dark'
-  applyTheme(theme)
-  void window.slimebotDesktop?.setTitleBarTheme(theme).catch(() => {})
+
+  const commitTheme = () => {
+    isDark.value = nextIsDark
+    applyTheme(theme)
+    void window.slimebotDesktop?.setTitleBarTheme(theme).catch(() => {})
+  }
+
+  if (!options?.animate || prefersReducedMotion()) {
+    clearThemeTransitionTimer()
+    setThemeSwitchingClass(false)
+    cancelActiveViewTransition()
+    commitTheme()
+    return
+  }
+
+  const origin = resolveThemeTransitionOrigin(options.origin)
+  const startViewTransition =
+    typeof document.startViewTransition === 'function'
+      ? document.startViewTransition.bind(document)
+      : null
+  const canAnimateClipPath = typeof document.documentElement.animate === 'function'
+
+  if (origin && startViewTransition && canAnimateClipPath) {
+    clearThemeTransitionTimer()
+    setThemeSwitchingClass(false)
+    cancelActiveViewTransition()
+    const seq = ++transitionSeq
+    setThemeCircleClass(true)
+
+    let transition: ViewTransition
+    try {
+      transition = startViewTransition(async () => {
+        commitTheme()
+        await nextTick()
+      })
+    } catch {
+      setThemeCircleClass(false)
+      startThemeTransition()
+      commitTheme()
+      return
+    }
+
+    activeViewTransition = transition
+    const endRadius = computeThemeRevealRadius(origin, window.innerWidth, window.innerHeight)
+
+    void transition.ready
+      .then(() => {
+        if (seq !== transitionSeq) return
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${origin.x}px ${origin.y}px)`,
+              `circle(${endRadius}px at ${origin.x}px ${origin.y}px)`,
+            ],
+          },
+          {
+            duration: THEME_CIRCLE_TRANSITION_DURATION_MS,
+            easing: THEME_CIRCLE_TRANSITION_EASING,
+            fill: 'both',
+            pseudoElement: '::view-transition-new(root)',
+          },
+        )
+      })
+      .catch(() => {})
+
+    void transition.finished.finally(() => {
+      if (seq !== transitionSeq) return
+      activeViewTransition = null
+      setThemeCircleClass(false)
+    })
+    return
+  }
+
+  cancelActiveViewTransition()
+  startThemeTransition()
+  commitTheme()
 }
 
-function setThemePreference(preference: ThemePreference, options?: { persist?: boolean; animate?: boolean }) {
+function setThemePreference(
+  preference: ThemePreference,
+  options?: { persist?: boolean; animate?: boolean; force?: boolean; origin?: ThemeTransitionSource },
+) {
   themePreference.value = preference
-  applyResolvedTheme(resolveTheme(preference), { animate: options?.animate })
+  applyResolvedTheme(resolveTheme(preference), {
+    animate: options?.animate,
+    force: options?.force,
+    origin: options?.origin,
+  })
   if (options?.persist) {
     localStorage.setItem(STORAGE_KEY, preference)
   }
@@ -104,21 +282,23 @@ export function useTheme() {
   function init() {
     ensureSystemThemeListener()
     const preference = getInitialThemePreference()
-    setThemePreference(preference)
+    setThemePreference(preference, { force: true })
   }
 
-  function toggleTheme() {
+  function toggleTheme(source?: ThemeTransitionSource) {
     const nextPreference: ThemePreference = isDark.value ? 'light' : 'dark'
-    setThemePreference(nextPreference, { persist: true, animate: true })
+    setThemePreference(nextPreference, { persist: true, animate: true, origin: source })
   }
 
   return {
     themePreference,
     isDark,
     isThemeTransitioning,
-    setThemePreference: (preference: ThemePreference) => setThemePreference(preference, { persist: true, animate: true }),
+    setThemePreference: (preference: ThemePreference, options?: ThemeChangeOptions) =>
+      setThemePreference(preference, { persist: true, animate: true, origin: options?.origin }),
     toggleTheme,
     init,
     THEME_TRANSITION_DURATION_MS,
+    THEME_CIRCLE_TRANSITION_DURATION_MS,
   }
 }

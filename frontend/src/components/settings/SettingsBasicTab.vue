@@ -47,6 +47,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const { themePreference, setThemePreference } = useTheme()
+const themeSelectRef = ref<InstanceType<typeof AppSelect> | null>(null)
 const themeOptions = computed<SelectOption[]>(() => [
   { value: 'system', label: t('themeSystem') },
   { value: 'light', label: t('themeLight') },
@@ -54,7 +55,10 @@ const themeOptions = computed<SelectOption[]>(() => [
 ])
 function onThemePreferenceChange(value: string) {
   if (value === 'system' || value === 'light' || value === 'dark') {
-    setThemePreference(value as ThemePreference)
+    const originEl = themeSelectRef.value?.$el
+    setThemePreference(value as ThemePreference, {
+      origin: originEl instanceof HTMLElement ? originEl : undefined,
+    })
   }
 }
 const terminal = useTerminalStore()
@@ -220,6 +224,7 @@ onMounted(() => {
         <div class="basic-row">
           <span class="basic-label">{{ t('themeSetting') }}</span>
           <AppSelect
+            ref="themeSelectRef"
             class="basic-select"
             :model-value="themePreference"
             :options="themeOptions"

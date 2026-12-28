@@ -110,6 +110,26 @@ html.theme-switching *::after {
   transition-timing-function: var(--theme-transition-easing);
 }
 
+html.theme-circle-transition *,
+html.theme-circle-transition *::before,
+html.theme-circle-transition *::after {
+  transition: none !important;
+}
+
+html.theme-circle-transition::view-transition-old(root),
+html.theme-circle-transition::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html.theme-circle-transition::view-transition-old(root) {
+  z-index: 1;
+}
+
+html.theme-circle-transition::view-transition-new(root) {
+  z-index: 2;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html.theme-switching *,
   html.theme-switching *::before,

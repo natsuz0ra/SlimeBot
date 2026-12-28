@@ -53,6 +53,9 @@ function selectOption(qIndex: number, optionIndex: number) {
   const prev = answers.value[qIndex]
   if (!prev) return
   answers.value[qIndex] = { questionId: prev.questionId, selectedOption: optionIndex, customAnswer: '' }
+  if (qIndex < props.questions.length - 1) {
+    currentIndex.value = qIndex + 1
+  }
 }
 
 function selectCustom(qIndex: number) {
@@ -72,6 +75,16 @@ function updateCustomInput(qIndex: number, value: string) {
   answers.value[qIndex] = { questionId: prev.questionId, selectedOption: prev.selectedOption, customAnswer: value }
 }
 
+function onCustomInputEnter(event: KeyboardEvent) {
+  if (event.isComposing || !currentAnswered.value) return
+  event.preventDefault()
+  if (!isLastQuestion.value) {
+    currentIndex.value += 1
+  } else if (allAnswered.value) {
+    step.value = 'confirm'
+  }
+}
+
 function getDisplayAnswer(qIndex: number): string {
   const a = answers.value[qIndex]
   if (!a) return ''
@@ -82,6 +95,11 @@ function getDisplayAnswer(qIndex: number): string {
 function goToQuestion(index: number) {
   if (index < 0 || index >= props.questions.length) return
   currentIndex.value = index
+}
+
+function goToConfirm() {
+  if (!allAnswered.value) return
+  step.value = 'confirm'
 }
 
 function goNext() {
@@ -210,6 +228,7 @@ function handleCancel() {
         :placeholder="t('qaCustomPlaceholder')"
         :value="currentAnswer?.customAnswer"
         @input="updateCustomInput(currentIndex, ($event.target as HTMLInputElement).value)"
+        @keydown.enter="onCustomInputEnter"
       />
     </div>
 
@@ -242,16 +261,24 @@ function handleCancel() {
             {{ t('qaPrevQuestion') }}
           </button>
           <button
+            v-if="!isLastQuestion"
             type="button"
-            class="approval-btn approval-btn--approve"
-            :disabled="isLastQuestion ? !allAnswered : !currentAnswered"
+            class="approval-btn"
+            :class="allAnswered ? 'approval-btn--reject' : 'approval-btn--approve'"
+            :disabled="!currentAnswered"
             @click="goNext"
           >
-            <template v-if="isLastQuestion">{{ t('qaNext') }}</template>
-            <template v-else>
-              <span>{{ t('qaNextQuestion') }}</span>
-              <ChevronRight :size="13" aria-hidden="true" />
-            </template>
+            <span>{{ t('qaNextQuestion') }}</span>
+            <ChevronRight :size="13" aria-hidden="true" />
+          </button>
+          <button
+            v-if="allAnswered || isLastQuestion"
+            type="button"
+            class="approval-btn approval-btn--approve"
+            :disabled="!allAnswered"
+            @click="goToConfirm"
+          >
+            {{ allAnswered ? t('qaSubmit') : t('qaNext') }}
           </button>
         </template>
         <button
@@ -328,17 +355,21 @@ function handleCancel() {
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
-  padding: 1px 3px;
+  padding: 2px 3px;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-subtle);
 }
 
 .qa-pager-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
   padding: 0 4px;
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 11px;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -353,7 +384,12 @@ function handleCancel() {
   border-radius: 5px;
   background: transparent;
   color: var(--text-secondary);
+  line-height: 0;
   cursor: pointer;
+}
+
+.qa-pager-btn svg {
+  display: block;
 }
 
 .qa-pager-btn:hover:not(:disabled) {

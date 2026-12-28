@@ -184,17 +184,21 @@ async function alwaysAllowCurrent() {
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
-  padding: 1px 3px;
+  padding: 2px 3px;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-subtle);
 }
 
 .approval-pager-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
   padding: 0 4px;
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 11px;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -209,7 +213,12 @@ async function alwaysAllowCurrent() {
   border-radius: 5px;
   background: transparent;
   color: var(--text-secondary);
+  line-height: 0;
   cursor: pointer;
+}
+
+.approval-pager-btn svg {
+  display: block;
 }
 
 .approval-pager-btn:hover:not(:disabled) {

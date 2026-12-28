@@ -195,10 +195,11 @@ it('renders PendingQuestionDock from pending item params when questions is an ar
   }
 })
 
-it('paginates multiple questions with inline descriptions and preserves answers across steps', async () => {
+it('auto-advances on option select or custom Enter and shows submit on every step once all answered', async () => {
   const questions = [
     { id: 'q1', question: 'Primary goal?', options: ['Productivity', 'Media'], option_descriptions: ['Notes & tasks', 'Audio & video'] },
     { id: 'q2', question: 'Platform?', options: ['Desktop', 'Mobile'] },
+    { id: 'q3', question: 'Theme?', options: ['Light', 'Dark'] },
   ]
   const item = reactive<ToolCallItem>({
     toolCallId: 'qa-multi',
@@ -230,21 +231,41 @@ it('paginates multiple questions with inline descriptions and preserves answers 
     expect(dock.textContent).toContain('Primary goal?')
     expect(dock.textContent).toContain('Notes & tasks')
     expect(dock.textContent).not.toContain('Platform?')
+    // Selecting a preset option auto-advances to question 2.
     dock.querySelectorAll<HTMLInputElement>('input[type=radio]')[0]!.click()
     await nextTick()
-    dock.querySelector<HTMLButtonElement>('.approval-btn--approve')!.click()
-    await nextTick()
     expect(dock.textContent).toContain('Platform?')
+    // Selecting custom input + typing + pressing Enter advances to question 3.
+    dock.querySelectorAll<HTMLInputElement>('input[type=radio]')[2]!.click()
+    await nextTick()
+    const input = dock.querySelector<HTMLInputElement>('.qa-custom-input')!
+    input.value = 'Web'
+    input.dispatchEvent(new Event('input'))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await nextTick()
+    expect(dock.textContent).toContain('Theme?')
+    // Answering question 3 completes all answers.
     dock.querySelectorAll<HTMLInputElement>('input[type=radio]')[1]!.click()
     await nextTick()
-    dock.querySelector<HTMLButtonElement>('.approval-btn--approve')!.click()
+    // Navigate back to middle question (2/3): Prev, Next, and Submit all appear together.
+    dock.querySelectorAll<HTMLButtonElement>('.qa-dot')[1]!.click()
     await nextTick()
-    expect(Array.from(dock.querySelectorAll('.qa-confirm-answer'), el => el.textContent)).toEqual(['Productivity', 'Mobile'])
+    expect(dock.textContent).toContain('Platform?')
+    const rightButtons = Array.from(dock.querySelectorAll<HTMLButtonElement>('.qa-footer-right button'))
+    expect(rightButtons).toHaveLength(3)
+    expect(rightButtons[0]!.textContent?.trim()).toBe(i18n.global.t('qaPrevQuestion'))
+    expect(rightButtons[1]!.textContent?.trim()).toBe(i18n.global.t('qaNextQuestion'))
+    expect(rightButtons[2]!.textContent?.trim()).toBe(i18n.global.t('qaSubmit'))
+    // Submit from middle question goes to confirmation, then submits all answers.
+    rightButtons[2]!.click()
+    await nextTick()
+    expect(Array.from(dock.querySelectorAll('.qa-confirm-answer'), el => el.textContent)).toEqual(['Productivity', 'Web', 'Dark'])
     dock.querySelector<HTMLButtonElement>('.approval-btn--approve')!.click()
     await nextTick()
     expect(submitted).toEqual(['qa-multi', JSON.stringify([
       { questionId: 'q1', selectedOption: 0, customAnswer: '' },
-      { questionId: 'q2', selectedOption: 1, customAnswer: '' },
+      { questionId: 'q2', selectedOption: -1, customAnswer: 'Web' },
+      { questionId: 'q3', selectedOption: 1, customAnswer: '' },
     ])])
   } finally {
     root.remove()

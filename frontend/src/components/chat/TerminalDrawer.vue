@@ -9,12 +9,14 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
 import { connectTerminal } from '@/api/terminal'
 import { useTerminalStore } from '@/stores/terminal'
+import { useTheme } from '@/composables/useTheme'
 import { canStageTerminalCommand, formatTerminalOutputForChat } from '@/utils/terminalLink'
 
 const props = defineProps<{ sessionId: string; cwd: string; dark: boolean; canSendOutput: boolean }>()
 const emit = defineEmits<{ output: [text: string]; error: []; staged: [] }>()
 const { t } = useI18n()
 const store = useTerminalStore()
+const { isThemeTransitioning } = useTheme()
 const canvas = ref<HTMLElement>()
 const searchBox = ref<HTMLInputElement>()
 const searching = ref(false)
@@ -163,7 +165,8 @@ watch(() => [store.isOpen, store.activeTabId, store.enabled] as const, ([open, i
   })
 }, { flush: 'post' })
 
-watch(theme, value => { if (screen) screen.options.theme = value })
+watch(theme, value => { if (screen) screen.options.theme = value }, { flush: 'sync' })
+watch(isThemeTransitioning, active => { if (screen) screen.options.cursorBlink = !active })
 onBeforeUnmount(() => {
   clearTimeout(stageTimeout)
   dispose()
@@ -327,7 +330,7 @@ function drag(event: PointerEvent) {
 .terminal-extra summary { display: none; }
 .terminal-extra:not([open]) .terminal-extra-menu { display: flex; }
 .terminal-viewport { position: relative; flex: 1; min-height: 0; padding: 8px 10px 6px; background: var(--terminal-bg); }
-.terminal-canvas { height: 100%; }
+.terminal-canvas { height: 100%; contain: strict; }
 .terminal-search { position: absolute; z-index: 3; right: 16px; top: 6px; display: flex; padding: 4px; gap: 2px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-elevated); }
 .terminal-search input { width: min(36vw, 170px); padding: 0 6px; font-size: 12px; }
 .terminal-empty { flex: 1; display: grid; align-content: center; justify-items: center; gap: 6px; color: var(--text-secondary); font-size: 13px; }

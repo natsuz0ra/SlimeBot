@@ -288,7 +288,7 @@ function handleCancel() {
           class="approval-btn approval-btn--approve"
           @click="handleSubmit"
         >
-          <span>{{ t('qaSubmit') }}</span>
+          <span>{{ t('qaConfirm') }}</span>
         </button>
       </div>
     </div>

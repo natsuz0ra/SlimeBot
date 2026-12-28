@@ -44,6 +44,56 @@ for (const [name, component] of [['card', ToolCallCard], ['inline', ToolCallInli
   }
 }
 
+it('answers questions below the tool group without exposing approval actions or losing input', async () => {
+  const questions = [{ id: 'q', question: 'Which city?', options: ['Tokyo'] }]
+  const item = reactive<ToolCallItem>({ toolCallId: 'ask', toolName: 'ask_questions', status: 'pending',
+    command: 'ask', requiresApproval: true, params: { questions: JSON.stringify(questions) } })
+  const root = document.createElement('div')
+  const expanded = ref(false)
+  document.body.append(root)
+  const submitted: string[] = []
+  const app = createApp({ setup() {
+    provideChatContext({ getSubagentChildTools: () => [] } as unknown as ChatMessageContext)
+    return () => h(ReplyToolSegment, {
+      messageId: 'reply', items: [item], steps: [{ kind: 'tool', id: 'step', item }], expanded: expanded.value,
+      pendingQuestions: item.status === 'pending' ? { toolCallId: 'ask', questions } : null,
+      onSubmitAnswers: (id, answers) => { submitted.push(id, answers); item.status = 'completed' },
+    })
+  } })
+  app.use(i18n).directive('tooltip', {}).mount(root)
+  try {
+    const dock = root.querySelector('.qa-dock')!
+    expect(dock.closest('.chat-collapse')).toBeNull()
+    const primary = () => dock.querySelector<HTMLButtonElement>('.approval-btn--approve')!
+    expect(primary().disabled).toBe(true)
+    dock.querySelectorAll<HTMLInputElement>('input[type=radio]')[1]!.click()
+    await nextTick()
+    const input = dock.querySelector<HTMLInputElement>('input[type=text]')!
+    input.value = 'Kyoto'
+    input.dispatchEvent(new Event('input'))
+    expanded.value = true
+    await nextTick()
+    expect(root.querySelector('.inline-actions')).toBeNull()
+    expect(root.querySelector('.qa-custom-input')).toBe(input)
+    primary().click()
+    await nextTick()
+    expect(dock.querySelector('.qa-confirm-answer')?.textContent).toBe('Kyoto')
+    primary().click()
+    await nextTick()
+    expect(submitted).toEqual(['ask', JSON.stringify([{ questionId: 'q', selectedOption: -1, customAnswer: 'Kyoto' }])])
+    expect(root.querySelector('.qa-dock')).toBeNull()
+    root.querySelector<HTMLButtonElement>('.inline-tool-row')!.click()
+    await nextTick()
+    expect(root.textContent).toContain(i18n.global.t('qaMissingAnswer'))
+    item.output = JSON.stringify([{ id: 'q', question: 'Which city?', answer: 'Kyoto' }])
+    await nextTick()
+    expect(root.querySelector('.inline-qa-a')?.textContent).toBe('Kyoto')
+  } finally {
+    root.remove()
+    app.unmount()
+  }
+})
+
 it('keeps the tool segment collapsed and pages through only pending tools', async () => {
   const complete = reactive<ToolCallItem>({ toolCallId: 'past', toolName: 'exec', command: 'run',
     status: 'completed', requiresApproval: false, params: { command: 'past command' } })

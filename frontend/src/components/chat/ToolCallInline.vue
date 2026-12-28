@@ -9,7 +9,7 @@ import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import ChatCollapse from '@/components/chat/ChatCollapse.vue'
 import type { ToolCallItem } from '@/api/chat'
 import { buildSubagentTimeline } from '@/utils/subagentTimeline'
-import { buildLightweightToolDisplay, buildLightweightToolRows, buildToolResultDisplay, filterToolParamsForDetail, formatDisplayText, formatToolParams, parseAskQuestionsReadableAnswers, webSearchBadgeKey } from '@/utils/toolDisplay'
+import { buildLightweightToolDisplay, buildLightweightToolRows, buildToolResultDisplay, filterToolParamsForDetail, formatDisplayText, formatToolParams, parseAskQuestionsQuestions, parseAskQuestionsReadableAnswers, webSearchBadgeKey } from '@/utils/toolDisplay'
 import { hasPendingNestedApproval, shouldAutoExpandToolCall } from '@/utils/toolApprovalExpansion'
 import { isFileTool } from '@/utils/fileToolDisplay'
 import { useToolCallDisplay } from '@/composables/chat/useToolCallDisplay'
@@ -92,7 +92,7 @@ const errorDisplay = computed(() =>
 
 const showPreamble = computed(() => !!props.item.preamble && props.item.preamble.trim() !== '')
 
-const showActions = computed(() => props.item.status === 'pending' && !isSecret.value)
+const showActions = computed(() => props.item.status === 'pending' && !isSecret.value && !isAskQuestions.value)
 const subagentThinkingItems = computed(() => {
   if (props.item.toolName !== 'run_subagent') return []
   return props.item.subagentThinkings ?? (props.item.subagentThinking ? [props.item.subagentThinking] : [])
@@ -113,6 +113,7 @@ const showSubagentTask = computed(() => subagentTaskSummary.value !== '')
 const shouldAutoExpand = computed(() => shouldAutoExpandToolCall(props.item, props.nestedTools))
 const shouldAutoExpandSubagentTimeline = computed(() => hasPendingNestedApproval(props.item, props.nestedTools))
 const isAskQuestions = computed(() => props.item.toolName === 'ask_questions')
+const questionPending = computed(() => isAskQuestions.value && props.item.status === 'pending')
 const isSecret = computed(() => props.item.toolName === 'request_secret')
 const secretStatus = computed(() => getSecretDisplayStatus(props.item.status, props.item.metadata))
 const lightweightDisplay = computed(() => buildLightweightToolDisplay(props.item))
@@ -122,6 +123,10 @@ const askQuestionsData = computed(() => {
   const readableAnswers = parseAskQuestionsReadableAnswers(props.item.output ?? '')
   if (readableAnswers) {
     return readableAnswers.map((a) => ({ question: a.question, answer: a.answer }))
+  }
+  if (props.item.status === 'completed' && !props.item.output?.trim()) {
+    const questions = parseAskQuestionsQuestions(String(props.item.params?.questions ?? ''))
+    return questions?.map(q => ({ question: q.question, answer: t('qaMissingAnswer') }))
   }
   return null
 })
@@ -168,7 +173,8 @@ function toggleSubagentTimeline() {
       <button
         type="button"
         class="inline-tool-row"
-        :aria-expanded="expanded"
+        :disabled="questionPending"
+        :aria-expanded="!questionPending && expanded"
         :aria-controls="detailsId"
         @click="toggleExpanded"
       >
@@ -183,7 +189,7 @@ function toggleSubagentTimeline() {
           {{ t('toolCallReviewing') }}
         </span>
         <span v-else-if="showPendingLabel" class="inline-tool-pending-label">
-          {{ t(isSecret ? 'secretPending' : 'toolWaitingApproval') }}
+          {{ t(isAskQuestions ? 'qaStepQuestions' : isSecret ? 'secretPending' : 'toolWaitingApproval') }}
         </span>
         <span v-else-if="isSecret && secretStatus" class="inline-tool-pending-label">
           {{ t(`secretStatus_${secretStatus}`) }}
@@ -207,6 +213,7 @@ function toggleSubagentTimeline() {
         </span>
 
         <svg
+          v-if="!questionPending"
           class="inline-tool-chevron"
           :class="{ 'inline-tool-chevron--open': expanded }"
           viewBox="0 0 16 16"
@@ -226,7 +233,7 @@ function toggleSubagentTimeline() {
     <button v-if="openAgentDetails && (isRunSubagent || item.toolName === 'spawn_agent')" type="button"
       class="inline-agent-link" @click="openAgentDetails(spawnedAgentId, isRunSubagent && messageId ? { messageId, toolCallId: item.toolCallId } : undefined)">{{ t('desktopAgentDetails') }}</button>
 
-    <ChatCollapse :id="detailsId" :open="expanded">
+    <ChatCollapse :id="detailsId" :open="!questionPending && expanded">
       <div class="inline-tool-detail">
         <p v-if="toolReason" class="mt-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
           <strong class="me-1">{{ t('toolCallIntent') }}</strong>{{ toolReason }}
@@ -318,6 +325,7 @@ function toggleSubagentTimeline() {
               </div>
             </div>
           </template>
+          <p v-else-if="isAskQuestions && !item.output?.trim() && !item.error" class="inline-qa-a">{{ t('qaMissingAnswer') }}</p>
           <template v-else-if="lightweightDisplay && !resultDisplay.webSearch && !item.error">
             <p class="inline-section-title">{{ t('toolCallResult') }}</p>
             <div class="inline-kv-grid">

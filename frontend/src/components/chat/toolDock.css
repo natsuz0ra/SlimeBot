@@ -1,0 +1,95 @@
+.approval-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--primary-alpha-20, var(--border-default));
+  background: var(--glass-card, var(--bg-elevated));
+  box-shadow: var(--glass-rim);
+  color: var(--text-primary);
+  font-size: 12px;
+  transition: border-color 150ms ease;
+}
+
+.approval-dock:hover {
+  border-color: var(--primary-alpha-30, var(--border-strong));
+}
+
+.approval-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.approval-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--primary-alpha-18);
+  background: var(--primary-alpha-08);
+  color: var(--sb-brand);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.approval-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+
+.approval-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 27px;
+  padding: 2px 11px 0;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease, opacity 130ms ease, transform 90ms ease;
+}
+
+.approval-btn:active {
+  transform: scale(0.98);
+}
+
+.approval-btn--reject {
+  background: var(--input-bg);
+  border: 1px solid var(--border-default, var(--border-subtle));
+  color: var(--text-secondary);
+}
+
+.approval-btn--reject:hover {
+  color: var(--color-danger);
+  border-color: var(--danger-alpha-24);
+  background: var(--danger-alpha-04);
+}
+
+.approval-btn--approve {
+  background: var(--sb-brand);
+  border: 1px solid var(--sb-brand);
+  color: #ffffff;
+}
+
+.approval-btn--approve:hover {
+  background: var(--sb-brand-hover);
+  border-color: var(--sb-brand-hover);
+}
+
+.approval-dock button:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--sb-brand));
+  outline-offset: 1px;
+}

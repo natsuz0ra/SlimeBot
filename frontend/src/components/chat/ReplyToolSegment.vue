@@ -8,6 +8,8 @@ import { getReplyToolSegmentActivity, summarizeReplyTools, type ReplyToolSegment
 import { buildLightweightToolGroupSummary } from '@/utils/toolDisplay'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import ChatCollapse from '@/components/chat/ChatCollapse.vue'
+import type { ChatRuntimeState } from '@/stores/chatSessionReducer'
+import PendingQuestionDock from '@/components/chat/PendingQuestionDock.vue'
 import PendingApprovalDock from '@/components/chat/PendingApprovalDock.vue'
 import { getSegmentApprovals } from '@/utils/toolApprovals'
 import ToolCallInline from '@/components/chat/ToolCallInline.vue'
@@ -17,8 +19,14 @@ const props = defineProps<{
   items: ToolCallItem[]
   steps: ReplyToolSegmentStep[]
   expanded: boolean
+  pendingQuestions?: ChatRuntimeState['pendingQuestions']
 }>()
-const emit = defineEmits<{ toggle: []; expanded: [] }>()
+const emit = defineEmits<{
+  toggle: []
+  expanded: []
+  submitAnswers: [id: string, answers: string]
+  cancelAnswers: [id: string]
+}>()
 const ctx = useChatContext()
 const { t, locale } = useI18n()
 const id = useId()
@@ -40,6 +48,12 @@ const hasFailure = computed(() => props.items.some(tool => tool.status === 'erro
 const activity = computed(() => getReplyToolSegmentActivity(props.steps, t))
 const activeHint = computed(() => activity.value.activeHint)
 const pending = computed(() => getSegmentApprovals(props.items, id => ctx.getSubagentChildTools(props.messageId, id)))
+
+const questionRequest = computed(() => {
+  const request = props.pendingQuestions
+  return request && props.items.some(item => item.toolName === 'ask_questions' && item.status === 'pending' && item.toolCallId === request.toolCallId)
+    ? request : null
+})
 
 function decide(ids: string[], approved: boolean) {
   for (const id of ids) ctx.approveToolCall(id, approved)
@@ -65,6 +79,7 @@ const summary = computed(() => {
       <component :is="counts.commands ? Terminal : Wrench" :size="13" aria-hidden="true" />
       <span class="reply-tool-segment-title" v-tooltip.truncate="summary">{{ summary }}</span>
       <span v-if="pending.length" class="reply-tool-state reply-tool-state--approval">{{ t('approvalDockCount', { count: pending.length }) }}</span>
+      <span v-else-if="questionRequest" class="reply-tool-state reply-tool-state--approval">{{ t('qaStepQuestions') }}</span>
       <span v-else-if="activeHint" class="reply-tool-activity">
         <span v-if="!expanded" class="reply-tool-state" v-tooltip.truncate="activeHint">{{ activeHint }}</span>
         <LoaderCircle class="reply-tool-running" :size="13" :aria-hidden="!expanded" :aria-label="expanded ? activeHint : undefined" />
@@ -86,6 +101,9 @@ const summary = computed(() => {
         {{ t('replyToolCollapse') }}
       </button>
     </ChatCollapse>
+    <PendingQuestionDock v-if="questionRequest" :key="questionRequest.toolCallId"
+      :tool-call-id="questionRequest.toolCallId" :questions="questionRequest.questions"
+      @submit="(id, answers) => emit('submitAnswers', id, answers)" @cancel="emit('cancelAnswers', $event)" />
     <PendingApprovalDock v-if="!expanded && pending.length" :approvals="pending" @decision="decide" />
   </section>
 </template>

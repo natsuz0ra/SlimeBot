@@ -1299,6 +1299,7 @@ const messages = {
     planConfirmCancel: '取消',
     planExecuteUserMessage: '确认执行该计划',
 
+    qaMissingAnswer: '暂无回答记录',
     qaTitle: '问答',
     qaStepQuestions: '回答问题',
     qaStepConfirm: '确认回答',
@@ -2714,6 +2715,7 @@ const messages = {
     planConfirmCancel: 'Cancel',
     planExecuteUserMessage: 'Execute this plan',
 
+    qaMissingAnswer: 'No answer recorded',
     qaTitle: 'Q&A',
     qaStepQuestions: 'Answer Questions',
     qaStepConfirm: 'Confirm Answers',

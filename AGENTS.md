@@ -180,6 +180,8 @@ Quick index (feature -> first place to inspect):
 - Messaging platform commands and conversation history: `internal/platforms/commands.go`, `internal/platforms/command_sessions.go`, `internal/repositories/repo_platform_sessions.go`, `frontend/src/utils/messagePlatformSessions.ts`
 - WebSocket server flow: `internal/server/ws/`
 - Shared chat wire contract and history timeline: `internal/server/ws/events.go`, `shared/chat-protocol/` (Vue and CLI decoding, projection, and cross-surface golden fixtures)
+- Desktop panel widths: `frontend/src/composables/home/useResizablePanel.ts`, `desktop/preload.cjs`, `desktop/main.cjs` (desktop preferences across loopback port changes)
+- Desktop inline approvals and questions: `frontend/src/components/chat/ReplyToolSegment.vue`, `PendingApprovalDock.vue`, `PendingQuestionDock.vue`, and shared `toolDock.css` in the same directory
 - Integrated terminal: `internal/services/terminal/`, `internal/server/controller/terminal.go`, `internal/server/ws/terminal.go`, `frontend/src/components/chat/TerminalDrawer.vue`
 - Voice dictation: `internal/services/voice/`, `internal/server/controller/voice.go`, `desktop/speech.cjs`, `desktop/speech-catalog.json`, `frontend/src/composables/chat/useVoiceInput.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/settings/SettingsVoiceSection.vue`
 - Read-only workspace browser: `internal/services/workspace/`, `internal/server/controller/workspace.go`, `frontend/src/components/chat/WorkspaceDrawer.vue`

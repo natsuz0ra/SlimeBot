@@ -266,13 +266,6 @@ function applyResolvedTheme(
       transition = startViewTransition(async () => {
         commitTheme(false)
         await nextTick()
-        // Flush styles while transitions are disabled so removing the capture class never triggers a mid- or end-animation recalc.
-        void document.documentElement.offsetHeight
-        document.documentElement.classList.remove(THEME_CIRCLE_CAPTURING_CLASS)
-        // Let xterm finish its rAF theme redraw before the view-transition animation starts.
-        if (document.querySelector('.terminal-slot:not([inert]) .xterm') && typeof requestAnimationFrame === 'function') {
-          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-        }
       })
     } catch {
       setThemeCircleClass(false)
@@ -287,6 +280,7 @@ function applyResolvedTheme(
     void transition.ready
       .then(() => {
         if (seq !== transitionSeq) return
+        document.documentElement.classList.remove(THEME_CIRCLE_CAPTURING_CLASS)
         document.documentElement.animate(
           {
             clipPath: [

@@ -1526,3 +1526,29 @@ test('desktop notifications send live approvals and completions once, skipping r
   assert.match(emitted[0]?.body ?? '', /pwd/)
   assert.equal(emitted[1]?.body, 'Reply with text')
 })
+
+test('opening a session uses aggregated metadata and aborts a superseded request', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'historyNav', async () => [])
+  const get = t.mock.method(sessionAPI, 'get')
+  let aborted = false
+  sessionAPI.history = async (id, query, signal) => {
+    assert.equal(query?.includeSession, true)
+    assert.ok(signal)
+    if (id === 'slow') return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => { aborted = true; reject(signal.reason) })
+    })
+    return {
+      session: { id, name: 'Latest', updatedAt: '' },
+      messages: [], toolCallsByAssistantMessageId: {}, thinkingByAssistantMessageId: {}, hasMore: false,
+    }
+  }
+  const old = store.selectSession('slow')
+  assert.equal(await store.selectSession('new'), true)
+  assert.equal(await old, false)
+  assert.equal(aborted, true)
+  assert.equal(get.mock.callCount(), 0)
+  assert.equal(store.currentSessionId, 'new')
+  assert.equal(store.searchSelection?.name, 'Latest')
+})

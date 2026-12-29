@@ -167,9 +167,11 @@ export function useHomeSessionActions(options: {
   }
 
   async function pickSession(id: string) {
-    await store.selectSession(id)
+    if (!await store.selectSession(id)) return false
     await nextTick()
+    if (store.currentSessionId !== id) return false
     scrollState.scrollMessagesToBottom(true)
+    return true
   }
 
   async function forkSession(sessionId: string, upToMessageId?: string) {
@@ -194,10 +196,11 @@ export function useHomeSessionActions(options: {
   }
 
   async function pickSearchResult(hit: ChatSearchHit) {
-    await store.selectSession(hit.sessionId, hit)
+    if (!await store.selectSession(hit.sessionId, hit)) return false
     await nextTick()
     if (hit.messageId) await scrollState.scrollToMessage(hit.messageId)
     else scrollState.scrollMessagesToBottom(true)
+    return store.currentSessionId === hit.sessionId
   }
 
   async function createSession(workingDirectory?: string) {

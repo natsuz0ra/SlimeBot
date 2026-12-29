@@ -94,6 +94,7 @@ export interface UploadedAttachmentItem extends MessageAttachmentItem {
 }
 
 export interface SessionHistoryToolCallItem {
+  outputDeferred?: boolean
   toolCallId: string
   toolName: string
   command: string
@@ -134,6 +135,7 @@ export interface SessionHistoryReplyTimingItem {
 }
 
 export interface SessionHistoryPayload {
+  session?: SessionItem
   messages: MessageItem[]
   compactedUntilSeq?: number
   toolCallsByAssistantMessageId: Record<string, SessionHistoryToolCallItem[]>
@@ -211,6 +213,8 @@ export interface ContextCompactionResult extends ContextUsageData {
 }
 
 export interface SessionHistoryQuery {
+  includeSession?: boolean
+  compactTools?: boolean
   limit?: number
   before?: string
   beforeSeq?: number
@@ -231,6 +235,7 @@ export interface SessionListResponse {
 }
 
 export interface ToolCallItem {
+  outputSource?: { sessionId: string; messageId: string }
   toolCallId: string
   toolName: string
   command: string
@@ -280,7 +285,7 @@ export const sessionAPI = {
     (await apiClient.get<string>(`/api/sessions/${encodeURIComponent(sessionId)}/html-renders/${encodeURIComponent(renderId)}`, { responseType: 'text' })).data,
   pin: async (id: string, pinned: boolean) => (await apiClient.patch<SessionItem>(`/api/sessions/${encodeURIComponent(id)}/pin`, { pinned })).data,
   archive: async (id: string, archived: boolean) => (await apiClient.patch<SessionItem>(`/api/sessions/${encodeURIComponent(id)}/archive`, { archived })).data,
-  get: async (id: string) => (await apiClient.get<SessionItem>(`/api/sessions/${id}`)).data,
+  get: async (id: string, signal?: AbortSignal) => (await apiClient.get<SessionItem>(`/api/sessions/${id}`, { signal })).data,
   search: async (q: string, scope: ChatSearchScope, offset = 0, signal?: AbortSignal, archived: ChatSearchArchiveFilter = 'all') =>
     (await apiClient.get<ChatSearchResponse>('/api/sessions/search', { params: { q, scope, archived, limit: 30, offset }, signal })).data,
   findContent: async (id: string, q: string, signal?: AbortSignal) =>
@@ -294,15 +299,15 @@ export const sessionAPI = {
   remove: async (id: string) => apiClient.delete(`/api/sessions/${id}`),
   rollbackMessage: async (sessionId: string, messageId: string): Promise<{ messageId: string; content: string; seq: number }> =>
     (await apiClient.post(`/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/rollback`)).data,
-  history: async (id: string, query: SessionHistoryQuery = {}) =>
+  history: async (id: string, query: SessionHistoryQuery = {}, signal?: AbortSignal) =>
     (
       await apiClient.get<SessionHistoryPayload>(`/api/sessions/${id}/messages`, {
-        params: query,
+        params: query, signal,
       })
     ).data,
-  historyNav: async (id: string) =>
+  historyNav: async (id: string, signal?: AbortSignal) =>
     (
-      await apiClient.get<{ items: HistoryNavItem[] }>(`/api/sessions/${encodeURIComponent(id)}/history-nav`)
+      await apiClient.get<{ items: HistoryNavItem[] }>(`/api/sessions/${encodeURIComponent(id)}/history-nav`, { signal })
     ).data.items ?? [],
   contextUsage: async (id: string, modelId: string) =>
     (

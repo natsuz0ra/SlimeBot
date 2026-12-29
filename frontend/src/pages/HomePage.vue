@@ -712,11 +712,11 @@ async function createSession(workingDirectory?: string) {
   composerRef.value?.focus()
 }
 async function pickChat(id: string) {
-  await sessions.pickSession(id)
+  if (!await sessions.pickSession(id)) return
   await router.push(`/chat/${encodeURIComponent(id)}`)
 }
 async function pickSearchResult(hit: Parameters<typeof sessions.pickSearchResult>[0]) {
-  await sessions.pickSearchResult(hit)
+  if (!await sessions.pickSearchResult(hit)) return
   await router.push(`/chat/${encodeURIComponent(hit.sessionId)}`)
 }
 async function openSessionFind() {

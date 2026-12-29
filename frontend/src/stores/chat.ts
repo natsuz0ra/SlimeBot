@@ -32,6 +32,13 @@ export const useChatStore = defineStore('chat', () => {
   const currentSessionId = ref<string>()
   const liveManualApproval = shallowRef<{ sessionId: string; toolCallId: string }>()
   let historyGeneration = 0
+  let historyController = new AbortController()
+
+  function beginHistorySelection() {
+    historyController.abort()
+    historyController = new AbortController()
+    return ++historyGeneration
+  }
   const creatingSession = ref(false)
   const draftWorkingDirectory = ref(typeof window !== 'undefined' ? window.localStorage.getItem('slimebot:last-working-directory') || '' : '')
   const currentWorkingDirectory = computed(() => currentSessionId.value
@@ -207,18 +214,19 @@ export const useChatStore = defineStore('chat', () => {
     return merged[0]?.id !== existing[0]?.id
   }
 
-  async function refreshHistoryNav(id: string) {
+  async function refreshHistoryNav(id: string, signal?: AbortSignal) {
     if (!id) return
     const runtime = sessionRuntimes.get(id)
     if (!runtime) return
     const revision = runtime.historyRollbackRevision.value
     try {
-      const items = await sessionAPI.historyNav(id)
+      const items = await sessionAPI.historyNav(id, signal)
       if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision) return
       runtime.historyNavItems.value = items
       reconcilePersistedUserMessages(runtime.messages.value, items, runtime.failedUserMessageIds.value, runtime.replaceCompactionAnchor)
       return
     } catch {
+      if (signal?.aborted) return
       // Fall through to lightweight recent-messages reconciliation if history-nav is unavailable.
     }
     const hasOptimisticUser = runtime.messages.value.some(
@@ -226,7 +234,7 @@ export const useChatStore = defineStore('chat', () => {
     )
     if (!hasOptimisticUser) return
     try {
-      const payload = await sessionAPI.history(id, { limit: 6 })
+      const payload = await sessionAPI.history(id, { limit: 6 }, signal)
       if (sessionRuntimes.get(id) !== runtime || runtime.historyRollbackRevision.value !== revision) return
       const persistedUsers = (payload.messages || []).filter((msg) => msg.role === 'user')
       reconcilePersistedUserMessages(runtime.messages.value, persistedUsers, runtime.failedUserMessageIds.value, runtime.replaceCompactionAnchor)
@@ -424,7 +432,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function resetToNewSession(workingDirectory?: string) {
-    historyGeneration++
+    beginHistorySelection()
     searchSelection.value = undefined
     const alreadyDraft = !currentSessionId.value
     if (!alreadyDraft || draftRuntime.value.waiting.value || !socketEnabled) {
@@ -444,7 +452,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function createSession() {
-    const generation = ++historyGeneration
+    const generation = beginHistorySelection()
     const runtime = draftRuntime.value
     searchSelection.value = undefined
     creatingSession.value = true
@@ -476,8 +484,9 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function selectSession(id: string, target?: ChatSearchHit, stillRequested = () => true): Promise<void> {
-    const generation = ++historyGeneration
+  async function selectSession(id: string, target?: ChatSearchHit, stillRequested = () => true): Promise<boolean> {
+    const generation = beginHistorySelection()
+    const { signal } = historyController
     loadingOlderHistory.value = false
     loadingNewerMessages.value = false
     const cached = sessionRuntimes.get(id)
@@ -492,18 +501,26 @@ export const useChatStore = defineStore('chat', () => {
       searchSelection.value = sessionMetadata.get(id)
       connectSocket()
       markSessionRead(id)
-      void refreshHistoryNav(id)
-      return
+      void refreshHistoryNav(id, signal)
+      return true
     }
     try {
-      const selected = !isMessagePlatformSessionId(id) || isRoutedPlatformSessionId(id) ? await sessionAPI.get(id) : undefined
-      const history = await sessionAPI.history(id, target?.messageId ? {
-        limit: INITIAL_HISTORY_PAGE_SIZE, before: target.createdAt, beforeSeq: target.seq! + 1,
-      } : { limit: INITIAL_HISTORY_PAGE_SIZE })
-      const newer = target?.messageId ? await sessionAPI.history(id, {
-        limit: INITIAL_HISTORY_PAGE_SIZE, after: target.createdAt, afterSeq: target.seq,
-      }) : undefined
-      if (generation !== historyGeneration || !stillRequested()) return
+      const includeSession = !isMessagePlatformSessionId(id) || isRoutedPlatformSessionId(id)
+      const [history, newer] = await Promise.all([
+        sessionAPI.history(id, {
+          includeSession: includeSession || undefined,
+          ...(target?.messageId
+            ? { limit: INITIAL_HISTORY_PAGE_SIZE, before: target.createdAt, beforeSeq: target.seq! + 1 }
+            : { limit: INITIAL_HISTORY_PAGE_SIZE }),
+        }, signal),
+        target?.messageId ? sessionAPI.history(id, {
+          limit: INITIAL_HISTORY_PAGE_SIZE, after: target.createdAt, afterSeq: target.seq,
+        }, signal) : undefined,
+      ])
+      if (signal.aborted) return false
+      // Older local hosts ignore includeSession.
+      const selected = includeSession ? history.session ?? await sessionAPI.get(id, signal) : undefined
+      if (generation !== historyGeneration || !stillRequested()) return false
       if (rollbackRevision !== cached?.historyRollbackRevision.value) return selectSession(id, target, stillRequested)
       if (target?.messageId && !history.messages.some((item) => item.id === target.messageId)) {
         throw new Error('Search result no longer exists')
@@ -542,7 +559,7 @@ export const useChatStore = defineStore('chat', () => {
         searchSelection.value = selected
         connectSocket()
         markSessionRead(id)
-        return
+        return true
       }
       messages.value = materializeHistory(id, history.messages)
       clearContextUsage()
@@ -555,13 +572,14 @@ export const useChatStore = defineStore('chat', () => {
       rebuildReplyBatchesFromHistory(id, history)
       connectSocket()
       markSessionRead(id)
-      void refreshHistoryNav(id)
+      void refreshHistoryNav(id, signal)
       if (newer) {
         appendUniqueMessages(materializeHistory(id, newer.messages))
         mergeReplyBatchesFromHistory(id, newer, 'append')
       }
+      return true
     } catch (error) {
-      if (generation !== historyGeneration || !stillRequested()) return
+      if (generation !== historyGeneration || !stillRequested()) return false
       // Message-platform session may have no DB row before the first platform message; show read-only empty state first.
       if (isMessagePlatformSessionId(id) && !target?.messageId) {
         releaseIdleSocket(id)
@@ -570,7 +588,7 @@ export const useChatStore = defineStore('chat', () => {
         clearContextUsage()
         resetSessionRuntimeState()
         resetHistoryState()
-        return
+        return true
       }
       throw Object.assign(new Error('load session history failed'), { cause: error })
     }
@@ -591,12 +609,15 @@ export const useChatStore = defineStore('chat', () => {
         limit: clampOlderHistoryPageSize(limit),
         before: first.createdAt,
         beforeSeq: first.seq,
-      })
+      }, historyController.signal)
       if (currentSessionId.value !== sessionId || generation !== historyGeneration || revision !== runtime.historyRollbackRevision.value || messages.value[0]?.id !== first.id) return false
       prependUniqueMessages(materializeHistory(sessionId, history.messages))
       hasMoreHistory.value = history.hasMore
       mergeReplyBatchesFromHistory(sessionId, history, 'prepend')
       return messages.value[0]?.id !== first.id
+    } catch (error) {
+      if (generation !== historyGeneration) return false
+      throw error
     } finally {
       if (generation === historyGeneration && revision === runtime.historyRollbackRevision.value) loading.value = false
     }
@@ -615,7 +636,7 @@ export const useChatStore = defineStore('chat', () => {
       if (!latest && !fromBackgroundSnapshot) return false
       const history = await sessionAPI.history(sessionId, latest
         ? { limit: 50, after: latest.createdAt, afterSeq: latest.seq }
-        : { limit: INITIAL_HISTORY_PAGE_SIZE })
+        : { limit: INITIAL_HISTORY_PAGE_SIZE }, historyController.signal)
       if (currentSessionId.value !== sessionId || generation !== historyGeneration || revision !== runtime.historyRollbackRevision.value) return false
       if (latest) hasNewerHistory.value = history.hasMore
       else hasMoreHistory.value = history.hasMore
@@ -627,6 +648,9 @@ export const useChatStore = defineStore('chat', () => {
       }
       void refreshHistoryNav(sessionId)
       return history.messages.length > 0
+    } catch (error) {
+      if (generation !== historyGeneration) return false
+      throw error
     } finally {
       if (generation === historyGeneration && revision === runtime.historyRollbackRevision.value) loadingNewerMessages.value = false
     }
@@ -842,6 +866,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function disconnectSocket() {
+    beginHistorySelection()
     socketEnabled = false
     suspendedRuntimes.clear()
     for (const runtime of sessionRuntimes.values()) runtime.closeSocket()

@@ -67,10 +67,6 @@ export function completeCommand(input: string, selectedIndex = 0): string | null
   return matched[clampSelectedIndex(selectedIndex, matched.length)].command;
 }
 
-export function getCommandMeta(command: string): CommandMeta | undefined {
-  return SUPPORTED_COMMANDS.find((item) => item.command === command);
-}
-
 /**
  * Resolve Enter behavior while slash-command hints are visible:
  * - Zero-arg commands execute immediately in a single Enter.

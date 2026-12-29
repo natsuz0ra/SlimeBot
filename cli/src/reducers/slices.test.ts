@@ -138,7 +138,22 @@ test("feature slices decline actions owned by another domain", () => {
   assert.equal(navigationReducer(state, { type: "STREAM_START" }), null);
   assert.equal(settingsReducer(state, { type: "SET_MENU", kind: "help", title: "Help", items: [], hint: "" }), null);
   assert.equal(consoleReducer(state, { type: "SET_MODEL", modelId: "model", modelName: "Model" }), null);
-  assert.equal(chatReducer(state, { type: "SET_UPDATE_STATE", loading: true }), null);
+  assert.equal(chatReducer(state, { type: "SET_UPDATE_STATE", loading: true }, 0, () => 0), null);
+});
+
+test("chat replay keeps local timing separate from server turn timestamps", () => {
+  const replay = () => {
+    const random = () => 0;
+    const started = chatReducer(initialState(), { type: "STREAM_START", startedAt: 100 }, 1000, random)!;
+    const streaming = chatReducer(started, { type: "STREAM_CHUNK", chunk: "Text" }, 1250, random)!;
+    return chatReducer(streaming, { type: "STREAM_DONE", error: null, finishedAt: 900 }, 1750, random)!;
+  };
+  const done = replay();
+  assert.deepEqual(done, replay());
+  assert.equal(done.timeline[0]?.durationMs, 800);
+  assert.equal(done.timeline[0]?.metrics?.ttftMs, 250);
+  assert.equal(done.timeline[0]?.metrics?.generationMs, 500);
+  assert.equal(done.timeline[0]?.createdAt, new Date(900).toISOString());
 });
 
 test("root reducer composes navigation, settings, console, and chat without changing their behavior", () => {

@@ -44,7 +44,6 @@ interface UseCliKeyboardProps {
   handleMemoryConsoleSelect: () => Promise<void>;
   saveMemoryConsoleDraft: () => Promise<void>;
   loadMCPConfigs: () => Promise<void>;
-  loadModels: () => Promise<void>;
   loadProviders: () => Promise<void>;
   loadProviderModels: () => Promise<void>;
   refreshMCPTools: () => void;
@@ -256,7 +255,6 @@ export function useCliKeyboard({
   handleMemoryConsoleSelect,
   saveMemoryConsoleDraft,
   loadMCPConfigs,
-  loadModels,
   loadProviders,
   loadProviderModels,
   refreshMCPTools,

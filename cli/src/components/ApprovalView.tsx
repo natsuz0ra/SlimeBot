@@ -185,14 +185,6 @@ export function buildApprovalDetailLines(item: ApprovalItem | undefined): string
   return lines;
 }
 
-function detailLineColor(line: string): string | undefined {
-  if (line === "Selected details" || line === "Command" || line === "Params" || line === "Diff preview:") return CLI_ACCENT_COLOR;
-  if (line.startsWith("+ ")) return "green";
-  if (line.startsWith("- ")) return "red";
-  if (line.startsWith("... ") || line === "(no pending tool call)") return "gray";
-  return undefined;
-}
-
 function reviewItemsFromApprovals(items: ApprovalItem[], reviewItems: ApprovalReviewItem[] | undefined): ApprovalReviewItem[] {
   if (reviewItems && reviewItems.length > 0) return reviewItems;
   return items.map((item) => ({ ...item, approvalStatus: "pending" as ApprovalReviewStatus }));

@@ -131,7 +131,7 @@ function finishThinkingEntry(entry: TimelineEntry, finishedAt: number): Timeline
   return entry;
 }
 
-function finalizeOpenRuntimeEntries(entries: TimelineEntry[], error = "Execution cancelled.", finishedAt = Date.now()): TimelineEntry[] {
+function finalizeOpenRuntimeEntries(entries: TimelineEntry[], error: string, finishedAt: number): TimelineEntry[] {
   return entries.map(entry => {
     const finished = finishThinkingEntry(entry, finishedAt);
     if (finished.kind !== "tool" || !isOpenToolStatus(finished.status)) return finished;
@@ -197,10 +197,9 @@ function rollbackModelStream(state: AppState, retry: ModelRetryData): AppState {
 }
 
 /** Streaming chat, tools, subagents, approvals, Q&A, plans, and Team state. */
-export function chatReducer(state: AppState, action: AppAction): AppState | null {
+export function chatReducer(state: AppState, action: AppAction, now: number, random: () => number): AppState | null {
   const tracker = state.turnMetricsTracker;
   if (tracker) {
-    const now = Date.now();
     if (action.type === "STREAM_CHUNK" || action.type === "PLAN_CHUNK" ||
       (action.type === "THINKING_CHUNK" && !action.parentToolCallId && !action.subagentRunId)) {
       state = { ...state, turnMetricsTracker: trackTurnOutput(tracker, action.chunk, now) };
@@ -250,13 +249,13 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
     case "STREAM_START": {
       if (state.streaming) {
         return action.turnId && !state.turnId
-          ? { ...state, turnId: action.turnId, turnStartedAt: action.startedAt ?? state.turnStartedAt, turnMetricsTracker: startTurnMetrics(Date.now()) }
+          ? { ...state, turnId: action.turnId, turnStartedAt: action.startedAt ?? state.turnStartedAt, turnMetricsTracker: startTurnMetrics(now) }
           : state;
       }
       const timeline = state.disconnectedTurn?.id === action.turnId && state.disconnectedTurn
         ? state.timeline.slice(0, state.disconnectedTurn.timelineStart)
         : state.timeline;
-      const waitingPhraseIndex = pickWaitingPhraseIndex(state.lastWaitingPhraseIndex);
+      const waitingPhraseIndex = pickWaitingPhraseIndex(state.lastWaitingPhraseIndex, random);
       return {
         ...state,
         timeline,
@@ -267,8 +266,8 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         assistantWaiting: true,
         liveAssistant: "",
         planReceived: false,
-        turnStartedAt: action.startedAt ?? Date.now(),
-        turnMetricsTracker: startTurnMetrics(Date.now()),
+        turnStartedAt: action.startedAt ?? now,
+        turnMetricsTracker: startTurnMetrics(now),
         turnWaitingPhraseIndex: waitingPhraseIndex,
         lastWaitingPhraseIndex: waitingPhraseIndex,
         turnTimelineStart: timeline.length,
@@ -298,14 +297,14 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
     case "STREAM_DONE": {
       const disconnected = action.type === "SOCKET_DISCONNECTED";
       const error = disconnected ? SOCKET_INTERRUPTION : action.error;
-      const finishedAt = action.type === "STREAM_DONE" ? action.finishedAt ?? Date.now() : Date.now();
+      const finishedAt = action.type === "STREAM_DONE" ? action.finishedAt ?? now : now;
       const durationMs = (action.type === "STREAM_DONE" ? action.durationMs : undefined)
         ?? (state.turnStartedAt === undefined ? undefined : Math.max(0, finishedAt - state.turnStartedAt));
       const isInterrupted = Boolean(error || (action.type === "STREAM_DONE" && action.isInterrupted));
       const entries = finalizeOpenRuntimeEntries(state.timeline, error || "Execution cancelled.", finishedAt);
       // PLAN_BODY already flushed narration and cleared liveAssistant. Any remaining text
       // therefore belongs to the post-plan execution response, not to the plan itself.
-      const metrics = finishTurnMetrics(state.turnMetricsTracker, Date.now(), action.type === "STREAM_DONE" ? action.metrics : undefined);
+      const metrics = finishTurnMetrics(state.turnMetricsTracker, now, action.type === "STREAM_DONE" ? action.metrics : undefined);
       const metadata = { durationMs, isInterrupted, createdAt: new Date(finishedAt).toISOString(), ...(metrics ? { metrics } : {}) };
       if (state.liveAssistant.trim()) entries.push({ kind: "assistant", content: state.liveAssistant, ...metadata });
       else if (state.streaming) {
@@ -418,7 +417,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
       const index = state.timeline.findIndex(entry => entry.kind === "tool" && entry.toolCallId === action.parentToolCallId);
       if (index === -1) return state;
       const previous = state.timeline[index]!;
-      const finished = finishThinkingEntry(previous, action.finishedAt ?? Date.now());
+      const finished = finishThinkingEntry(previous, action.finishedAt ?? now);
       const entry: TimelineEntry = action.error && isOpenToolStatus(finished.status)
         ? { ...finished, status: "error", error: action.error, content: finished.content || action.error }
         : finished;
@@ -618,7 +617,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
       return {
         ...state, ...history,
         timeline: [
-          ...(action.afterReconnect ? finalizeOpenRuntimeEntries(action.entries, SOCKET_INTERRUPTION) : action.entries),
+          ...(action.afterReconnect ? finalizeOpenRuntimeEntries(action.entries, SOCKET_INTERRUPTION, now) : action.entries),
           ...reconnectNotice,
         ],
         timelineExtraRows: 0,
@@ -650,13 +649,13 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         if (index === -1) return state;
         const previous = entries[index];
         entries[index] = withSubagentThinkings(previous, [...getSubagentThinkings(previous), {
-          content: "", thinkingDone: false, thinkingStartedAt: action.startedAt ?? Date.now(),
+          content: "", thinkingDone: false, thinkingStartedAt: action.startedAt ?? now,
         }]);
         return { ...state, timeline: entries };
       }
       const entries = [...state.timeline];
       if (state.liveAssistant.trim()) entries.push({ kind: "assistant", content: state.liveAssistant });
-      entries.push({ kind: "thinking", content: "", thinkingDone: false, thinkingStartedAt: action.startedAt ?? Date.now() });
+      entries.push({ kind: "thinking", content: "", thinkingDone: false, thinkingStartedAt: action.startedAt ?? now });
       return {
         ...state,
         timeline: entries,
@@ -673,7 +672,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         const latest = segments.at(-1);
         entries[index] = withSubagentThinkings(previous, latest && !latest.thinkingDone
           ? [...segments.slice(0, -1), { ...latest, content: latest.content + action.chunk }]
-          : [...segments, { content: action.chunk, thinkingDone: false, thinkingStartedAt: action.startedAt ?? Date.now() }]);
+          : [...segments, { content: action.chunk, thinkingDone: false, thinkingStartedAt: action.startedAt ?? now }]);
         return { ...state, timeline: entries, turnTokenEstimate: state.streaming && index >= state.turnTimelineStart ? addTokenEstimate(state, action.chunk) : state.turnTokenEstimate };
       }
       const entries = [...state.timeline];
@@ -695,7 +694,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         const thinking = segments.at(-1);
         if (!thinking || thinking.thinkingDone) return state;
         entries[index] = withSubagentThinkings(previous, [
-          ...segments.slice(0, -1), finishSubagentSegment(thinking, action.finishedAt ?? Date.now()),
+          ...segments.slice(0, -1), finishSubagentSegment(thinking, action.finishedAt ?? now),
         ]);
         return { ...state, timeline: entries };
       }
@@ -704,7 +703,7 @@ export function chatReducer(state: AppState, action: AppAction): AppState | null
         if (entries[index].kind === "thinking" && !entries[index].thinkingDone) {
           const durationMs = computeThinkingDurationMs(
             entries[index].thinkingStartedAt,
-            action.finishedAt ?? Date.now(),
+            action.finishedAt ?? now,
             entries[index].thinkingDurationMs,
           );
           entries[index] = { ...entries[index], thinkingDone: true, thinkingDurationMs: durationMs };

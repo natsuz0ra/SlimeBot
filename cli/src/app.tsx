@@ -1503,7 +1503,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     handleMemoryConsoleSelect,
     saveMemoryConsoleDraft,
     loadMCPConfigs,
-    loadModels,
     loadProviders,
     loadProviderModels: () => providerMenuRef.current ? loadProviderModels(providerMenuRef.current) : loadModels(),
     refreshMCPTools,
@@ -1873,14 +1872,6 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
           onConfigChange={(config) =>
             dispatch({ type: "SET_MCP_EDITOR_CONFIG", config } as AppAction)
           }
-          onToggleEnabled={() => dispatch({ type: "TOGGLE_MCP_EDITOR_ENABLED" } as AppAction)}
-          onToggleFocus={() => dispatch({ type: "TOGGLE_MCP_EDITOR_FOCUS" } as AppAction)}
-          onSave={() => {
-            void saveMCPConfig();
-          }}
-          onBack={() => {
-            void loadMCPConfigs();
-          }}
         />
       )}
 

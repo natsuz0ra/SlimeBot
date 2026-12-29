@@ -3,7 +3,6 @@ import { CLI_SYMBOLS, CLI_THEME } from "./theme.js";
 import { fitTerminalLine, stringWidth } from "./stringWidth.js";
 import type { RuntimeTodoItem, TimelineEntry, ToolCallStatus } from "../types.js";
 import {
-  formatToolInvocation,
   formatToolCallSummary,
   wrapText,
   formatToolParamEntries,

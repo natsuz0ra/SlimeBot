@@ -202,7 +202,7 @@ test("real Ink model-menu keys scroll, page, resize and select the visible model
 			handleMenuSelect: async item => { selected = item; }, handleMenuDelete: asyncNoop,
 			handleMenuAdd: noop, handleMenuEdit: noop, handleMenuToggle: asyncNoop, handleMenuTools: asyncNoop, handleMenuDiscover: noop,
 			loadUpdate: asyncNoop, applyUpdate: asyncNoop, loadMemory: asyncNoop, handleMemoryConsoleSelect: asyncNoop, saveMemoryConsoleDraft: asyncNoop,
-			loadMCPConfigs: asyncNoop, loadModels: asyncNoop, loadProviders: asyncNoop, loadProviderModels: asyncNoop, refreshMCPTools: noop,
+			loadMCPConfigs: asyncNoop, loadProviders: asyncNoop, loadProviderModels: asyncNoop, refreshMCPTools: noop,
 			saveMCPConfig: asyncNoop, saveModelConfig: asyncNoop, saveProviderConfig: asyncNoop, selectMCPTemplate: noop, moveModelProvider: value => value,
 		});
 		return state.view === "menu"

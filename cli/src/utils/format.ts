@@ -720,9 +720,6 @@ export function truncateText(text: string, maxLen: number): string {
   return singleLine.slice(0, maxLen - suffix.length) + suffix;
 }
 
-/** Default number of preview lines shown when tool output is collapsed. */
-export const TOOL_OUTPUT_PREVIEW_LINES = 3;
-
 /**
  * Formats tool output lines with collapsible support.
  * Returns the lines to display and the total line count.

@@ -14,7 +14,7 @@ import {
  * other key. Alt+Y cycles through previous kills after a yank.
  */
 const KILL_RING_MAX_SIZE = 10
-let killRing: string[] = []
+const killRing: string[] = []
 let killRingIndex = 0
 let lastActionWasKill = false
 
@@ -52,26 +52,6 @@ export function getLastKill(): string {
   return killRing[0] ?? ''
 }
 
-export function getKillRingItem(index: number): string {
-  if (killRing.length === 0) return ''
-  const normalizedIndex =
-    ((index % killRing.length) + killRing.length) % killRing.length
-  return killRing[normalizedIndex] ?? ''
-}
-
-export function getKillRingSize(): number {
-  return killRing.length
-}
-
-export function clearKillRing(): void {
-  killRing = []
-  killRingIndex = 0
-  lastActionWasKill = false
-  lastActionWasYank = false
-  lastYankStart = 0
-  lastYankLength = 0
-}
-
 export function resetKillAccumulation(): void {
   lastActionWasKill = false
 }
@@ -82,10 +62,6 @@ export function recordYank(start: number, length: number): void {
   lastYankLength = length
   lastActionWasYank = true
   killRingIndex = 0
-}
-
-export function canYankPop(): boolean {
-  return lastActionWasYank && killRing.length > 1
 }
 
 export function yankPop(): {

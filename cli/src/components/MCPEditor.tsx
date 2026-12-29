@@ -86,10 +86,6 @@ interface MCPEditorProps {
   focusName: boolean;
   onNameChange: (name: string) => void;
   onConfigChange: (config: string) => void;
-  onToggleEnabled: () => void;
-  onToggleFocus: () => void;
-  onSave: () => void;
-  onBack: () => void;
 }
 
 export function MCPEditor({
@@ -100,10 +96,6 @@ export function MCPEditor({
   focusName,
   onNameChange,
   onConfigChange,
-  onToggleEnabled,
-  onToggleFocus,
-  onSave,
-  onBack,
 }: MCPEditorProps): React.ReactElement {
   const { stdout } = useStdout();
   const terminalWidth = Math.max(20, stdout?.columns || 80);

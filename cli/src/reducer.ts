@@ -122,7 +122,7 @@ export function createInitialState(
   };
 }
 
-const slices = [navigationReducer, settingsReducer, consoleReducer, chatReducer];
+const slices = [navigationReducer, settingsReducer, consoleReducer];
 
 /** Root composition keeps the public reducer API stable while slices own their actions. */
 export function reducer(state: AppState, action: AppAction): AppState {
@@ -130,5 +130,5 @@ export function reducer(state: AppState, action: AppAction): AppState {
     const next = slice(state, action);
     if (next) return next;
   }
-  return state;
+  return chatReducer(state, action, Date.now(), Math.random) ?? state;
 }

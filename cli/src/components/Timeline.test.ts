@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
 import React from "react";
 import chalk from "chalk";
@@ -278,7 +276,7 @@ test("file edits show diff counts on a single line and reveal diff rows with a l
   const entry = tool({ toolName: "file_edit", command: "edit", params: { file_path: "a.ts", old_string: "old", new_string: "new" } });
   assert.deepEqual((await paintTimeline([entry])).lines, ["● Edited a.ts +1/-1 · " + shortcuts.tools + " diff ✓"]);
   const { lines, cell } = await paintTimeline([entry], 30, { toolOutputExpanded: true });
-  assert.ok(lines.every((line, index) => index === 0 || cell(2, index).char === "│"));
+  assert.ok(lines.every((_line, index) => index === 0 || cell(2, index).char === "│"));
   assert.match(lines.join("\n"), /- \d+ old/);
   assert.match(lines.join("\n"), /\+ \d+ new/);
   assert.doesNotMatch(lines.join("\n"), /[┌┐└┘]/);

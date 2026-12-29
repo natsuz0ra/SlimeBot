@@ -13,7 +13,6 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import React from "react";
 import { render } from "ink";
 import { ArgumentParser } from "argparse";
 import { App } from "./app.js";

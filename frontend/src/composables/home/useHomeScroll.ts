@@ -452,6 +452,8 @@ export function useHomeScroll(options: {
       lastScrollWasDown = upwardDistance < 0
     }
     if (prependAnchor || now <= programmaticJumpUntil) return
+    // A programmatic bottom alignment can report zero movement near the top.
+    if (isFollowingLatest() && isChatAtBottom(current)) return
     if (shouldPrefetchOlderHistory(el.scrollTop, el.clientHeight, upwardDistance)) {
       const pageSize = getOlderHistoryPageSize(upwardDistance, scrollInterval, now - lastOlderLoadAt)
       void loadOlderHistory(el, pageSize)
@@ -546,7 +548,7 @@ export function useHomeScroll(options: {
 
   function tryFillOlderUntilScrollable() {
     const el = messagesRef.value
-    if (!el || isEmptySession.value || el.scrollHeight > el.clientHeight) return
+    if (!el || store.recentHistoryFill === 'pending' || isEmptySession.value || el.scrollHeight > el.clientHeight) return
     void loadOlderHistory(el, OLDER_HISTORY_PAGE_SIZE, true)
   }
 
@@ -656,8 +658,12 @@ export function useHomeScroll(options: {
     { flush: 'pre' },
   )
 
+  watch(() => store.recentHistoryFill, state => {
+    if (state === 'complete') void nextTick(tryFillOlderUntilScrollable)
+  })
+
   watch(
-    () => store.messages.length,
+    [() => store.currentSessionId, () => store.messages.length],
     () => {
       if (!olderHistoryBurst && !prependAnchor) queueScrollMessagesToBottom()
       void nextTick(tryFillOlderUntilScrollable)

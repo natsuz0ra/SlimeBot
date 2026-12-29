@@ -1552,3 +1552,60 @@ test('opening a session uses aggregated metadata and aborts a superseded request
   assert.equal(store.currentSessionId, 'new')
   assert.equal(store.searchSelection?.name, 'Latest')
 })
+
+test('cold history paints six rows before idle fill and cancels queued work on navigation', async t => {
+  const store = useChatStore()
+  t.after(() => store.disconnectSocket())
+  t.mock.method(sessionAPI, 'historyNav', async () => [])
+  const frames: FrameRequestCallback[] = []
+  const idle = new Map<number, () => void>()
+  let token = 0
+  Object.assign(globalThis, { requestAnimationFrame: (fn: FrameRequestCallback) => frames.push(fn) })
+  t.after(() => { Reflect.deleteProperty(globalThis, 'requestAnimationFrame') })
+  Object.assign(window, {
+    requestIdleCallback: (fn: () => void) => { idle.set(++token, fn); return token },
+    cancelIdleCallback: (id: number) => idle.delete(id),
+  })
+  const requests: number[] = []
+  sessionAPI.history = async (id, query) => {
+    assert.equal(query?.compactTools, true)
+    const count = query!.limit!
+    requests.push(count)
+    const first = (query?.beforeSeq ?? 31) - count
+    return {
+      session: { id, name: id, updatedAt: '' },
+      messages: Array.from({ length: count }, (_, i) => ({
+        id: id + (first + i), sessionId: id, seq: first + i,
+        role: 'assistant' as const, content: 'answer', createdAt: '2026-04-29T01:00:00Z',
+      })),
+      toolCallsByAssistantMessageId: {}, thinkingByAssistantMessageId: {}, hasMore: true,
+    }
+  }
+  async function paint(id: string) {
+    await store.selectSession(id)
+    await nextTick()
+    assert.equal(store.messages.length, 6)
+    assert.equal(store.recentHistoryFill, 'pending')
+    assert.equal(idle.size, 0)
+    frames.shift()!(0)
+    frames.shift()!(16)
+    assert.equal(idle.size, 1)
+  }
+  await paint('a')
+  assert.deepEqual(requests, [6])
+  for (let page = 0; page < 2; page++) {
+    const fn = idle.get(token)!
+    idle.delete(token)
+    fn()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.deepEqual(requests, [6, 7, 7])
+  assert.deepEqual(store.messages.map(m => m.seq), Array.from({ length: 20 }, (_, i) => i + 11))
+  assert.equal(store.replyBatches.length, 20)
+  assert.equal(idle.size, 0)
+  assert.equal(store.recentHistoryFill, 'complete')
+  await paint('b')
+  store.resetToNewSession()
+  assert.equal(store.recentHistoryFill, 'idle')
+  assert.equal(idle.size, 0)
+})

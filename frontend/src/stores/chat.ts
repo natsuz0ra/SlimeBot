@@ -15,10 +15,12 @@ import { markToolApprovalDecision } from '@/utils/toolApprovals'
 import { parseAskQuestionsQuestions } from '@/utils/toolDisplay'
 import { parseSecretRequest, SECRET_TOOL, type SecretValues } from '../../../shared/chat-protocol/secretRequest.js'
 import { acpAgentIdFromEngine } from '@/utils/acp'
+import { measureSessionOpen, scheduleHistoryFill } from '@/utils/sessionOpen'
 import { clampOlderHistoryPageSize } from '@/utils/historyPagination'
 import { saveCompletedCompactions } from '@/utils/contextCompactionTimeline'
 import { createChatSessionRuntime } from './chatSessionRuntime'
 
+const FIRST_PAINT_MESSAGES = 6
 const INITIAL_HISTORY_PAGE_SIZE = 20
 const MAX_SESSION_PAGE_SIZE = 100
 
@@ -32,10 +34,12 @@ export const useChatStore = defineStore('chat', () => {
   const currentSessionId = ref<string>()
   const liveManualApproval = shallowRef<{ sessionId: string; toolCallId: string }>()
   let historyGeneration = 0
+  const recentHistoryFill = ref<'idle' | 'pending' | 'complete'>('idle')
   let historyController = new AbortController()
 
   function beginHistorySelection() {
     historyController.abort()
+    recentHistoryFill.value = 'idle'
     historyController = new AbortController()
     return ++historyGeneration
   }
@@ -505,13 +509,16 @@ export const useChatStore = defineStore('chat', () => {
       return true
     }
     try {
+      const timing = measureSessionOpen()
+      const progressive = !target?.messageId && !isMessagePlatformSessionId(id) && !preserveRuntime()
       const includeSession = !isMessagePlatformSessionId(id) || isRoutedPlatformSessionId(id)
       const [history, newer] = await Promise.all([
         sessionAPI.history(id, {
           includeSession: includeSession || undefined,
+          compactTools: progressive || undefined,
           ...(target?.messageId
             ? { limit: INITIAL_HISTORY_PAGE_SIZE, before: target.createdAt, beforeSeq: target.seq! + 1 }
-            : { limit: INITIAL_HISTORY_PAGE_SIZE }),
+            : { limit: progressive ? FIRST_PAINT_MESSAGES : INITIAL_HISTORY_PAGE_SIZE }),
         }, signal),
         target?.messageId ? sessionAPI.history(id, {
           limit: INITIAL_HISTORY_PAGE_SIZE, after: target.createdAt, afterSeq: target.seq,
@@ -525,6 +532,7 @@ export const useChatStore = defineStore('chat', () => {
       if (target?.messageId && !history.messages.some((item) => item.id === target.messageId)) {
         throw new Error('Search result no longer exists')
       }
+      timing.received()
       releaseIdleSocket(id)
       if (selected) {
         sessionMetadata.set(id, selected)
@@ -570,6 +578,20 @@ export const useChatStore = defineStore('chat', () => {
       searchSelection.value = selected
       resetSessionRuntimeState(true)
       rebuildReplyBatchesFromHistory(id, history)
+      const runtime = activeRuntime.value
+      const revision = runtime.historyRollbackRevision.value
+      if (progressive && history.hasMore && history.messages.length) recentHistoryFill.value = 'pending'
+      if (history.messages.length) timing.render(signal, () => {
+        if (recentHistoryFill.value !== 'pending') return
+        scheduleHistoryFill(signal, () => {
+          if (currentSessionId.value !== id || runtime.historyRollbackRevision.value !== revision ||
+              runtime.waiting.value || !hasMoreHistory.value || loadingOlderHistory.value ||
+              focusedMessageId.value || hasNewerHistory.value) return 0
+          return INITIAL_HISTORY_PAGE_SIZE - messages.value.length
+        }, loadOlderMessages, () => {
+          if (!signal.aborted) recentHistoryFill.value = 'complete'
+        })
+      })
       connectSocket()
       markSessionRead(id)
       void refreshHistoryNav(id, signal)
@@ -607,6 +629,7 @@ export const useChatStore = defineStore('chat', () => {
     try {
       const history = await sessionAPI.history(sessionId, {
         limit: clampOlderHistoryPageSize(limit),
+        compactTools: !isMessagePlatformSessionId(sessionId) || undefined,
         before: first.createdAt,
         beforeSeq: first.seq,
       }, historyController.signal)
@@ -937,6 +960,7 @@ export const useChatStore = defineStore('chat', () => {
     mcpWarnings,
     dismissMCPWarning: () => activeRuntime.value.dismissMCPWarning(),
     hasMoreHistory,
+    recentHistoryFill,
     loadingOlderHistory,
     connectionStatus,
     connectionRequested,

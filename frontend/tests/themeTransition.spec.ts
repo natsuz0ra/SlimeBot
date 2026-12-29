@@ -1,7 +1,23 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { computeThemeRevealRadius, resolveThemeTransitionOrigin, useTheme } from '../src/composables/useTheme'
+import {
+  computeThemeRevealGeometry,
+  computeThemeRevealRadius,
+  resolveThemeTransitionOrigin,
+  useTheme,
+} from '../src/composables/useTheme'
 import { enableTerminalWebGL } from '../src/utils/terminalRenderer'
 import type { Terminal } from '@xterm/xterm'
+
+function readRevealCSS(): string {
+  const styleEl = document.getElementById('slimebot-theme-reveal-style')
+  if (styleEl?.textContent) return styleEl.textContent
+  const sheets = document.adoptedStyleSheets ?? []
+  return sheets
+    .map(sheet => Array.from(sheet.cssRules, rule => rule.cssText).join('\n'))
+    .join('\n')
+}
 
 describe('maximized terminal renderer', () => {
   afterEach(() => vi.doUnmock('@xterm/addon-webgl'))
@@ -112,22 +128,32 @@ describe('useTheme circular reveal transition', () => {
     vi.restoreAllMocks()
   })
 
-  it('resolves origin from element center and computes radius to farthest corner', () => {
+  it('resolves origin from element center (even for MouseEvent with x/y=0) and computes percentage reveal geometry', () => {
     const button = createFakeButton({ left: 10, top: 750, width: 36, height: 36 })
     const origin = resolveThemeTransitionOrigin(button)
     expect(origin).toEqual({ x: 28, y: 768 })
-    expect(computeThemeRevealRadius(origin!, 1200, 800)).toBeCloseTo(Math.hypot(1200 - 28, 768), 5)
+    expect(resolveThemeTransitionOrigin({ currentTarget: button, x: 0, y: 0, clientX: 0, clientY: 0 } as unknown as MouseEvent)).toEqual({
+      x: 28,
+      y: 768,
+    })
+    const radius = computeThemeRevealRadius(origin!, 1200, 800)
+    expect(radius).toBeCloseTo(Math.hypot(1200 - 28, 768), 5)
+    const geom = computeThemeRevealGeometry(origin!, 1200, 800)
+    expect(geom.originXPercent).toBeCloseTo((28 / 1200) * 100, 5)
+    expect(geom.originYPercent).toBeCloseTo((768 / 800) * 100, 5)
+    expect(geom.radiusPercent).toBeCloseTo(((radius + 1) / (Math.hypot(1200, 800) / Math.SQRT2)) * 100, 5)
   })
 
-  it('runs a circular view transition centered on the clicked sidebar button', async () => {
+  it('runs a circular view transition centered on the clicked sidebar button and clears capture class before animation', async () => {
     const ready = deferred<void>()
     const finished = deferred<void>()
+    let updateDone!: Promise<void>
     const startViewTransition = vi.fn((cb: () => void | Promise<void>) => {
-      void Promise.resolve(cb())
+      updateDone = Promise.resolve(cb())
       return {
         ready: ready.promise,
         finished: finished.promise,
-        updateCallbackDone: Promise.resolve(),
+        updateCallbackDone: updateDone,
         skipTransition: vi.fn(),
       } as unknown as ViewTransition
     })
@@ -144,22 +170,29 @@ describe('useTheme circular reveal transition', () => {
 
     expect(startViewTransition).toHaveBeenCalledTimes(1)
     expect(document.documentElement.classList.contains('theme-circle-transition')).toBe(true)
+    expect(document.documentElement.classList.contains('theme-circle-capturing')).toBe(true)
     expect(document.documentElement.classList.contains('theme-switching')).toBe(false)
     expect(isThemeTransitioning.value).toBe(true)
 
-    await Promise.resolve()
+    await updateDone
     expect(isDark.value).toBe(true)
     expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(document.documentElement.classList.contains('theme-circle-capturing')).toBe(false)
 
     ready.resolve()
     await ready.promise
     await Promise.resolve()
 
-    const expectedRadius = Math.hypot(1200 - 38, 758)
-    expect(document.documentElement.classList.contains('theme-circle-capturing')).toBe(true)
-    const style = document.documentElement.style
-    expect(style.getPropertyValue('--theme-reveal-origin')).toBe('38px 758px')
-    expect(style.getPropertyValue('--theme-reveal-radius')).toBe(expectedRadius + 'px')
+    const geom = computeThemeRevealGeometry({ x: 38, y: 758 }, 1200, 800)
+    const expectedOrigin = `${geom.originXPercent.toFixed(4)}% ${geom.originYPercent.toFixed(4)}%`
+    const css = readRevealCSS()
+    expect(css).toContain(`circle(0% at ${expectedOrigin})`)
+    expect(css).toContain(`circle(${geom.radiusPercent.toFixed(4)}% at ${expectedOrigin})`)
+    expect(css).toContain('animation-duration: 400ms')
+    expect(document.documentElement.style.getPropertyValue('--theme-reveal-origin')).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--theme-reveal-radius')).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--theme-reveal-duration')).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--theme-previous-bg')).toBe('')
 
     finished.resolve()
     await finished.promise
@@ -202,9 +235,11 @@ describe('useTheme circular reveal transition', () => {
     ready.resolve()
     await ready.promise
     await Promise.resolve()
-    const style = document.documentElement.style
-    expect(style.getPropertyValue('--theme-reveal-origin')).toBe('700px 220px')
-    expect(style.getPropertyValue('--theme-reveal-radius')).toBe(Math.hypot(700, 800 - 220) + 'px')
+    const geom = computeThemeRevealGeometry({ x: 700, y: 220 }, 1200, 800)
+    const expectedOrigin = `${geom.originXPercent.toFixed(4)}% ${geom.originYPercent.toFixed(4)}%`
+    const css = readRevealCSS()
+    expect(css).toContain(`circle(0% at ${expectedOrigin})`)
+    expect(css).toContain(`circle(${geom.radiusPercent.toFixed(4)}% at ${expectedOrigin})`)
 
     finished.resolve()
     await finished.promise
@@ -244,7 +279,7 @@ describe('useTheme circular reveal transition', () => {
     vi.useRealTimers()
   })
 
-  it('keeps the previous background and caption until the reveal finishes', async () => {
+  it('keeps the previous background and caption until the reveal finishes without mutating root custom properties', async () => {
     const setTitleBarTheme = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('slimebotDesktop', { platform: 'win32', setTitleBarTheme })
     const finished = deferred<void>()
@@ -259,14 +294,16 @@ describe('useTheme circular reveal transition', () => {
     const root = document.documentElement
     root.style.backgroundColor = 'rgb(19, 19, 22)'
     toggleTheme({ x: 30, y: 760 })
-    expect(root.style.getPropertyValue('--theme-previous-bg')).toBe('rgb(19, 19, 22)')
+    expect(readRevealCSS()).toContain('background-color: rgb(19, 19, 22)')
+    expect(root.style.getPropertyValue('--theme-previous-bg')).toBe('')
     await Promise.resolve()
     expect(setTitleBarTheme).not.toHaveBeenCalled()
     finished.resolve()
     await finished.promise
     expect(setTitleBarTheme).toHaveBeenCalledOnce()
     expect(setTitleBarTheme).toHaveBeenCalledWith('light')
-    expect(root.style.getPropertyValue('--theme-previous-bg')).toBe('')
+    expect(root.classList.contains('theme-circle-transition')).toBe(false)
+    expect(root.classList.contains('theme-circle-capturing')).toBe(false)
   })
 
   it('skips an in-flight view transition when toggled again rapidly', async () => {
@@ -314,7 +351,7 @@ describe('useTheme circular reveal transition', () => {
     await Promise.resolve()
     expect(document.documentElement.classList.contains('theme-circle-transition')).toBe(true)
     expect(isThemeTransitioning.value).toBe(true)
-    expect(document.documentElement.style.getPropertyValue('--theme-reveal-origin')).toBe('30px 760px')
+    expect(readRevealCSS()).toContain('circle(0% at 2.5000% 95.0000%)')
 
     secondReady.resolve()
     await secondReady.promise
@@ -325,6 +362,7 @@ describe('useTheme circular reveal transition', () => {
     await secondFinished.promise
     await Promise.resolve()
     expect(document.documentElement.classList.contains('theme-circle-transition')).toBe(false)
+    expect(document.documentElement.classList.contains('theme-circle-capturing')).toBe(false)
     expect(isThemeTransitioning.value).toBe(false)
   })
 
@@ -339,25 +377,35 @@ describe('useTheme circular reveal transition', () => {
       init()
       for (let i = 0; i < 6; i++) {
         const finished = deferred<void>()
+        let updateDone!: Promise<void>
         document.startViewTransition = vi.fn((update: () => Promise<void>) => {
           // The browser must see the animation when it creates the pseudo-element.
-          expect(root.style.getPropertyValue('--theme-reveal-origin')).toBe('30px 760px')
-          expect(root.style.getPropertyValue('--theme-reveal-duration')).toBe('400ms')
-          const ready = update()
-          return { ready, finished: finished.promise, updateCallbackDone: ready, skipTransition: vi.fn() }
+          const css = readRevealCSS()
+          expect(css).toContain('circle(0% at 2.5000% 95.0000%)')
+          expect(css).toContain('animation-duration: 400ms')
+          updateDone = update()
+          return { ready: updateDone, finished: finished.promise, updateCallbackDone: updateDone, skipTransition: vi.fn() }
         }) as unknown as typeof document.startViewTransition
         toggleTheme({ x: 30, y: 760 })
         expect(document.startViewTransition).toHaveBeenCalledOnce()
         expect(root.classList.contains('theme-circle-transition')).toBe(true)
         expect(isDark.value).toBe(i % 2 === 0)
+        await updateDone
+        expect(root.classList.contains('theme-circle-capturing')).toBe(false)
         finished.resolve()
         await finished.promise
-        expect(root.style.getPropertyValue('--theme-reveal-origin')).toBe('')
         expect(root.classList.contains('theme-circle-transition')).toBe(false)
         expect(isThemeTransitioning.value).toBe(false)
       }
     } finally {
       terminal.remove()
     }
+  })
+
+  it('keeps compositor clip-path hint and smooth easing in base.css', () => {
+    const baseCSS = readFileSync(resolve(__dirname, '../src/styles/base.css'), 'utf8')
+    expect(baseCSS).toContain('will-change: clip-path;')
+    expect(baseCSS).toContain('cubic-bezier(0.4, 0, 0.2, 1) both;')
+    expect(baseCSS).toContain('background-color: var(--bg-main);')
   })
 })

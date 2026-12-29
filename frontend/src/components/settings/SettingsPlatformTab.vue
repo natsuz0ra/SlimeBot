@@ -57,9 +57,10 @@ const rows = computed(() => props.platforms.map(config => {
 
 <template>
   <div>
-    <div class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl mb-2">
+    <div class="settings-card flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl mb-2">
       <span class="settings-field-label">{{ t('messagePlatformDefaultModel') }}</span>
       <AppSelect
+        class="platform-setting-select"
         :model-value="messagePlatformDefaultModel"
         :options="messagePlatformModelOptions"
         size="md"
@@ -68,19 +69,21 @@ const rows = computed(() => props.platforms.map(config => {
         @update:model-value="emit('update:messagePlatformDefaultModel', $event)"
       />
     </div>
-    <div class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl mb-2">
+    <div class="settings-card flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl mb-2">
       <span class="settings-field-label">{{ t('messagePlatformThinkingLevel') }}</span>
       <AppSelect
         v-if="messagePlatformThinkingOptions.length"
+        class="platform-setting-select"
         :model-value="messagePlatformThinkingLevel"
         :options="messagePlatformThinkingOptions"
         @update:model-value="emit('update:messagePlatformThinkingLevel', $event as ThinkingLevel)"
       />
       <span v-else>{{ messagePlatformThinkingStatus }}</span>
     </div>
-    <div class="settings-card flex items-center justify-between px-4 py-3.5 rounded-xl mb-2">
+    <div class="settings-card flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl mb-2">
       <span class="settings-field-label">{{ t('messagePlatformApprovalMode') }}</span>
       <AppSelect
+        class="platform-setting-select"
         :model-value="messagePlatformApprovalMode"
         :options="messagePlatformApprovalOptions"
         @update:model-value="emit('update:messagePlatformApprovalMode', $event as ApprovalMode)"
@@ -159,6 +162,7 @@ const rows = computed(() => props.platforms.map(config => {
 </template>
 
 <style scoped>
+.platform-setting-select { flex: none; min-width: 0; max-width: min(320px, 55%); }
 .configured-platforms { display: flex; flex-direction: column; gap: 8px; margin-top: 22px; }
 .platform-list-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
 .platform-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 13px; border-radius: 12px; }

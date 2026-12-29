@@ -94,17 +94,6 @@
   line-height: 20px;
 }
 
-.settings-select {
-  min-width: 160px;
-  height: 32px;
-  border-radius: 8px;
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--text-primary);
-  padding: 0 10px;
-  font-size: 13px;
-}
-
 .settings-item-name {
   color: var(--text-primary);
   font-size: 14px;

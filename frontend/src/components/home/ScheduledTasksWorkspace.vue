@@ -348,7 +348,6 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
       <AppSelect
         :model-value="scheduledTaskDefaultModel"
         :options="defaultModelOptions"
-        block
         size="md"
         :disabled="!props.modelOptions.length || savingDefaultModel"
         :aria-label="t('scheduleDefaultModelSetting')"
@@ -614,8 +613,9 @@ button:focus-visible, select:focus-visible {
   color: var(--schedule-muted);
 }
 .schedule-default-model-select {
-  flex-shrink: 0;
-  width: 240px;
+  flex: none;
+  min-width: 0;
+  max-width: min(280px, 55%);
 }
 .schedule-default-model-select :deep(.select-trigger) {
   justify-content: space-between;

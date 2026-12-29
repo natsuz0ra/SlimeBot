@@ -229,7 +229,6 @@ onMounted(() => {
             :model-value="themePreference"
             :options="themeOptions"
             :aria-label="t('themeSetting')"
-            block
             @update:model-value="onThemePreferenceChange"
           />
         </div>
@@ -241,7 +240,6 @@ onMounted(() => {
             :options="languageSelectOptions"
             :disabled="savingLanguage"
             :aria-label="t('selectLanguage')"
-            block
             @update:model-value="emit('languageChange', $event as LanguageCode)"
           />
         </div>
@@ -256,7 +254,6 @@ onMounted(() => {
             :options="closeBehaviorOptions"
             :disabled="savingCloseBehavior"
             :aria-label="t('desktopCloseSetting')"
-            block
             @update:model-value="onCloseBehaviorChange"
           />
         </div>
@@ -350,7 +347,7 @@ onMounted(() => {
         <div class="basic-row">
           <span class="basic-label">{{ t('sandboxMode') }}</span>
           <AppSelect
-            class="basic-select basic-select--compact"
+            class="basic-select"
             :model-value="sandboxMode"
             :options="sandboxModeOptions"
             :aria-label="t('sandboxMode')"
@@ -397,7 +394,6 @@ onMounted(() => {
                 :model-value="ruleToolDraft"
                 :options="ruleToolOptions"
                 :aria-label="t('approvalRuleToolLabel')"
-                block
                 @update:model-value="ruleToolDraft = String($event)"
               />
               <AppTextInput
@@ -614,7 +610,7 @@ onMounted(() => {
 }
 .approval-rule-row {
   display: grid;
-  grid-template-columns: minmax(156px, max-content) minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 8px;
   align-items: center;
 }
@@ -623,6 +619,7 @@ onMounted(() => {
 }
 .approval-rule-tool {
   min-width: 0;
+  max-width: 220px;
 }
 .approval-rule-tool :deep(.select-trigger) {
   height: 34px;
@@ -648,6 +645,14 @@ onMounted(() => {
   .approval-rule-row,
   .approval-rule-row--submit {
     grid-template-columns: 1fr;
+  }
+  .approval-rule-tool {
+    max-width: none;
+    width: 100%;
+  }
+  .approval-rule-tool :deep(.select-trigger) {
+    width: 100%;
+    justify-content: space-between;
   }
 }
 .approval-rule-list {
@@ -729,16 +734,12 @@ onMounted(() => {
   min-width: 0;
 }
 .basic-select {
-  width: min(176px, 54%);
+  width: auto;
+  max-width: min(260px, 54%);
   flex: none;
 }
-.basic-select--compact {
-  width: auto;
-}
-.basic-select--compact :deep(.select-trigger) {
+.basic-select :deep(.select-trigger) {
   height: 34px;
-  min-width: 104px;
-  justify-content: space-between;
   padding: 0 10px 0 12px;
   border-radius: 9px;
   font-size: 13px;

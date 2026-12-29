@@ -362,11 +362,9 @@ onUnmounted(() => {
 .privacy-kind-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px 24px; margin-top: 18px; }
 .privacy-kind-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
 .privacy-kind-row label, .privacy-inline label, .privacy-provider-list label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
-.privacy-action-select { flex: 0 0 104px; }
+.privacy-action-select { flex: none; max-width: 50%; }
 .privacy-action-select :deep(.select-trigger) {
-  width: 100%;
   min-height: 34px;
-  justify-content: space-between;
 }
 input[type=checkbox] { accent-color: var(--sb-brand); width: 15px; height: 15px; flex-shrink: 0; }
 .privacy-threshold { width: 100%; accent-color: var(--sb-brand); }

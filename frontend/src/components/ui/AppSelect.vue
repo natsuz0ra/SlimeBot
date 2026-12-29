@@ -59,6 +59,7 @@ function calcDropdownStyle() {
       bottom: `${window.innerHeight - rect.top + 4}px`,
       left: `${rect.left}px`,
       minWidth,
+      maxWidth: 'calc(100vw - 16px)',
     }
   } else {
     goUp.value = false
@@ -67,6 +68,24 @@ function calcDropdownStyle() {
       top: `${rect.bottom + 4}px`,
       left: `${rect.left}px`,
       minWidth,
+      maxWidth: 'calc(100vw - 16px)',
+    }
+  }
+}
+
+function adjustDropdownHorizontalPosition() {
+  if (!triggerRef.value || !dropdownRef.value) return
+  const triggerRect = triggerRef.value.getBoundingClientRect()
+  const panelRect = dropdownRef.value.getBoundingClientRect()
+  const viewportPadding = 8
+  if (panelRect.right > window.innerWidth - viewportPadding) {
+    const alignedLeft = Math.max(
+      viewportPadding,
+      Math.min(triggerRect.right - panelRect.width, window.innerWidth - panelRect.width - viewportPadding),
+    )
+    dropdownStyle.value = {
+      ...dropdownStyle.value,
+      left: `${alignedLeft}px`,
     }
   }
 }
@@ -76,6 +95,7 @@ async function openDropdown(fallbackIndex = 0) {
   calcDropdownStyle()
   open.value = true
   await nextTick()
+  adjustDropdownHorizontalPosition()
   const selected = props.options.findIndex(option => option.value === props.modelValue)
   dropdownRef.value?.querySelectorAll<HTMLElement>('[role="option"]')[selected < 0 ? fallbackIndex : selected]?.focus()
 }
@@ -147,7 +167,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="relative" :class="block ? 'block w-full' : 'inline-block'">
+  <div class="relative" :class="block ? 'block w-full' : 'inline-block max-w-full'">
     <!-- Trigger -->
     <button
       ref="triggerRef"
@@ -162,8 +182,8 @@ onUnmounted(() => {
         block
           ? ['w-full justify-between rounded-xl px-3.5 py-2.5 select-trigger-block', 'text-sm']
           : size === 'xs'
-            ? 'rounded-lg text-xs px-2 py-1'
-            : 'rounded-lg text-sm px-3 py-1.5',
+            ? 'max-w-full rounded-lg text-xs px-2 py-1'
+            : 'max-w-full rounded-lg text-sm px-3 py-1.5',
         variant === 'default' ? 'select-trigger-default' : 'select-trigger-ghost',
         disabled ? 'opacity-50 cursor-not-allowed' : '',
         open && variant === 'default' ? 'select-trigger-focused' : '',
@@ -237,6 +257,7 @@ onUnmounted(() => {
 }
 
 .select-trigger-default {
+  color: var(--text-primary);
   background: var(--input-bg);
   border: 1px solid var(--input-border);
 }

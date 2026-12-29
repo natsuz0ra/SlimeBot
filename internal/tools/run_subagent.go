@@ -17,7 +17,7 @@ func init() {
 func (r *runSubagentTool) Name() string { return constants.RunSubagentTool }
 
 func (r *runSubagentTool) Description() string {
-	return "Delegate focused, independent research, code inspection, validation, or summarization with a clear stopping point. The subagent has no chat history. Integrate its result yourself."
+	return "Delegate bounded, concise, independent research, code inspection, validation, or summarization with a clear stopping point. The subagent has isolated context (no chat history). Integrate its result yourself."
 }
 
 func (r *runSubagentTool) Commands() []Command {
@@ -26,9 +26,9 @@ func (r *runSubagentTool) Commands() []Command {
 			Name:        "run",
 			Description: "Run one bounded, independent nested-agent task.",
 			Params: []CommandParam{
-				{Name: "title", Required: true, Description: "One-line title, about 80 characters max."},
+				{Name: "title", Required: true, Description: "Short one-line title, about 80 characters max."},
 				{Name: "task", Required: true, Description: "Self-contained task with deliverable and boundaries."},
-				{Name: "context", Description: "Brief background limited to what the subagent needs."},
+				{Name: "context", Description: "Provide only essential compressed background."},
 			},
 		},
 	}
@@ -75,11 +75,11 @@ func BuildRunSubagentToolDef() domain.ToolDef {
 				},
 				"title": map[string]any{
 					"type":        "string",
-					"description": "One-line title, about 80 characters max.",
+					"description": "Short one-line title, about 80 characters max.",
 				},
 				"context": map[string]any{
 					"type":        "string",
-					"description": "Brief background limited to what the subagent needs.",
+					"description": "Provide only essential compressed background.",
 				},
 			},
 			"required": []string{"title", "task"},

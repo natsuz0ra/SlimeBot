@@ -17,7 +17,7 @@ func BuildPlanToolDefs() []domain.ToolDef {
 func BuildPlanStartToolDef() domain.ToolDef {
 	return domain.ToolDef{
 		Name:        constants.PlanStartTool,
-		Description: "Call before writing the plan. Earlier text is narration; subsequent text is the plan body.",
+		Description: "You must call this before writing the plan. Earlier text is narration; subsequent text is the plan body.",
 		Parameters: map[string]any{
 			"type":       "object",
 			"properties": map[string]any{},
@@ -29,7 +29,7 @@ func BuildPlanStartToolDef() domain.ToolDef {
 func BuildPlanCompleteToolDef() domain.ToolDef {
 	return domain.ToolDef{
 		Name:        constants.PlanCompleteTool,
-		Description: "After writing the full plan, call to submit it and show the user the review menu.",
+		Description: "You must call this only after writing the full plan in your response. It opens the review menu.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

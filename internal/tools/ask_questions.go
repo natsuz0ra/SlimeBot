@@ -34,19 +34,13 @@ func (a *askQuestionsTool) Description() string {
 func (a *askQuestionsTool) Commands() []Command {
 	return []Command{
 		{
-			Name: "ask",
-			Description: "Ask multiple-choice questions to clarify intent, gather preferences, confirm decisions, or resolve conflicts. " +
-				"Up to 5 presets per question; the UI adds custom input. " +
-				"Ask early rather than guessing when:\n" +
-				"- The request has multiple interpretations\n" +
-				"- Missing details have several plausible answers\n" +
-				"- Technical approaches, frameworks, or strategies need a decision\n" +
-				"- Preferences or configuration affect the outcome.",
+			Name:        "ask",
+			Description: "Ask early instead of guessing about ambiguous requests, missing details, conflicts, technical choices, preferences, or configuration. Confirm decisions with multiple-choice questions. The UI adds free text.",
 			Params: []CommandParam{
 				{
 					Name:        "questions",
 					Required:    true,
-					Description: "JSON array of questions. Each item: {\"id\":\"unique_id\",\"question\":\"the question text\",\"options\":[\"option1\",\"option2\"],\"option_descriptions\":[\"desc for option1\",\"desc for option2\"]}. Max 5 questions, max 5 options each. option_descriptions is optional; if provided, its length must match options.",
+					Description: "JSON array of up to 5 questions. Each needs a unique id, question text and up to 5 options. Optional option_descriptions must match options in length.",
 					Example:     `[{"id":"q1","question":"Which framework do you prefer?","options":["React","Vue","Angular"],"option_descriptions":["A declarative component-based UI library","A progressive framework for building UIs","A full-featured enterprise framework"]}]`,
 				},
 			},

@@ -84,7 +84,7 @@ func (e *execTool) Commands() []Command {
 	return []Command{
 		{
 			Name:        "run",
-			Description: "Run one host command. Returns JSON: stdout/stderr/exit_code/timed_out/truncated/shell/working_directory/duration_ms/sandbox_permissions. Include description or reason. Subagents inherit parent approvals. Keep commands short, quote paths with spaces, avoid unnecessary sleep/poll loops, and prefer safer git operations.",
+			Description: "Run one host command. Returns JSON: stdout/stderr/exit_code/timed_out/truncated/shell/working_directory/duration_ms/sandbox_permissions. Include description or reason. Subagents inherit the parent's approval mode. Keep commands short, quote paths with spaces, avoid unnecessary sleep/poll loops, and prefer safer git operations.",
 			Params: []CommandParam{
 				{Name: "command", Required: true, Description: "Single command string to execute.", Example: "go test ./..."},
 				{Name: "timeout_ms", Required: false, Description: "Timeout in ms. Default 30000 (600000 for automatic background execution), max 600000.", Example: "120000"},

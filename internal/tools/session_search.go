@@ -39,7 +39,7 @@ func (*sessionSearchTool) Commands() []Command {
 				Schema: map[string]any{"type": "integer", "minimum": 1}},
 			{Name: "window", Description: "Messages on each side of the scroll anchor. Default 3, maximum 10.",
 				Schema: map[string]any{"type": "integer", "minimum": 1}},
-			{Name: "since", Description: "Browse/discovery cutoff: relative duration, UTC ISO date, or RFC3339 timestamp.", Example: "7d"},
+			{Name: "since", Description: "Browse/discovery only. Minimum session update time: relative duration, UTC ISO date, or RFC3339 timestamp.", Example: "7d"},
 			{Name: "working_directory", Description: "Working directory substring for browse/discovery."},
 			{Name: "exclude_session_ids", Description: "Exclude the first 20 IDs from browse/discovery.",
 				Schema: map[string]any{"type": "array", "items": map[string]any{"type": "string"}}},

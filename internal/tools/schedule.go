@@ -30,7 +30,7 @@ func (s *scheduleTool) Commands() []Command {
 	idParam := CommandParam{Name: "task_id", Required: true, Description: "Scheduled task ID.", Example: "b9e4a2d1"}
 	workingDirectory := CommandParam{Name: "working_directory", Description: "Run directory. Defaults to the source session directory."}
 	timezone := CommandParam{Name: "timezone", Description: "IANA timezone. Default Local.", Example: "Asia/Shanghai"}
-	deliveryTarget := CommandParam{Name: "delivery_target", Description: "local (default), origin (requesting messaging chat), platform ID (homeChannel), or platform:chat_id. Inspect routes with schedule__targets.", Example: "telegram:-1001234567"}
+	deliveryTarget := CommandParam{Name: "delivery_target", Description: "local (default), origin (send here only when requested in chat), platform ID (homeChannel), or platform:chat_id. Inspect routes with schedule__targets.", Example: "telegram:-1001234567"}
 	deliveryThread := CommandParam{Name: "delivery_thread_id", Description: "Platform thread/topic ID, separate from delivery_target."}
 	scheduleKind := CommandParam{
 		Name:        "schedule_kind",
@@ -48,12 +48,12 @@ func (s *scheduleTool) Commands() []Command {
 				{Name: "prompt", Required: true, Description: "Self-contained instruction to send when the task runs.", Example: "总结项目状态并指出阻塞。"},
 				{Name: "session_id", Required: false, Description: "Owner session ID. Defaults to current; each run creates a new chat.", Example: "session-id"},
 				scheduleKind,
-				{Name: "run_at", Required: false, Description: "RFC3339 timestamp for once schedules.", Example: "2026-05-24T09:00:00+08:00"},
-				{Name: "interval_minutes", Required: false, Description: "Positive interval in minutes for interval schedules.", Example: "60", Schema: map[string]any{"type": "integer", "minimum": 1}},
-				{Name: "cron_expr", Required: false, Description: "5-field cron expression for cron schedules.", Example: "0 9 * * *"},
+				{Name: "run_at", Required: false, Description: "Once: RFC3339 timestamp.", Example: "2026-05-24T09:00:00+08:00"},
+				{Name: "interval_minutes", Required: false, Description: "Interval: positive minutes.", Example: "60", Schema: map[string]any{"type": "integer", "minimum": 1}},
+				{Name: "cron_expr", Required: false, Description: "Cron: 5-field expression.", Example: "0 9 * * *"},
 				{Name: "model_config_id", Required: false, Description: "Model config ID. Defaults to the global default at run time.", Example: "model-id"},
 				{Name: "thinking_level", Required: false, Description: "Optional thinking level: off, minimal, low, medium, high, xhigh, max. Defaults to off.", Example: "off"},
-				{Name: "approval_mode", Required: false, Description: "Optional approval mode for runs. Defaults to auto.", Example: "auto", Schema: map[string]any{"type": "string", "enum": []string{"standard", "auto_review", "auto"}}},
+				{Name: "approval_mode", Required: false, Description: "Run approval mode. Default auto.", Example: "auto", Schema: map[string]any{"type": "string", "enum": []string{"standard", "auto_review", "auto"}}},
 				{Name: "max_runs", Required: false, Description: "Maximum runs. 0 means unlimited.", Example: "0", Schema: map[string]any{"type": "integer", "minimum": 0}},
 				workingDirectory, timezone, deliveryTarget, deliveryThread,
 			},
@@ -62,7 +62,7 @@ func (s *scheduleTool) Commands() []Command {
 		{Name: "runs", Description: "Inspect recent scheduled runs, their answer previews and delivery outcomes.", Params: []CommandParam{
 			{Name: "task_id", Description: "Filter by task ID."},
 			{Name: "status", Description: "Optional execution status.", Schema: map[string]any{"type": "string", "enum": []string{"running", "ok", "error", "interrupted"}}},
-			{Name: "limit", Description: "Maximum number of runs, defaults to 20.", Schema: map[string]any{"type": "integer", "minimum": 1, "maximum": 50}},
+			{Name: "limit", Description: "Run limit. Default 20.", Schema: map[string]any{"type": "integer", "minimum": 1, "maximum": 50}},
 		}},
 		{Name: "targets", Description: "List enabled messaging platforms, connection status, default chat availability, push mode, and recent chats."},
 		{Name: "pause", Description: "Pause a scheduled task.", Params: []CommandParam{idParam}},
@@ -77,14 +77,14 @@ func (s *scheduleTool) Commands() []Command {
 				{Name: "name", Required: false, Description: "New task name.", Example: "工作日摘要"},
 				{Name: "prompt", Required: false, Description: "New task prompt.", Example: "总结今天的新消息。"},
 				{Name: "session_id", Required: false, Description: "New source/owner session ID. Future runs still create new chat sessions.", Example: "session-id"},
-				{Name: "schedule_kind", Required: false, Description: "New schedule kind when changing schedule.", Example: "cron", Schema: map[string]any{"type": "string", "enum": []string{"once", "interval", "cron"}}},
-				{Name: "run_at", Required: false, Description: "RFC3339 timestamp for once schedules.", Example: "2026-05-24T09:00:00+08:00"},
-				{Name: "interval_minutes", Required: false, Description: "Positive interval in minutes for interval schedules.", Example: "60", Schema: map[string]any{"type": "integer", "minimum": 1}},
-				{Name: "cron_expr", Required: false, Description: "5-field cron expression for cron schedules.", Example: "0 9 * * 1-5"},
+				{Name: "schedule_kind", Required: false, Description: "New schedule kind.", Example: "cron", Schema: map[string]any{"type": "string", "enum": []string{"once", "interval", "cron"}}},
+				{Name: "run_at", Required: false, Description: "Once: RFC3339 timestamp.", Example: "2026-05-24T09:00:00+08:00"},
+				{Name: "interval_minutes", Required: false, Description: "Interval: positive minutes.", Example: "60", Schema: map[string]any{"type": "integer", "minimum": 1}},
+				{Name: "cron_expr", Required: false, Description: "Cron: 5-field expression.", Example: "0 9 * * 1-5"},
 				{Name: "model_config_id", Required: false, Description: "New model config ID, or empty to clear.", Example: "model-id"},
 				{Name: "thinking_level", Required: false, Description: "New thinking level.", Example: "off"},
 				{Name: "approval_mode", Required: false, Description: "New approval mode.", Example: "auto", Schema: map[string]any{"type": "string", "enum": []string{"standard", "auto_review", "auto"}}},
-				{Name: "max_runs", Required: false, Description: "New maximum run count. 0 means unlimited.", Example: "0", Schema: map[string]any{"type": "integer", "minimum": 0}},
+				{Name: "max_runs", Required: false, Description: "Max runs. 0 means unlimited.", Example: "0", Schema: map[string]any{"type": "integer", "minimum": 0}},
 				workingDirectory, timezone, deliveryTarget, deliveryThread,
 			},
 		},

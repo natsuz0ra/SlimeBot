@@ -1,6 +1,6 @@
 {
   "name": "@slimebot/cli",
-  "version": "2.8.4",
+  "version": "2.8.5",
   "type": "module",
   "bin": {
     "slimebot-cli": "./cli.cjs"

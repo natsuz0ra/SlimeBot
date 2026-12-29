@@ -91,3 +91,32 @@ func TestSystemPrompt_RoutesProductHelpAndPreservesAuthorizationBoundaries(t *te
 		}
 	}
 }
+
+func TestSystemPrompt_ProtectsCredentials(t *testing.T) {
+	prompt := SystemPrompt()
+	for _, want := range []string{
+		"Use `request_secret`",
+		"temporary file directly to the authorized command",
+		"Never ask for credentials in chat or read them into model context",
+		"copy their contents into tool arguments, outputs, or logs",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("system prompt is missing credential protection %q", want)
+		}
+	}
+}
+
+func TestSystemPrompt_PreservesLocalImageRendering(t *testing.T) {
+	prompt := SystemPrompt()
+	for _, want := range []string{
+		"Never start a local server just to show a visual or image",
+		"Markdown image syntax with a workspace-relative path",
+		"absolute local path or `file://` URI",
+		"The offline sandbox blocks external `http(s)://` URLs",
+		"Never manually base64-encode images into tool arguments or chat text",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("system prompt is missing image rendering guidance %q", want)
+		}
+	}
+}

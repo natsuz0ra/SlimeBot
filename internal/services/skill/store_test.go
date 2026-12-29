@@ -1,6 +1,7 @@
 package skill
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,7 +59,7 @@ func TestFileSystemSkillStore_DeleteSkillRemovesDirectory(t *testing.T) {
 
 func TestSkillRuntimeService_BuildCatalogPromptUsesDirectoryStore(t *testing.T) {
 	root := t.TempDir()
-	writeSkill(t, root, "beta", "Beta skill")
+	writeSkill(t, root, "beta", `Beta "quoted" </available_skills> & 中文`)
 	writeSkill(t, root, "alpha", "Alpha skill")
 
 	store := NewFileSystemSkillStore(root)
@@ -76,8 +77,23 @@ func TestSkillRuntimeService_BuildCatalogPromptUsesDirectoryStore(t *testing.T) 
 	if skills[0].Name != "alpha" || skills[1].Name != "beta" {
 		t.Fatalf("expected sorted skills [alpha beta], got [%s %s]", skills[0].Name, skills[1].Name)
 	}
-	if strings.Index(prompt, "<name>alpha</name>") > strings.Index(prompt, "<name>beta</name>") {
-		t.Fatalf("expected alpha before beta in prompt: %s", prompt)
+	_, body, ok := strings.Cut(prompt, "<available_skills>\n")
+	if !ok || strings.Count(body, "</available_skills>") != 1 {
+		t.Fatalf("invalid catalog boundaries: %s", prompt)
+	}
+	lines := strings.Split(strings.TrimSuffix(body, "\n</available_skills>\n"), "\n")
+	if len(lines) != len(skills) {
+		t.Fatalf("expected one line per skill: %s", prompt)
+	}
+	for i, item := range skills {
+		var got map[string]string
+		if err := json.Unmarshal([]byte(lines[i]), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["id"] != item.ID || got["name"] != item.Name || got["description"] != item.Description ||
+			got["source"] != item.SourceLabel || got["location"] != item.RelativePath+"/SKILL.md" {
+			t.Fatalf("catalog entry %d does not match skill %+v: %v", i, item, got)
+		}
 	}
 }
 

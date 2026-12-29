@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -210,20 +211,24 @@ func (s *SkillRuntimeService) BuildLiveCatalogPrompt() (string, []domain.Skill, 
 	}
 
 	var b strings.Builder
-	b.WriteString("## available_skills\n")
-	b.WriteString("The following skills provide specialized capabilities. When a task matches the description, call `activate_skill` by name to load full instructions before execution.\n")
-	b.WriteString("If a skill references relative paths (for example, scripts/ or references/), they are relative to the skill directory.\n\n")
+	b.WriteString("When a description matches, load instructions before acting via `activate_skill` (name = id). Resolve relative paths from the skill directory.\n")
 	b.WriteString("<available_skills>\n")
+	// Keep one entry per line. Default JSON escaping also protects the outer tags.
+	encoder := json.NewEncoder(&b)
 	for _, item := range items {
-		b.WriteString("  <skill>\n")
-		b.WriteString("    <name>" + escapeXML(item.ID) + "</name>\n")
-		b.WriteString("    <display_name>" + escapeXML(item.Name) + "</display_name>\n")
-		b.WriteString("    <description>" + escapeXML(item.Description) + "</description>\n")
-		b.WriteString("    <source>" + escapeXML(item.SourceLabel) + "</source>\n")
+		entry := struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Source      string `json:"source"`
+			Location    string `json:"location,omitempty"`
+		}{ID: item.ID, Name: item.Name, Description: item.Description, Source: item.SourceLabel}
 		if item.RelativePath != "" {
-			b.WriteString("    <location>" + escapeXML(item.RelativePath) + "/SKILL.md</location>\n")
+			entry.Location = item.RelativePath + "/SKILL.md"
 		}
-		b.WriteString("  </skill>\n")
+		if err := encoder.Encode(entry); err != nil {
+			return "", nil, err
+		}
 	}
 	b.WriteString("</available_skills>\n")
 	prompt := b.String()

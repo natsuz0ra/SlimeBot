@@ -7,12 +7,10 @@ import {
   CONTEXT_SIZE_MAX,
   CONTEXT_SIZE_MIN,
   clampContextSize,
-  contextSizeToSlider,
   contextUsageTone,
   formatCompactNumber,
   formatContextSize,
   formatContextTokenCount,
-  sliderToContextSize,
 } from '../src/utils/contextSize'
 
 test('manual context compaction uses a two-minute timeout', async t => {
@@ -79,12 +77,4 @@ test('contextUsageTone maps usage percent to visual states', () => {
   assert.equal(contextUsageTone(70), 'warning')
   assert.equal(contextUsageTone(89), 'warning')
   assert.equal(contextUsageTone(90), 'danger')
-})
-
-test('context size slider round trips through logarithmic mapping', () => {
-  assert.equal(contextSizeToSlider(CONTEXT_SIZE_MIN), 0)
-  assert.equal(contextSizeToSlider(CONTEXT_SIZE_MAX), 100)
-
-  const roundTrip = sliderToContextSize(contextSizeToSlider(128_000))
-  assert.ok(Math.abs(roundTrip - 128_000) < 8_000)
 })

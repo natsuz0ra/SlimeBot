@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 import { localVoiceModels } from '../src/utils/voiceModels'
-import { encodeVoiceWave } from '../src/utils/voicePcm'
 import type { SpeechLocalModel } from '../src/types/desktopSpeech'
 
 test('voice settings expose only the local model directory', () => {
@@ -32,7 +31,7 @@ test('local directory filters language and ranks recommendations, speed, accurac
   assert.deepEqual(localVoiceModels(models, '', 'auto', 'zh', 'size'), [en, zh, both])
 })
 
-test('recording worklet mixes stereo, downsamples to 16 kHz and flushes PCM into WAV', async () => {
+test('recording worklet mixes stereo, downsamples to 16 kHz and flushes the last partial PCM frame once', () => {
   const packets: (Float32Array | null)[] = []
   const port: { onmessage?: (event: { data: string }) => void; postMessage: (frame: Float32Array | null) => void } = {
     postMessage: frame => packets.push(frame),
@@ -46,21 +45,14 @@ test('recording worklet mixes stereo, downsamples to 16 kHz and flushes PCM into
     registerProcessor: (_: string, implementation: typeof Processor) => { Processor = implementation },
   })
   const processor = new Processor()
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 144; i++) {
     assert.equal(processor.process([[new Float32Array(128).fill(0.75), new Float32Array(128).fill(0.25)]]), true)
   }
+  assert.equal(packets.length, 1)
+  port.onmessage?.({ data: 'finish' })
   port.onmessage?.({ data: 'finish' })
   assert.equal(processor.process([]), false)
-  assert.equal(packets.length, 2)
-  const pcm = packets[0]!
-  assert.equal(pcm.length, 2048)
-  assert.ok(pcm.every(value => value === 0.5))
-  assert.equal(packets[1], null)
-  const wave = encodeVoiceWave([pcm], pcm.length)
-  assert.equal(wave.type, 'audio/wav')
-  const view = new DataView(await wave.arrayBuffer())
-  assert.equal(view.getUint16(22, true), 1)
-  assert.equal(view.getUint32(24, true), 16000)
-  assert.equal(view.getUint32(40, true), 4096)
-  assert.equal(view.getInt16(44, true), 16384)
+  assert.deepEqual(packets.map(frame => frame?.length ?? null), [4096, 2048, null])
+  assert.ok(packets[0]!.every(value => value === 0.5))
+  assert.ok(packets[1]!.every(value => value === 0.5))
 })

@@ -9,7 +9,7 @@ import { splitMessageFileReferences } from './messageFileReferences'
 
 const md = new MarkdownIt({ html: false, breaks: true, linkify: false })
 
-export interface FileMentionAttrs {
+interface FileMentionAttrs {
   path: string
   fullPath: string
   name: string
@@ -90,7 +90,7 @@ export const FileMention = Node.create({
   },
 })
 
-export function fileMentionAttrsFromRef(ref: DroppedFileReference): FileMentionAttrs {
+function fileMentionAttrsFromRef(ref: DroppedFileReference): FileMentionAttrs {
   return {
     path: ref.path,
     fullPath: ref.fullPath || ref.path,
@@ -107,11 +107,6 @@ function pushInlineTextWithMentions(
   marks: Array<{ type: string; attrs?: Record<string, unknown> }>,
 ) {
   if (!text) return
-  const hasCode = marks.some(mark => mark.type === 'code')
-  if (hasCode) {
-    out.push(marks.length ? { type: 'text', text, marks: [...marks] } : { type: 'text', text })
-    return
-  }
   for (const segment of splitMessageFileReferences(text)) {
     if (segment.kind === 'text') {
       if (segment.text) {
@@ -179,7 +174,6 @@ function parseInlineTokens(children: Token[] | null): JSONContent[] {
         popMark('strike')
         break
       case 'link_open':
-        break
       case 'link_close':
         break
       default:
@@ -437,16 +431,5 @@ export function replaceBeforeCaretWithFileMention(editor: Editor, charsToReplace
       { type: 'fileMention', attrs: fileMentionAttrsFromRef(ref) },
       { type: 'text', text: ' ' },
     ])
-    .run()
-}
-
-export function replaceBeforeCaretWithText(editor: Editor, charsToReplace: number, replacement: string) {
-  const { from } = editor.state.selection
-  const start = Math.max(1, from - charsToReplace)
-  editor
-    .chain()
-    .focus()
-    .deleteRange({ from: start, to: from })
-    .insertContent(replacement)
     .run()
 }

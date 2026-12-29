@@ -184,7 +184,7 @@ Quick index (feature -> first place to inspect):
 - Desktop inline approvals and questions: `frontend/src/components/chat/ReplyToolSegment.vue`, `PendingApprovalDock.vue`, `PendingQuestionDock.vue`, and shared `toolDock.css` in the same directory
 - Integrated terminal: `internal/services/terminal/`, `internal/server/controller/terminal.go`, `internal/server/ws/terminal.go`, `frontend/src/components/chat/TerminalDrawer.vue`
 - Voice dictation: `internal/services/voice/`, `internal/server/controller/voice.go`, `desktop/speech.cjs`, `desktop/speech-catalog.json`, `frontend/src/composables/chat/useVoiceInput.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/settings/SettingsVoiceSection.vue`
-- Read-only workspace browser: `internal/services/workspace/`, `internal/server/controller/workspace.go`, `frontend/src/components/chat/WorkspaceDrawer.vue`
+- Read-only workspace browser: `internal/services/workspace/`, `internal/server/controller/workspace.go`, `frontend/src/components/chat/WorkspaceDrawer.vue`, `frontend/src/utils/workspaceInspector.ts` (workspace paths and plan directory links)
 - Workspace branch switching: `internal/services/workspace/branches.go`, `internal/server/controller/workspace.go`, `frontend/src/components/home/WorkspaceBranchPicker.vue`
 - System prompt and built-in SlimeBot skill: `prompts/system_prompt.md`, `internal/services/chat/service_context.go`, `internal/services/skill/builtin/slimebot/SKILL.md`
 - ACP agent mode (`slimebot acp`): `internal/acp/agent/`, `internal/app/acp.go`, `internal/app/acp_ws.go` (relays stdio JSON-RPC over loopback `/ws/acp` onto the shared local host; stdout reserved for JSON-RPC and logs redirected to stderr in `cmd/server/main.go`)
@@ -201,7 +201,7 @@ Quick index (feature -> first place to inspect):
 - Composer next-prompt suggestions: `internal/services/chat/prompt_suggestion.go`, `frontend/src/utils/promptSuggestion.ts`, `frontend/src/components/chat/ChatComposer.vue`
 - Desktop assistant reply grouping and todo progress: `frontend/src/utils/replyActivity.ts`, `frontend/src/components/chat/AssistantMessageBody.vue`, `frontend/src/components/chat/TodoPanel.vue`, `frontend/src/components/home/WorkspaceUtilityRail.vue`
 - Desktop inline HTML visuals and session artifacts: `internal/tools/html_render.go`, `internal/server/controller/html_renders.go`, `frontend/src/components/chat/HtmlRenderCard.vue`
-- Desktop composer shortcuts, rich input, and sent user messages: `frontend/src/utils/composerRichInput.ts`, `frontend/src/utils/composerMarkdown.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/chat/UserMarkdown.vue`
+- Desktop composer shortcuts, rich input, and sent user messages: `frontend/src/utils/composerTiptap.ts`, `frontend/src/utils/composerMarkdown.ts`, `frontend/src/components/chat/ChatComposer.vue`, `frontend/src/components/chat/UserMarkdown.vue`
 - Desktop composer file drops: `frontend/src/pages/HomePage.vue` handles the drop area, `frontend/src/components/chat/ChatComposer.vue` adds attachments and file references, and `frontend/src/composables/home/useSessionDrafts.ts` retains unsent files.
 - Desktop chat Markdown and KaTeX rendering: `frontend/src/utils/markdown.ts`, `frontend/src/utils/markdownMath.ts`, `frontend/src/styles/markdown.css`
 - Desktop conversation history navigation: `frontend/src/components/chat/ChatHistoryNav.vue`, `frontend/src/composables/home/useHomeScroll.ts`

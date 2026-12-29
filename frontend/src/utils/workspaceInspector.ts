@@ -1,4 +1,4 @@
-import type { WorkspaceGitChange, WorkspaceGitStatus } from '../api/workspace'
+import type { WorkspaceGitChange, WorkspaceGitStatus, WorkspaceTreeEntry } from '../api/workspace'
 import type { LocalFileTarget } from './localFileLink'
 import type { DesktopBrowser } from '../types/desktopBrowser'
 
@@ -139,6 +139,40 @@ export function resolveWorkspacePath(directory: string, path: string, caseInsens
   if (root.parts.length >= target.parts.length) return
   if (!root.parts.every((part, index) => normalize(part) === normalize(target.parts[index]!))) return
   return target.parts.slice(root.parts.length).join('/')
+}
+
+// Resolve only links inside the workspace and list each parent once.
+// Preserve the original link text for matching rendered anchors.
+export async function findDirectoryLinks(
+  directory: string,
+  paths: string[],
+  windows: boolean,
+  signal: AbortSignal,
+  list: (parent: string) => Promise<Pick<WorkspaceTreeEntry, 'path' | 'isDirectory'>[]>,
+) {
+  const key = (path: string) => windows ? path.toLowerCase() : path
+  const targets = new Map<string, string>()
+  const parents = new Map<string, string>()
+  for (const path of paths) {
+    const relative = resolveWorkspacePath(directory, path, windows)
+    if (!relative) continue
+    const parent = relative.substring(0, relative.lastIndexOf('/'))
+    targets.set(path, key(relative))
+    parents.set(key(parent), parent)
+  }
+
+  const directories = new Set<string>()
+  for (const parent of parents.values()) {
+    if (signal.aborted) break
+    for (const entry of await list(parent)) {
+      if (entry.isDirectory) directories.add(key(entry.path))
+    }
+  }
+  const result = new Set<string>()
+  for (const [path, relative] of targets) {
+    if (directories.has(relative)) result.add(path)
+  }
+  return result
 }
 
 export function resolveWorkspaceFilePreviewPath(directory: string, path: string, caseInsensitive = false) {

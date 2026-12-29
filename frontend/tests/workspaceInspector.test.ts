@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { inspectionState, launcherShortcuts, resolveLauncherShortcut, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, selectWorkspaceChange, shouldToggleCloseAgentInspector, subscribeBrowserReveal, workspaceAccess, workspaceLineTotals } from '../src/utils/workspaceInspector'
+import {
+  findDirectoryLinks,
+  inspectionState,
+  launcherShortcuts,
+  resolveLauncherShortcut,
+  resolveWorkspaceFilePreviewPath,
+  resolveWorkspacePath,
+  selectWorkspaceChange,
+  shouldToggleCloseAgentInspector,
+  subscribeBrowserReveal,
+  workspaceAccess,
+  workspaceLineTotals,
+} from '../src/utils/workspaceInspector'
 
 test('restoring a macOS workspace and refocusing after denial wait for an explicit retry', () => {
   const access = workspaceAccess('darwin')
@@ -158,6 +170,30 @@ test('inline review selects the matching file or rename and prefers the working 
   assert.deepEqual(selectWorkspaceChange(changes, 'src/old.ts'), { path: 'src/new.ts', staged: true })
   assert.deepEqual(selectWorkspaceChange(changes, 'other'), { path: 'other', staged: false })
   assert.equal(selectWorkspaceChange([]), undefined)
+})
+
+test('directory links preserve original paths, skip outside targets and share parent listings', async () => {
+  const parents: string[] = []
+  const paths = ['c:/work/SRC/Lib', 'src/index.ts', './src/lib', '.github', '../outside/dir', 'D:/docs/api']
+  const result = await findDirectoryLinks('C:/Work', paths, true, new AbortController().signal, async parent => {
+    parents.push(parent.toLowerCase())
+    return parent
+      ? [{ path: 'src/lib', isDirectory: true }, { path: 'src/index.ts', isDirectory: false }]
+      : [{ path: '.github', isDirectory: true }]
+  })
+  assert.deepEqual(parents, ['src', ''])
+  assert.deepEqual(result, new Set(['c:/work/SRC/Lib', './src/lib', '.github']))
+})
+
+test('cancelling directory lookup stops subsequent listings', async () => {
+  const controller = new AbortController()
+  const parents: string[] = []
+  await findDirectoryLinks('/work', ['src/lib', 'docs/api'], false, controller.signal, async parent => {
+    parents.push(parent)
+    controller.abort()
+    return []
+  })
+  assert.deepEqual(parents, ['src'])
 })
 
 test('file targets resolve to paths inside the current workspace', () => {

@@ -10,7 +10,6 @@ import {
   extractDroppedFiles,
   extractPickedFiles,
   formatFileReferenceTooltip,
-  insertFileReferences,
 } from '../src/utils/droppedFiles'
 
 function makeFile(name: string, size: number, type = 'application/octet-stream'): File {
@@ -132,19 +131,6 @@ test('Windows references are workspace-relative and use mention quoting for spac
     path: 'D:\\outside dir\\a.zip', fullPath: 'D:\\outside dir\\a.zip', name: 'a.zip', size: 10, isDirectory: false,
   }])
   assert.equal(formatFileMention(outside.references[0]!.path), '@"D:\\\\outside dir\\\\a.zip"')
-})
-
-test('reference insertion accepts rich references and maintains spacing and caret', () => {
-  const result = insertFileReferences('review now', 7, 7, [
-    { path: 'docs/a.txt', fullPath: '/workspace/docs/a.txt', name: 'a.txt', size: 10, isDirectory: false },
-    'outside file.zip',
-  ])
-  assert.equal(result.value, 'review @docs/a.txt @"outside file.zip" now')
-  assert.equal(result.value.slice(result.caret), 'now')
-
-  const replaced = insertFileReferences('keep old tail', 5, 8, ['docs/a.txt'])
-  assert.equal(replaced.value, 'keep @docs/a.txt tail')
-  assert.equal(replaced.value.slice(replaced.caret), ' tail')
 })
 
 test('drop extraction reads native paths and directory metadata synchronously', () => {

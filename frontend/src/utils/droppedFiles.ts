@@ -1,4 +1,3 @@
-import { formatFileMention } from '../../../shared/chat-protocol/fileMentions.js'
 import { MAX_CHAT_UPLOAD_BYTES } from './chatAttachments'
 import { formatSize } from './format'
 import { isWindowsWorkspacePath, resolveWorkspacePath } from './workspaceInspector'
@@ -152,31 +151,4 @@ export function classifyDroppedFiles(
   }
 
   return { attachments, references }
-}
-
-/** Insert already-classified paths at a textarea selection using shared mention quoting. */
-export function insertFileReferences(
-  value: string,
-  selectionStart: number,
-  selectionEnd: number,
-  references: (string | DroppedFileReference)[],
-): { value: string; caret: number } {
-  const start = Math.max(0, Math.min(selectionStart, value.length))
-  const end = Math.max(start, Math.min(selectionEnd, value.length))
-  const reference = references
-    .map(item => typeof item === 'string' ? item : item.path)
-    .filter(path => path.length > 0)
-    .map(formatFileMention)
-    .join(' ')
-  if (!reference) return { value, caret: start }
-
-  const before = value.slice(0, start)
-  const after = value.slice(end)
-  const leadingSpace = before && !/\s$/.test(before) ? ' ' : ''
-  const trailingSpace = !after || !/^\s/.test(after) ? ' ' : ''
-  const inserted = `${leadingSpace}${reference}${trailingSpace}`
-  return {
-    value: `${before}${inserted}${after}`,
-    caret: before.length + inserted.length,
-  }
 }

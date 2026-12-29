@@ -42,17 +42,3 @@ export function contextUsageTone(usedPercent: number): ContextUsageTone {
   if (usedPercent >= 70) return 'warning'
   return 'normal'
 }
-
-export function contextSizeToSlider(value: number): number {
-  const clamped = clampContextSize(value)
-  const min = Math.log(CONTEXT_SIZE_MIN)
-  const max = Math.log(CONTEXT_SIZE_MAX)
-  return Math.round(((Math.log(clamped) - min) / (max - min)) * 100)
-}
-
-export function sliderToContextSize(value: number | string): number {
-  const slider = Math.min(100, Math.max(0, Number(value) || 0))
-  const min = Math.log(CONTEXT_SIZE_MIN)
-  const max = Math.log(CONTEXT_SIZE_MAX)
-  return clampContextSize(Math.exp(min + (slider / 100) * (max - min)))
-}

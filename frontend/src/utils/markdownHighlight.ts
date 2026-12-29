@@ -52,8 +52,22 @@ const cleanups = new WeakMap<HTMLElement, () => void>()
 function schedule(root: HTMLElement) {
   const targets = root.querySelectorAll<HTMLElement>('pre > code > span[data-highlight-lang]')
   if (!targets.length || typeof Worker === 'undefined') return
-  targets.forEach(target => pending.add(target))
-  cleanups.set(root, () => {
+  // Prepending older pages must not queue all their offscreen code ahead of visible blocks.
+  const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+    if (cleanups.get(root) !== cleanup) return
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue
+      observer?.unobserve(entry.target)
+      pending.add(entry.target as HTMLElement)
+    }
+    runNext()
+  }, { rootMargin: '200px' }) : undefined
+  targets.forEach(target => {
+    if (observer) observer.observe(target)
+    else pending.add(target)
+  })
+  const cleanup = () => {
+    observer?.disconnect()
     cleanups.delete(root)
     targets.forEach(target => {
       pending.delete(target)
@@ -61,8 +75,9 @@ function schedule(root: HTMLElement) {
     })
     // Let Vue finish removing old rows before starting another expensive job.
     queueMicrotask(runNext)
-  })
-  queueMicrotask(runNext)
+  }
+  cleanups.set(root, cleanup)
+  if (!observer) queueMicrotask(runNext)
 }
 
 export const vMarkdownHighlight: ObjectDirective<HTMLElement, boolean> = {

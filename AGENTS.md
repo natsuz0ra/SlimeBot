@@ -205,6 +205,8 @@ Quick index (feature -> first place to inspect):
 - Desktop composer file drops: `frontend/src/pages/HomePage.vue` handles the drop area, `frontend/src/components/chat/ChatComposer.vue` adds attachments and file references, and `frontend/src/composables/home/useSessionDrafts.ts` retains unsent files.
 - Desktop chat Markdown and KaTeX rendering: `frontend/src/utils/markdown.ts`, `frontend/src/utils/markdownMath.ts`, `frontend/src/styles/markdown.css`
 - Desktop conversation history navigation: `frontend/src/components/chat/ChatHistoryNav.vue`, `frontend/src/composables/home/useHomeScroll.ts`
+- Desktop session opening and progressive history: `frontend/src/stores/chat.ts`, `frontend/src/utils/sessionOpen.ts` (first-frame timing and idle pagination), `internal/server/controller/sessions.go` (optional session metadata and compact tool records), `frontend/src/composables/chat/useToolOutput.ts` (deferred command output)
+- Desktop history code highlighting: `frontend/src/utils/markdownHighlight.ts` and `frontend/src/utils/markdownHighlight.worker.ts` (viewport scheduling and off-thread highlighting)
 - Conversation pinning and export: `internal/repositories/repo_sessions.go`, `internal/services/session/export.go`, `internal/server/controller/session_export.go`, `frontend/src/components/chat/SessionExportDialog.vue`
 - Desktop slash commands for workbench actions and enabled skills: `frontend/src/components/chat/SlashCommandMenu.vue`, `frontend/src/utils/slashCommands.ts`
 - Desktop hover and focus tooltips: `frontend/src/directives/tooltip.ts`, `frontend/src/utils/tooltip.ts`, `frontend/src/styles/base.css`

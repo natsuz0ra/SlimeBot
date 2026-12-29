@@ -155,6 +155,34 @@ function mount(setup: Parameters<typeof createApp>[0], install?: (app: ReturnTyp
   return container
 }
 
+it('only schedules history code that approaches the viewport', async () => {
+  const send = vi.fn()
+  let intersect!: (entries: Partial<IntersectionObserverEntry>[]) => void
+  vi.stubGlobal('Worker', class {
+    postMessage = send
+    terminate() {}
+  })
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: typeof intersect) { intersect = callback }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  try {
+    const root = mount({ render() {
+      const innerHTML = renderMarkdown('~~~js\nfirst\n~~~\n~~~js\nlast\n~~~', { deferHighlight: true })
+      return withDirectives(h('div', { innerHTML }), [[vMarkdownHighlight, true]])
+    } })
+    await nextTick()
+    const targets = root.querySelectorAll('[data-highlight-lang]')
+    expect(send).not.toHaveBeenCalled()
+    intersect([{ target: targets[0], isIntersecting: false }, { target: targets[1], isIntersecting: true }])
+    expect(send).toHaveBeenCalledExactlyOnceWith({ language: 'js', code: 'last\n' })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('keeps escaped code and controls while cancelling stale history highlights', async () => {
   const workers: FakeWorker[] = []
   class FakeWorker {

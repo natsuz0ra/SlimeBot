@@ -68,13 +68,13 @@ function schemaText(tool: MCPToolItem) {
             <div class="settings-item-sub mt-0.5">{{ mcpPreview(item) }}</div>
             <div class="flex flex-wrap items-center gap-1.5 mt-2">
               <span class="mcp-tool-badge" :class="item.isEnabled ? 'mcp-tool-badge-ok' : ''">
-                {{ item.isEnabled ? t('mcpEnabled') : t('mcpDisabled') }}
+                <span class="control-label">{{ item.isEnabled ? t('mcpEnabled') : t('mcpDisabled') }}</span>
               </span>
               <span
                 class="mcp-tool-badge"
                 :class="`mcp-tool-badge-${badges[item.id]?.tone}`"
               >
-                {{ t(badges[item.id]?.label ?? 'mcpToolsUnchecked', { count: badges[item.id]?.count ?? 0 }) }}
+                <span class="control-label">{{ t(badges[item.id]?.label ?? 'mcpToolsUnchecked', { count: badges[item.id]?.count ?? 0 }) }}</span>
               </span>
             </div>
             <div v-if="item.isEnabled && item.runtimeStatus?.status === 'error'" class="mcp-tools-state mcp-tools-state-warn mt-2 flex items-start gap-1.5" role="status">

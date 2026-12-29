@@ -377,7 +377,7 @@ async function save() {
           </div>
           <button class="custom-provider-btn" type="button" @click="choosePreset()">
             <Plus :size="15" :stroke-width="1.85" aria-hidden="true" />
-            <span>{{ t('providerCustom') }}</span>
+            <span class="control-label">{{ t('providerCustom') }}</span>
           </button>
         </div>
 
@@ -400,7 +400,7 @@ async function save() {
       <p v-if="catalogLoading" class="provider-status" role="status"><LoadingSpinner size-class="w-4 h-4" />{{ t('loading') }}</p>
       <div v-else-if="catalogFailed" class="provider-status" role="alert">
         <span>{{ t('providerCatalogFailed') }}</span>
-        <button type="button" class="secondary-btn" @click="loadCatalog">{{ t('providerRetryCatalog') }}</button>
+        <button type="button" class="secondary-btn" @click="loadCatalog"><span class="control-label">{{ t('providerRetryCatalog') }}</span></button>
       </div>
       <p v-else-if="!groups.length" class="provider-status">{{ t('providerNoMatches') }}</p>
 
@@ -427,7 +427,7 @@ async function save() {
       <div v-if="!editingProvider" class="provider-nav">
         <button type="button" class="provider-back-btn" @click="backToPicker">
           <ChevronLeft :size="15" :stroke-width="1.85" aria-hidden="true" />
-          <span>{{ t('providerBackToPresets') }}</span>
+          <span class="control-label">{{ t('providerBackToPresets') }}</span>
         </button>
       </div>
 
@@ -474,14 +474,14 @@ async function save() {
             @click="changeConnection(region?.id ?? '', value)"
           >
             <ProviderIcon v-if="!preset" :protocol="value" :size="14" />
-            <span>{{ t(providerProtocolLabels[value]) }}</span>
+            <span class="control-label">{{ t(providerProtocolLabels[value]) }}</span>
           </button>
         </div>
       </div>
       <div v-else class="provider-field">
         <span class="settings-dialog-label">{{ t('providerProtocol') }}</span>
         <div class="static-protocol-row">
-          <span class="static-protocol-pill">{{ t(providerProtocolLabels[form.protocol]) }}</span>
+          <span class="static-protocol-pill"><span class="control-label">{{ t(providerProtocolLabels[form.protocol]) }}</span></span>
         </div>
       </div>
 
@@ -513,7 +513,7 @@ async function save() {
       <div ref="advancedSectionRef" class="provider-advanced">
         <button type="button" class="advanced-toggle" :aria-expanded="advancedOpen" @click="toggleAdvanced">
           <SlidersHorizontal :size="14" :stroke-width="1.75" aria-hidden="true" />
-          <span>{{ t('providerAdvanced') }}</span>
+          <span class="control-label">{{ t('providerAdvanced') }}</span>
           <ChevronRight :size="14" :stroke-width="1.75" class="advanced-chevron" :class="{ open: advancedOpen }" aria-hidden="true" />
         </button>
 
@@ -525,11 +525,11 @@ async function save() {
                   <div class="provider-icon-controls">
                     <button type="button" class="secondary-btn" :aria-expanded="iconPickerOpen" @click="toggleIconPicker">
                       <ProviderIcon :icon="form.icon" :protocol="form.protocol" :size="15" />
-                      <span>{{ t('providerChangeIcon') }}</span>
+                      <span class="control-label">{{ t('providerChangeIcon') }}</span>
                     </button>
                     <button v-if="form.icon !== (preset?.icon ?? '')" type="button" class="ghost-btn" @click="form.icon = preset?.icon ?? ''">
                       <RotateCcw :size="13" :stroke-width="1.75" aria-hidden="true" />
-                      <span>{{ t('providerResetIcon') }}</span>
+                      <span class="control-label">{{ t('providerResetIcon') }}</span>
                     </button>
                   </div>
                   <Transition name="sb-collapse">
@@ -552,7 +552,7 @@ async function save() {
                             </button>
                           </div>
                           <p v-if="!icons.length && !catalogFailed" class="provider-status">{{ t(catalogLoading ? 'loading' : 'providerNoMatches') }}</p>
-                          <button v-if="catalogFailed" type="button" class="secondary-btn" @click="loadCatalog">{{ t('providerRetryCatalog') }}</button>
+                          <button v-if="catalogFailed" type="button" class="secondary-btn" @click="loadCatalog"><span class="control-label">{{ t('providerRetryCatalog') }}</span></button>
                         </div>
                       </div>
                     </div>
@@ -574,12 +574,12 @@ async function save() {
                     <span class="settings-dialog-label">{{ t('providerHeaders') }}</span>
                     <button type="button" class="secondary-btn secondary-btn--compact" @click="addHeader()">
                       <Plus :size="13" :stroke-width="1.85" aria-hidden="true" />
-                      <span>{{ t('providerAddHeader') }}</span>
+                      <span class="control-label">{{ t('providerAddHeader') }}</span>
                     </button>
                   </div>
                   <div v-if="preset?.headerHints?.length" class="hint-chips">
                     <button v-for="hint in preset.headerHints" :key="hint" type="button" class="hint-chip" :disabled="headerAdded(hint)" @click="addHeader(hint)">
-                      <Plus :size="11" :stroke-width="2" aria-hidden="true" />{{ hint }}
+                      <Plus :size="11" :stroke-width="2" aria-hidden="true" /><span class="control-label">{{ hint }}</span>
                     </button>
                   </div>
                   <div v-for="(row, index) in headerRows" :key="row.id" class="provider-header-row">
@@ -614,7 +614,7 @@ async function save() {
           @click="discoverCreatedProviderModels(createdProvider.id)"
         >
           <RefreshCw :size="13" :class="{ 'animate-spin-icon': discoveringModels }" aria-hidden="true" />
-          <span>{{ t('providerModelsRetryDiscover') }}</span>
+          <span class="control-label">{{ t('providerModelsRetryDiscover') }}</span>
         </button>
       </div>
 
@@ -634,7 +634,7 @@ async function save() {
           :disabled="!visibleDiscoveredModels.length"
           @click="selectAllVisibleModels"
         >
-          {{ t('providerSelectAll') }}
+          <span class="control-label">{{ t('providerSelectAll') }}</span>
         </button>
         <button
           type="button"
@@ -642,7 +642,7 @@ async function save() {
           :disabled="!visibleDiscoveredModels.length"
           @click="invertVisibleModelSelection"
         >
-          {{ t('providerInvertSelection') }}
+          <span class="control-label">{{ t('providerInvertSelection') }}</span>
         </button>
       </div>
 
@@ -703,7 +703,7 @@ async function save() {
             @click="addManualModel"
           >
             <Plus :size="14" :stroke-width="1.85" aria-hidden="true" />
-            <span>{{ t('providerManualModelAdd') }}</span>
+            <span class="control-label">{{ t('providerManualModelAdd') }}</span>
           </button>
         </div>
         <div v-if="manualModels.length" class="provider-manual-chips" :aria-label="t('providerManualModelList')">

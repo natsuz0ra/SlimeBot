@@ -362,7 +362,7 @@ onBeforeUnmount(() => {
         <button v-for="item in voiceTabs" :id="tabsId + '-tab-' + item.id" :key="item.id" role="tab" type="button"
           :aria-selected="activeTab === item.id" :aria-controls="tabsId + '-panel-' + item.id"
           :tabindex="activeTab === item.id ? 0 : -1" @click="selectTab(item.id)">
-          {{ t(item.label) }}
+          <span class="control-label">{{ t(item.label) }}</span>
         </button>
       </div>
       <div v-if="saveFailed" class="voice-save-error" role="status">

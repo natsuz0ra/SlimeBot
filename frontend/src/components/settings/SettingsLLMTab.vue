@@ -86,7 +86,7 @@ function backToProviders() {
         <button v-for="provider in providers" :key="provider.id" type="button" class="settings-card llm-provider-entry w-full rounded-xl px-4 py-3.5" @click="selectedProviderId = provider.id">
           <span class="settings-icon-tile size-[38px]"><ProviderIcon :icon="provider.icon" :protocol="provider.protocol" :size="20" /></span>
           <span class="flex-1 min-w-0 text-left">
-            <span class="flex flex-wrap items-center gap-2"><span class="settings-item-name llm-provider-name">{{ provider.name }}</span><span class="llm-protocol-badge">{{ protocolLabel(provider.protocol) }}</span></span>
+            <span class="flex flex-wrap items-center gap-2"><span class="settings-item-name llm-provider-name">{{ provider.name }}</span><span class="llm-protocol-badge"><span class="control-label">{{ protocolLabel(provider.protocol) }}</span></span></span>
             <span class="settings-item-sub llm-provider-url truncate block mt-1" v-tooltip.truncate="provider.baseUrl">{{ provider.baseUrl }}</span>
           </span>
           <span class="llm-provider-count">{{ t('providerModelCount', { count: modelsFor(provider.id).length }) }}</span>
@@ -96,14 +96,14 @@ function backToProviders() {
     </template>
 
     <template v-else>
-      <button type="button" class="llm-back-button mb-2" @click="backToProviders"><ChevronLeft :size="15" :stroke-width="1.85" aria-hidden="true" />{{ t('modelProviders') }}</button>
+      <button type="button" class="llm-back-button mb-2" @click="backToProviders"><ChevronLeft :size="15" :stroke-width="1.85" aria-hidden="true" /><span class="control-label">{{ t('modelProviders') }}</span></button>
       <section class="settings-card llm-provider-card rounded-xl overflow-hidden">
         <div class="llm-provider-header flex items-start gap-3 px-4 py-4">
           <div class="settings-icon-tile size-[38px]"><ProviderIcon :icon="selectedProvider.icon" :protocol="selectedProvider.protocol" :size="20" /></div>
           <div class="flex-1 min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="settings-item-name llm-provider-name">{{ selectedProvider.name }}</h3>
-              <span class="llm-protocol-badge">{{ protocolLabel(selectedProvider.protocol) }}</span>
+              <span class="llm-protocol-badge"><span class="control-label">{{ protocolLabel(selectedProvider.protocol) }}</span></span>
             </div>
             <p class="settings-item-sub llm-provider-url truncate mt-1" v-tooltip.truncate="selectedProvider.baseUrl">{{ selectedProvider.baseUrl }}</p>
           </div>
@@ -121,7 +121,7 @@ function backToProviders() {
               <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-2">
                   <span class="settings-item-name truncate">{{ model.name }}</span>
-                  <span v-if="model.thinking?.supported && model.thinking.mode !== 'unknown'" class="llm-protocol-badge">{{ t('thinkingBadge') }}</span>
+                  <span v-if="model.thinking?.supported && model.thinking.mode !== 'unknown'" class="llm-protocol-badge"><span class="control-label">{{ t('thinkingBadge') }}</span></span>
                 </div>
                 <div class="settings-item-sub truncate mt-0.5">{{ model.model }} · {{ t('contextSize') }} {{ formatContextSize(model.contextSize) }} <span class="llm-context-source">{{ t(model.contextSizeSource === 'detected' ? 'contextSizeDetected' : model.contextSizeSource === 'fallback' ? 'contextSizeEstimated' : 'contextSizeCustom') }}</span></div>
               </div>

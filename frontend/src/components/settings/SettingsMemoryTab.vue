@@ -310,7 +310,7 @@ watch(() => props.memoryNudgeInterval, (value) => {
               <div class="settings-item-name">{{ targetTitle(state.target) }}</div>
               <div class="memory-library-meta">
                 <span class="memory-status-pill" :class="state.enabled ? 'memory-status-on' : 'memory-status-off'">
-                  {{ state.enabled ? t('memoryEnabledStatus') : t('memoryDisabledStatus') }}
+                  <span class="control-label">{{ state.enabled ? t('memoryEnabledStatus') : t('memoryDisabledStatus') }}</span>
                 </span>
                 <span>{{ state.entryCount }} {{ t('memoryEntriesUnit') }}</span>
               </div>

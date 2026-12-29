@@ -255,7 +255,7 @@ onUnmounted(() => {
     <section class="computer-card settings-card">
       <header class="computer-card-header">
         <h3 class="settings-section-title">{{ t('computerUse.doctor') }}</h3>
-        <span v-if="report" class="computer-pill" :data-tone="summary.actionNeeded ? 'warning' : 'success'" role="status">{{ summaryLabel }}</span>
+        <span v-if="report" class="computer-pill" :data-tone="summary.actionNeeded ? 'warning' : 'success'" role="status"><span class="control-label">{{ summaryLabel }}</span></span>
       </header>
       <ul v-if="report" class="computer-checks">
         <li v-for="check in report.checks" :key="check.name">

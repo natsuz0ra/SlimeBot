@@ -260,8 +260,8 @@ async function testConnection() {
             <strong>{{ localizedSpecText(item, 'name') }}</strong>
             <span class="settings-item-sub">{{ localizedSpecText(item, 'description') }}</span>
             <span class="platform-tags">
-              <span class="platform-tag">{{ t(`platformGateway.transport.${getPlatformTransport(item)}`) }}</span>
-              <span v-if="configured.has(item.id)" class="platform-tag configured-tag">{{ t('platformGateway.configured') }}</span>
+              <span class="platform-tag"><span class="control-label">{{ t(`platformGateway.transport.${getPlatformTransport(item)}`) }}</span></span>
+              <span v-if="configured.has(item.id)" class="platform-tag configured-tag"><span class="control-label">{{ t('platformGateway.configured') }}</span></span>
             </span>
           </span>
         </button>
@@ -271,13 +271,13 @@ async function testConnection() {
     <form v-else-if="visible && spec && form" class="platform-form" novalidate @submit.prevent="save">
       <header class="config-heading">
         <button v-if="!editing" type="button" class="inline-action" :disabled="saving" @click="backToPicker">
-          <ChevronLeft :size="16" aria-hidden="true" />{{ t('platformGateway.back') }}
+          <ChevronLeft :size="16" aria-hidden="true" /><span class="control-label">{{ t('platformGateway.back') }}</span>
         </button>
         <div class="config-title">
           <span class="settings-icon-tile platform-tile"><PlatformIcon :platform="spec.id" :size="22" /></span>
           <h3 ref="formHeading" tabindex="-1">{{ localizedSpecText(spec, 'name') }}</h3>
           <a v-if="spec.docsUrl" :href="spec.docsUrl" target="_blank" rel="noopener noreferrer" class="inline-action docs-link">
-            {{ t('platformGateway.docs') }}<ExternalLink :size="14" aria-hidden="true" />
+            <span class="control-label">{{ t('platformGateway.docs') }}</span><ExternalLink :size="14" aria-hidden="true" />
           </a>
         </div>
       </header>

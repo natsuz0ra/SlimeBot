@@ -162,19 +162,19 @@ function capabilities(result?: ACPConnectionTest) {
     <section class="settings-card p-4 rounded-xl">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="settings-field-label">{{ t('acpExternalAgents') }}</h3>
-        <button type="button" class="acp-primary inline-flex items-center gap-1.5" :disabled="loading || listError" @click="edit()"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" />{{ t('acpAdd') }}</button>
+        <button type="button" class="acp-primary inline-flex items-center gap-1.5" :disabled="loading || listError" @click="edit()"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" /><span class="control-label">{{ t('acpAdd') }}</span></button>
       </div>
       <p v-if="loading" class="settings-item-sub mt-3">{{ t('loading') }}</p>
-      <p v-else-if="listError" class="settings-item-sub mt-3" role="alert">{{ t('acpLoadFailed') }} <button type="button" class="acp-action" @click="load">{{ t('templateRetry') }}</button></p>
+      <p v-else-if="listError" class="settings-item-sub mt-3" role="alert">{{ t('acpLoadFailed') }} <button type="button" class="acp-action" @click="load"><span class="control-label">{{ t('templateRetry') }}</span></button></p>
       <p v-else-if="!items.length" class="settings-item-sub mt-3">{{ t('acpEmpty') }}</p>
       <ul v-else class="mt-2 divide-y divide-[var(--border-subtle)]">
         <li v-for="item in items" :key="item.id" class="py-3">
           <div class="flex flex-wrap items-center gap-2">
             <h4 class="text-sm font-semibold sb-text-primary min-w-0 break-all">{{ item.name }}</h4>
             <span class="acp-test-status" :class="{ failed: results.get(item.id)?.ok === false, passed: results.get(item.id)?.ok }">
-              {{ testing.has(item.id) ? t('acpTesting') : results.get(item.id)?.ok
+              <span class="control-label">{{ testing.has(item.id) ? t('acpTesting') : results.get(item.id)?.ok
                 ? t('acpConnected', { ms: results.get(item.id)?.latencyMs, version: results.get(item.id)?.protocolVersion })
-                : results.has(item.id) ? t('acpDisconnected') : t('acpUntested') }}
+                : results.has(item.id) ? t('acpDisconnected') : t('acpUntested') }}</span>
             </span>
             <ToggleSwitch :model-value="item.isEnabled" :disabled="changing.has(item.id) || testing.has(item.id)" role="switch" :aria-checked="item.isEnabled" :aria-label="t('acpToggle', { name: item.name })" class="ml-auto" @update:model-value="toggle(item, $event)" />
           </div>
@@ -185,9 +185,9 @@ function capabilities(result?: ACPConnectionTest) {
           </p>
           <p v-else-if="results.get(item.id)?.error" class="acp-error mt-1 break-words" role="alert">{{ results.get(item.id)?.error }}</p>
           <div class="flex gap-3 items-center mt-2">
-            <button type="button" class="acp-action" :disabled="testing.has(item.id) || changing.has(item.id)" @click="testAgent(item)"><LoadingSpinner v-if="testing.has(item.id)" size-class="w-3 h-3" />{{ t('acpTest') }}</button>
-            <button type="button" class="acp-action" :disabled="testing.has(item.id) || changing.has(item.id)" @click="edit(item)">{{ t('edit') }}</button>
-            <button type="button" class="acp-action acp-error" :disabled="testing.has(item.id) || changing.has(item.id)" @click="showDelete(item)">{{ t('delete') }}</button>
+            <button type="button" class="acp-action" :disabled="testing.has(item.id) || changing.has(item.id)" @click="testAgent(item)"><LoadingSpinner v-if="testing.has(item.id)" size-class="w-3 h-3" /><span class="control-label">{{ t('acpTest') }}</span></button>
+            <button type="button" class="acp-action" :disabled="testing.has(item.id) || changing.has(item.id)" @click="edit(item)"><span class="control-label">{{ t('edit') }}</span></button>
+            <button type="button" class="acp-action acp-error" :disabled="testing.has(item.id) || changing.has(item.id)" @click="showDelete(item)"><span class="control-label">{{ t('delete') }}</span></button>
           </div>
         </li>
       </ul>
@@ -201,11 +201,11 @@ function capabilities(result?: ACPConnectionTest) {
       <label for="acp-args">{{ t('acpArguments') }}</label><textarea id="acp-args" v-model="draft.args" rows="3" :placeholder="t('acpArgumentsHint')" spellcheck="false" />
       <label for="acp-cwd">{{ t('acpDefaultCwd') }}</label><AppTextInput id="acp-cwd" v-model="draft.cwd" maxlength="2048" spellcheck="false" />
       <label for="acp-timeout">{{ t('acpTimeout') }}</label><input id="acp-timeout" v-model.number="draft.timeout" type="number" min="1" max="3600" />
-      <div class="flex items-center justify-between gap-2 mt-2"><span>{{ t('acpEnv') }}</span><button type="button" class="acp-action" @click="addEnvironmentRow">{{ t('acpAddEnv') }}</button></div>
+      <div class="flex items-center justify-between gap-2 mt-2"><span>{{ t('acpEnv') }}</span><button type="button" class="acp-action" @click="addEnvironmentRow"><span class="control-label">{{ t('acpAddEnv') }}</span></button></div>
       <div v-for="entry in draft.env" :key="entry.id" class="acp-env-row">
         <AppTextInput v-model="entry.key" :aria-label="t('acpEnvKey')" :placeholder="t('acpEnvKey')" spellcheck="false" />
         <AppTextInput v-model="entry.value" type="password" autocomplete="new-password" :aria-label="t('acpEnvValue')" :placeholder="t(entry.storedKey ? 'acpEnvStored' : 'acpEnvValue')" />
-        <button type="button" class="acp-action acp-error" @click="draft.env = draft.env.filter(row => row.id !== entry.id)">{{ t('delete') }}</button>
+        <button type="button" class="acp-action acp-error" @click="draft.env = draft.env.filter(row => row.id !== entry.id)"><span class="control-label">{{ t('delete') }}</span></button>
       </div>
       <p v-if="dialogError" class="acp-error" role="alert">{{ dialogError }}</p>
     </div>
@@ -229,7 +229,7 @@ function capabilities(result?: ACPConnectionTest) {
 .acp-action:hover { text-decoration: underline; }
 .acp-error { color: var(--color-danger); font-size: 12px; }
 .acp-command { color: var(--text-secondary); font: 12px var(--font-mono); }
-.acp-test-status { padding: 2px 5px; border: 1px solid var(--border-subtle); border-radius: 6px; font-size: 11px; color: var(--text-secondary); background: var(--bg-subtle); }
+.acp-test-status { display: inline-flex; align-items: center; padding: 2px 6px; border: 1px solid var(--border-subtle); border-radius: 6px; font-size: 11px; color: var(--text-secondary); background: var(--bg-subtle); }
 .acp-test-status.passed { color: var(--tool-success-text); border-color: var(--tool-success-border); }
 .acp-test-status.failed { color: var(--tool-error-text); border-color: var(--tool-error-border); }
 .acp-form { display: grid; gap: 6px; color: var(--text-primary); font-size: 13px; }

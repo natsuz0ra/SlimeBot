@@ -94,10 +94,10 @@ function readChecked(event: Event) {
           <div class="settings-item-name">{{ item.name }}</div>
           <div v-if="item.description" class="settings-item-sub mt-0.5">{{ item.description }}</div>
           <div class="flex flex-wrap items-center gap-1.5 mt-2">
-            <span class="skill-badge">{{ item.sourceLabel || item.provider || 'SlimeBot' }}</span>
-            <span v-if="item.readOnly" class="skill-badge">{{ t('skillsReadOnly') }}</span>
+            <span class="skill-badge"><span class="control-label">{{ item.sourceLabel || item.provider || 'SlimeBot' }}</span></span>
+            <span v-if="item.readOnly" class="skill-badge"><span class="control-label">{{ t('skillsReadOnly') }}</span></span>
             <span class="skill-badge" :class="item.enabled ? 'skill-badge-enabled' : 'skill-badge-disabled'">
-              {{ item.enabled ? t('skillsEnabled') : t('skillsDisabled') }}
+              <span class="control-label">{{ item.enabled ? t('skillsEnabled') : t('skillsDisabled') }}</span>
             </span>
           </div>
           <div v-if="item.relativePath" class="settings-item-meta mt-0.5 font-mono">{{ item.relativePath }}</div>

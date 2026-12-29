@@ -167,7 +167,7 @@ onMounted(async () => {
 
           <span class="update-status-pill" :data-tone="statusTone">
             <component :is="statusIcon" :size="15" :stroke-width="1.75" aria-hidden="true" />
-            <span>{{ statusText }}</span>
+            <span class="update-status-text"><span class="control-label">{{ statusText }}</span></span>
           </span>
         </div>
 
@@ -186,7 +186,7 @@ onMounted(async () => {
             @click="runPrimaryUpdateAction"
           >
             <component :is="primaryActionIcon" :size="15" :stroke-width="1.75" aria-hidden="true" />
-            <span>{{ primaryActionLabel }}</span>
+            <span class="control-label">{{ primaryActionLabel }}</span>
           </button>
         </div>
       </div>
@@ -210,7 +210,7 @@ onMounted(async () => {
           <span>{{ t('updateReleasePage') }}</span>
           <strong>
             <ExternalLink :size="15" :stroke-width="1.75" aria-hidden="true" />
-            {{ t('open') }}
+            <span class="control-label">{{ t('open') }}</span>
           </strong>
         </a>
       </div>
@@ -293,16 +293,17 @@ onMounted(async () => {
   align-items: center;
   gap: 6px;
   max-width: 42%;
-  padding: 6px 9px;
+  padding: 5px 9px;
   border-radius: 999px;
   font-size: 12px;
-  line-height: 1.2;
+  line-height: 1.35;
   color: var(--text-secondary);
   background: var(--hover-bg);
   border: 1px solid var(--card-border);
 }
 
-.update-status-pill span {
+.update-status-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

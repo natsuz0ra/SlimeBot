@@ -273,7 +273,7 @@ onMounted(() => {
               <p class="basic-description">{{ t('proxyDescription') }}</p>
             </div>
             <span class="proxy-status" :class="{ 'proxy-status-on': proxyEnabled }">
-              {{ t(proxyEnabled ? 'proxyEnabled' : 'proxyDisabled') }}
+              <span class="control-label">{{ t(proxyEnabled ? 'proxyEnabled' : 'proxyDisabled') }}</span>
             </span>
           </div>
           <label for="settings-proxy-url" class="basic-input-label">{{ t('proxyAddress') }}</label>
@@ -384,7 +384,7 @@ onMounted(() => {
               @click="addPresetAllowRule(preset.tool, preset.pattern)"
             >
               <Plus :size="11" aria-hidden="true" />
-              <span>{{ preset.label }}</span>
+              <span class="control-label">{{ preset.label }}</span>
             </button>
           </div>
           <div class="approval-rule-composer">
@@ -478,7 +478,7 @@ onMounted(() => {
               <div class="cli-title-line">
                 <span class="basic-label">{{ t('basicCliTitle') }}</span>
                 <span v-if="cliStatus?.supported" class="cli-status" :class="`cli-status-${cliStatus.status}`" role="status">
-                  {{ t(`basicCliStatus_${cliStatus.status}`) }}
+                  <span class="control-label">{{ t(`basicCliStatus_${cliStatus.status}`) }}</span>
                 </span>
               </div>
               <p class="basic-description">{{ t('basicCliDescription') }}</p>

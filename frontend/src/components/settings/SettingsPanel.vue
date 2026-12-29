@@ -801,8 +801,8 @@ watch(tab, (nextTab) => {
           <span class="settings-item-meta">{{ contextSizeDisplay }}</span>
         </div>
         <div class="context-size-modes" role="group" :aria-label="t('contextSize')">
-          <button type="button" :class="{ active: !contextSizeManual }" @click="setContextSizeManual(false)">{{ t('contextSizeAuto') }}</button>
-          <button type="button" :class="{ active: contextSizeManual }" @click="setContextSizeManual(true)">{{ t('contextSizeCustom') }}</button>
+          <button type="button" :class="{ active: !contextSizeManual }" @click="setContextSizeManual(false)"><span class="control-label">{{ t('contextSizeAuto') }}</span></button>
+          <button type="button" :class="{ active: contextSizeManual }" @click="setContextSizeManual(true)"><span class="control-label">{{ t('contextSizeCustom') }}</span></button>
         </div>
         <div v-if="contextSizeManual" class="flex items-center gap-2">
           <input
@@ -862,11 +862,11 @@ watch(tab, (nextTab) => {
               v-for="tpl in ['stdio', 'sse', 'streamable_http'] as const"
               :key="tpl"
               type="button"
-              class="px-2.5 py-1 rounded-lg transition-all duration-150 cursor-pointer settings-action-text"
+              class="inline-flex items-center justify-center px-2.5 py-1 rounded-lg transition-all duration-150 cursor-pointer settings-action-text"
               :class="mcpTemplateType === tpl ? 'tpl-btn-active' : 'tpl-btn-inactive'"
               @click="applyTemplate(tpl)"
             >
-              {{ tpl }}
+              <span class="control-label">{{ tpl }}</span>
             </button>
           </div>
         </div>

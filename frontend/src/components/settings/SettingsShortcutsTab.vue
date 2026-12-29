@@ -338,7 +338,7 @@ onUnmounted(() => {
             <button
               v-if="item.action === 'dictation' && voiceChord === undefined"
               type="button" class="shortcut-recorder-btn" :disabled="voiceLoading" @click="loadVoiceChord"
-            >{{ t(voiceLoading ? 'loading' : 'voiceRetry') }}</button>
+            ><span class="control-label">{{ t(voiceLoading ? 'loading' : 'voiceRetry') }}</span></button>
             <button
               v-else
               type="button"
@@ -351,14 +351,14 @@ onUnmounted(() => {
             >
               <span v-if="recordingAction === item.action" class="shortcut-recording-label">
                 <span class="shortcut-recording-pulse" aria-hidden="true" />
-                {{ t('shortcutsPressKeys') }}
+                <span class="control-label">{{ t('shortcutsPressKeys') }}</span>
               </span>
               <span v-else-if="keycapParts(item.action).length > 0" class="shortcut-keycaps">
                 <kbd v-for="(part, idx) in keycapParts(item.action)" :key="`${item.action}-${idx}`" class="shortcut-keycap">
                   {{ part }}
                 </kbd>
               </span>
-              <span v-else class="shortcut-unbound">{{ t('shortcutsUnbound') }}</span>
+              <span v-else class="shortcut-unbound"><span class="control-label">{{ t('shortcutsUnbound') }}</span></span>
             </button>
           </div>
         </div>

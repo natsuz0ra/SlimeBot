@@ -99,7 +99,7 @@ function updateKey(backend: WebSearchBackend, value: string) {
               </label>
               <span class="web-search-key-badge" :class="{ ready: row.ready }">
                 <span class="web-search-status-dot" aria-hidden="true" />
-                {{ t(row.dedicated ? 'webSearchKeyDedicated' : row.modelKey ? 'webSearchKeyReused' : 'webSearchKeyMissing') }}
+                <span class="control-label">{{ t(row.dedicated ? 'webSearchKeyDedicated' : row.modelKey ? 'webSearchKeyReused' : 'webSearchKeyMissing') }}</span>
               </span>
             </div>
             <AppPasswordInput

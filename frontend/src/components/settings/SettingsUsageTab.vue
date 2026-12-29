@@ -182,11 +182,11 @@ onUnmounted(() => {
           </button>
           <strong v-else v-tooltip="rowTooltip(row)">{{ label(row) }}</strong>
           <span v-if="group === 'session' && row.sessionKind === 'task_run'" class="usage-badge usage-badge--accent">
-            {{ t('usageSessionTaskRun') }}
+            <span class="control-label">{{ t('usageSessionTaskRun') }}</span>
           </span>
-          <span v-else-if="isPlatformRow(row)" class="usage-badge usage-badge--accent">IM</span>
+          <span v-else-if="isPlatformRow(row)" class="usage-badge usage-badge--accent"><span class="control-label">IM</span></span>
           <span v-if="group === 'session' && !row.sessionExists" class="usage-badge usage-badge--muted">
-            {{ t('usageSessionDeleted') }}
+            <span class="control-label">{{ t('usageSessionDeleted') }}</span>
           </span>
         </div>
         <span v-tooltip="exactNumber(row.requestCount)">{{ compactNumber(row.requestCount) }}</span>

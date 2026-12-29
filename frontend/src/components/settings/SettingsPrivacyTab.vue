@@ -215,7 +215,7 @@ onUnmounted(() => {
             <h3>{{ t('privacyMappingTitle') }}</h3>
             <p class="settings-item-sub">{{ t('privacyMappingHint') }}</p>
           </div>
-          <span class="privacy-badge privacy-mapping-status" role="status">{{ mappingModeLabel }}</span>
+          <span class="privacy-badge privacy-mapping-status" role="status"><span class="control-label">{{ mappingModeLabel }}</span></span>
         </div>
         <div class="privacy-mapping-fields">
           <div class="privacy-field">
@@ -292,7 +292,7 @@ onUnmounted(() => {
       <section class="settings-card privacy-card">
         <div class="privacy-row"><div><h3>{{ t('privacyLocalModel') }}</h3><p class="settings-item-sub">{{ t('privacyModelHint') }}</p></div><ToggleSwitch v-model="config.modelEnabled" :aria-label="t('privacyLocalModel')" /></div>
         <div class="privacy-model-status" role="status">
-          <span class="privacy-badge">{{ model?.installing ? t('privacyModelInstalling') : model?.installed ? t('privacyModelReady') : t('privacyModelMissing') }}</span>
+          <span class="privacy-badge"><span class="control-label">{{ model?.installing ? t('privacyModelInstalling') : model?.installed ? t('privacyModelReady') : t('privacyModelMissing') }}</span></span>
           <span v-if="model?.running" class="settings-item-sub">{{ t('privacyModelRunning') }}</span>
           <span v-if="model?.installing" class="settings-item-sub">{{ progress }}%</span>
           <button v-if="!model?.installed && !model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('install')"><span class="control-label">{{ t('privacyModelInstall') }}</span></button>
@@ -329,7 +329,7 @@ onUnmounted(() => {
         <h3>{{ t('privacyTry') }}</h3><p class="settings-item-sub">{{ t('privacyTryHint') }}</p>
         <label class="privacy-field"><span class="sr-only">{{ t('privacyTryInput') }}</span><textarea v-model="previewInput" rows="4" spellcheck="false" :placeholder="t('privacyTryPlaceholder')" /></label>
         <button type="button" class="privacy-button" :disabled="testing || !previewInput.trim()" @click="tryPreview"><span class="control-label">{{ testing ? t('privacyTesting') : t('privacyPreview') }}</span></button>
-        <div v-if="preview" class="privacy-preview" aria-live="polite"><p class="settings-item-sub">{{ t('privacyPreviewCount', { count: preview.hits.length }) }}<span v-if="preview.blocked"> · {{ t('privacyBlocked') }}</span></p><pre>{{ preview.text }}</pre><div class="privacy-inline"><span v-for="(hit, index) in preview.hits" :key="index" class="privacy-badge">{{ t(`privacyKind_${hit.kind}`, hit.kind) }} · {{ t(`privacyAction_${hit.action}`) }}</span></div></div>
+        <div v-if="preview" class="privacy-preview" aria-live="polite"><p class="settings-item-sub">{{ t('privacyPreviewCount', { count: preview.hits.length }) }}<span v-if="preview.blocked"> · {{ t('privacyBlocked') }}</span></p><pre>{{ preview.text }}</pre><div class="privacy-inline"><span v-for="(hit, index) in preview.hits" :key="index" class="privacy-badge"><span class="control-label">{{ t(`privacyKind_${hit.kind}`, hit.kind) }} · {{ t(`privacyAction_${hit.action}`) }}</span></span></div></div>
       </section>
 
       <section class="settings-card privacy-card">

@@ -211,6 +211,9 @@ button.account-edit-btn:hover {
 }
 
 .context-size-modes button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 7px 10px;
   border-radius: 6px;
   color: var(--text-secondary);

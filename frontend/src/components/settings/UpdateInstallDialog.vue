@@ -82,7 +82,7 @@ async function installUpdate() {
             <Download :size="17" aria-hidden="true" />
           </span>
           <strong class="install-versions">{{ current }} → {{ latest }}</strong>
-          <span class="install-ready">{{ t('updateConfirmReady') }}</span>
+          <span class="install-ready"><span class="control-label">{{ t('updateConfirmReady') }}</span></span>
         </div>
         <p>{{ t('updateConfirmDesc') }}</p>
       </div>
@@ -99,7 +99,7 @@ async function installUpdate() {
         :disabled="submitting"
         @click="emit('update:visible', false)"
       >
-        {{ t('updateInstallLater') }}
+        <span class="control-label">{{ t('updateInstallLater') }}</span>
       </button>
       <button
         type="button"
@@ -109,7 +109,7 @@ async function installUpdate() {
         @click="installUpdate"
       >
         <LoadingSpinner v-if="submitting" size-class="w-3.5 h-3.5" tone="current" />
-        {{ t(submitting ? 'updateStartingInstaller' : 'updateConfirmInstall') }}
+        <span class="control-label">{{ t(submitting ? 'updateStartingInstaller' : 'updateConfirmInstall') }}</span>
       </button>
     </template>
   </AppDialog>
@@ -162,6 +162,8 @@ async function installUpdate() {
 }
 
 .install-ready {
+  display: inline-flex;
+  align-items: center;
   padding: 2px 8px;
   border: 1px solid rgba(34, 197, 94, 0.18);
   border-radius: 999px;

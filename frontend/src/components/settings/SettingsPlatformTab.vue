@@ -112,7 +112,7 @@ const rows = computed(() => props.platforms.map(config => {
             <div class="settings-item-name platform-row-name">{{ row.config.displayName || row.name }}</div>
             <div class="platform-row-meta">
               <span v-if="row.config.displayName && row.config.displayName !== row.name" class="settings-item-sub">{{ row.name }}</span>
-              <span v-if="row.transport" class="transport-badge">{{ t(`platformGateway.transport.${row.transport}`) }}</span>
+              <span v-if="row.transport" class="transport-badge"><span class="control-label">{{ t(`platformGateway.transport.${row.transport}`) }}</span></span>
               <span class="status-label" v-tooltip="row.config.status?.lastError">
                 <span class="status-dot" :data-state="row.state" aria-hidden="true" />
                 {{ t(`platformGateway.state.${row.state}`) }}

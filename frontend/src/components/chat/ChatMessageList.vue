@@ -17,6 +17,7 @@ import { OLDER_HISTORY_SPINNER_GRACE_MS, shouldShowOlderHistorySpinner } from '@
 import { getAssistantSelection, getMessageSelection, getMessageSelectionTarget, isTextEditingTarget, selectElementContents } from '@/utils/messageSelection'
 import { clearSessionSearchHighlights, highlightSessionSearch, type SessionSearchTarget } from '@/utils/sessionSearchHighlight'
 import { detectMacPlatform, resolveShortcutPlatform } from '@/utils/platform'
+import { resolveHistoryNavHasPersistentGutter, resolveHistoryNavOffset } from '@/utils/chatLaneLayout'
 
 const props = defineProps<{
   messages: MessageItem[]
@@ -47,6 +48,25 @@ const emit = defineEmits<{
 
 const scroller = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
+const timelineGutter = ref(0)
+const historyLeftGutter = ref(48)
+const historyNavPersistentGutter = computed(() => resolveHistoryNavHasPersistentGutter(historyLeftGutter.value))
+const historyNavOffset = computed(() => resolveHistoryNavOffset(historyLeftGutter.value))
+
+function updateLaneMetrics() {
+  const el = scroller.value
+  const body = content.value
+  if (!el) return
+  const nextTimelineGutter = Math.max(0, Math.round((el.offsetWidth - el.clientWidth) / 2))
+  if (nextTimelineGutter !== timelineGutter.value) {
+    timelineGutter.value = nextTimelineGutter
+  }
+  if (!body) return
+  const nextLeftGutter = Math.max(0, Math.round(body.getBoundingClientRect().left - el.getBoundingClientRect().left))
+  if (nextLeftGutter !== historyLeftGutter.value) {
+    historyLeftGutter.value = nextLeftGutter
+  }
+}
 function isSearchTarget(item: MessageItem) {
   const id = props.searchTarget?.messageId
   return Boolean(id && (item.id === id || item.persistedId === id))
@@ -461,17 +481,19 @@ const historyAnchorKey = computed(() => {
 
 watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
   anchors = body ? Array.from(body.querySelectorAll<HTMLElement>('[data-history-message]')) : []
+  updateLaneMetrics()
   updateActiveMessage()
-  if (!el || !body || !anchors.length) return
+  if (!el || !body) return
   let frame = 0
   const schedule = () => {
     if (frame) return
     frame = requestAnimationFrame(() => {
       frame = 0
+      updateLaneMetrics()
       updateActiveMessage()
     })
   }
-  el.addEventListener('scroll', schedule, { passive: true })
+  if (anchors.length) el.addEventListener('scroll', schedule, { passive: true })
   const observer = new ResizeObserver(schedule)
   observer.observe(el)
   observer.observe(body)
@@ -484,9 +506,13 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 </script>
 
 <template>
-  <section :ref="setScroller" class="messages-section scroll-area min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6"
-    @contextmenu="openMessageContextMenu">
-    <div ref="content" class="chat-messages-body flex min-w-0 flex-col gap-5 max-w-[760px] mx-auto">
+  <section
+    :ref="setScroller"
+    class="messages-section scroll-area min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6"
+    :style="{ '--chat-timeline-gutter': `${timelineGutter}px` }"
+    @contextmenu="openMessageContextMenu"
+  >
+    <div ref="content" class="chat-messages-body chat-lane-width flex min-w-0 flex-col gap-5 mx-auto">
       <div
         v-for="{ item, activities } in messageRows"
         :key="item?.id ?? 'compaction-before-messages'"
@@ -554,7 +580,14 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
   </div>
 
   <Transition name="history-nav-fade">
-    <ChatHistoryNav v-if="history.length > 1" :messages="history" :active-id="activeId" @jump="jumpToMessage" />
+    <ChatHistoryNav
+      v-if="history.length > 1"
+      :messages="history"
+      :active-id="activeId"
+      :has-persistent-gutter="historyNavPersistentGutter"
+      :inset-start="historyNavOffset"
+      @jump="jumpToMessage"
+    />
   </Transition>
 
   <Transition name="scroll-bottom-fade">

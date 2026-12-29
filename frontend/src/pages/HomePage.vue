@@ -43,6 +43,7 @@ import type { UpdateJobStatus } from '@/types/update'
 import { imageLightboxState } from '@/composables/useImageLightbox'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
+import { CHAT_CONTENT_MAX_WIDTH, resolveChatLaneLayout } from '@/utils/chatLaneLayout'
 import { useTerminalStore } from '@/stores/terminal'
 import { extractTerminalCommand, canStageTerminalCommand } from '@/utils/terminalLink'
 import { acpAPI } from '@/api/acp'
@@ -51,7 +52,18 @@ import { skillsAPI } from '@/api/skills'
 import { isUpdateJobActive, quickUpdateAction } from '@/utils/updateStatus'
 import { sessionAPI, type HistoryNavItem, type SessionItem } from '@/api/chat'
 import { checkpointAPI } from '@/api/checkpoints'
-import { inspectionState, resolveWorkspaceFilePreviewPath, resolveWorkspacePath, shouldToggleCloseAgentInspector, subscribeBrowserReveal, workspaceAccess, type InspectorAction, type InspectorTab, type WorkspaceFileRequest } from '@/utils/workspaceInspector'
+import {
+  findDirectoryLinks,
+  inspectionState,
+  resolveWorkspaceFilePreviewPath,
+  resolveWorkspacePath,
+  shouldToggleCloseAgentInspector,
+  subscribeBrowserReveal,
+  workspaceAccess,
+  type InspectorAction,
+  type InspectorTab,
+  type WorkspaceFileRequest,
+} from '@/utils/workspaceInspector'
 import { canManageSession, isMessagePlatformSessionId } from '@/utils/messagePlatformSessions'
 import type { MessagePlatformConfig, SettingsTabKey, SkillItem } from '@/types/settings'
 import { getSlashCommands, type WorkspaceCommand } from '@/utils/slashCommands'
@@ -106,6 +118,15 @@ watch(composerFooterRef, (footer, _, onCleanup) => {
   if (!footer) return
   const observer = new ResizeObserver(() => { composerFooterHeight.value = footer.offsetHeight })
   observer.observe(footer)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
+const chatColumnRef = ref<HTMLElement | null>(null)
+const chatColumnWidth = ref(0)
+watch(chatColumnRef, (column, _, onCleanup) => {
+  chatColumnWidth.value = column?.clientWidth ?? 0
+  if (!column) return
+  const observer = new ResizeObserver(() => { chatColumnWidth.value = column.clientWidth })
+  observer.observe(column)
   onCleanup(() => observer.disconnect())
 }, { flush: 'post' })
 const terminalRef = ref<InstanceType<typeof TerminalDrawer>>()
@@ -260,6 +281,19 @@ const terminalMaximized = computed(() => terminal.isOpen && terminal.isMaximized
 const layout = computed(() => inspectionState(
   hasChatSession.value && railVisible.value && !terminalMaximized.value, inspectorTab.value, inspectorWide.value, ui.drawerOpen,
 ))
+const railToggling = ref(false)
+let railToggleTimer: number | undefined
+watch(() => layout.value.rail, () => {
+  railToggling.value = true
+  window.clearTimeout(railToggleTimer)
+  railToggleTimer = window.setTimeout(() => { railToggling.value = false }, 240)
+})
+onUnmounted(() => { window.clearTimeout(railToggleTimer) })
+const chatLaneLayout = computed(() => resolveChatLaneLayout({
+  containerWidth: chatColumnWidth.value,
+  hasUtilityRail: layout.value.rail,
+  utilityRailWidth: utilityRailWidth.value,
+}))
 const platform = window.slimebotDesktop?.platform
 const access = workspaceAccess(platform)
 const editorAvailable = ref(false)
@@ -884,30 +918,9 @@ provideChatContext({
   async findWorkspaceDirectories(paths, signal) {
     const directory = workspaceDirectory.value
     const id = store.currentSessionId
-    const result = new Set<string>()
-    if (!directory || !id || !access.canRefresh(directory)) return result
-    const windows = platform === 'win32'
-    const key = (path: string) => windows ? path.toLowerCase() : path
-    const targets = new Map<string, string>()
-    const parents = new Set<string>()
-    for (const path of paths) {
-      const relative = resolveWorkspacePath(directory, path, windows)
-      if (!relative) continue
-      targets.set(path, key(relative))
-      parents.add(relative.substring(0, relative.lastIndexOf('/')))
-    }
-    const directories = new Set<string>()
-    for (const parent of parents) {
-      if (signal.aborted) break
-      const entries = await workspaceAPI.tree(id, parent, true, signal, directory).catch(() => [])
-      for (const entry of entries) {
-        if (entry.isDirectory) directories.add(key(entry.path))
-      }
-    }
-    for (const [path, relative] of targets) {
-      if (directories.has(relative)) result.add(path)
-    }
-    return result
+    if (!directory || !id || !access.canRefresh(directory)) return new Set<string>()
+    return findDirectoryLinks(directory, paths, platform === 'win32', signal,
+      parent => workspaceAPI.tree(id, parent, true, signal, directory).catch(() => []))
   },
   openWorkspaceDiff: path => openInspector('diff', path),
   openAgentDetails: (id, tool) => {
@@ -1196,11 +1209,21 @@ onUnmounted(() => {
           class="desktop-body"
           :class="{
             'desktop-body--has-rail': layout.rail,
+            'desktop-body--rail-toggling': railToggling && !utilityRailResizing,
             'desktop-body--resizing-rail': utilityRailResizing,
           }"
           :style="{ '--utility-rail-width': `${utilityRailWidth}px` }"
         >
-          <div class="desktop-chat-column">
+          <div
+            ref="chatColumnRef"
+            class="desktop-chat-column"
+            :style="{
+              '--chat-content-max-width': `${CHAT_CONTENT_MAX_WIDTH}px`,
+              '--chat-lane-padding': `${chatLaneLayout.padding}px`,
+              '--chat-lane-inset-start': `${chatLaneLayout.insetStart}px`,
+              '--chat-lane-inset-end': `${chatLaneLayout.insetEnd}px`,
+            }"
+          >
         <div
           v-show="!terminalMaximized"
           class="chat-content-shell relative"
@@ -1339,7 +1362,7 @@ onUnmounted(() => {
             ref="composerFooterRef"
             class="composer-footer px-4 py-3"
           >
-            <div class="max-w-[760px] mx-auto">
+            <div class="chat-lane-width mx-auto">
               <aside v-if="store.mcpWarnings.length" class="mcp-chat-warning mb-2 flex items-start gap-2 rounded-lg px-3 py-2">
                 <TriangleAlert :size="15" class="mt-0.5 shrink-0" aria-hidden="true" />
                 <div class="min-w-0 flex-1" role="status">

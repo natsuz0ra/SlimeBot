@@ -6,10 +6,15 @@ import { parseUserMessageReplyReference } from '@/utils/composerReply'
 
 type HistoryNavEntry = Pick<MessageItem, 'id' | 'content' | 'attachments'> | HistoryNavItem
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   messages: HistoryNavEntry[]
   activeId: string | null
-}>()
+  hasPersistentGutter?: boolean
+  insetStart?: number
+}>(), {
+  hasPersistentGutter: true,
+  insetStart: 12,
+})
 const emit = defineEmits<{ jump: [id: string] }>()
 const { t } = useI18n()
 const markers = ref<HTMLElement | null>(null)
@@ -105,7 +110,13 @@ watch(() => props.activeId, () => {
 </script>
 
 <template>
-  <nav class="chat-history-nav" :aria-label="t('chatHistoryNav')" @keydown.esc="dismissPreview">
+  <nav
+    class="chat-history-nav"
+    :class="{ 'chat-history-nav--auto-hide': !hasPersistentGutter }"
+    :style="{ '--history-nav-inset-start': `${insetStart}px` }"
+    :aria-label="t('chatHistoryNav')"
+    @keydown.esc="dismissPreview"
+  >
     <ol
       ref="markers"
       class="history-markers"
@@ -139,12 +150,30 @@ watch(() => props.activeId, () => {
 .chat-history-nav {
   position: absolute;
   z-index: 5;
-  inset-inline-start: 6px;
+  inset-inline-start: var(--history-nav-inset-start, 12px);
   inset-block: 0 var(--chat-composer-height, 0px);
   height: max-content;
   margin-block: auto;
   width: 26px;
   max-height: calc(100% - 24px);
+  transition: opacity 150ms ease;
+}
+
+.chat-history-nav--auto-hide {
+  display: none;
+  opacity: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chat-history-nav--auto-hide {
+    display: block;
+    opacity: 0;
+  }
+
+  .chat-history-nav--auto-hide:hover,
+  .chat-history-nav--auto-hide:focus-within {
+    opacity: 1;
+  }
 }
 
 .history-markers {
@@ -248,6 +277,7 @@ watch(() => props.activeId, () => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .chat-history-nav,
   .history-marker span,
   .history-preview-enter-active,
   .history-preview-leave-active { transition: none; }

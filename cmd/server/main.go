@@ -56,6 +56,8 @@ func runACP(args []string) error {
 	protocol := os.Stdout
 	os.Stdout = os.Stderr
 	defer func() { os.Stdout = protocol }()
+	_, cleanupLogs, _ := logging.Init(logging.Options{Mode: logging.ModeServer})
+	defer cleanupLogs()
 	return runACPApp(args, os.Stdin, protocol)
 }
 

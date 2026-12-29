@@ -80,14 +80,7 @@ func IsPlanModeAllowedFunction(funcName string) bool {
 	if funcName == "" || funcName == "todo__update" {
 		return false
 	}
-	if meta, ok := MetadataForFunction(funcName); ok && meta.AllowedInPlanMode {
-		return true
-	}
-	return false
-}
-
-func IsPlanModeAllowedCommand(toolName string) bool {
-	meta, ok := MetadataForTool(toolName)
+	meta, ok := MetadataForFunction(funcName)
 	return ok && meta.AllowedInPlanMode
 }
 

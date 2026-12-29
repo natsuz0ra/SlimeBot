@@ -16,12 +16,11 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout}
 }
 
-type WebSocketDialer struct {
-	websocket.Dialer
-}
+// WebSocketDialer keeps proxy handling on the context-aware dialing path.
+type WebSocketDialer websocket.Dialer
 
 func NewWebSocketDialer() *WebSocketDialer {
-	dialer := *websocket.DefaultDialer
+	dialer := WebSocketDialer(*websocket.DefaultDialer)
 	dialer.Proxy = func(req *http.Request) (*url.URL, error) {
 		// ProxyFromEnvironment expects HTTP schemes, even for WebSocket handshakes.
 		transport, ok := http.DefaultTransport.(*http.Transport)
@@ -39,15 +38,11 @@ func NewWebSocketDialer() *WebSocketDialer {
 		}
 		return nil, nil
 	}
-	return &WebSocketDialer{Dialer: dialer}
-}
-
-func (d *WebSocketDialer) Dial(rawURL string, headers http.Header) (*websocket.Conn, *http.Response, error) {
-	return d.DialContext(context.Background(), rawURL, headers)
+	return &dialer
 }
 
 func (d *WebSocketDialer) DialContext(ctx context.Context, rawURL string, headers http.Header) (*websocket.Conn, *http.Response, error) {
-	dialer := d.Dialer
+	dialer := websocket.Dialer(*d)
 	if dialer.Proxy == nil {
 		return dialer.DialContext(ctx, rawURL, headers)
 	}

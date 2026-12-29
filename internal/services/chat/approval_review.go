@@ -133,7 +133,7 @@ func buildApprovalReviewPrompt(transcript []llmsvc.ChatMessage, req ApprovalRevi
 func buildApprovalReviewPromptWithLimit(transcript []llmsvc.ChatMessage, req ApprovalReviewRequest, limit, maxRunes int) string {
 	var builder strings.Builder
 	builder.WriteString("Recent transcript:\n")
-	rendered := renderApprovalReviewTranscriptWithLimit(transcript, limit, maxRunes)
+	rendered := renderApprovalReviewTranscript(transcript, limit, maxRunes)
 	if rendered == "" {
 		builder.WriteString("<empty>\n")
 	} else {
@@ -190,11 +190,7 @@ func sanitizeReviewParams(toolName, command string, params map[string]any) map[s
 	return cloned
 }
 
-func renderApprovalReviewTranscript(messages []llmsvc.ChatMessage, limit int) string {
-	return renderApprovalReviewTranscriptWithLimit(messages, limit, 1200)
-}
-
-func renderApprovalReviewTranscriptWithLimit(messages []llmsvc.ChatMessage, limit, maxRunes int) string {
+func renderApprovalReviewTranscript(messages []llmsvc.ChatMessage, limit, maxRunes int) string {
 	if limit <= 0 {
 		return ""
 	}

@@ -56,7 +56,7 @@ func TestMCPConfigMutationsClearRuntimeStatus(t *testing.T) {
 	item := domain.MCPConfig{ID: "docs", Name: "Docs", Config: `{"command":" "}`, IsEnabled: true}
 	manager := mcp.NewManager()
 	t.Cleanup(manager.CloseAll)
-	service := NewMCPConfigServiceWithTools(&mcpStoreStub{items: []domain.MCPConfig{item}}, manager)
+	service := NewMCPConfigService(&mcpStoreStub{items: []domain.MCPConfig{item}}, manager)
 	for _, change := range []struct {
 		name   string
 		mutate func(context.Context) error
@@ -88,7 +88,7 @@ func TestMCPConfigMutationsClearRuntimeStatus(t *testing.T) {
 
 func TestGetToolsReturnsDisabledWithoutLoading(t *testing.T) {
 	loader := &mcpToolsLoaderStub{}
-	service := NewMCPConfigServiceWithTools(&mcpStoreStub{items: []domain.MCPConfig{{
+	service := NewMCPConfigService(&mcpStoreStub{items: []domain.MCPConfig{{
 		ID:        "mcp-1",
 		Name:      "filesystem",
 		IsEnabled: false,
@@ -107,7 +107,7 @@ func TestGetToolsReturnsDisabledWithoutLoading(t *testing.T) {
 }
 
 func TestGetToolsSummarizesParameters(t *testing.T) {
-	service := NewMCPConfigServiceWithTools(&mcpStoreStub{items: []domain.MCPConfig{{
+	service := NewMCPConfigService(&mcpStoreStub{items: []domain.MCPConfig{{
 		ID:        "mcp-1",
 		Name:      "github",
 		Config:    `{"command":"fake"}`,
@@ -162,7 +162,7 @@ func TestGetToolsSummarizesParameters(t *testing.T) {
 }
 
 func TestGetToolsUsesEmptyArraysForMissingSchemaCollections(t *testing.T) {
-	service := NewMCPConfigServiceWithTools(&mcpStoreStub{items: []domain.MCPConfig{{
+	service := NewMCPConfigService(&mcpStoreStub{items: []domain.MCPConfig{{
 		ID:        "mcp-1",
 		Name:      "github",
 		Config:    `{"command":"fake"}`,
@@ -190,7 +190,7 @@ func TestGetToolsUsesEmptyArraysForMissingSchemaCollections(t *testing.T) {
 }
 
 func TestGetToolsReturnsErrorStatusWhenLoaderFails(t *testing.T) {
-	service := NewMCPConfigServiceWithTools(&mcpStoreStub{items: []domain.MCPConfig{{
+	service := NewMCPConfigService(&mcpStoreStub{items: []domain.MCPConfig{{
 		ID:        "mcp-1",
 		Name:      "github",
 		Config:    `{"command":"fake"}`,

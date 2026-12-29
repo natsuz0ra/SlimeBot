@@ -171,7 +171,6 @@ func newApp(cfg config.Config, mode, desktopToken string, browser *browserBridge
 		app.scheduleRunner = schedulesvc.NewScheduler(core.ScheduleService, 30*time.Second)
 		core.ScheduleService.SetRunner(scheduleChatRunner{core: core, deliverer: platformManager})
 	}
-	core.WarmupInBackground(context.Background())
 
 	rc := buildRunContext(mode == "cli")
 	core.ChatService.SetRunContext(rc)

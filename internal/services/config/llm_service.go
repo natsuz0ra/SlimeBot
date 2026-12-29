@@ -231,7 +231,7 @@ func providerEndpoint(baseURL, protocol, presetID string) (*url.URL, error) {
 		endpoint.Host = host + ".openai.azure.com"
 		host = endpoint.Host
 	}
-	if llm.IsAzureHost(host) && protocol == llm.ProviderOpenAI {
+	if domain.IsAzureHost(host) && protocol == llm.ProviderOpenAI {
 		llm.SetAzureOpenAIBase(endpoint)
 	}
 	if endpoint.RawQuery != "" || endpoint.ForceQuery {

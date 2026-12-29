@@ -91,15 +91,6 @@ func (s *ChatService) GetContextUsageDetailed(ctx context.Context, sessionID str
 // A negative limit explicitly reads all history; never silently omit the newest input.
 const contextCompressionMaxMessages = -1
 
-// buildContextMessages loads context prefix and history in parallel, then orders stable prefix -> dynamic tail -> optional compact summary -> history.
-func (s *ChatService) buildContextMessages(ctx context.Context, sessionID string, modelConfig llmsvc.ModelRuntimeConfig) ([]llmsvc.ChatMessage, error) {
-	result, err := s.buildContextMessagesDetailed(ctx, sessionID, modelConfig)
-	if err != nil {
-		return nil, err
-	}
-	return result.messages, nil
-}
-
 func (s *ChatService) buildContextMessagesDetailed(ctx context.Context, sessionID string, modelConfig llmsvc.ModelRuntimeConfig) (contextBuildResult, error) {
 	if llmsvc.PrivacyScopeFromContext(ctx).SessionID == "" {
 		ctx = llmsvc.WithPrivacyScope(ctx, sessionID, "", "context")
@@ -716,7 +707,6 @@ func historicalToolResultContent(record domain.ToolCallRecord) string {
 }
 
 func estimateChatMessagesTokens(msgs []llmsvc.ChatMessage) int { return contextsvc.Estimate(msgs, nil) }
-func estimateTextTokens(text string) int                       { return contextsvc.EstimateText(text) }
 
 // loadSystemPrompt reads and caches the embedded system prompt.
 func (s *ChatService) loadSystemPrompt() (string, error) {

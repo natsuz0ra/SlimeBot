@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"go.uber.org/zap"
 )
 
 func TestRunACPAttachesToRunningLocalHostConcurrently(t *testing.T) {
@@ -97,6 +98,7 @@ func TestRunACPAttachesToRunningLocalHostConcurrently(t *testing.T) {
 		return sessionID
 	}
 
+	hostLogger := zap.L()
 	var wg sync.WaitGroup
 	ids := make([]string, 2)
 	dirs := []string{t.TempDir(), t.TempDir()}
@@ -108,6 +110,9 @@ func TestRunACPAttachesToRunningLocalHostConcurrently(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+	if zap.L() != hostLogger {
+		t.Fatal("an ACP session replaced the host logger")
+	}
 
 	if ids[0] == "" || ids[1] == "" || ids[0] == ids[1] {
 		t.Fatalf("expected two distinct ACP session IDs, got %v", ids)

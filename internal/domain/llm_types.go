@@ -1,5 +1,17 @@
 package domain
 
+import "strings"
+
+// IsAzureHost reports whether a lower-case hostname identifies an Azure model endpoint.
+func IsAzureHost(host string) bool {
+	for _, suffix := range []string{".openai.azure.com", ".cognitiveservices.azure.com", ".services.ai.azure.com"} {
+		if len(host) > len(suffix) && strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 // ModelRuntimeConfig is per-request LLM configuration.
 type ModelRuntimeConfig struct {
 	// ConfigID is the saved LLM config id when the model came from persisted settings.

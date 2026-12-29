@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	acpclient "slimebot/internal/acp/client"
@@ -73,10 +71,6 @@ type Core struct {
 	ComputerService  *computersvc.Service
 	UsageService     *usagesvc.Service
 	VoiceService     *voicesvc.Service
-
-	warmupOnce    sync.Once
-	warmupDone    chan struct{}
-	warmupStarted atomic.Bool
 }
 
 // NewCore wires services shared by the server and headless entry points.
@@ -144,7 +138,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 	agentsService := agentssvc.NewService(sbruntime.GlobalAgentsPath())
 	sessionService := sessionsvc.NewSessionService(repo)
 	llmConfigService := configsvc.NewLLMConfigService(repo, cfg.DefaultContextSize)
-	mcpConfigService := configsvc.NewMCPConfigServiceWithTools(repo, mcpManager)
+	mcpConfigService := configsvc.NewMCPConfigService(repo, mcpManager)
 	platformService := configsvc.NewMessagePlatformConfigService(repo)
 
 	skillStore := skillsvc.NewFileSystemSkillStore(cfg.SkillsRoot)
@@ -242,34 +236,11 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 		ComputerService:  computerService,
 		UsageService:     usageService,
 		VoiceService:     newVoiceService(cfgStore, chatService, providerFactory),
-		warmupDone:       make(chan struct{}),
 	}, nil
-}
-
-// WarmupInBackground starts lightweight background warmup work.
-func (c *Core) WarmupInBackground(ctx context.Context) {
-	c.warmupStarted.Store(true)
-	c.warmupOnce.Do(func() {
-		go func() {
-			defer close(c.warmupDone)
-
-			logging.Info("warmup_complete")
-		}()
-	})
 }
 
 // Close releases background resources held by Core.
 func (c *Core) Close(ctx context.Context) {
-	if c.warmupStarted.Load() {
-		waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		select {
-		case <-c.warmupDone:
-		case <-waitCtx.Done():
-			logging.Warn("async_warmup_wait_timeout", "err", waitCtx.Err())
-		}
-	}
-
 	if c.ChatService != nil {
 		c.ChatService.CancelActiveTurns()
 		c.ChatService.CloseBackground(ctx)

@@ -11,7 +11,7 @@ import (
 	"slimebot/internal/config"
 )
 
-func TestRunCLIHeadless_StaysReachableUntilClose(t *testing.T) {
+func TestNewHeadless_StaysReachableUntilClose(t *testing.T) {
 	cfg := testConfig(t)
 
 	app, err := NewHeadless(cfg)

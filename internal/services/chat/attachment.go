@@ -210,19 +210,6 @@ func isPDFAttachment(file UploadedAttachment) bool {
 	return mimeType == "application/pdf" || ext == "pdf"
 }
 
-// normalizeMimeTypeForDataURL picks a mime for image data URLs; falls back to extension.
-func normalizeMimeTypeForDataURL(mimeType, ext string) string {
-	mimeLower := strings.ToLower(strings.TrimSpace(mimeType))
-	if mimeLower != "" && mimeLower != "application/octet-stream" {
-		return mimeLower
-	}
-	byExt := strings.ToLower(strings.TrimSpace(mime.TypeByExtension("." + strings.TrimPrefix(ext, "."))))
-	if byExt != "" {
-		return byExt
-	}
-	return "application/octet-stream"
-}
-
 // resolveInputAudioFormat maps mime/extension to SDK input_audio format.
 // Returns false to let the caller fall back to FileContentPart.
 func resolveInputAudioFormat(mimeType, ext string) (string, bool) {

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"slimebot/internal/domain"
 )
 
 type PromptCacheScope struct {
@@ -94,7 +96,7 @@ func PlanPromptCache(ctx context.Context, c ModelRuntimeConfig, messages []ChatM
 	}
 	host := endpointHost(c.BaseURL)
 	slotKeyed := IsSlotKeyedPromptCache(c)
-	if c.Provider != ProviderAnthropic && scope.ScopeID != "" && (host == "api.openai.com" || IsAzureHost(host) || c.PresetID == "azure" || slotKeyed) {
+	if c.Provider != ProviderAnthropic && scope.ScopeID != "" && (host == "api.openai.com" || domain.IsAzureHost(host) || c.PresetID == "azure" || slotKeyed) {
 		id := scope.ScopeID
 		if scope.RootScopeID != "" && scope.RootScopeID != id && !slotKeyed {
 			root := sha256.Sum256([]byte(scope.RootScopeID))

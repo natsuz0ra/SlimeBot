@@ -17,10 +17,6 @@ func getEnvPath() string {
 	return filepath.Join(SlimeBotHomeDir(), configFileName)
 }
 
-func getLegacyEnvPath() string {
-	return filepath.Join(SlimeBotHomeDir(), legacyEnvFileName)
-}
-
 func EnsureAndLoadEnv() error {
 	if err := ensureAndLoadEnv(getEnvPath(), EnvTemplate()); err != nil {
 		return err

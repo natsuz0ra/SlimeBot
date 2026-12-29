@@ -162,10 +162,6 @@ func waitForCommandUpdate(ctx context.Context, printer *commandStatusPrinter, se
 	}
 }
 
-func printJobStatus(stdout io.Writer, status JobStatus) {
-	newCommandStatusPrinter(stdout).Print(status)
-}
-
 type commandStatusPrinter struct {
 	stdout     io.Writer
 	lastKey    string

@@ -148,13 +148,3 @@ func TestReadAndUpsertEnvValueUseConfigFile(t *testing.T) {
 		t.Fatalf("expected updated config value, got:\n%s", string(raw))
 	}
 }
-
-func findEnvValue(content string, key string) string {
-	prefix := strings.TrimSpace(key) + "="
-	for _, line := range strings.Split(content, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), prefix) {
-			return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), prefix))
-		}
-	}
-	return ""
-}

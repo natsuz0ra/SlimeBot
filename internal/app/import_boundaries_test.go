@@ -11,9 +11,10 @@ import (
 )
 
 func TestProductionImportBoundaries(t *testing.T) {
-	for root, banned := range map[string][]string{
-		"domain": {"repositories", "services", "server", "app"},
-		"tools":  {"services"},
+	for root, prefix := range map[string]string{
+		"domain":       "slimebot/internal",
+		"repositories": "slimebot/internal/services",
+		"tools":        "slimebot/internal/services",
 	} {
 		t.Run(root, func(t *testing.T) {
 			source := os.DirFS("..")
@@ -44,11 +45,8 @@ func TestProductionImportBoundaries(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					for _, target := range banned {
-						prefix := "slimebot/internal/" + target
-						if importPath == prefix || strings.HasPrefix(importPath, prefix+"/") {
-							t.Errorf("%s imports %s across the %s package boundary", name, importPath, root)
-						}
+					if importPath == prefix || strings.HasPrefix(importPath, prefix+"/") {
+						t.Errorf("%s imports %s across the %s package boundary", name, importPath, root)
 					}
 				}
 				return nil

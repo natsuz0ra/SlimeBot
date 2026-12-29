@@ -14,7 +14,6 @@ import (
 	acpagent "slimebot/internal/acp/agent"
 	"slimebot/internal/config"
 	"slimebot/internal/constants"
-	"slimebot/internal/logging"
 	"slimebot/internal/runtime"
 )
 
@@ -32,8 +31,6 @@ func RunACP(args []string, input io.Reader, protocolOutput io.Writer) error {
 	if flags.NArg() != 0 || !acpagent.ValidApprovalMode(*approval) {
 		return fmt.Errorf("usage: slimebot acp [--model <id-or-name>] [--approval-mode <standard|auto_review|auto>]")
 	}
-	_, cleanupLogs, _ := logging.Init(logging.Options{Mode: logging.ModeServer, ConsoleWriter: os.Stderr})
-	defer cleanupLogs()
 	if err := runtime.EnsureAndLoadEnv(); err != nil {
 		return err
 	}

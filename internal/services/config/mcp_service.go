@@ -73,11 +73,7 @@ type MCPConfigService struct {
 	tools mcpToolsLoader
 }
 
-func NewMCPConfigService(store domain.MCPConfigStore) *MCPConfigService {
-	return &MCPConfigService{store: store}
-}
-
-func NewMCPConfigServiceWithTools(store domain.MCPConfigStore, tools mcpToolsLoader) *MCPConfigService {
+func NewMCPConfigService(store domain.MCPConfigStore, tools mcpToolsLoader) *MCPConfigService {
 	return &MCPConfigService{store: store, tools: tools}
 }
 

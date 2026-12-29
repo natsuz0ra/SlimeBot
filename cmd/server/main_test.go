@@ -7,6 +7,7 @@ import (
 )
 
 func TestRunACPRoutesProtocolToSavedStdout(t *testing.T) {
+	t.Setenv("SLIMEBOT_HOME", t.TempDir())
 	originalStdout := os.Stdout
 	originalRunACP := runACPApp
 	protocolReader, protocolWriter, err := os.Pipe()

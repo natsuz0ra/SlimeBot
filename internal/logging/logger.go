@@ -30,10 +30,7 @@ type Options struct {
 	Now           func() time.Time
 	Level         zapcore.Level
 	ConsoleWriter io.Writer
-	// EnableFile is retained for source compatibility. File logging defaults to
-	// enabled; use DisableFile to explicitly turn it off.
-	EnableFile  bool
-	DisableFile bool
+	DisableFile   bool
 }
 
 func Init(opts Options) (*zap.Logger, func(), error) {

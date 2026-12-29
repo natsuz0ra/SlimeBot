@@ -3,6 +3,7 @@ package llm
 import (
 	"strings"
 
+	"slimebot/internal/domain"
 	"slimebot/internal/services/llm/catalog"
 )
 
@@ -18,7 +19,7 @@ func ResolveCapabilities(cfg ModelRuntimeConfig) ProviderCapabilities {
 		return ProviderCapabilities{}
 	}
 	host := endpointHost(cfg.BaseURL)
-	official := host == "api.openai.com" || IsAzureHost(host) || cfg.PresetID == "azure"
+	official := host == "api.openai.com" || domain.IsAzureHost(host) || cfg.PresetID == "azure"
 	developer := official || !isDashScope(cfg.PresetID, host)
 	id := catalog.NormalizeID(cfg.Model)
 	completion := official || strings.HasPrefix(id, "gpt-") || oSeries.MatchString(id)

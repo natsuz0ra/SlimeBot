@@ -66,7 +66,6 @@ func TestSteeringIdentityPersistenceAndSeal(t *testing.T) {
 }
 
 type steeringProvider struct {
-	fakeThinkingProvider
 	first  func(context.Context, llm.StreamCallbacks) (*llm.StreamResult, error)
 	calls  int
 	latest []llm.ChatMessage

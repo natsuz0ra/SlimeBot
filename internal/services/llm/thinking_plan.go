@@ -70,7 +70,7 @@ func ModelCatalogSpec(cfg ModelRuntimeConfig) catalog.Spec {
 		switch {
 		case host == "api.openai.com":
 			ids = []string{"openai"}
-		case IsAzureHost(host):
+		case domain.IsAzureHost(host):
 			ids = []string{"azure", "openai"}
 		case host == "api.anthropic.com":
 			ids = []string{"anthropic"}
@@ -220,7 +220,7 @@ func resolveThinkingModel(cfg ModelRuntimeConfig) thinkingModel {
 			m.levels = slices.Clone(EffortRank)
 		}
 		m.set("doubao", m.levels, m.toggle, false, true)
-	case strings.HasPrefix(id, "qwen") && isDashScope(m.preset, m.host) && m.host != "api.openai.com" && !IsAzureHost(m.host):
+	case strings.HasPrefix(id, "qwen") && isDashScope(m.preset, m.host) && m.host != "api.openai.com" && !domain.IsAzureHost(m.host):
 		qwen := qwenVersion.FindStringSubmatch(id)
 		if m.thinks || !m.known && qwen != nil {
 			if len(m.levels) == 0 && len(qwen) > 0 && qwen[1] == "3" && qwen[2] == "8" {

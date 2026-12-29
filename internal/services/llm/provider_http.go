@@ -9,19 +9,11 @@ import (
 	"net/url"
 	"strings"
 
+	"slimebot/internal/domain"
 	"slimebot/internal/version"
 
 	"github.com/google/uuid"
 )
-
-func IsAzureHost(host string) bool {
-	for _, suffix := range []string{".openai.azure.com", ".cognitiveservices.azure.com", ".services.ai.azure.com"} {
-		if len(host) > len(suffix) && strings.HasSuffix(host, suffix) {
-			return true
-		}
-	}
-	return false
-}
 
 func SetAzureOpenAIBase(endpoint *url.URL) {
 	endpoint.Scheme = "https"
@@ -68,7 +60,7 @@ func ResolveProviderEndpoint(cfg ModelRuntimeConfig) ProviderEndpoint {
 		}
 	default:
 		parsed, err := url.Parse(cfg.BaseURL)
-		azureHost := err == nil && IsAzureHost(strings.ToLower(parsed.Hostname()))
+		azureHost := err == nil && domain.IsAzureHost(strings.ToLower(parsed.Hostname()))
 		target.Azure = cfg.PresetID == "azure" || azureHost
 		if azureHost && parsed.Path != "/openai/v1" {
 			SetAzureOpenAIBase(parsed)
@@ -190,7 +182,7 @@ func anthropicAPIKeyOnly(presetID, host string) bool {
 	return presetID == "bedrock" || presetID == "bedrock-mantle" || presetID == "azure" ||
 		host == "anthropic.com" || strings.HasSuffix(host, ".anthropic.com") ||
 		(strings.HasPrefix(host, "bedrock-runtime.") && strings.HasSuffix(host, ".amazonaws.com")) ||
-		(strings.HasPrefix(host, "bedrock-mantle.") && strings.HasSuffix(host, ".api.aws")) || IsAzureHost(host)
+		(strings.HasPrefix(host, "bedrock-mantle.") && strings.HasSuffix(host, ".api.aws")) || domain.IsAzureHost(host)
 }
 
 func anthropicBearerOnly(cfg ModelRuntimeConfig) bool {

@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-
-	"slimebot/internal/services/llm"
 	"time"
 
 	"slimebot/internal/domain"
@@ -145,7 +143,7 @@ func legacyProviderBrand(baseURL, protocol string) (preset, icon string) {
 			return "moonshot", "kimi"
 		case strings.HasPrefix(host, "ark.") && strings.HasSuffix(host, ".volces.com"):
 			return "volcengine", "volcengine-color"
-		case llm.IsAzureHost(host):
+		case domain.IsAzureHost(host):
 			return "azure", "azure-color"
 		case (host == "localhost" || host == "127.0.0.1" || host == "::1") && endpoint.Port() == "11434":
 			return "ollama", "ollama"

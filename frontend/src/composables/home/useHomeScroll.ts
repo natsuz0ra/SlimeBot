@@ -452,8 +452,8 @@ export function useHomeScroll(options: {
       lastScrollWasDown = upwardDistance < 0
     }
     if (prependAnchor || now <= programmaticJumpUntil) return
-    // A programmatic bottom alignment can report zero movement near the top.
-    if (isFollowingLatest() && isChatAtBottom(current)) return
+    // Stay pinned at bottom without triggering older-history loads on transient layout shifts.
+    if (isFollowingLatest()) return
     if (shouldPrefetchOlderHistory(el.scrollTop, el.clientHeight, upwardDistance)) {
       const pageSize = getOlderHistoryPageSize(upwardDistance, scrollInterval, now - lastOlderLoadAt)
       void loadOlderHistory(el, pageSize)
@@ -569,6 +569,8 @@ export function useHomeScroll(options: {
     clearSmoothBottomScroll()
     resetOlderHistoryScroll(el)
     if (el) {
+      store.setHistoryViewportNeedsFill?.(() => el.scrollHeight <= el.clientHeight)
+      onCleanup(() => store.setHistoryViewportNeedsFill?.(null))
       onCleanup(bindMessageScrollInput(el))
       const onMediaLoad = () => {
         if (isFollowingLatest()) scrollMessagesToBottom()
@@ -641,8 +643,11 @@ export function useHomeScroll(options: {
       const el = messagesRef.value
       if (!el || !prevFirstId || !nextFirstId || nextFirstId === prevFirstId) return
       if (!store.messages.some((message) => message.id === prevFirstId)) return
+      if (autoStickToBottom.value && !olderHistoryBurst) {
+        queueScrollMessagesToBottom(true)
+        return
+      }
       if (el.scrollHeight <= el.clientHeight) return
-      if (autoStickToBottom.value && !olderHistoryBurst) return
       const anchor = findVisibleMessageAnchor(el)
       if (!anchor) return
       clearPrependAnchor()

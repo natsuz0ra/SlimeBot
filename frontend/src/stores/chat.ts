@@ -35,7 +35,12 @@ export const useChatStore = defineStore('chat', () => {
   const liveManualApproval = shallowRef<{ sessionId: string; toolCallId: string }>()
   let historyGeneration = 0
   const recentHistoryFill = ref<'idle' | 'pending' | 'complete'>('idle')
+  let historyViewportNeedsFill: (() => boolean) | null = null
   let historyController = new AbortController()
+
+  function setHistoryViewportNeedsFill(check: (() => boolean) | null) {
+    historyViewportNeedsFill = check
+  }
 
   function beginHistorySelection() {
     historyController.abort()
@@ -587,6 +592,7 @@ export const useChatStore = defineStore('chat', () => {
           if (currentSessionId.value !== id || runtime.historyRollbackRevision.value !== revision ||
               runtime.waiting.value || !hasMoreHistory.value || loadingOlderHistory.value ||
               focusedMessageId.value || hasNewerHistory.value) return 0
+          if (historyViewportNeedsFill && !historyViewportNeedsFill()) return 0
           return INITIAL_HISTORY_PAGE_SIZE - messages.value.length
         }, loadOlderMessages, () => {
           if (!signal.aborted) recentHistoryFill.value = 'complete'
@@ -961,6 +967,7 @@ export const useChatStore = defineStore('chat', () => {
     dismissMCPWarning: () => activeRuntime.value.dismissMCPWarning(),
     hasMoreHistory,
     recentHistoryFill,
+    setHistoryViewportNeedsFill,
     loadingOlderHistory,
     connectionStatus,
     connectionRequested,

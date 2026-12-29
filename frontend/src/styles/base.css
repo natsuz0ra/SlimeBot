@@ -118,6 +118,7 @@ html.theme-circle-capturing *::after {
 
 html.theme-circle-transition::view-transition {
   pointer-events: none;
+  background-color: var(--theme-previous-bg, var(--bg-main));
 }
 
 html.theme-circle-transition::view-transition-group(root),
@@ -129,13 +130,15 @@ html.theme-circle-transition::view-transition-new(root) {
 
 html.theme-circle-transition::view-transition-old(root) {
   z-index: 1;
+  opacity: 1;
 }
 
 html.theme-circle-transition::view-transition-new(root) {
   z-index: 2;
+  background-color: var(--bg-main);
   /* Bind the reveal when Chromium creates the snapshot, including on repeated
      WebGL captures. The 1ms defaults are used by the idle warmup. */
-  animation: theme-reveal var(--theme-reveal-duration, 1ms) cubic-bezier(0.32, 0, 0.55, 0.86);
+  animation: theme-reveal var(--theme-reveal-duration, 1ms) cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 @keyframes theme-reveal {

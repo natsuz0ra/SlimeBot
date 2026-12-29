@@ -107,6 +107,7 @@ describe('useTheme circular reveal transition', () => {
   afterEach(() => {
     document.startViewTransition = originalStartViewTransition
     document.documentElement.className = ''
+    document.documentElement.style.removeProperty('background-color')
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -241,6 +242,31 @@ describe('useTheme circular reveal transition', () => {
     vi.advanceTimersByTime(THEME_TRANSITION_DURATION_MS)
     expect(document.documentElement.classList.contains('theme-switching')).toBe(false)
     vi.useRealTimers()
+  })
+
+  it('keeps the previous background and caption until the reveal finishes', async () => {
+    const setTitleBarTheme = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('slimebotDesktop', { platform: 'win32', setTitleBarTheme })
+    const finished = deferred<void>()
+    document.startViewTransition = vi.fn((update: () => Promise<void>) => {
+      const ready = update()
+      return { ready, finished: finished.promise, updateCallbackDone: ready, skipTransition: vi.fn() }
+    }) as unknown as typeof document.startViewTransition
+    const { init, toggleTheme } = useTheme()
+    localStorage.setItem('slimebot:theme', 'dark')
+    init()
+    setTitleBarTheme.mockClear()
+    const root = document.documentElement
+    root.style.backgroundColor = 'rgb(19, 19, 22)'
+    toggleTheme({ x: 30, y: 760 })
+    expect(root.style.getPropertyValue('--theme-previous-bg')).toBe('rgb(19, 19, 22)')
+    await Promise.resolve()
+    expect(setTitleBarTheme).not.toHaveBeenCalled()
+    finished.resolve()
+    await finished.promise
+    expect(setTitleBarTheme).toHaveBeenCalledOnce()
+    expect(setTitleBarTheme).toHaveBeenCalledWith('light')
+    expect(root.style.getPropertyValue('--theme-previous-bg')).toBe('')
   })
 
   it('skips an in-flight view transition when toggled again rapidly', async () => {

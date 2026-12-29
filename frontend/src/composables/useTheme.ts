@@ -137,6 +137,7 @@ function setThemeCircleClass(active: boolean) {
   root.style.removeProperty('--theme-reveal-origin')
   root.style.removeProperty('--theme-reveal-radius')
   root.style.removeProperty('--theme-reveal-duration')
+  root.style.removeProperty('--theme-previous-bg')
   if (!document.documentElement.classList.contains(THEME_SWITCHING_CLASS)) {
     isThemeTransitioning.value = false
   }
@@ -242,13 +243,15 @@ function applyResolvedTheme(
       : null
 
   if (origin && startViewTransition) {
+    const root = document.documentElement
+    const previousBackground = getComputedStyle(root).backgroundColor
     viewTransitionWarmedUp = true
     clearThemeTransitionTimer()
     setThemeSwitchingClass(false)
     cancelActiveViewTransition()
     const seq = ++transitionSeq
-    const root = document.documentElement
     const radius = computeThemeRevealRadius(origin, window.innerWidth, window.innerHeight)
+    root.style.setProperty('--theme-previous-bg', previousBackground)
     root.style.setProperty('--theme-reveal-origin', origin.x + 'px ' + origin.y + 'px')
     root.style.setProperty('--theme-reveal-radius', radius + 'px')
     root.style.setProperty('--theme-reveal-duration', THEME_CIRCLE_TRANSITION_DURATION_MS + 'ms')
@@ -271,7 +274,6 @@ function applyResolvedTheme(
     activeViewTransition = transition
 
     void transition.ready.catch(() => {})
-
     void transition.finished.finally(() => {
       if (seq !== transitionSeq) return
       activeViewTransition = null

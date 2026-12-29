@@ -297,13 +297,13 @@ onMounted(() => {
                 :disabled="testingProxy" :aria-busy="testingProxy" @click="emit('testProxy')"
               >
                 <LoadingSpinner v-if="testingProxy" size-class="w-3.5 h-3.5" aria-hidden="true" />
-                {{ t(testingProxy ? 'proxyTesting' : 'proxyTestConnection') }}
+                <span class="control-label">{{ t(testingProxy ? 'proxyTesting' : 'proxyTestConnection') }}</span>
               </button>
               <button
                 type="button" class="btn-primary basic-button"
                 :disabled="!proxyDirty || savingProxy" @click="emit('saveProxy')"
               >
-                {{ t(savingProxy ? 'saving' : 'save') }}
+                <span class="control-label">{{ t(savingProxy ? 'saving' : 'save') }}</span>
               </button>
             </div>
           </div>
@@ -335,7 +335,7 @@ onMounted(() => {
             <p class="basic-description">{{ webSearchSummary }}</p>
           </div>
           <button type="button" class="account-edit-btn settings-action-text basic-button" @click="emit('openWebSearch')">
-            {{ t('settingsEditAction') }}
+            <span class="control-label">{{ t('settingsEditAction') }}</span>
           </button>
         </div>
       </div>
@@ -418,7 +418,7 @@ onMounted(() => {
               />
               <button type="button" class="btn-primary basic-button approval-rule-add-btn" @click="addCustomAllowRule">
                 <Plus :size="13" aria-hidden="true" />
-                <span>{{ t('approvalRuleAddAction') }}</span>
+                <span class="control-label">{{ t('approvalRuleAddAction') }}</span>
               </button>
             </div>
           </div>
@@ -472,7 +472,7 @@ onMounted(() => {
               <button
                 type="button" class="btn-primary basic-button"
                 :disabled="savingTerminal || shellDraft === terminalSettings.defaultShell" @click="saveTerminal()"
-              >{{ t('save') }}</button>
+              ><span class="control-label">{{ t('save') }}</span></button>
             </div>
           </div>
         </template>
@@ -494,7 +494,7 @@ onMounted(() => {
                 :disabled="Boolean(cliAction) || cliStatus.status === 'relocate_required'" @click="manageCLI('install')"
               >
                 <LoadingSpinner v-if="cliAction === 'install'" size-class="w-3.5 h-3.5" tone="current" aria-hidden="true" />
-                {{ t(cliStatus.status === 'stale' ? 'basicCliRepair' : 'basicCliInstall') }}
+                <span class="control-label">{{ t(cliStatus.status === 'stale' ? 'basicCliRepair' : 'basicCliInstall') }}</span>
               </button>
               <button
                 v-if="cliStatus?.supported && (cliStatus.status === 'installed' || cliStatus.status === 'stale')"
@@ -502,7 +502,7 @@ onMounted(() => {
                 :disabled="Boolean(cliAction)" @click="manageCLI('uninstall')"
               >
                 <LoadingSpinner v-if="cliAction === 'uninstall'" size-class="w-3.5 h-3.5" aria-hidden="true" />
-                {{ t('basicCliUninstall') }}
+                <span class="control-label">{{ t('basicCliUninstall') }}</span>
               </button>
               <button
                 v-if="!cliStatus?.supported || cliStatus.status === 'relocate_required' || cliStatus.status === 'conflict'"
@@ -510,7 +510,7 @@ onMounted(() => {
                 :disabled="Boolean(cliAction)" @click="manageCLI('status')"
               >
                 <LoadingSpinner v-if="cliAction === 'status'" size-class="w-3.5 h-3.5" aria-hidden="true" />
-                {{ t('basicCliRecheck') }}
+                <span class="control-label">{{ t('basicCliRecheck') }}</span>
               </button>
             </div>
           </div>
@@ -626,7 +626,7 @@ onMounted(() => {
 }
 .approval-rule-tool :deep(.select-trigger) {
   height: 34px;
-  padding: 1px 10px 0 11px;
+  padding: 0 10px 0 11px;
   border-radius: 8px;
   font-size: 13px;
   line-height: 1.25;
@@ -641,7 +641,7 @@ onMounted(() => {
   font-size: 13px;
 }
 .approval-rule-add-btn {
-  padding: 2px 12px 0;
+  padding: 0 12px;
   font-size: 13px;
 }
 @container (max-width: 500px) {
@@ -739,7 +739,7 @@ onMounted(() => {
   height: 34px;
   min-width: 104px;
   justify-content: space-between;
-  padding: 1px 10px 0 12px;
+  padding: 0 10px 0 12px;
   border-radius: 9px;
   font-size: 13px;
   line-height: 1.25;
@@ -786,7 +786,7 @@ onMounted(() => {
   flex-shrink: 0;
   gap: 6px;
   min-height: 34px;
-  padding: 2px 10px 0;
+  padding: 0 10px;
   border-radius: 8px;
   font-size: 13px;
   font-weight: 550;

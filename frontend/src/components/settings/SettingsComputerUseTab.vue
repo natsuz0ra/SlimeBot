@@ -189,7 +189,7 @@ onUnmounted(() => {
         </div>
         <span class="computer-pill computer-status" :data-tone="hero.tone">
           <component :is="statusIcons[hero.tone]" :size="15" aria-hidden="true" />
-          <span class="computer-status-label">{{ t(`computerUse.labels.${hero.label}`) }}</span>
+          <span class="control-label">{{ t(`computerUse.labels.${hero.label}`) }}</span>
         </span>
       </div>
 
@@ -213,7 +213,7 @@ onUnmounted(() => {
           <button type="button" class="computer-button computer-primary" :disabled="loading || working || diagnosing" @click="primaryAction">
             <LoaderCircle v-if="working" :size="15" class="animate-spin" aria-hidden="true" />
             <component :is="actionIcons[hero.action]" v-else :size="15" aria-hidden="true" />
-            {{ t(`computerUse.action.${hero.action}`, { version: latest }) }}
+            <span class="control-label">{{ t(`computerUse.action.${hero.action}`, { version: latest }) }}</span>
           </button>
           <button
             v-if="status?.installed && !install?.active" type="button" class="computer-button" :disabled="working || diagnosing"
@@ -221,13 +221,13 @@ onUnmounted(() => {
           >
             <LoaderCircle v-if="diagnosing" :size="15" class="animate-spin" aria-hidden="true" />
             <Stethoscope v-else :size="15" aria-hidden="true" />
-            {{ t(diagnosing ? 'computerUse.diagnosing' : 'computerUse.runDoctor') }}
+            <span class="control-label">{{ t(diagnosing ? 'computerUse.diagnosing' : 'computerUse.runDoctor') }}</span>
           </button>
           <button
             v-if="status?.installed && status.source === 'managed' && !install?.active"
             type="button" class="computer-button computer-danger" :disabled="working || diagnosing" @click="confirmUninstall = true"
           >
-            <Trash2 :size="15" aria-hidden="true" />{{ t('computerUse.uninstall') }}
+            <Trash2 :size="15" aria-hidden="true" /><span class="control-label">{{ t('computerUse.uninstall') }}</span>
           </button>
         </div>
       </div>
@@ -247,7 +247,7 @@ onUnmounted(() => {
           </button>
         </template>
         <a v-if="status?.update?.releaseURL" class="computer-button" :href="status.update.releaseURL" target="_blank" rel="noopener noreferrer">
-          {{ t('computerUse.release') }}<ExternalLink :size="13" aria-hidden="true" />
+          <span class="control-label">{{ t('computerUse.release') }}</span><ExternalLink :size="13" aria-hidden="true" />
         </a>
       </div>
     </div>
@@ -380,12 +380,6 @@ onUnmounted(() => {
   padding: 4px;
   border-radius: 999px;
   background: color-mix(in srgb, currentColor 12%, transparent);
-}
-.computer-status-label {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  line-height: 20px;
 }
 .computer-status[data-tone="success"] {
   color: var(--color-success);

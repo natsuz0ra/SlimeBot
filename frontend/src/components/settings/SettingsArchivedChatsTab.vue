@@ -252,7 +252,7 @@ onMounted(() => {
                 :disabled="busyIds.has(session.id)"
                 @click="unarchive(session)"
               >
-                {{ t('sessionUnarchive') }}
+                <span class="control-label">{{ t('sessionUnarchive') }}</span>
               </button>
               <button
                 type="button"
@@ -262,7 +262,7 @@ onMounted(() => {
                 @click="removeSession(session)"
                 @blur="confirmDeleteId === session.id && (confirmDeleteId = null)"
               >
-                {{ confirmDeleteId === session.id ? t('archivedConfirmDelete') : t('delete') }}
+                <span class="control-label">{{ confirmDeleteId === session.id ? t('archivedConfirmDelete') : t('delete') }}</span>
               </button>
             </div>
           </li>
@@ -373,7 +373,7 @@ onMounted(() => {
 
 .archived-filter-select :deep(.select-trigger) {
   height: 36px;
-  padding: 1px 13px 0;
+  padding: 0 13px;
   border-radius: 999px;
   font-size: 13px;
   line-height: 1.25;
@@ -488,7 +488,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   height: 28px;
-  padding: 2px 12px 0;
+  padding: 0 12px;
   border-radius: 7px;
   border: 1px solid transparent;
   font-size: 12px;

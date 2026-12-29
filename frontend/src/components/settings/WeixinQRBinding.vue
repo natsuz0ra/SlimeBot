@@ -97,7 +97,7 @@ async function start() {
     >
       <LoadingSpinner v-if="state === 'start'" size-class="w-4 h-4" tone="current" />
       <QrCode v-else :size="16" :stroke-width="1.75" aria-hidden="true" />
-      {{ t(state === 'idle' ? 'platformGateway.qrBind' : 'platformGateway.qrRetry') }}
+      <span class="control-label">{{ t(state === 'idle' ? 'platformGateway.qrBind' : 'platformGateway.qrRetry') }}</span>
     </button>
     <div v-if="state !== 'idle'" class="qr-content">
       <img v-if="image" :src="image" :alt="t('platformGateway.qrAlt')" width="148" height="148" />

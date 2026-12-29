@@ -29,14 +29,14 @@ function capture(event: KeyboardEvent) {
   <div class="voice-shortcut">
     <AppTextInput :model-value="shortcutLabel" readonly :disabled="disabled" :aria-label="t('voiceShortcut')"
       :placeholder="t('voiceShortcutDisabled')" v-tooltip="t('voiceShortcutHint', { clearKey: isMac ? 'Delete' : 'Backspace' })" @keydown="capture" />
-    <button type="button" class="voice-shortcut-reset" :disabled="disabled" @click="emit('update:modelValue', 'mod+shift+d')">{{ t('voiceShortcutReset') }}</button>
+    <button type="button" class="voice-shortcut-reset" :disabled="disabled" @click="emit('update:modelValue', 'mod+shift+d')"><span class="control-label">{{ t('voiceShortcutReset') }}</span></button>
   </div>
 </template>
 
 <style scoped>
 .voice-shortcut { display: grid; grid-template-columns: minmax(120px, 180px) auto; gap: 8px; align-items: center; }
 .voice-shortcut :deep(.app-input) { min-width: 0; padding: 6px 10px; border-radius: 8px; font-size: 13px; }
-.voice-shortcut-reset { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 2px 12px 0; border: 1px solid var(--border-default); border-radius: 8px; color: var(--text-primary); font-size: 13px; line-height: 1.25; transition: background-color 150ms ease, opacity 150ms ease; }
+.voice-shortcut-reset { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: 8px; color: var(--text-primary); font-size: 13px; line-height: 1.25; transition: background-color 150ms ease, opacity 150ms ease; }
 .voice-shortcut-reset:hover:not(:disabled) { background: var(--bg-hover); }
 .voice-shortcut button:disabled, .voice-shortcut input:disabled { opacity: .45; }
 </style>

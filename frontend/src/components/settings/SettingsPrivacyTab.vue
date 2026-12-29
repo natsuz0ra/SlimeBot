@@ -282,9 +282,9 @@ onUnmounted(() => {
             <label class="privacy-field"><span>{{ t('privacyRuleKind') }}</span><input v-model="rule.kind" maxlength="24" placeholder="CUSTOM" /></label>
             <label class="privacy-field"><span>{{ t('privacyRulePrefix') }}</span><input v-model="rule.prefix" placeholder="company_key_" /></label>
             <label class="privacy-field"><span>{{ t('privacyRulePattern') }}</span><input v-model="rule.pattern" placeholder="[A-Z]{3}-[0-9]{8}" spellcheck="false" /></label>
-            <button type="button" class="privacy-button" :aria-label="`${t('privacyRemoveRule')} ${index + 1}`" @click="config.rules.splice(index, 1)">{{ t('privacyRemove') }}</button>
+            <button type="button" class="privacy-button" :aria-label="`${t('privacyRemoveRule')} ${index + 1}`" @click="config.rules.splice(index, 1)"><span class="control-label">{{ t('privacyRemove') }}</span></button>
           </div>
-          <button type="button" class="privacy-button" :disabled="config.rules.length >= 32" @click="config.rules.push({ kind: 'CUSTOM', prefix: '', pattern: '' })">{{ t('privacyAddRule') }}</button>
+          <button type="button" class="privacy-button" :disabled="config.rules.length >= 32" @click="config.rules.push({ kind: 'CUSTOM', prefix: '', pattern: '' })"><span class="control-label">{{ t('privacyAddRule') }}</span></button>
         </details>
       </section>
 
@@ -294,9 +294,9 @@ onUnmounted(() => {
           <span class="privacy-badge">{{ model?.installing ? t('privacyModelInstalling') : model?.installed ? t('privacyModelReady') : t('privacyModelMissing') }}</span>
           <span v-if="model?.running" class="settings-item-sub">{{ t('privacyModelRunning') }}</span>
           <span v-if="model?.installing" class="settings-item-sub">{{ progress }}%</span>
-          <button v-if="!model?.installed && !model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('install')">{{ t('privacyModelInstall') }}</button>
-          <button v-if="model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('cancel')">{{ t('privacyModelCancel') }}</button>
-          <button v-if="model?.installed && !model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('remove')">{{ t('privacyModelRemove') }}</button>
+          <button v-if="!model?.installed && !model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('install')"><span class="control-label">{{ t('privacyModelInstall') }}</span></button>
+          <button v-if="model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('cancel')"><span class="control-label">{{ t('privacyModelCancel') }}</span></button>
+          <button v-if="model?.installed && !model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('remove')"><span class="control-label">{{ t('privacyModelRemove') }}</span></button>
         </div>
         <progress v-if="model?.installing" :value="progress" max="100" :aria-label="t('privacyModelInstalling')" />
         <p v-if="model?.error" class="privacy-alert" role="alert">{{ model.error }}</p>
@@ -327,12 +327,12 @@ onUnmounted(() => {
       <section class="settings-card privacy-card">
         <h3>{{ t('privacyTry') }}</h3><p class="settings-item-sub">{{ t('privacyTryHint') }}</p>
         <label class="privacy-field"><span class="sr-only">{{ t('privacyTryInput') }}</span><textarea v-model="previewInput" rows="4" spellcheck="false" :placeholder="t('privacyTryPlaceholder')" /></label>
-        <button type="button" class="privacy-button" :disabled="testing || !previewInput.trim()" @click="tryPreview">{{ testing ? t('privacyTesting') : t('privacyPreview') }}</button>
+        <button type="button" class="privacy-button" :disabled="testing || !previewInput.trim()" @click="tryPreview"><span class="control-label">{{ testing ? t('privacyTesting') : t('privacyPreview') }}</span></button>
         <div v-if="preview" class="privacy-preview" aria-live="polite"><p class="settings-item-sub">{{ t('privacyPreviewCount', { count: preview.hits.length }) }}<span v-if="preview.blocked"> · {{ t('privacyBlocked') }}</span></p><pre>{{ preview.text }}</pre><div class="privacy-inline"><span v-for="(hit, index) in preview.hits" :key="index" class="privacy-badge">{{ t(`privacyKind_${hit.kind}`, hit.kind) }} · {{ t(`privacyAction_${hit.action}`) }}</span></div></div>
       </section>
 
       <section class="settings-card privacy-card">
-        <div class="privacy-row"><div><h3>{{ t('privacyRecords') }}</h3><p class="settings-item-sub">{{ t('privacyRecordsHint') }}</p></div><button type="button" class="privacy-button" :disabled="!records.length" @click="clearRecords">{{ t('privacyClearRecords') }}</button></div>
+        <div class="privacy-row"><div><h3>{{ t('privacyRecords') }}</h3><p class="settings-item-sub">{{ t('privacyRecordsHint') }}</p></div><button type="button" class="privacy-button" :disabled="!records.length" @click="clearRecords"><span class="control-label">{{ t('privacyClearRecords') }}</span></button></div>
         <div class="privacy-stat-grid"><div><strong>{{ totals.masked }}</strong><span>{{ t('privacyMaskedValues') }}</span></div><div><strong>{{ totals.warned }}</strong><span>{{ t('privacyWarnings') }}</span></div><div><strong>{{ totals.blocked }}</strong><span>{{ t('privacyBlockedRequests') }}</span></div></div>
         <p v-if="!records.length" class="settings-item-sub">{{ t('privacyNoRecords') }}</p>
         <div v-else class="privacy-records"><details v-for="record in records.slice(0, 30)" :key="record.id" class="privacy-record"><summary><time>{{ new Date(record.time).toLocaleTimeString() }}</time><span>{{ record.source || 'LLM' }}</span><span>{{ record.blocked ? t('privacyBlocked') : record.failed ? t('privacyFailed') : t('privacyRecordMasked', { count: record.masked }) }}</span><span class="settings-item-sub">{{ record.durationMs }} ms</span></summary><div class="privacy-record-detail"><span>{{ t('privacyRestored', { count: record.restored }) }}</span><span v-for="(count, kind) in record.kinds" :key="kind">{{ t(`privacyKind_${kind}`, String(kind)) }} × {{ count }}</span><code v-if="record.sessionId">{{ record.sessionId }}</code></div></details></div>
@@ -352,7 +352,7 @@ onUnmounted(() => {
 .privacy-card { border-radius: 14px; padding: 20px; }
 .privacy-card h3 { font-size: 14px; line-height: 22px; font-weight: 600; margin: 0; }
 .privacy-card .privacy-row + .privacy-row { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--card-border); }
-.privacy-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text-primary); padding: 2px 12px 0; min-height: 34px; border-radius: 8px; font-size: 13px; line-height: 1.25; cursor: pointer; white-space: nowrap; transition: background .15s; }
+.privacy-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text-primary); padding: 0 12px; min-height: 34px; border-radius: 8px; font-size: 13px; line-height: 1.25; cursor: pointer; white-space: nowrap; transition: background .15s; }
 .privacy-button:hover:not(:disabled) { background: var(--primary-alpha-08); }
 .privacy-primary { background: var(--sb-brand); border-color: var(--sb-brand); color: #fff; }
 .privacy-primary:hover:not(:disabled) { background: var(--sb-brand); filter: brightness(.95); }
@@ -420,7 +420,7 @@ summary { cursor: pointer; }
 .privacy-model-options .privacy-field > input {
   height: 40px;
 }
-.privacy-badge { display: inline-flex; padding: 4px 8px; border-radius: 6px; background: var(--primary-alpha-08); color: var(--text-secondary); font-size: 12px; }
+.privacy-badge { display: inline-flex; align-items: center; justify-content: center; padding: 4px 8px; border-radius: 6px; background: var(--primary-alpha-08); color: var(--text-secondary); font-size: 12px; }
 .privacy-model-status + progress { width: 100%; height: 6px; accent-color: var(--sb-brand); margin-top: 12px; }
 .privacy-alert { border: 1px solid var(--card-border); border-radius: 8px; background: var(--input-bg); color: var(--text-primary); padding: 12px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .privacy-alert button { text-decoration: underline; margin-left: 8px; }

@@ -138,7 +138,7 @@ watch(() => props.memoryNudgeInterval, (value) => {
         class="memory-danger-btn cursor-pointer"
         @click="emit('clearTarget', 'all')"
       >
-        {{ t('memoryClearAll') }}
+        <span class="control-label">{{ t('memoryClearAll') }}</span>
       </button>
     </div>
 
@@ -320,7 +320,7 @@ watch(() => props.memoryNudgeInterval, (value) => {
               class="account-edit-btn memory-clear-btn cursor-pointer"
               @click="emit('clearTarget', state.target)"
             >
-              {{ t('memoryClearTarget') }}
+              <span class="control-label">{{ t('memoryClearTarget') }}</span>
             </button>
           </div>
 

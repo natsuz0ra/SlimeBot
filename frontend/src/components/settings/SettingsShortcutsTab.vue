@@ -226,7 +226,7 @@ onUnmounted(() => {
           @click="resetAll"
         >
           <RotateCcw :size="13" aria-hidden="true" />
-          <span>{{ t('shortcutsResetAll') }}</span>
+          <span class="control-label">{{ t('shortcutsResetAll') }}</span>
         </button>
       </div>
     </div>
@@ -246,7 +246,7 @@ onUnmounted(() => {
       </div>
       <div class="shortcuts-conflict-actions">
         <button type="button" class="shortcuts-conflict-btn" @click="pendingConflict = null">
-          {{ t('cancel') }}
+          <span class="control-label">{{ t('cancel') }}</span>
         </button>
         <button
           type="button"
@@ -254,7 +254,7 @@ onUnmounted(() => {
           :disabled="saving"
           @click="applyChord(pendingConflict.action, pendingConflict.chord, pendingConflict.conflictAction)"
         >
-          {{ t('shortcutsConflictReplace') }}
+          <span class="control-label">{{ t('shortcutsConflictReplace') }}</span>
         </button>
       </div>
     </div>
@@ -413,7 +413,7 @@ onUnmounted(() => {
   justify-content: center;
   gap: 5px;
   height: 30px;
-  padding: 2px 10px 0;
+  padding: 0 10px;
   border-radius: 7px;
   border: 1px solid var(--border-default, var(--border-subtle));
   background: transparent;
@@ -484,7 +484,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   min-height: 28px;
-  padding: 2px 10px 0;
+  padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--border-default, var(--border-subtle));
   background: transparent;

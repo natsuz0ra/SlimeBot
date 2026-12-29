@@ -232,7 +232,7 @@ async function testConnection() {
           class="category-button"
           :aria-pressed="item === category"
           @click="category = item"
-        >{{ t(`platformGateway.category.${item}`) }}</button>
+        ><span class="control-label">{{ t(`platformGateway.category.${item}`) }}</span></button>
       </div>
     </div>
 
@@ -242,7 +242,7 @@ async function testConnection() {
     <div v-else-if="!spec && catalogFailed" class="catalog-message" role="alert">
       {{ t('platformGateway.catalogFailed') }}
       <button type="button" class="account-edit-btn rounded-lg px-3 py-1.5 cursor-pointer" @click="emit('retryCatalog')">
-        {{ t('platformGateway.retry') }}
+        <span class="control-label">{{ t('platformGateway.retry') }}</span>
       </button>
     </div>
     <template v-else-if="!selectedId">
@@ -298,7 +298,7 @@ async function testConnection() {
         <div class="webhook-row">
           <input :id="id + '-webhook'" :value="webhookUrl" class="callback-input" readonly />
           <button type="button" class="account-edit-btn settings-action-text rounded-lg px-3 py-1.5 inline-flex items-center gap-2 cursor-pointer" @click="copyWebhook">
-            <Clipboard :size="14" aria-hidden="true" />{{ t('platformGateway.copy') }}
+            <Clipboard :size="14" aria-hidden="true" /><span class="control-label">{{ t('platformGateway.copy') }}</span>
           </button>
         </div>
         <p v-if="clipboardStatus" role="status" class="settings-item-sub">{{ t(`platformGateway.${clipboardStatus}`) }}</p>
@@ -372,15 +372,15 @@ async function testConnection() {
             @click="testConnection"
           >
             <LoadingSpinner v-if="testing" size-class="w-3.5 h-3.5" />
-            {{ t(testing ? 'platformGateway.testing' : 'platformGateway.test') }}
+            <span class="control-label">{{ t(testing ? 'platformGateway.testing' : 'platformGateway.test') }}</span>
           </button>
           <div class="save-actions">
             <button type="button" class="account-edit-btn settings-action-text config-button" :disabled="saving" @click="visible = false">
-              {{ t('cancel') }}
+              <span class="control-label">{{ t('cancel') }}</span>
             </button>
             <button type="button" class="btn-primary action-btn settings-action-text config-button" :disabled="saving" @click="save">
               <LoadingSpinner v-if="saving" size-class="w-3.5 h-3.5" tone="current" />
-              {{ t('save') }}
+              <span class="control-label">{{ t('save') }}</span>
             </button>
           </div>
         </div>
@@ -416,6 +416,9 @@ async function testConnection() {
 .picker-search input { flex: 1; min-width: 0; outline: none; color: var(--text-primary); font-size: 13px; }
 .picker-categories { display: flex; flex-wrap: wrap; gap: 4px; }
 .category-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 999px;
   padding: 5px 11px;
   background: var(--bg-subtle);

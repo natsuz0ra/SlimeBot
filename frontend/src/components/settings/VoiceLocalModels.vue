@@ -113,7 +113,7 @@ onUnmounted(() => {
     <p v-else-if="loading" class="settings-item-sub" role="status">{{ t('voiceModelLoading') }}</p>
     <div v-else-if="failed" class="flex items-center gap-2" role="status">
       <p class="settings-item-sub">{{ t('voiceLocalCatalogFailed') }}</p>
-      <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" @click="refresh">{{ t('voiceRetry') }}</button>
+      <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" @click="refresh"><span class="control-label">{{ t('voiceRetry') }}</span></button>
     </div>
     <template v-else>
       <p v-if="!installed" class="settings-item-sub mb-2">{{ t('voiceLocalFirstSetup') }}</p>
@@ -148,22 +148,22 @@ onUnmounted(() => {
           <div class="mt-1 flex flex-wrap items-center gap-1">
             <template v-if="model.state === 'installed'">
               <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="busy.has(model.id) || modelValue === model.id"
-                @click="emit('update:modelValue', model.id)">{{ t(modelValue === model.id ? 'voiceModelSelected' : 'voiceModelSelect') }}</button>
+                @click="emit('update:modelValue', model.id)"><span class="control-label">{{ t(modelValue === model.id ? 'voiceModelSelected' : 'voiceModelSelect') }}</span></button>
               <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1"
-                :disabled="busy.has(model.id)" @click="operate('delete', model.id)">{{ t('delete') }}</button>
+                :disabled="busy.has(model.id)" @click="operate('delete', model.id)"><span class="control-label">{{ t('delete') }}</span></button>
             </template>
             <template v-else-if="model.state === 'downloading' || model.state === 'verifying'">
               <progress v-if="model.state === 'downloading'" :value="progress(model)" max="100" :aria-label="t('voiceModelDownload')" />
               <span class="settings-item-sub" role="status">{{ t(model.state === 'verifying' ? 'voiceModelVerifying' : 'voiceModelDownloading') }}
                 {{ model.state === 'downloading' ? `${progress(model)}%` : '' }}</span>
               <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1"
-                :disabled="busy.has(model.id)" @click="operate('cancelDownload', model.id)">{{ t('cancel') }}</button>
+                :disabled="busy.has(model.id)" @click="operate('cancelDownload', model.id)"><span class="control-label">{{ t('cancel') }}</span></button>
             </template>
             <template v-else>
               <p v-if="model.state === 'failed'" class="settings-item-sub" role="status">{{ t('voiceNativeOperationFailed') }}</p>
               <button v-for="action in (['download', 'file', 'directory'] as const)" :key="action" type="button"
                 class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="busy.has(model.id)"
-                @click="operate(action, model.id)">{{ t({ download: 'voiceModelDownload', file: 'voiceModelLinkFile', directory: 'voiceModelLinkFolder' }[action]) }}</button>
+                @click="operate(action, model.id)"><span class="control-label">{{ t({ download: 'voiceModelDownload', file: 'voiceModelLinkFile', directory: 'voiceModelLinkFolder' }[action]) }}</span></button>
             </template>
           </div>
         </li>
@@ -173,13 +173,13 @@ onUnmounted(() => {
         <template v-if="silenceModel.state === 'downloading' || silenceModel.state === 'verifying'">
           <span class="settings-item-sub" role="status">{{ t(silenceModel.state === 'downloading' ? 'voiceModelDownloading' : 'voiceModelVerifying') }}</span>
           <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1"
-            :disabled="busy.has(silenceModel.id)" @click="operate('cancelDownload', silenceModel.id)">{{ t('cancel') }}</button>
+            :disabled="busy.has(silenceModel.id)" @click="operate('cancelDownload', silenceModel.id)"><span class="control-label">{{ t('cancel') }}</span></button>
         </template>
         <template v-else>
           <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="busy.has(silenceModel.id)"
-            @click="operate('download', silenceModel.id)">{{ t('voiceModelDownload') }}</button>
+            @click="operate('download', silenceModel.id)"><span class="control-label">{{ t('voiceModelDownload') }}</span></button>
           <button type="button" class="settings-action-text account-edit-btn rounded-md px-2 py-1" :disabled="busy.has(silenceModel.id)"
-            @click="operate('file', silenceModel.id)">{{ t('voiceModelLinkFile') }}</button>
+            @click="operate('file', silenceModel.id)"><span class="control-label">{{ t('voiceModelLinkFile') }}</span></button>
           <span v-if="silenceModel.state === 'failed'" class="settings-item-sub" role="status">{{ t('voiceNativeOperationFailed') }}</span>
         </template>
       </div>

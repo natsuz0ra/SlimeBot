@@ -66,7 +66,7 @@ function onContentChange(value: unknown) {
         :disabled="saving"
         @click="emit('save')"
       >
-        {{ saving ? t('saving') : t('save') }}
+        <span class="control-label">{{ saving ? t('saving') : t('save') }}</span>
       </button>
     </div>
     <div class="settings-card agents-editor-card rounded-xl overflow-hidden">
@@ -90,7 +90,7 @@ function onContentChange(value: unknown) {
   justify-content: center;
   flex-shrink: 0;
   min-height: 30px;
-  padding: 2px 12px 0;
+  padding: 0 12px;
   line-height: 1.25;
 }
 </style>

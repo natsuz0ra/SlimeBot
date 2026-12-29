@@ -368,7 +368,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="saveFailed" class="voice-save-error" role="status">
         <span>{{ t('voiceSettingsSaveFailed') }}</span>
-        <button type="button" class="voice-button" @click="flushSave">{{ t('voiceRetry') }}</button>
+        <button type="button" class="voice-button" @click="flushSave"><span class="control-label">{{ t('voiceRetry') }}</span></button>
       </div>
 
       <div v-show="activeTab === 'input'" :id="tabsId + '-panel-input'" class="voice-panel" :class="{ 'voice-panel-active': activeTab === 'input' }" role="tabpanel" :aria-labelledby="tabsId + '-tab-input'">
@@ -380,7 +380,7 @@ onBeforeUnmount(() => {
               <p class="font-semibold break-words">{{ model?.name || draft.model || t('voiceModel') }}</p>
               <p class="settings-item-sub" :class="{ 'voice-model-ready': ready }">{{ statusMessage }}</p>
             </div>
-            <button type="button" class="voice-button" @click="selectTab('models')">{{ t('voiceTabModels') }}</button>
+            <button type="button" class="voice-button" @click="selectTab('models')"><span class="control-label">{{ t('voiceTabModels') }}</span></button>
           </div>
           <div class="voice-setting-row">
             <div>
@@ -404,7 +404,7 @@ onBeforeUnmount(() => {
             </div>
             <button type="button" class="voice-button" :aria-expanded="devicesOpen" :aria-controls="tabsId + '-devices'"
               @click="devicesOpen = !devicesOpen">
-              {{ t('voiceMicrophonePriority') }}
+              <span class="control-label">{{ t('voiceMicrophonePriority') }}</span>
               <ChevronDown :size="14" class="voice-chevron" :class="{ 'voice-chevron-open': devicesOpen }" aria-hidden="true" />
             </button>
           </div>
@@ -414,7 +414,7 @@ onBeforeUnmount(() => {
               <div class="voice-device-details">
                 <VoiceMicrophoneList v-model="options.microphonePriority" :devices="microphones" />
                 <div class="flex flex-wrap items-center gap-2 mb-4">
-                  <button type="button" class="voice-button" @click="refreshMicrophones(true)">{{ t('voiceRefreshMicrophones') }}</button>
+                  <button type="button" class="voice-button" @click="refreshMicrophones(true)"><span class="control-label">{{ t('voiceRefreshMicrophones') }}</span></button>
                   <span v-if="microphoneError" class="settings-item-sub" role="status">{{ t('voiceMicrophoneListFailed') }}</span>
                 </div>
                 <p class="font-medium">{{ t('voiceMicrophoneTest') }}</p>
@@ -437,9 +437,9 @@ onBeforeUnmount(() => {
               <button type="button" class="voice-button" :disabled="dirty || saving > 0 || !ready || test.state === 'transcribing'"
                 @click="testResult = ''; test.toggle()">
                 <Play v-if="test.state === 'idle'" :size="13" aria-hidden="true" />
-                {{ t(test.state === 'recording' ? 'voiceFinishRecording' : 'voiceTestStart') }}
+                <span class="control-label">{{ t(test.state === 'recording' ? 'voiceFinishRecording' : 'voiceTestStart') }}</span>
               </button>
-              <button v-if="test.state !== 'idle'" type="button" class="voice-button" @click="test.cancel">{{ t('cancel') }}</button>
+              <button v-if="test.state !== 'idle'" type="button" class="voice-button" @click="test.cancel"><span class="control-label">{{ t('cancel') }}</span></button>
             </div>
           </div>
           <Transition name="voice-reveal">
@@ -543,7 +543,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="speech" class="voice-setting-row">
             <button type="button" class="voice-button" @click="loadDiagnostics">
-              <AudioLines :size="14" aria-hidden="true" /> {{ t('voiceDiagnostics') }}
+              <AudioLines :size="14" aria-hidden="true" /> <span class="control-label">{{ t('voiceDiagnostics') }}</span>
             </button>
           </div>
           <Transition name="voice-reveal">
@@ -554,7 +554,7 @@ onBeforeUnmount(() => {
     </template>
     <div v-else-if="failed" class="voice-save-error" role="status">
       <span>{{ t('voiceStatusFailed') }}</span>
-      <button type="button" class="voice-button" @click="loadVoice">{{ t('voiceRetry') }}</button>
+      <button type="button" class="voice-button" @click="loadVoice"><span class="control-label">{{ t('voiceRetry') }}</span></button>
     </div>
     <p v-else class="settings-item-sub mt-3" role="status">{{ t('loading') }}</p>
   </section>
@@ -595,7 +595,7 @@ onBeforeUnmount(() => {
 .voice-field { display: grid; gap: 7px; font-size: 14px; line-height: 20px; }
 .voice-field textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: var(--text-primary); font-size: 13px; line-height: 20px; resize: vertical; transition: border-color 150ms ease, box-shadow 150ms ease; }
 .voice-field textarea:focus { outline: none; border-color: var(--sb-brand); box-shadow: var(--focus-ring-shadow); }
-.voice-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; border: 1px solid var(--border-default); border-radius: 8px; padding: 2px 12px 0; font-size: 13px; line-height: 1.25; color: var(--text-primary); transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease; }
+.voice-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; border: 1px solid var(--border-default); border-radius: 8px; padding: 0 12px; font-size: 13px; line-height: 1.25; color: var(--text-primary); transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease; }
 .voice-button:hover:not(:disabled) { background: var(--bg-hover); }
 .voice-button:disabled { opacity: .45; }
 .voice-chevron { flex-shrink: 0; transition: transform 220ms var(--ease-out-expo, ease-out); }

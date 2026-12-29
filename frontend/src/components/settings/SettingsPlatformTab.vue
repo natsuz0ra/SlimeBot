@@ -90,7 +90,7 @@ const rows = computed(() => props.platforms.map(config => {
       <header class="platform-list-header">
         <h3 class="settings-item-name">{{ t('platformGateway.configuredTitle') }}</h3>
         <button type="button" class="btn-primary action-btn platform-action" :disabled="mutating" @click="emit('add')">
-          <Plus :size="15" :stroke-width="1.8" aria-hidden="true" />{{ t('platformGateway.add') }}
+          <Plus :size="15" :stroke-width="1.8" aria-hidden="true" /><span class="control-label">{{ t('platformGateway.add') }}</span>
         </button>
       </header>
       <div v-if="loading" class="settings-item-sub list-message" role="status">
@@ -98,7 +98,7 @@ const rows = computed(() => props.platforms.map(config => {
       </div>
       <div v-else-if="failed" class="settings-item-sub list-message" role="alert">
         <span>{{ t('platformGateway.listFailed') }}</span>
-        <button type="button" class="account-edit-btn platform-action" @click="emit('retry')">{{ t('platformGateway.retry') }}</button>
+        <button type="button" class="account-edit-btn platform-action" @click="emit('retry')"><span class="control-label">{{ t('platformGateway.retry') }}</span></button>
       </div>
       <p v-else-if="!rows.length" class="settings-card settings-item-sub rounded-xl p-4">{{ t('platformGateway.empty') }}</p>
 
@@ -133,10 +133,10 @@ const rows = computed(() => props.platforms.map(config => {
             @click="emit('test', row.config)"
           >
             <LoadingSpinner v-if="row.test === 'pending'" size-class="w-3.5 h-3.5" />
-            {{ t(row.test === 'pending' ? 'platformGateway.testing' : 'platformGateway.test') }}
+            <span class="control-label">{{ t(row.test === 'pending' ? 'platformGateway.testing' : 'platformGateway.test') }}</span>
           </button>
           <button type="button" class="account-edit-btn platform-action" :disabled="mutating" @click="emit('edit', row.config)">
-            {{ t('editConfig') }}
+            <span class="control-label">{{ t('editConfig') }}</span>
           </button>
           <button
             type="button"
@@ -176,7 +176,7 @@ const rows = computed(() => props.platforms.map(config => {
 .status-dot[data-state="connecting"] { background: var(--color-warning); }
 .status-dot[data-state="error"] { background: var(--color-danger); }
 .platform-row-actions { flex-wrap: wrap; }
-.platform-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 2px 10px 0; border-radius: 8px; font-size: 12px; font-weight: 500; line-height: 1.25; cursor: pointer; }
+.platform-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500; line-height: 1.25; cursor: pointer; }
 .platform-action:disabled { opacity: .55; cursor: default; }
 .platform-delete { color: var(--text-muted); }
 .platform-delete:hover:not(:disabled) { color: var(--color-danger); background: var(--bg-hover); }

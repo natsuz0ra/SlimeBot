@@ -392,7 +392,7 @@ async function save() {
             :aria-selected="category === kind"
             @click="category = kind"
           >
-            {{ t(categoryLabels[kind]) }}
+            <span class="control-label">{{ t(categoryLabels[kind]) }}</span>
           </button>
         </div>
       </div>
@@ -799,6 +799,9 @@ async function save() {
   border: 1px solid var(--border-subtle);
 }
 .picker-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 5px 11px;
   border: 0;
   border-radius: 7px;

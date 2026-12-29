@@ -88,12 +88,13 @@ test('canJumpToUsageSession only allows existing ordinary chat sessions', () => 
   assert.equal(canJumpToUsageSession(makeSummary({ rootSessionId: 's1', sessionExists: true, sessionKind: 'task_run' })), false)
 })
 
-test('usage filter buttons keep labels vertically centered with CJK baseline compensation', () => {
+test('usage filter buttons keep labels vertically centered with the shared control label', () => {
   const source = readFileSync(new URL('../src/components/settings/SettingsUsageTab.vue', import.meta.url), 'utf8')
+  assert.match(source, /<span class="control-label">/)
   const rule = source.match(/\.usage-btn-group button\s*\{([^}]+)\}/)?.[1] ?? ''
   assert.match(rule, /display:\s*inline-flex/)
   assert.match(rule, /align-items:\s*center/)
   assert.match(rule, /justify-content:\s*center/)
   assert.match(rule, /min-height:\s*30px/)
-  assert.match(rule, /padding-block:\s*2px 0/)
+  assert.match(rule, /padding-block:\s*0/)
 })

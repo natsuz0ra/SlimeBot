@@ -35,12 +35,13 @@ test('custom instructions copy describes the global prompt and project instructi
   assert.match(english.agentsDescription, /system prompt for every conversation.*AGENTS\.md.*project instructions/)
 })
 
-test('custom instructions save button centers label optically with CJK baseline compensation', () => {
+test('custom instructions save button centers label optically with the shared control label', () => {
   const source = readFileSync(resolve(import.meta.dirname, '../src/components/settings/SettingsAgentsTab.vue'), 'utf8')
+  assert.match(source, /<span class="control-label">/)
   const rule = source.match(/\.agents-save-btn\s*\{([^}]+)\}/)?.[1] ?? ''
   assert.match(rule, /display:\s*inline-flex/)
   assert.match(rule, /align-items:\s*center/)
   assert.match(rule, /justify-content:\s*center/)
   assert.match(rule, /min-height:\s*30px/)
-  assert.match(rule, /padding:\s*2px 12px 0/)
+  assert.match(rule, /padding:\s*0 12px/)
 })

@@ -72,7 +72,7 @@ function backToProviders() {
       <div class="flex items-center justify-between gap-3 mb-4">
         <p class="llm-description">{{ t('modelProvidersHint') }}</p>
         <button type="button" class="btn-primary action-btn llm-main-action flex items-center gap-1.5 px-3 py-2 rounded-xl cursor-pointer settings-action-text flex-shrink-0" @click="emit('addProvider')">
-          <Plus :size="14" :stroke-width="1.75" aria-hidden="true" />{{ t('addProvider') }}
+          <Plus :size="14" :stroke-width="1.75" aria-hidden="true" /><span class="control-label">{{ t('addProvider') }}</span>
         </button>
       </div>
 
@@ -131,9 +131,9 @@ function backToProviders() {
             <div class="llm-card-actions flex flex-wrap gap-2 px-4 py-3">
               <button type="button" class="llm-secondary-button" :disabled="discovering && discoveryProviderId === selectedProvider.id" @click="emit('discover', selectedProvider.id)">
                 <LoadingSpinner v-if="discovering && discoveryProviderId === selectedProvider.id" size-class="w-3.5 h-3.5" />
-                <RefreshCw v-else :size="15" :stroke-width="1.75" aria-hidden="true" />{{ t('discoverModels') }}
+                <RefreshCw v-else :size="15" :stroke-width="1.75" aria-hidden="true" /><span class="control-label">{{ t('discoverModels') }}</span>
               </button>
-              <button type="button" class="llm-secondary-button" @click="emit('addModel', selectedProvider.id)"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" />{{ t('addModelManually') }}</button>
+              <button type="button" class="llm-secondary-button" @click="emit('addModel', selectedProvider.id)"><Plus :size="15" :stroke-width="1.75" aria-hidden="true" /><span class="control-label">{{ t('addModelManually') }}</span></button>
             </div>
           </template>
 
@@ -142,9 +142,9 @@ function backToProviders() {
             <div class="llm-models-empty-actions">
               <button type="button" class="llm-secondary-button llm-secondary-button--primary" :disabled="discovering && discoveryProviderId === selectedProvider.id" @click="emit('discover', selectedProvider.id)">
                 <LoadingSpinner v-if="discovering && discoveryProviderId === selectedProvider.id" size-class="w-3.5 h-3.5" />
-                <RefreshCw v-else :size="14" :stroke-width="1.8" aria-hidden="true" />{{ t('discoverModels') }}
+                <RefreshCw v-else :size="14" :stroke-width="1.8" aria-hidden="true" /><span class="control-label">{{ t('discoverModels') }}</span>
               </button>
-              <button type="button" class="llm-secondary-button" @click="emit('addModel', selectedProvider.id)"><Plus :size="14" :stroke-width="1.8" aria-hidden="true" />{{ t('addModelManually') }}</button>
+              <button type="button" class="llm-secondary-button" @click="emit('addModel', selectedProvider.id)"><Plus :size="14" :stroke-width="1.8" aria-hidden="true" /><span class="control-label">{{ t('addModelManually') }}</span></button>
             </div>
           </div>
         </div>
@@ -180,7 +180,7 @@ function backToProviders() {
                     <p v-if="visibleDiscovered.length === 0" class="llm-no-models px-3 py-4">{{ t('noDiscoveredModels') }}</p>
                   </div>
                   <p v-if="visibleDiscovered.length > 100" class="llm-description mt-2">{{ t('searchMoreModels') }}</p>
-                  <div class="flex justify-end mt-3"><button type="button" class="btn-primary action-btn llm-main-action px-3 py-2 rounded-lg cursor-pointer settings-action-text" :disabled="selectedModelIds.length === 0 || discoverySaving" @click="emit('addSelected')">{{ t('addSelectedModels', { count: selectedModelIds.length }) }}</button></div>
+                  <div class="flex justify-end mt-3"><button type="button" class="btn-primary action-btn llm-main-action px-3 py-2 rounded-lg cursor-pointer settings-action-text" :disabled="selectedModelIds.length === 0 || discoverySaving" @click="emit('addSelected')"><span class="control-label">{{ t('addSelectedModels', { count: selectedModelIds.length }) }}</span></button></div>
                 </template>
               </div>
             </div>
@@ -232,7 +232,7 @@ function backToProviders() {
 .llm-models-empty-text { margin: 0; color: var(--text-secondary); font-size: 12.5px; }
 .llm-models-empty-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
 .llm-card-actions { border-top: 1px solid var(--card-border); }
-.llm-secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 2px 10px 0; border: 1px solid var(--input-border); border-radius: 8px; color: var(--text-secondary); background: var(--input-bg); font-size: 12px; line-height: 1.25; cursor: pointer; transition: border-color .15s, color .15s, background-color .15s; }
+.llm-secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 0 10px; border: 1px solid var(--input-border); border-radius: 8px; color: var(--text-secondary); background: var(--input-bg); font-size: 12px; line-height: 1.25; cursor: pointer; transition: border-color .15s, color .15s, background-color .15s; }
 .llm-secondary-button:hover { border-color: var(--sb-brand); color: var(--sb-brand); }
 .llm-secondary-button--primary { border-color: var(--primary-alpha-30, var(--sb-brand)); background: var(--primary-alpha-08); color: var(--sb-brand); font-weight: 500; }
 .llm-secondary-button--primary:hover { background: var(--primary-alpha-14, var(--primary-alpha-10)); border-color: var(--sb-brand); color: var(--sb-brand); }

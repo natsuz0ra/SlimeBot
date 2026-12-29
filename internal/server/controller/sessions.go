@@ -21,6 +21,7 @@ import (
 )
 
 type sessionMessagesResponse struct {
+	Session                         *domain.Session                         `json:"session,omitempty"`
 	CompactedUntilSeq               int64                                   `json:"compactedUntilSeq"`
 	Messages                        []domain.Message                        `json:"messages"`
 	ToolCallsByAssistantMessageID   map[string][]sessionsvc.ToolCallHistory `json:"toolCallsByAssistantMessageId"`
@@ -334,9 +335,27 @@ func (h *HTTPController) DeleteSession(c WebContext) {
 	c.Status(http.StatusNoContent)
 }
 
+func (h *HTTPController) GetToolCallOutput(c WebContext) {
+	output, err := h.sessions.GetToolCallOutput(c.Request().Context(), c.Param("id"), c.Param("messageId"), c.Param("toolCallId"))
+	if err != nil {
+		jsonInternalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, map[string]string{"output": output})
+}
+
 // ListMessages returns session messages plus tool-call history keyed by assistant message id.
 func (h *HTTPController) ListMessages(c WebContext) {
-	h.listSessionMessages(c, c.Param("id"), 10)
+	var session *domain.Session
+	if c.Query("includeSession") == "true" {
+		var err error
+		session, err = h.sessions.Get(c.Request().Context(), c.Param("id"))
+		if err != nil {
+			jsonInternalError(c, err)
+			return
+		}
+	}
+	h.listSessionMessages(c, c.Param("id"), 10, session, sessionsvc.HistoryOptions{CompactTools: c.Query("compactTools") == "true"})
 }
 
 func (h *HTTPController) RollbackSessionMessage(c WebContext) {
@@ -382,7 +401,7 @@ func (h *HTTPController) RollbackSessionMessage(c WebContext) {
 	}{MessageID: msg.ID, Content: msg.Content, Seq: msg.Seq})
 }
 
-func (h *HTTPController) listSessionMessages(c WebContext, sessionID string, defaultLimit int) {
+func (h *HTTPController) listSessionMessages(c WebContext, sessionID string, defaultLimit int, session *domain.Session, opts sessionsvc.HistoryOptions) {
 	listStart := time.Now()
 	limit := defaultLimit
 	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
@@ -438,7 +457,7 @@ func (h *HTTPController) listSessionMessages(c WebContext, sessionID string, def
 		return
 	}
 
-	history, err := h.sessions.GetMessageHistory(c.Request().Context(), sessionID, limit, before, beforeSeq, after, afterSeq)
+	history, err := h.sessions.GetMessageHistory(c.Request().Context(), sessionID, limit, before, beforeSeq, after, afterSeq, opts)
 	if err != nil {
 		jsonInternalError(c, err)
 		return
@@ -454,6 +473,7 @@ func (h *HTTPController) listSessionMessages(c WebContext, sessionID string, def
 		}
 	}
 	c.JSON(http.StatusOK, sessionMessagesResponse{
+		Session:                         session,
 		CompactedUntilSeq:               history.CompactedUntilSeq,
 		Messages:                        history.Messages,
 		ToolCallsByAssistantMessageID:   history.ToolCallsByAssistantMessageID,

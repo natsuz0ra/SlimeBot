@@ -194,3 +194,99 @@ func TestSessionContentSearchRoute(t *testing.T) {
 	request("missing/messages/search?q=x", "test-token", http.StatusNotFound)
 	request(session.ID+"/messages/search?q="+strings.Repeat("a", 101), "test-token", http.StatusBadRequest)
 }
+
+func TestCompactSessionMessages(t *testing.T) {
+	ctx := t.Context()
+	db := repositories.NewSQLiteDBTest(t, "compact_session_messages")
+	repo := repositories.New(db)
+	t.Cleanup(func() { _ = repo.Close() })
+	sessions := sessionsvc.NewSessionService(repo)
+	session, err := sessions.Create(ctx, "history")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := sessions.Create(ctx, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := repo.AddMessageWithInput(ctx, domain.AddMessageInput{SessionID: session.ID, Role: "assistant", Content: "answer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := strings.Repeat("é", 2048)
+	for _, id := range []string{"large", "small", "failed", "different", "nested", "duplicate", "second"} {
+		row := domain.ToolCallRecord{ID: id, RequestID: id, SessionID: session.ID, AssistantMessageID: &msg.ID, ToolCallID: id, ToolName: "exec", Command: "run", Status: "completed", ParamsJSON: `{"command":"test"}`, MetadataJSON: `{"key":"value"}`, Output: large}
+		switch id {
+		case "small":
+			row.Output = strings.Repeat("s", 4095)
+		case "failed":
+			row.Status = "error"
+		case "different":
+			row.ToolName = "read_file"
+		case "nested":
+			row.ParentToolCallID = "parent"
+		case "second":
+			row.ToolCallID = "duplicate"
+		}
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := controller.NewHTTPController(sessions, nil, nil, nil, nil, nil, nil, nil, nil)
+	handler := New(h, ws.NewController(nil, nil), nil, RouterConfig{Headless: true, CLIToken: "test"})
+	get := func(path string, status int, dest any) {
+		t.Helper()
+		req := localRequest(http.MethodGet, "/api/sessions/"+path, nil)
+		req.Header.Set("X-CLI-Token", "test")
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != status {
+			t.Fatalf("%s got %d: %.300s", path, res.Code, res.Body.String())
+		}
+		if dest != nil {
+			if err := json.Unmarshal(res.Body.Bytes(), dest); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	path := session.ID + "/messages"
+	for _, tc := range []struct {
+		query                   string
+		includeSession, compact bool
+	}{
+		{"", false, false},
+		{"?includeSession=true", true, false},
+		{"?compactTools=true", false, true},
+		{"?includeSession=true&compactTools=true", true, true},
+	} {
+		var page struct {
+			Session                       *domain.Session
+			ToolCallsByAssistantMessageID map[string][]sessionsvc.ToolCallHistory
+		}
+		get(path+tc.query, 200, &page)
+		if (page.Session != nil) != tc.includeSession || tc.includeSession && page.Session.ID != session.ID {
+			t.Fatalf("unexpected session for %q", tc.query)
+		}
+		calls := page.ToolCallsByAssistantMessageID[msg.ID]
+		if len(calls) != 7 {
+			t.Fatalf("got %d calls", len(calls))
+		}
+		for _, call := range calls {
+			deferred := tc.compact && call.ToolCallID == "large"
+			if call.OutputDeferred != deferred || (call.Output == "") != deferred || call.Params["command"] != "test" || call.Metadata == nil {
+				t.Fatalf("invalid projection for %s compact=%v", call.ToolCallID, tc.compact)
+			}
+		}
+	}
+	detail := "/messages/" + msg.ID + "/tools/"
+	var output struct{ Output string }
+	get(session.ID+detail+"large/output", 200, &output)
+	if output.Output != large {
+		t.Fatal("output changed")
+	}
+	get(session.ID+detail+"duplicate/output", 409, nil)
+	get(session.ID+detail+"missing/output", 404, nil)
+	get(other.ID+detail+"large/output", 404, nil)
+	get(path+"/missing/tools/large/output", 404, nil)
+	get("missing/messages?includeSession=true", 404, nil)
+}

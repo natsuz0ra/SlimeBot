@@ -8,6 +8,7 @@ import (
 	"slimebot/internal/domain"
 	sbruntime "slimebot/internal/runtime"
 	workspace "slimebot/internal/runtime/workspace"
+	sessionsvc "slimebot/internal/services/session"
 	subagent "slimebot/internal/services/subagent"
 	"strconv"
 	"time"
@@ -261,7 +262,7 @@ func (h *HTTPController) GetAgentMessages(c WebContext) {
 		jsonError(c, http.StatusNotFound, "Agent not found")
 		return
 	}
-	h.listSessionMessages(c, d.SessionID, 50)
+	h.listSessionMessages(c, d.SessionID, 50, nil, sessionsvc.HistoryOptions{})
 }
 
 func (h *HTTPController) StopCooperative(c WebContext) {

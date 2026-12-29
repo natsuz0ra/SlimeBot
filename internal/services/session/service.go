@@ -209,6 +209,7 @@ type ToolCallHistory struct {
 	ParentToolCallID string         `json:"parentToolCallId,omitempty"`
 	SubagentRunID    string         `json:"subagentRunId,omitempty"`
 	Output           string         `json:"output,omitempty"`
+	OutputDeferred   bool           `json:"outputDeferred,omitempty"`
 	Error            string         `json:"error,omitempty"`
 	Metadata         any            `json:"metadata,omitempty"`
 	StartedAt        string         `json:"startedAt"`
@@ -336,7 +337,16 @@ func (s *SessionService) RollbackFromUserMessage(ctx context.Context, sessionID,
 	return s.store.RollbackFromUserMessage(ctx, sessionID, messageID)
 }
 
-func (s *SessionService) GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (MessageHistoryPage, error) {
+func (s *SessionService) GetToolCallOutput(ctx context.Context, sessionID, messageID, toolCallID string) (string, error) {
+	if _, err := s.Get(ctx, sessionID); err != nil {
+		return "", err
+	}
+	return s.store.GetToolCallOutput(ctx, sessionID, messageID, toolCallID)
+}
+
+type HistoryOptions struct{ CompactTools bool }
+
+func (s *SessionService) GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64, opts ...HistoryOptions) (MessageHistoryPage, error) {
 	messages, hasMore, err := s.store.ListSessionMessagesPage(ctx, sessionID, limit, before, beforeSeq, after, afterSeq)
 	if err != nil {
 		return MessageHistoryPage{}, err
@@ -352,7 +362,7 @@ func (s *SessionService) GetMessageHistory(ctx context.Context, sessionID string
 		messageIDs = append(messageIDs, message.ID)
 	}
 
-	records, err := s.store.ListSessionToolCallRecordsByAssistantMessageIDs(ctx, sessionID, messageIDs)
+	records, err := s.store.ListHistoryToolCalls(ctx, sessionID, messageIDs, len(opts) > 0 && opts[0].CompactTools)
 	if err != nil {
 		return MessageHistoryPage{}, err
 	}
@@ -490,6 +500,7 @@ func buildToolCallHistory(records []domain.ToolCallRecord, messageIDSet, interru
 			ParentToolCallID: record.ParentToolCallID,
 			SubagentRunID:    record.SubagentRunID,
 			Output:           record.Output,
+			OutputDeferred:   record.OutputDeferred,
 			Error:            errText,
 			Metadata:         parseToolCallMetadata(record.MetadataJSON),
 			StartedAt:        formatHistoryTime(record.StartedAt),

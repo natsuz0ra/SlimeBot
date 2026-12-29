@@ -22,7 +22,8 @@ type SessionStore interface {
 	RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*Message, error)
 	ActiveContextCompactedUntilSeq(ctx context.Context, sessionID string) (int64, error)
 	ListSessionMessagesPage(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) ([]Message, bool, error)
-	ListSessionToolCallRecordsByAssistantMessageIDs(ctx context.Context, sessionID string, messageIDs []string) ([]ToolCallRecord, error)
+	GetToolCallOutput(ctx context.Context, sessionID, messageID, toolCallID string) (string, error)
+	ListHistoryToolCalls(ctx context.Context, sessionID string, messageIDs []string, compact bool) ([]ToolCallRecord, error)
 	ListSessionThinkingRecordsByAssistantMessageIDs(ctx context.Context, sessionID string, messageIDs []string) ([]ThinkingRecord, error)
 }
 

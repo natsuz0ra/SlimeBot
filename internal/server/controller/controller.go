@@ -36,7 +36,8 @@ type sessionService interface {
 	RenameByUser(ctx context.Context, id, name string) error
 	Delete(ctx context.Context, id string) error
 	RollbackFromUserMessage(ctx context.Context, sessionID, messageID string) (*domain.Message, error)
-	GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (sessionsvc.MessageHistoryPage, error)
+	GetToolCallOutput(ctx context.Context, sessionID, messageID, toolCallID string) (string, error)
+	GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64, opts ...sessionsvc.HistoryOptions) (sessionsvc.MessageHistoryPage, error)
 	GetHistoryNav(ctx context.Context, sessionID string) ([]sessionsvc.HistoryNavItem, error)
 	ListSessionAttachments(ctx context.Context, sessionID string) ([]domain.MessageAttachment, error)
 	FindSessionAttachment(ctx context.Context, sessionID, attachmentID string) (*domain.MessageAttachment, error)

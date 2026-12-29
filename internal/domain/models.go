@@ -106,6 +106,7 @@ type ToolCallRecord struct {
 	ParentToolCallID   string     `gorm:"size:128;index" json:"parentToolCallId,omitempty"`
 	SubagentRunID      string     `gorm:"size:128;index" json:"subagentRunId,omitempty"`
 	Output             string     `gorm:"type:text" json:"output,omitempty"`
+	OutputDeferred     bool       `gorm:"->;-:migration" json:"-"`
 	Error              string     `gorm:"type:text" json:"error,omitempty"`
 	MetadataJSON       string     `gorm:"type:text" json:"metadataJson,omitempty"`
 	StartedAt          time.Time  `gorm:"index;not null" json:"startedAt"`

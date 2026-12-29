@@ -69,7 +69,11 @@ func (*storeStub) ActiveContextCompactedUntilSeq(context.Context, string) (int64
 	return 0, nil
 }
 
-func (s *storeStub) ListSessionToolCallRecordsByAssistantMessageIDs(ctx context.Context, sessionID string, messageIDs []string) ([]domain.ToolCallRecord, error) {
+func (*storeStub) GetToolCallOutput(context.Context, string, string, string) (string, error) {
+	return "", apperrors.ErrNotFound
+}
+
+func (s *storeStub) ListHistoryToolCalls(ctx context.Context, sessionID string, messageIDs []string, compact bool) ([]domain.ToolCallRecord, error) {
 	s.seenCtx = ctx
 	return s.toolRecords, nil
 }

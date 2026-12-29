@@ -155,7 +155,11 @@ func (s sessionServiceStub) ListSessionHTMLRenderIDs(context.Context, string) ([
 	return nil, nil
 }
 
-func (s sessionServiceStub) GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64) (sessionsvc.MessageHistoryPage, error) {
+func (sessionServiceStub) GetToolCallOutput(context.Context, string, string, string) (string, error) {
+	return "", nil
+}
+
+func (s sessionServiceStub) GetMessageHistory(ctx context.Context, sessionID string, limit int, before *time.Time, beforeSeq *int64, after *time.Time, afterSeq *int64, opts ...sessionsvc.HistoryOptions) (sessionsvc.MessageHistoryPage, error) {
 	messageIDSet := make(map[string]struct{}, len(s.messages))
 	interruptedAssistantIDs := make(map[string]struct{}, len(s.messages))
 	for _, message := range s.messages {

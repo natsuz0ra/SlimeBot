@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"slimebot/internal/apperrors"
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
 
@@ -121,14 +122,63 @@ func (r *Repository) BindToolCallsToAssistantMessage(ctx context.Context, sessio
 		Error
 }
 
+func (r *Repository) GetToolCallOutput(ctx context.Context, sessionID, messageID, toolCallID string) (string, error) {
+	var records []domain.ToolCallRecord
+	err := r.dbWithContext(ctx).Select("output").
+		Where("session_id = ? AND assistant_message_id = ? AND tool_call_id = ?", sessionID, messageID, toolCallID).
+		Where("EXISTS (SELECT 1 FROM messages WHERE id = ? AND session_id = ? AND role = 'assistant')", messageID, sessionID).
+		Limit(2).Find(&records).Error
+	if err != nil {
+		return "", err
+	}
+	switch len(records) {
+	case 0:
+		return "", apperrors.ErrNotFound
+	case 1:
+		return records[0].Output, nil
+	default:
+		return "", apperrors.ErrConflict
+	}
+}
+
 func (r *Repository) ListSessionToolCallRecordsByAssistantMessageIDs(ctx context.Context, sessionID string, messageIDs []string) ([]domain.ToolCallRecord, error) {
+	return r.ListHistoryToolCalls(ctx, sessionID, messageIDs, false)
+}
+
+// Only defer outputs that the detail route can uniquely address. SQLite's
+// octet_length reads the byte length from the record header without loading text.
+const historyToolColumns = `tool_call_records.*, CASE
+ WHEN tool_name = 'exec' AND command = 'run' AND status = ?
+  AND coalesce(error, '') = '' AND coalesce(parent_tool_call_id, '') = ''
+  AND coalesce(subagent_run_id, '') = '' AND trim(tool_call_id) <> ''
+  AND octet_length(output) >= 4096
+  AND NOT EXISTS (
+   SELECT 1 FROM tool_call_records other
+   WHERE other.session_id = tool_call_records.session_id
+    AND other.assistant_message_id = tool_call_records.assistant_message_id
+    AND other.tool_call_id = tool_call_records.tool_call_id
+    AND other.id <> tool_call_records.id
+  )
+ THEN 1 ELSE 0 END AS output_deferred`
+
+const compactToolProjection = `assistant_message_id, tool_call_id, tool_name, command, params_json,
+ status, requires_approval, parent_tool_call_id, subagent_run_id, error, metadata_json, started_at, finished_at,
+ CASE WHEN output_deferred THEN '' ELSE output END AS output, output_deferred`
+
+func (r *Repository) ListHistoryToolCalls(ctx context.Context, sessionID string, messageIDs []string, compact bool) ([]domain.ToolCallRecord, error) {
 	if len(messageIDs) == 0 {
 		return []domain.ToolCallRecord{}, nil
 	}
 	var records []domain.ToolCallRecord
 	for start := 0; start < len(messageIDs); start += 500 {
 		var batch []domain.ToolCallRecord
-		if err := r.dbWithContext(ctx).Where("session_id = ?", sessionID).Where("assistant_message_id IN ?", messageIDs[start:min(start+500, len(messageIDs))]).Order("started_at asc").Order("created_at asc").Find(&batch).Error; err != nil {
+		db := r.dbWithContext(ctx)
+		query := db.Model(&domain.ToolCallRecord{}).Where("session_id = ?", sessionID).Where("assistant_message_id IN ?", messageIDs[start:min(start+500, len(messageIDs))])
+		if compact {
+			rows := query.Select(historyToolColumns, constants.ToolCallStatusCompleted)
+			query = db.Table("(?) AS calls", rows).Select(compactToolProjection)
+		}
+		if err := query.Order("started_at asc").Order("created_at asc").Find(&batch).Error; err != nil {
 			return nil, err
 		}
 		records = append(records, batch...)

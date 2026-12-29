@@ -7,6 +7,8 @@ import ToolApprovalWarning from '@/components/chat/ToolApprovalWarning.vue'
 import FileToolDisplay from '@/components/chat/FileToolDisplay.vue'
 import ThinkingBlock from '@/components/chat/ThinkingBlock.vue'
 import ChatCollapse from '@/components/chat/ChatCollapse.vue'
+import ToolOutputStatus from '@/components/chat/ToolOutputStatus.vue'
+import { useToolOutput } from '@/composables/chat/useToolOutput'
 import type { ToolCallItem } from '@/api/chat'
 import { buildSubagentTimeline } from '@/utils/subagentTimeline'
 import { buildLightweightToolDisplay, buildLightweightToolRows, buildToolResultDisplay, filterToolParamsForDetail, formatDisplayText, formatToolParams, parseAskQuestionsQuestions, parseAskQuestionsReadableAnswers, webSearchBadgeKey } from '@/utils/toolDisplay'
@@ -77,8 +79,9 @@ const showResult = computed(() =>
   !isSecret.value && (props.item.status === 'completed' || props.item.status === 'error'),
 )
 
+const { output, outputStatus, loadOutput } = useToolOutput(() => props.item, expanded)
 const resultDisplay = computed(() =>
-  buildToolResultDisplay(props.item.toolName, props.item.command, props.item.output),
+  buildToolResultDisplay(props.item.toolName, props.item.command, output.value),
 )
 const searchBadge = computed(() => {
   const search = resultDisplay.value.webSearch
@@ -334,8 +337,9 @@ function toggleSubagentTimeline() {
           </template>
           <template v-else>
             <p class="inline-section-title">{{ isRunSubagent ? t('subagentResultLabel') : t('toolCallResult') }}</p>
-            <div v-if="item.output" class="inline-output sb-scrollbar">
-              <template v-if="resultDisplay.mode === 'exec' && resultDisplay.exec">
+            <div v-if="item.output || item.outputSource" class="inline-output sb-scrollbar">
+              <ToolOutputStatus v-if="outputStatus && outputStatus !== 'ready'" :failed="outputStatus === 'failed'" @retry="loadOutput" />
+              <template v-else-if="resultDisplay.mode === 'exec' && resultDisplay.exec">
                 <div class="inline-kv-grid">
                   <div :class="['inline-kv-pill', resultDisplay.exec.exit_code === 0 ? 'inline-kv-pill--ok' : 'inline-kv-pill--err']">
                     exit_code: {{ resultDisplay.exec.exit_code }}

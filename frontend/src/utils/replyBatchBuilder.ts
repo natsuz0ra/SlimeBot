@@ -148,6 +148,7 @@ export function buildReplyBatchesFromHistory(sessionId: string, history: Session
       requiresApproval: !!item.requiresApproval,
       status: item.status,
       output: item.output,
+      ...(item.outputDeferred ? { outputSource: { sessionId: message.sessionId || sessionId, messageId: message.persistedId || message.id } } : {}),
       error: item.error,
       metadata: item.metadata,
       startedAt: parseTimestamp(item.startedAt),

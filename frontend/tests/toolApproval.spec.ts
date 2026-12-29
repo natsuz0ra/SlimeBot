@@ -1,5 +1,7 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, reactive, ref } from 'vue'
+import { apiClient } from '../src/api/client'
+import { buildReplyBatchesFromHistory } from '../src/utils/replyBatchBuilder'
 import type { ToolCallItem } from '../src/api/chat'
 import ToolCallCard from '../src/components/chat/ToolCallCard.vue'
 import ToolCallInline from '../src/components/chat/ToolCallInline.vue'
@@ -286,4 +288,49 @@ it('triggers manual approval notification for pending ask_questions without incl
   expect(isBatchApprovableTool(qaTool)).toBe(false)
   expect(isNewManualApproval(undefined, qaTool)).toBe(true)
   expect(isNewManualApproval(qaTool, qaTool)).toBe(false)
+})
+
+it('loads deferred history output only on expansion and shares retries across inline and inspector views', async () => {
+  const [batch] = buildReplyBatchesFromHistory('session/one', {
+    messages: [{ id: 'msg?', sessionId: 'session/one', role: 'assistant', content: '', createdAt: '' }],
+    thinkingByAssistantMessageId: {}, hasMore: false,
+    toolCallsByAssistantMessageId: {
+      'msg?': [{ toolCallId: 'call#', toolName: 'exec', command: 'run', params: { command: 'pwd' },
+        status: 'completed', requiresApproval: false, outputDeferred: true }],
+    },
+  })
+  const item = batch!.toolCalls[0]!
+  const pending = Promise.withResolvers<never>()
+  const get = vi.spyOn(apiClient, 'get').mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
+    data: { output: JSON.stringify({ stdout: 'loaded text', stderr: '', exit_code: 0,
+      duration_ms: 5, working_directory: '/', shell: 'sh', truncated: false, timed_out: false }) },
+  })
+  const root = document.createElement('div')
+  const app = createApp({ render: () => [h(ToolCallCard, { item }), h(ToolCallInline, { item })] })
+  app.use(i18n).directive('tooltip', {}).mount(root)
+  try {
+    const details = root.querySelector('details')!
+    const row = root.querySelector<HTMLButtonElement>('.inline-tool-row')!
+    expect(get).not.toHaveBeenCalled()
+    details.open = true
+    await expect.poll(() => get.mock.calls.length).toBe(1)
+    expect(get).toHaveBeenCalledWith('/api/sessions/session%2Fone/messages/msg%3F/tools/call%23/output')
+    row.click()
+    await expect.poll(() => root.querySelector('.inline-output')?.textContent).toContain(i18n.global.t('loading'))
+    expect(get).toHaveBeenCalledTimes(1)
+    pending.reject(new Error('offline'))
+    await expect.poll(() => root.querySelectorAll('[role="alert"]').length).toBe(2)
+    details.querySelector('button')!.click()
+    await expect.poll(() => root.querySelector('.inline-exec-pre')?.textContent).toBe('loaded text')
+    expect(details.querySelector('.tool-exec-pre')?.textContent).toBe('loaded text')
+    row.click()
+    await nextTick()
+    row.click()
+    await nextTick()
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(item.output).toBeUndefined()
+  } finally {
+    app.unmount()
+    get.mockRestore()
+  }
 })

@@ -9,6 +9,8 @@ import ToolCallHeader from '@/components/chat/ToolCallHeader.vue'
 import ToolApprovalWarning from '@/components/chat/ToolApprovalWarning.vue'
 import FileToolDisplay from '@/components/chat/FileToolDisplay.vue'
 import LightweightToolGroup from '@/components/chat/LightweightToolGroup.vue'
+import ToolOutputStatus from '@/components/chat/ToolOutputStatus.vue'
+import { useToolOutput } from '@/composables/chat/useToolOutput'
 import type { ToolCallItem } from '@/api/chat'
 import { useToolCallDisplay } from '@/composables/chat/useToolCallDisplay'
 import { buildSubagentTimeline } from '@/utils/subagentTimeline'
@@ -74,7 +76,8 @@ const showSubagentTask = computed(() => subagentTaskSummary.value !== '')
 
 const showActions = computed(() => props.item.status === 'pending' && !isAskQuestions.value && !isSecret.value)
 const showResult = computed(() => props.item.status === 'completed' || props.item.status === 'error')
-const resultDisplay = computed(() => buildToolResultDisplay(props.item.toolName, props.item.command, props.item.output))
+const { output, outputStatus, loadOutput } = useToolOutput(() => props.item, isOutputExpanded)
+const resultDisplay = computed(() => buildToolResultDisplay(props.item.toolName, props.item.command, output.value))
 const errorDisplay = computed(() => (props.item.error ? formatDisplayText(props.item.error) : ''))
 const isRunSubagent = computed(() => props.item.toolName === 'run_subagent')
 const isFileToolCall = computed(() => isFileTool(props.item))
@@ -174,7 +177,7 @@ function toggleSubagentTimeline() {
     </section>
 
     <section v-if="!isRunSubagent && !isAskQuestions && !isFileToolCall && !isSecret && showResult" class="tool-section mt-2">
-      <details v-if="item.output" class="tool-output-details text-sm" @toggle="onOutputToggle">
+      <details v-if="item.output || item.outputSource" class="tool-output-details text-sm" @toggle="onOutputToggle">
         <summary
           class="tool-result-summary"
           :aria-expanded="isOutputExpanded ? 'true' : 'false'"
@@ -198,7 +201,8 @@ function toggleSubagentTimeline() {
           </svg>
         </summary>
         <div :id="outputPanelId" class="tool-output sb-scrollbar">
-          <template v-if="lightweightDisplay">
+          <ToolOutputStatus v-if="outputStatus && outputStatus !== 'ready'" :failed="outputStatus === 'failed'" @retry="loadOutput" />
+          <template v-else-if="lightweightDisplay">
             <div class="tool-kv-grid">
               <div class="tool-kv-pill">{{ lightweightDisplay.label }}: {{ lightweightDisplay.target }}</div>
             </div>

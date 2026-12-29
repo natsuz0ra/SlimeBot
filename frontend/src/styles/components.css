@@ -1,3 +1,13 @@
+/* Center only the label's cap-to-baseline box. Restore the original line
+   height as symmetric space so the hit area and adjacent icons stay put. */
+@supports (text-box: trim-both cap alphabetic) {
+  .control-label {
+    display: inline-block;
+    text-box: trim-both cap alphabetic;
+    margin-block: max(0px, (1lh - 1cap) / 2);
+  }
+}
+
 .btn-primary {
   background: var(--color-primary);
   color: #fff;

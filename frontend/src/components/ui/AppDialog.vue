@@ -197,20 +197,20 @@ onUnmounted(() => {
               <button
                 v-if="showCancel"
                 type="button"
-                class="px-4 py-2 text-sm rounded-xl transition-all duration-150 cursor-pointer dialog-cancel-btn"
+                class="inline-flex items-center justify-center px-4 py-2 text-sm rounded-xl transition-all duration-150 cursor-pointer dialog-cancel-btn"
                 @click="close"
               >
-                {{ resolvedCancelText }}
+                <span class="control-label">{{ resolvedCancelText }}</span>
               </button>
               <button
                 type="button"
-                class="px-4 py-2 text-sm rounded-xl text-white transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                class="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm rounded-xl text-white transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 :class="confirmDanger ? 'dialog-confirm-danger' : 'dialog-confirm-primary'"
                 :disabled="confirmLoading"
                 @click="onConfirm"
               >
                 <LoadingSpinner v-if="confirmLoading" size-class="w-3.5 h-3.5" tone="current" />
-                {{ resolvedConfirmText }}
+                <span class="control-label">{{ resolvedConfirmText }}</span>
               </button>
             </slot>
           </div>

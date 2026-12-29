@@ -113,10 +113,15 @@ const rollingBackMessage = ref(false)
 const rollbackComposerSessionId = ref('')
 const composerFooterRef = ref<HTMLElement | null>(null)
 const composerFooterHeight = ref(0)
+const effectiveComposerFooterHeight = computed(() =>
+  sessions.isMessagePlatformSession ? 0 : composerFooterHeight.value,
+)
 watch(composerFooterRef, (footer, _, onCleanup) => {
-  composerFooterHeight.value = footer?.offsetHeight ?? 0
+  if (footer?.offsetHeight) composerFooterHeight.value = footer.offsetHeight
   if (!footer) return
-  const observer = new ResizeObserver(() => { composerFooterHeight.value = footer.offsetHeight })
+  const observer = new ResizeObserver(() => {
+    if (footer.offsetHeight) composerFooterHeight.value = footer.offsetHeight
+  })
   observer.observe(footer)
   onCleanup(() => observer.disconnect())
 }, { flush: 'post' })
@@ -1227,7 +1232,7 @@ onUnmounted(() => {
         <div
           v-show="!terminalMaximized"
           class="chat-content-shell relative"
-          :style="{ '--chat-composer-height': `${composerFooterHeight}px` }"
+          :style="{ '--chat-composer-height': `${effectiveComposerFooterHeight}px` }"
           :class="[
             playChatContentSwitch ? 'chat-content-shell--switching' : '',
             chatContentSwitchDirection === 'backward'
@@ -1346,7 +1351,6 @@ onUnmounted(() => {
               :has-newer-history="store.hasNewerHistory"
               :loading-newer-messages="store.loadingNewerMessages"
               :show-scroll-to-bottom="scroll.showScrollToBottom"
-              :loading-older-history="store.loadingOlderHistory"
               :set-messages-ref="scroll.setMessagesRef"
               @scroll-to-bottom="scroll.scrollToBottomByButton"
               @load-newer="store.currentSessionId && store.loadNewMessagesForSession(store.currentSessionId)"

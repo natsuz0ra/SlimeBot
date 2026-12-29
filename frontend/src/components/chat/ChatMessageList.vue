@@ -13,7 +13,6 @@ import { useToast } from '@/composables/useToast'
 import { useChatStore } from '@/stores/chat'
 import { openImageLightbox } from '@/composables/useImageLightbox'
 import { copyTextToClipboard } from '@/utils/clipboard'
-import { OLDER_HISTORY_SPINNER_GRACE_MS, shouldShowOlderHistorySpinner } from '@/utils/historyPagination'
 import { getAssistantSelection, getMessageSelection, getMessageSelectionTarget, isTextEditingTarget, selectElementContents } from '@/utils/messageSelection'
 import { clearSessionSearchHighlights, highlightSessionSearch, type SessionSearchTarget } from '@/utils/sessionSearchHighlight'
 import { detectMacPlatform, resolveShortcutPlatform } from '@/utils/platform'
@@ -28,7 +27,6 @@ const props = defineProps<{
   hasNewerHistory?: boolean
   loadingNewerMessages?: boolean
   showScrollToBottom: boolean
-  loadingOlderHistory: boolean
   setMessagesRef: (el: unknown) => void
 }>()
 
@@ -253,26 +251,6 @@ function openMessageContextMenu(event: MouseEvent) {
 
 watch(() => store.currentSessionId, () => { contextMenu.value = null }, { flush: 'sync' })
 
-const olderHistoryScrollTop = ref(Infinity)
-const olderHistoryGraceElapsed = ref(false)
-const showOlderHistorySpinner = computed(() => shouldShowOlderHistorySpinner(
-  props.loadingOlderHistory, olderHistoryScrollTop.value, olderHistoryGraceElapsed.value,
-))
-
-watch([() => props.loadingOlderHistory, scroller], ([loading, el], _, onCleanup) => {
-  if (!loading || !el) return
-  const updateScrollTop = () => { olderHistoryScrollTop.value = el.scrollTop }
-  updateScrollTop()
-  el.addEventListener('scroll', updateScrollTop, { passive: true })
-  const timer = window.setTimeout(() => { olderHistoryGraceElapsed.value = true }, OLDER_HISTORY_SPINNER_GRACE_MS)
-  onCleanup(() => {
-    window.clearTimeout(timer)
-    el.removeEventListener('scroll', updateScrollTop)
-    olderHistoryGraceElapsed.value = false
-    olderHistoryScrollTop.value = Infinity
-  })
-}, { flush: 'post' })
-
 const loadedUserMessages = computed(() => props.messages.filter(message => message.role === 'user'))
 const messagesById = computed(() => new Map(props.messages.map(message => [message.id, message])))
 const steeringOwners = computed(() => {
@@ -346,7 +324,7 @@ const history = computed<Array<HistoryNavItem | MessageItem>>(() => {
 })
 const activeId = ref<string | null>(null)
 const highlightedMessageId = ref<string | null>(null)
-const prependedMessageIds = new Set<string>()
+const staticMessageIds = new Set<string>()
 let anchors: HTMLElement[] = []
 let highlightTimeout: number | undefined
 let replyJump: symbol | undefined
@@ -367,17 +345,34 @@ onBeforeUnmount(resetMessageJump)
 
 watch(() => props.messages, (next, prev) => {
   if (!prev || prev.length === 0 || next.length === 0 || next[0]?.sessionId !== prev[0]?.sessionId) {
-    prependedMessageIds.clear()
+    staticMessageIds.clear()
+    // Suppress entrance motion for persisted history loaded on open or session switch.
+    const isLoadedHistory = next.length > 1 || (next.length === 1 && typeof next[0]?.seq === 'number')
+    if (isLoadedHistory) {
+      for (const item of next) staticMessageIds.add(item.id)
+    }
     return
   }
   const prevFirstId = prev[0]?.id
-  if (!prevFirstId || next[0]?.id === prevFirstId) return
-  const prevFirstIndex = next.findIndex(item => item.id === prevFirstId)
-  if (prevFirstIndex <= 0) return
-  for (let i = 0; i < prevFirstIndex; i += 1) {
-    prependedMessageIds.add(next[i]!.id)
+  if (prevFirstId && next[0]?.id !== prevFirstId) {
+    const prevFirstIndex = next.findIndex(item => item.id === prevFirstId)
+    if (prevFirstIndex > 0) {
+      for (let i = 0; i < prevFirstIndex; i += 1) {
+        staticMessageIds.add(next[i]!.id)
+      }
+    }
   }
-}, { flush: 'sync' })
+  const prevLastId = prev[prev.length - 1]?.id
+  if (prevLastId && next[next.length - 1]?.id !== prevLastId) {
+    const prevLastIndex = next.findIndex(item => item.id === prevLastId)
+    const addedCount = prevLastIndex >= 0 ? next.length - 1 - prevLastIndex : 0
+    if (addedCount > 1) {
+      for (let i = prevLastIndex + 1; i < next.length; i += 1) {
+        if (typeof next[i]?.seq === 'number') staticMessageIds.add(next[i]!.id)
+      }
+    }
+  }
+}, { flush: 'sync', immediate: true })
 
 function setScroller(el: unknown) {
   scroller.value = el instanceof HTMLElement ? el : null
@@ -512,7 +507,11 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
     :style="{ '--chat-timeline-gutter': `${timelineGutter}px` }"
     @contextmenu="openMessageContextMenu"
   >
-    <div ref="content" class="chat-messages-body chat-lane-width flex min-w-0 flex-col gap-5 mx-auto">
+    <div
+      ref="content"
+      class="chat-messages-body chat-lane-width flex min-w-0 flex-col gap-5 mx-auto"
+      :class="{ 'chat-messages-body--anchor-bottom': store.hasMoreHistory && !hasNewerHistory }"
+    >
       <div
         v-for="{ item, activities } in messageRows"
         :key="item?.id ?? 'compaction-before-messages'"
@@ -527,7 +526,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
           :item="item"
           :pending-steering="isPendingSteering(item)"
           :search-active="isSearchTarget(item)"
-          :animate="!prependedMessageIds.has(item.id)"
+          :animate="!staticMessageIds.has(item.id)"
           :focused="item.id === focusedMessageId || item.id === highlightedMessageId"
         >
           <template #steering="{ messageId }">
@@ -535,7 +534,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
               <ChatMessageItem
                 :item="messagesById.get(messageId)!"
                 :search-active="searchTarget?.messageId === messageId"
-                :animate="!prependedMessageIds.has(messageId)"
+                :animate="!staticMessageIds.has(messageId)"
                 :focused="messageId === focusedMessageId || messageId === highlightedMessageId"
               />
             </div>
@@ -566,18 +565,6 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
     :session-id="store.currentSessionId" @quote="quoteMessage" />
   <AppContextMenu v-if="contextMenu" :position="contextMenu" :items="contextMenu.items"
     :label="t('messageActions')" @close="contextMenu = null" />
-
-  <div
-    v-if="showOlderHistorySpinner"
-    class="older-history-spinner pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center justify-center rounded-full px-2.5 py-1.5"
-    role="status"
-    aria-live="polite"
-  >
-    <svg class="loading-spinner-accent animate-spin-icon w-4 h-4" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-    </svg>
-  </div>
 
   <Transition name="history-nav-fade">
     <ChatHistoryNav
@@ -612,6 +599,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 
 <style scoped>
 .chat-messages-body { padding-block-end: var(--chat-composer-height, 0px); }
+.chat-messages-body--anchor-bottom { min-height: 100%; justify-content: flex-end; }
 .messages-section.is-following-bottom { overflow-anchor: none; }
 .message-compaction-activity { margin-top: 16px; }
 .skill-activity {
@@ -715,10 +703,5 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
 @media (prefers-reduced-motion: reduce) {
   .history-nav-fade-enter-active,
   .history-nav-fade-leave-active { transition: none; }
-}
-.older-history-spinner {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--floating-elevation-shadow);
 }
 </style>

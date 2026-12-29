@@ -5,7 +5,6 @@ import {
   getHistoryPrefetchThreshold,
   getOlderHistoryPageSize,
   shouldPrefetchOlderHistory,
-  shouldShowOlderHistorySpinner,
 } from '../src/utils/historyPagination'
 
 test('history prefetch starts at least 800px or one and a half viewports from the top', () => {
@@ -38,11 +37,4 @@ test('older history request sizes default to 30 and stay within the API limits',
   assert.equal(clampOlderHistoryPageSize(0), 1)
   assert.equal(clampOlderHistoryPageSize(42.5), 42)
   assert.equal(clampOlderHistoryPageSize(100), 50)
-})
-
-test('the spinner appears during a load only at the top or after the grace period', () => {
-  assert.equal(shouldShowOlderHistorySpinner(false, 0, true), false)
-  assert.equal(shouldShowOlderHistorySpinner(true, 160, false), true)
-  assert.equal(shouldShowOlderHistorySpinner(true, 161, false), false)
-  assert.equal(shouldShowOlderHistorySpinner(true, 800, true), true)
 })

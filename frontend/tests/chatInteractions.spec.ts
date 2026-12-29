@@ -654,7 +654,7 @@ it('hides the edit action on covered messages and reuses the typing row when str
       }),
     } as unknown as ChatMessageContext)
     return () => h(ChatMessageList, {
-      messages: messages.value, showScrollToBottom: false, loadingOlderHistory: false, setMessagesRef: () => {},
+      messages: messages.value, showScrollToBottom: false, setMessagesRef: () => {},
     })
   } })
 
@@ -1044,7 +1044,7 @@ it('offers read-only chat copy, scoped Select All and quoting only in editable c
         getReplyElapsedMs: () => undefined,
       } as unknown as ChatMessageContext)
       return () => h(ChatMessageList, {
-        messages, showScrollToBottom: false, loadingOlderHistory: false, setMessagesRef: () => {},
+        messages, showScrollToBottom: false, setMessagesRef: () => {},
       })
     },
   })
@@ -1116,7 +1116,7 @@ function mountSteeringSession() {
         getReplyTimeline: (id: string) => state.value.replyBatches.find(batch => batch.assistantMessageId === id)?.timeline ?? [],
       } as unknown as ChatMessageContext)
       return () => h(ChatMessageList, {
-        messages: state.value.messages, showScrollToBottom: false, loadingOlderHistory: false, setMessagesRef: () => {},
+        messages: state.value.messages, showScrollToBottom: false, setMessagesRef: () => {},
       })
     },
   })

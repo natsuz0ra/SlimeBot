@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { computed, createApp, h, nextTick, reactive, ref } from 'vue'
+import { computed, createApp, h, nextTick, reactive, ref, withDirectives } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { sessionAPI, type MessageItem, type ToolCallItem } from '../src/api/chat'
 import { apiClient } from '../src/api/client'
 import AssistantMessageBody from '../src/components/chat/AssistantMessageBody.vue'
 import MessageImagePreviews from '../src/components/chat/MessageImagePreviews.vue'
-import { getAssistantMessageImages } from '../src/utils/markdown'
+import { getAssistantMessageImages, renderMarkdown } from '../src/utils/markdown'
+import { vMarkdownHighlight } from '../src/utils/markdownHighlight'
 import { getUserMessageImages } from '../src/utils/messageFileReferences'
 import WebCitationsBar from '../src/components/chat/WebCitationsBar.vue'
 import SettingsWebSearchDialog from '../src/components/settings/SettingsWebSearchDialog.vue'
@@ -153,6 +154,44 @@ function mount(setup: Parameters<typeof createApp>[0], install?: (app: ReturnTyp
   })
   return container
 }
+
+it('keeps escaped code and controls while cancelling stale history highlights', async () => {
+  const workers: FakeWorker[] = []
+  class FakeWorker {
+    constructor() { workers.push(this) }
+    postMessage = vi.fn()
+    terminate = vi.fn()
+    onmessage!: (event: { data: string }) => void
+    onerror!: () => void
+  }
+  vi.stubGlobal('Worker', FakeWorker)
+  try {
+    const source = ref('~~~bash\necho "<img>"\n~~~\n~~~js\nstale\n~~~')
+    const root = mount({ render() {
+      const innerHTML = renderMarkdown(source.value, { deferHighlight: true, codeCopyButton: true, terminalLabel: 'Run' })
+      return withDirectives(h('div', { innerHTML }), [[vMarkdownHighlight, true]])
+    } })
+    await nextTick()
+    expect(root.querySelector('img, .hljs-built_in')).toBeNull()
+    expect(root.querySelector('.markdown-code-terminal-btn')).toBeTruthy()
+    expect(workers[0].postMessage).toHaveBeenCalledWith({ language: 'bash', code: 'echo "<img>"\n' })
+    source.value = '~~~js\nconst x = 1\n~~~\n~~~\nplain\n~~~'
+    await nextTick()
+    expect(workers[0].terminate).toHaveBeenCalledOnce()
+    workers[0].onmessage({ data: 'stale' })
+    expect(workers[1].postMessage).toHaveBeenCalledExactlyOnceWith({ language: 'js', code: 'const x = 1\n' })
+    const copy = root.querySelector('.markdown-code-copy-btn')
+    workers[1].onmessage({ data: '<span class="hljs-keyword" onclick="bad()">const</span> x = 1\n' })
+    expect(root.querySelector('.hljs-keyword')?.textContent).toBe('const')
+    expect(root.querySelector('[onclick]')).toBeNull()
+    expect(root.querySelector('code')?.textContent).toBe('const x = 1\n')
+    expect(root.querySelector('.markdown-code-copy-btn')).toBe(copy)
+    workers[1].onerror()
+    expect(root.querySelectorAll('code')[1].textContent).toBe('plain\n')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
 
 function select(startNode: Node, start: number, endNode: Node, end: number) {
   const range = document.createRange()

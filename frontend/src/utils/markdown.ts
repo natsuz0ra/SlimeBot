@@ -214,6 +214,7 @@ interface MarkdownRenderEnv {
   terminalLabel?: string
   sessionId?: string
   streaming?: boolean
+  deferHighlight?: boolean
   fileReferences?: 'clickable' | 'static' | 'plan'
 }
 
@@ -332,7 +333,9 @@ md.renderer.rules.fence = (tokens, idx, _options, env: MathRenderEnv) => {
   const info = token?.info ? md.utils.unescapeAll(token.info).trim() : ''
   const language = info ? (info.split(/\s+/g)[0] ?? '') : ''
   const languageClass = language ? ` class="language-${escapeHtml(language)}"` : ''
-  const highlighted = highlightCode(code, language, Boolean(env?.streaming))
+  const highlighted = env.deferHighlight && !env.streaming
+    ? `<span class="hljs" data-highlight-lang="${escapeHtml(language)}">${escapeHtml(code)}</span>`
+    : highlightCode(code, language, Boolean(env?.streaming))
   const codeMarkup = `<pre><code${languageClass}>${highlighted}</code></pre>`
 
   if (!env.codeCopyButton) return codeMarkup
@@ -531,6 +534,7 @@ function sanitizeHtml(raw: string): string {
       'title',
       'aria-label',
       'data-code-lang',
+      'data-highlight-lang',
       'loading',
       'decoding',
       'referrerpolicy',
@@ -550,7 +554,7 @@ function sanitizeHtml(raw: string): string {
 
 export function renderMarkdown(content: string, options: MarkdownRenderEnv = {}): string {
   const source = content || ''
-  const cacheKey = `${options.codeCopyButton ? '1' : '0'}|${options.streaming ? '1' : '0'}|${options.terminalLabel ?? ''}|${options.sessionId ?? ''}|${options.fileReferences ?? ''}|${options.codeCopyLabel ?? ''}\0${source}`
+  const cacheKey = `${options.deferHighlight ? '1' : '0'}|${options.codeCopyButton ? '1' : '0'}|${options.streaming ? '1' : '0'}|${options.terminalLabel ?? ''}|${options.sessionId ?? ''}|${options.fileReferences ?? ''}|${options.codeCopyLabel ?? ''}\0${source}`
   const cached = lruGet(renderCache, cacheKey)
   if (cached !== undefined) return cached
   const prepared = options.fileReferences ? source : preprocessMarkdownPaths(source)

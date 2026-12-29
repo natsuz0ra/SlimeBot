@@ -13,6 +13,7 @@ import MessageImagePreviews from '@/components/chat/MessageImagePreviews.vue'
 import ContextCompactionNotice from '@/components/chat/ContextCompactionNotice.vue'
 import WebCitationsBar from '@/components/chat/WebCitationsBar.vue'
 import { getAssistantMessageImages, renderMarkdown } from '@/utils/markdown'
+import { vMarkdownHighlight } from '@/utils/markdownHighlight'
 import { formatMessageTime } from '@/utils/messageTime'
 import type { MessageItem, ToolCallItem } from '@/api/chat'
 import type { ReplyTimelineEntry } from '@/types/chat'
@@ -199,6 +200,7 @@ function isLastFold(part: Extract<TimelinePart, { kind: 'fold' }>) {
 
 const markdownOptions = computed(() => ({
   codeCopyButton: true,
+  deferHighlight: !isStreaming.value,
   terminalLabel: sendToTerminal ? t('terminalStage') : undefined,
   sessionId: props.item.sessionId,
   streaming: isStreaming.value,
@@ -441,6 +443,7 @@ onUnmounted(() => {
             v-else-if="row.entry.kind === 'text'"
             class="bubble-markdown sb-text-primary"
             :class="{ 'assistant-process-text sb-scrollbar': row.activity }"
+            v-markdown-highlight="!isStreaming"
             v-html="renderReplyMarkdown(row.entry.content)"
             @click="handleMarkdownClick"
             @load.capture="handleMarkdownLoad"

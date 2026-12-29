@@ -88,7 +88,40 @@ const updateTooltip = computed(() => {
   return version ? t('updateQuickActionVersion', { version }) : t('updateQuickAction')
 })
 
-const collapsed = ref<string[]>([])
+const SIDEBAR_COLLAPSED_GROUPS_KEY = 'slimebot:sidebar-collapsed-groups'
+
+function readStoredCollapsedGroups(): string[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_COLLAPSED_GROUPS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? [...new Set(parsed.filter((item): item is string => typeof item === 'string'))] : []
+  } catch {
+    return []
+  }
+}
+
+function writeStoredCollapsedGroups(groups: string[]) {
+  if (typeof window === 'undefined') return
+  const normalized = [...new Set(groups)]
+  void window.slimebotDesktop?.setCollapsedSidebarGroups?.(normalized).catch(() => {})
+  try {
+    if (normalized.length) window.localStorage.setItem(SIDEBAR_COLLAPSED_GROUPS_KEY, JSON.stringify(normalized))
+    else window.localStorage.removeItem(SIDEBAR_COLLAPSED_GROUPS_KEY)
+  } catch {
+    // Ignore storage quota or private mode errors.
+  }
+}
+
+const collapsed = ref<string[]>(readStoredCollapsedGroups())
+let collapsedInteracted = false
+if (typeof window !== 'undefined') {
+  void window.slimebotDesktop?.getCollapsedSidebarGroups?.().then(saved => {
+    if (collapsedInteracted || !Array.isArray(saved)) return
+    collapsed.value = [...new Set(saved.filter((item): item is string => typeof item === 'string'))]
+  }).catch(() => {})
+}
 const platformCollapsed = ref(true)
 const expandedPlatforms = ref<string[]>([])
 const expandedPlatformSessions = ref(new Set<string>())
@@ -152,6 +185,7 @@ function showFewerSessions(path: string) {
 }
 
 function toggleGroup(path: string) {
+  collapsedInteracted = true
   const target = collapsed
   if (isGroupExpanded(path)) {
     target.value = [...target.value, path]
@@ -159,6 +193,7 @@ function toggleGroup(path: string) {
   } else {
     target.value = target.value.filter((item) => item !== path)
   }
+  writeStoredCollapsedGroups(target.value)
 }
 
 function isPlatformExpanded(platform: string) {
@@ -256,10 +291,10 @@ function togglePlatformSessions(platform: string) {
         </div>
       </section>
       <section v-for="(group, index) in sidebarGroups.directoryGroups" :style="{ '--reveal-index': index + 2 }" :key="group.path || 'unclassified'" class="motion-cascade mb-1">
-        <div class="flex items-center gap-1 px-0.5 min-w-0">
+        <div class="workspace-group-row mx-0.5 flex h-9 items-center gap-1 rounded-lg px-1 min-w-0">
           <button
             type="button"
-            class="workspace-group flex h-9 flex-1 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm font-semibold cursor-pointer"
+            class="workspace-group-trigger flex h-full flex-1 min-w-0 items-center gap-1.5 rounded-md px-0.5 text-left text-sm font-semibold cursor-pointer"
             v-tooltip="{ text: group.path || group.name, truncate: !group.path }"
             :aria-expanded="isGroupExpanded(group.path)"
             @click="toggleGroup(group.path)"
@@ -458,10 +493,14 @@ function togglePlatformSessions(platform: string) {
 .sidebar-task-link.active { background: var(--primary-alpha-10); color: var(--sb-brand); font-weight: 600; }
 .sidebar-task-link:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
 
+.workspace-group-row { color: var(--text-primary); transition: background 150ms ease, color 150ms ease; }
+.workspace-group-row:hover, .workspace-group-row:focus-within { background: var(--bg-hover); }
+.workspace-group-trigger { color: var(--text-primary); }
+.workspace-group-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .workspace-group { color: var(--text-primary); transition: background 150ms ease, color 150ms ease; }
 .workspace-group:hover, .workspace-group:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
 .workspace-group-add { color: var(--text-muted); }
-.workspace-group-add:hover, .workspace-group-add:focus-visible { color: var(--sb-brand); background: var(--bg-hover); }
+.workspace-group-add:hover, .workspace-group-add:focus-visible { color: var(--sb-brand); background: var(--primary-alpha-10); }
 .workspace-group-add:focus-visible, .platform-dock-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .platform-dock { border-top: 1px solid var(--sidebar-border); }
 .platform-dock-panel { border-top: 1px solid var(--border-subtle); }

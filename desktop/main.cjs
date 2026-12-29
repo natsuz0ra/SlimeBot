@@ -89,6 +89,18 @@ function registerPanelWidths() {
     else panelWidths[key] = width
     writePreferences({ panelWidths })
   })
+  ipcMain.handle('desktop:get-collapsed-sidebar-groups', event => {
+    verifyRendererSender(event)
+    const raw = readPreferences().collapsedSidebarGroups
+    return Array.isArray(raw) ? raw.filter(item => typeof item === 'string' && item.length <= 4096) : []
+  })
+  ipcMain.handle('desktop:set-collapsed-sidebar-groups', (event, groups) => {
+    verifyRendererSender(event)
+    if (!Array.isArray(groups) || groups.length > 500 || groups.some(item => typeof item !== 'string' || item.length > 4096)) {
+      throw new Error('Invalid collapsed sidebar groups')
+    }
+    writePreferences({ collapsedSidebarGroups: [...new Set(groups)] })
+  })
 }
 
 function readCloseBehavior() {

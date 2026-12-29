@@ -478,10 +478,10 @@ onUnmounted(() => {
 
     <div v-if="showBatchApprovalActions" class="reply-approval-actions">
       <button type="button" class="reply-approval-btn reply-approval-btn--approve" @click="ctx.approveAllPendingToolCalls()">
-        {{ t('toolCallApproveAll') }}
+        <span class="control-label">{{ t('toolCallApproveAll') }}</span>
       </button>
       <button type="button" class="reply-approval-btn reply-approval-btn--reject" @click="ctx.rejectAllPendingToolCalls()">
-        {{ t('toolCallRejectAll') }}
+        <span class="control-label">{{ t('toolCallRejectAll') }}</span>
       </button>
     </div>
 
@@ -568,7 +568,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   min-height: 28px;
-  padding: 2px 12px 0;
+  padding: 0 12px;
   border-radius: 7px;
   font-size: 13px;
   font-weight: 500;

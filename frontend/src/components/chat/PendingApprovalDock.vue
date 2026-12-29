@@ -97,10 +97,10 @@ async function alwaysAllowCurrent() {
 
       <div class="approval-actions">
         <button type="button" class="approval-btn approval-btn--reject" @click="decide(false)">
-          {{ t('toolCallReject') }}
+          <span class="control-label">{{ t('toolCallReject') }}</span>
         </button>
         <button type="button" class="approval-btn approval-btn--approve" @click="decide(true)">
-          {{ t('toolCallApprove') }}
+          <span class="control-label">{{ t('toolCallApprove') }}</span>
         </button>
       </div>
     </div>

@@ -83,7 +83,7 @@ async function toggleSources() {
         :aria-controls="listId"
         @click="toggleSources"
       >
-        <span>{{ expanded ? t('webSearchHideSources') : t('webSearchShowSources', { count: hiddenCount }) }}</span>
+        <span class="control-label">{{ expanded ? t('webSearchHideSources') : t('webSearchShowSources', { count: hiddenCount }) }}</span>
         <ChevronDown :size="13" :class="{ expanded }" aria-hidden="true" />
       </button>
     </div>
@@ -154,7 +154,7 @@ async function toggleSources() {
   width: 100%;
   min-width: 0;
   min-height: 28px;
-  padding: 5px 9px 3px;
+  padding: 4px 9px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--tool-section-bg);
@@ -170,7 +170,7 @@ async function toggleSources() {
   justify-content: center;
   gap: 4px;
   min-height: 24px;
-  padding: 3px 9px 2px;
+  padding: 2px 9px;
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
   color: var(--text-secondary);

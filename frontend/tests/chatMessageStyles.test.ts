@@ -63,5 +63,5 @@ test('steering messages match regular user-to-reply spacing and align the pendin
   assert.match(listSource, /\.steering-message\s*\{\s*padding-block:\s*4px 14px;\s*padding-inline:\s*4px;\s*\}/)
   assert.match(itemSource, /\.user-message-steering-status\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*line-height:\s*1;/)
   assert.match(itemSource, /\.user-message-steering-status svg\s*\{\s*display:\s*block;\s*\}/)
-  assert.match(itemSource, /\.user-message-steering-status span\s*\{\s*padding-top:\s*1px;\s*\}/)
+  assert.doesNotMatch(itemSource, /\.user-message-steering-status span\s*\{\s*padding-top:\s*1px;\s*\}/)
 })

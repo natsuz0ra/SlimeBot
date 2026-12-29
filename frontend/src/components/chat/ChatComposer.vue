@@ -1021,14 +1021,14 @@ onUnmounted(() => {
           class="plan-confirm-btn plan-confirm-btn--cancel"
           @click="emit('planCancel')"
         >
-          {{ t('planConfirmCancel') }}
+          <span class="control-label">{{ t('planConfirmCancel') }}</span>
         </button>
         <button
           type="button"
           class="plan-confirm-btn plan-confirm-btn--execute"
           @click="emit('planExecute')"
         >
-          {{ t('planConfirmExecute') }}
+          <span class="control-label">{{ t('planConfirmExecute') }}</span>
         </button>
       </div>
     </div>
@@ -1293,6 +1293,9 @@ onUnmounted(() => {
 }
 
 .plan-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 36px;
   border-radius: 10px;
   padding: 8px 16px;

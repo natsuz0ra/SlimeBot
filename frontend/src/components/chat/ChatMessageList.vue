@@ -551,7 +551,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
         <ContextCompactionNotice v-for="activity in activities" :key="activity.id" :state="activity.state" class="message-compaction-activity" />
       </div>
       <div v-if="hasNewerHistory" class="history-newer-bar">
-        <button type="button" class="history-newer-btn" :disabled="loadingNewerMessages" @click="emit('loadNewer')">{{ t('chatSearchNewer') }}</button>
+        <button type="button" class="history-newer-btn" :disabled="loadingNewerMessages" @click="emit('loadNewer')"><span class="control-label">{{ t('chatSearchNewer') }}</span></button>
         <span class="history-newer-divider" aria-hidden="true" />
         <button type="button" class="history-newer-btn history-newer-btn--primary" :disabled="loadingNewerMessages" @click="emit('scrollToBottom')">
           <span>{{ t('chatSearchLatest') }}</span>
@@ -586,7 +586,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
         @click="emit('scrollToBottom')"
       >
         <ChevronDown :size="14" :stroke-width="2" class="scroll-bottom-chevron" aria-hidden="true" />
-        <span class="scroll-bottom-label">{{ t('scrollToBottom') }}</span>
+        <span class="scroll-bottom-label control-label">{{ t('scrollToBottom') }}</span>
       </button>
     </div>
   </Transition>
@@ -663,7 +663,7 @@ watch([scroller, content, historyAnchorKey], ([el, body], _, onCleanup) => {
   align-items: center;
   gap: 3px;
   height: 26px;
-  padding: 1px 10px 0;
+  padding: 0 10px;
   border-radius: 999px;
   color: var(--text-secondary);
   font-size: 12px;

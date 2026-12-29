@@ -244,10 +244,10 @@ function handleCancel() {
     <div class="qa-footer">
       <div class="qa-footer-left">
         <button v-if="step === 'questions'" type="button" class="qa-ghost-btn" @click="handleCancel">
-          {{ t('qaCancel') }}
+          <span class="control-label">{{ t('qaCancel') }}</span>
         </button>
         <button v-else type="button" class="qa-ghost-btn" @click="goBack">
-          {{ t('qaBack') }}
+          <span class="control-label">{{ t('qaBack') }}</span>
         </button>
       </div>
       <div class="qa-footer-right">
@@ -259,7 +259,7 @@ function handleCancel() {
             @click="goToQuestion(currentIndex - 1)"
           >
             <ChevronLeft :size="13" aria-hidden="true" />
-            <span>{{ t('qaPrevQuestion') }}</span>
+            <span class="control-label">{{ t('qaPrevQuestion') }}</span>
           </button>
           <button
             v-if="!isLastQuestion"
@@ -269,7 +269,7 @@ function handleCancel() {
             :disabled="!currentAnswered"
             @click="goNext"
           >
-            <span>{{ t('qaNextQuestion') }}</span>
+            <span class="control-label">{{ t('qaNextQuestion') }}</span>
             <ChevronRight :size="13" aria-hidden="true" />
           </button>
           <button
@@ -279,7 +279,7 @@ function handleCancel() {
             :disabled="!allAnswered"
             @click="goToConfirm"
           >
-            <span>{{ allAnswered ? t('qaSubmit') : t('qaNext') }}</span>
+            <span class="control-label">{{ allAnswered ? t('qaSubmit') : t('qaNext') }}</span>
           </button>
         </template>
         <button
@@ -288,7 +288,7 @@ function handleCancel() {
           class="approval-btn approval-btn--approve"
           @click="handleSubmit"
         >
-          <span>{{ t('qaConfirm') }}</span>
+          <span class="control-label">{{ t('qaConfirm') }}</span>
         </button>
       </div>
     </div>
@@ -588,7 +588,7 @@ function handleCancel() {
   align-items: center;
   justify-content: center;
   min-height: 28px;
-  padding: 1px 10px 0;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
@@ -610,12 +610,6 @@ function handleCancel() {
   min-height: 28px;
   padding: 0 11px;
   line-height: 1;
-}
-
-.approval-btn > span {
-  display: inline-flex;
-  align-items: center;
-  padding-top: 1px;
 }
 
 .approval-btn svg {

@@ -90,7 +90,7 @@ onBeforeUnmount(clear)
       <p v-if="failed" class="secret-error" role="alert">{{ t('secretSendFailed') }}</p>
       <div class="secret-actions">
         <button type="button" class="secret-decline" @click="send(false)">{{ t('secretDecline') }}</button>
-        <button type="submit" class="btn-primary" :disabled="!valid">{{ t('secretSave') }}</button>
+        <button type="submit" class="btn-primary" :disabled="!valid"><span class="control-label">{{ t('secretSave') }}</span></button>
       </div>
     </form>
   </AppDialog>

@@ -532,7 +532,7 @@ function isHighlightedLine(line: number) {
 .workspace-subbar { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; min-height: 40px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--border-subtle); }
 .workspace-summary { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; min-height: 34px; padding: 0 8px; border-bottom: 1px solid var(--border-subtle); }
 .workspace-tabs { display: flex; padding: 2px; gap: 2px; background: var(--bg-subtle); border-radius: 8px; }
-.workspace-tabs button { padding: 4px 7px; border-radius: 6px; color: var(--text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.workspace-tabs button { display: inline-flex; align-items: center; justify-content: center; padding: 4px 7px; border-radius: 6px; color: var(--text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .workspace-tabs button[aria-pressed="true"], .workspace-icon[aria-pressed="true"] { background: var(--primary-alpha-10); color: var(--sb-brand); font-weight: 500; }
 .workspace-count { padding: 0 2px; font: 11px var(--font-mono); }
 .workspace-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font: 12px var(--font-mono); }

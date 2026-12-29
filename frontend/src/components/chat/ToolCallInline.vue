@@ -390,14 +390,14 @@ function toggleSubagentTimeline() {
             class="inline-action-btn inline-action-btn--approve"
             @click.stop="emit('approve', item.toolCallId)"
           >
-            {{ t('toolCallApprove') }}
+            <span class="control-label">{{ t('toolCallApprove') }}</span>
           </button>
           <button
             type="button"
             class="inline-action-btn inline-action-btn--reject"
             @click.stop="emit('reject', item.toolCallId)"
           >
-            {{ t('toolCallReject') }}
+            <span class="control-label">{{ t('toolCallReject') }}</span>
           </button>
         </div>
       </div>
@@ -859,7 +859,7 @@ function toggleSubagentTimeline() {
   align-items: center;
   justify-content: center;
   min-height: 26px;
-  padding: 2px 10px 0;
+  padding: 0 10px;
   border-radius: 7px;
   font-size: 12px;
   font-weight: 500;

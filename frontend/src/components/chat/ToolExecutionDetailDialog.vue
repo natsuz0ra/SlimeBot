@@ -125,7 +125,7 @@ function closeDialog() {
         class="px-4 py-2 text-sm rounded-xl transition-all duration-150 cursor-pointer dialog-cancel-btn"
         @click="closeDialog"
       >
-        {{ t('close') }}
+        <span class="control-label">{{ t('close') }}</span>
       </button>
     </div>
   </AppDialog>

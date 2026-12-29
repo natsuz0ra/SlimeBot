@@ -333,7 +333,7 @@ function onEditMessage() {
       </div>
       <div v-if="item.role === 'user' && pendingSteering" class="user-message-steering-status" role="status">
         <Clock :size="12" class="shrink-0" aria-hidden="true" />
-        <span>{{ t('steerPending') }}</span>
+        <span class="control-label">{{ t('steerPending') }}</span>
       </div>
       <div v-if="item.role === 'user'" class="user-message-actions">
         <time v-if="messageTime" class="message-timestamp" :datetime="item.createdAt" v-tooltip="messageTime.full">{{ messageTime.label }}</time>
@@ -480,10 +480,6 @@ function onEditMessage() {
 
 .user-message-steering-status svg {
   display: block;
-}
-
-.user-message-steering-status span {
-  padding-top: 1px;
 }
 
 .user-message-actions {

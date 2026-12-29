@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Copy, Plus } from 'lucide-vue-next'
+import { ChevronRight, Copy, Plus } from 'lucide-vue-next'
 import { acpAPI, type ACPConfig, type ACPConfigInput, type ACPConnectionTest } from '@/api/acp'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
@@ -153,8 +153,8 @@ function capabilities(result?: ACPConnectionTest) {
       <h3 class="settings-field-label">{{ t('acpLocalAgent') }}</h3>
       <p class="settings-item-sub mt-1">{{ t('acpLocalDescription') }}</p>
       <div class="acp-code-bar mt-3"><code>{{ launchCommand }}</code><button type="button" :aria-label="t('acpCopyCommand')" v-tooltip="t('acpCopyCommand')" @click="copy(launchCommand)"><Copy :size="16" :stroke-width="1.75" aria-hidden="true" /></button></div>
-      <details class="mt-3 text-sm sb-text-secondary">
-        <summary class="cursor-pointer">{{ t('acpClientExample') }}</summary>
+      <details class="settings-disclosure mt-3 text-sm sb-text-secondary">
+        <summary><ChevronRight class="settings-chevron" :size="15" aria-hidden="true" />{{ t('acpClientExample') }}</summary>
         <div class="acp-code-bar mt-2"><pre>{{ example }}</pre><button type="button" :aria-label="t('acpCopyExample')" v-tooltip="t('acpCopyExample')" @click="copy(example)"><Copy :size="16" :stroke-width="1.75" aria-hidden="true" /></button></div>
       </details>
     </section>

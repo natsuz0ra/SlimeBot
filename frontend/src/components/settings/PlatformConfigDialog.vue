@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, ChevronDown, ChevronLeft, Clipboard, ExternalLink, Search } from 'lucide-vue-next'
+import { Check, ChevronRight, ChevronLeft, Clipboard, ExternalLink, Search } from 'lucide-vue-next'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
@@ -318,9 +318,9 @@ async function testConnection() {
         @toggle-clear="toggleClear(field.key)"
       />
 
-      <details v-if="accessFields.length" :key="spec.id" class="settings-card access-panel">
+      <details v-if="accessFields.length" :key="spec.id" class="settings-card access-panel settings-disclosure">
         <summary>
-          <ChevronDown :size="16" aria-hidden="true" />{{ t('platformGateway.access') }}
+          <ChevronRight class="settings-chevron" :size="15" aria-hidden="true" />{{ t('platformGateway.access') }}
         </summary>
         <div class="access-fields">
           <PlatformConfigField
@@ -461,8 +461,6 @@ async function testConnection() {
 }
 .access-panel { border-radius: 11px; }
 .access-panel summary { display: flex; align-items: center; gap: 8px; padding: 12px; color: var(--text-primary); font-size: 13px; font-weight: 500; cursor: pointer; }
-.access-panel summary::-webkit-details-marker { display: none; }
-.access-panel:not([open]) summary svg { transform: rotate(-90deg); }
 .access-fields { padding: 0 12px 12px; }
 .recent-chats { display: grid; gap: 4px; max-height: 154px; overflow: auto; padding: 2px; }
 .recent-chat {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ChevronRight } from 'lucide-vue-next'
 import ProviderIcon from '@/components/ui/ProviderIcon.vue'
 import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -256,7 +257,7 @@ onUnmounted(() => {
             />
           </div>
         </div>
-        <details class="privacy-details"><summary>{{ t('privacyExtraKinds') }}</summary>
+        <details class="privacy-details settings-disclosure"><summary><ChevronRight class="settings-chevron" :size="15" aria-hidden="true" />{{ t('privacyExtraKinds') }}</summary>
           <div class="privacy-kind-grid"><div v-for="kind in privacyExtraKinds" :key="kind" class="privacy-kind-row">
             <label><input type="checkbox" :checked="privacyKindEnabled(config, kind)" @change="toggleKind(kind, ($event.target as HTMLInputElement).checked)">{{ t(`privacyKind_${kind}`) }}</label>
             <AppSelect
@@ -276,7 +277,7 @@ onUnmounted(() => {
           <label class="privacy-field"><span>{{ t('privacyAllow') }}</span><textarea v-model="allow" rows="5" spellcheck="false" :placeholder="t('privacyAllowPlaceholder')" /><span class="settings-item-sub">{{ t('privacyAllowHint') }}</span></label>
         </div>
         <div class="privacy-inline"><label><input v-model="config.ignoreCase" type="checkbox">{{ t('privacyIgnoreCase') }}</label><label><input v-model="config.wholeWords" type="checkbox">{{ t('privacyWholeWords') }}</label></div>
-        <details class="privacy-details"><summary>{{ t('privacyCustomRules') }}</summary>
+        <details class="privacy-details settings-disclosure"><summary><ChevronRight class="settings-chevron" :size="15" aria-hidden="true" />{{ t('privacyCustomRules') }}</summary>
           <p class="settings-item-sub">{{ t('privacyRulesHint') }}</p>
           <div v-for="(rule, index) in config.rules" :key="index" class="privacy-rule">
             <label class="privacy-field"><span>{{ t('privacyRuleKind') }}</span><input v-model="rule.kind" maxlength="24" placeholder="CUSTOM" /></label>
@@ -335,7 +336,7 @@ onUnmounted(() => {
         <div class="privacy-row"><div><h3>{{ t('privacyRecords') }}</h3><p class="settings-item-sub">{{ t('privacyRecordsHint') }}</p></div><button type="button" class="privacy-button" :disabled="!records.length" @click="clearRecords"><span class="control-label">{{ t('privacyClearRecords') }}</span></button></div>
         <div class="privacy-stat-grid"><div><strong>{{ totals.masked }}</strong><span>{{ t('privacyMaskedValues') }}</span></div><div><strong>{{ totals.warned }}</strong><span>{{ t('privacyWarnings') }}</span></div><div><strong>{{ totals.blocked }}</strong><span>{{ t('privacyBlockedRequests') }}</span></div></div>
         <p v-if="!records.length" class="settings-item-sub">{{ t('privacyNoRecords') }}</p>
-        <div v-else class="privacy-records"><details v-for="record in records.slice(0, 30)" :key="record.id" class="privacy-record"><summary><time>{{ new Date(record.time).toLocaleTimeString() }}</time><span>{{ record.source || 'LLM' }}</span><span>{{ record.blocked ? t('privacyBlocked') : record.failed ? t('privacyFailed') : t('privacyRecordMasked', { count: record.masked }) }}</span><span class="settings-item-sub">{{ record.durationMs }} ms</span></summary><div class="privacy-record-detail"><span>{{ t('privacyRestored', { count: record.restored }) }}</span><span v-for="(count, kind) in record.kinds" :key="kind">{{ t(`privacyKind_${kind}`, String(kind)) }} × {{ count }}</span><code v-if="record.sessionId">{{ record.sessionId }}</code></div></details></div>
+        <div v-else class="privacy-records"><details v-for="record in records.slice(0, 30)" :key="record.id" class="privacy-record settings-disclosure"><summary><ChevronRight class="settings-chevron" :size="15" aria-hidden="true" /><time>{{ new Date(record.time).toLocaleTimeString() }}</time><span>{{ record.source || 'LLM' }}</span><span>{{ record.blocked ? t('privacyBlocked') : record.failed ? t('privacyFailed') : t('privacyRecordMasked', { count: record.masked }) }}</span><span class="settings-item-sub">{{ record.durationMs }} ms</span></summary><div class="privacy-record-detail"><span>{{ t('privacyRestored', { count: record.restored }) }}</span><span v-for="(count, kind) in record.kinds" :key="kind">{{ t(`privacyKind_${kind}`, String(kind)) }} × {{ count }}</span><code v-if="record.sessionId">{{ record.sessionId }}</code></div></details></div>
       </section>
       <p class="privacy-boundary settings-item-sub">{{ t('privacyBoundary') }}</p>
     </template>
@@ -413,7 +414,6 @@ input[type=checkbox] { accent-color: var(--sb-brand); width: 15px; height: 15px;
 .privacy-field textarea { resize: vertical; min-height: 90px; }
 .privacy-inline, .privacy-model-status, .privacy-provider-list { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
 .privacy-details { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--card-border); font-size: 13px; }
-summary { cursor: pointer; }
 .privacy-details > summary { color: var(--text-secondary); }
 .privacy-rule { display: grid; grid-template-columns: 1fr 1fr 1.6fr auto; gap: 10px; align-items: end; margin: 16px 0; }
 .privacy-model-options { margin: 18px 0 12px; }
@@ -433,10 +433,10 @@ summary { cursor: pointer; }
 .privacy-stat-grid strong { font-size: 24px; line-height: 32px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .privacy-stat-grid span { font-size: 12px; color: var(--text-muted); }
 .privacy-record { border-top: 1px solid var(--card-border); padding: 10px 0; font-size: 12px; }
-.privacy-record summary { display: grid; grid-template-columns: 82px 1fr 1.4fr 72px; align-items: center; gap: 10px; }
+.privacy-record summary { display: grid; grid-template-columns: 15px 82px 1fr 1.4fr 72px; align-items: center; gap: 10px; }
 .privacy-record-detail { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 12px 0 4px; color: var(--text-muted); overflow-wrap: anywhere; }
 .privacy-record-detail code { width: 100%; user-select: text; }
 .privacy-boundary { line-height: 1.7; }
-@media (max-width: 850px) { .privacy-kind-grid, .privacy-two-columns { grid-template-columns: 1fr; } .privacy-rule { grid-template-columns: 1fr 1fr; } .privacy-card { padding: 16px; } .privacy-record summary { grid-template-columns: 76px 1fr 1.2fr; } .privacy-record summary > :last-child { display: none; } }
+@media (max-width: 850px) { .privacy-kind-grid, .privacy-two-columns { grid-template-columns: 1fr; } .privacy-rule { grid-template-columns: 1fr 1fr; } .privacy-card { padding: 16px; } .privacy-record summary { grid-template-columns: 15px 76px 1fr 1.2fr; } .privacy-record summary > :last-child { display: none; } }
 @media (prefers-reduced-motion: reduce) { .privacy-button { transition: none; } }
 </style>

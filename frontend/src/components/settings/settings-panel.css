@@ -728,3 +728,43 @@ button.account-edit-btn:hover {
     min-height: 280px;
   }
 }
+
+.settings-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+
+.settings-disclosure > summary::-webkit-details-marker { display: none; }
+.settings-disclosure > summary:is(:hover, :focus-visible) { color: var(--sb-brand); }
+.settings-disclosure > summary > .settings-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 180ms ease, color 150ms ease;
+}
+.settings-disclosure[open] > summary > .settings-chevron {
+  transform: rotate(90deg);
+  color: var(--sb-brand);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+    .settings-disclosure::details-content {
+      interpolate-size: allow-keywords;
+      block-size: 0;
+      opacity: 0;
+      overflow: clip;
+      transition: block-size 200ms ease, opacity 160ms ease, content-visibility 200ms allow-discrete;
+    }
+    .settings-disclosure[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-disclosure > summary, .settings-disclosure > summary > .settings-chevron { transition: none; }
+}

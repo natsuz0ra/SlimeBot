@@ -105,12 +105,12 @@ function moveResult(direction: number) {
       </div>
       <div class="search-toolbar">
         <div class="search-scopes" :aria-label="t('chatSearchScope')">
-          <button v-for="item in scopes" :key="item" type="button" :aria-pressed="scope === item" :class="{ active: scope === item }" @click="scope = item">{{ t(`chatSearchScope_${item}`) }}</button>
+          <button v-for="item in scopes" :key="item" type="button" :aria-pressed="scope === item" :class="{ active: scope === item }" @click="scope = item"><span class="control-label">{{ t(`chatSearchScope_${item}`) }}</span></button>
         </div>
         <div class="search-toolbar-right">
           <div class="search-archive-filter" :aria-label="t('chatSearchArchiveFilter')">
             <button v-for="mode in archiveFilters" :key="mode" type="button" :aria-pressed="archiveFilter === mode" :class="{ active: archiveFilter === mode }" @click="archiveFilter = mode">
-              {{ t(`chatSearchArchive_${mode}`) }}
+              <span class="control-label">{{ t(`chatSearchArchive_${mode}`) }}</span>
             </button>
           </div>
           <span v-if="hits.length" class="search-count">{{ t('chatSearchCount', { count: hits.length }) }}{{ hasMore ? '+' : '' }}</span>
@@ -164,7 +164,7 @@ function moveResult(direction: number) {
 .search-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 16px 0 10px; }
 .search-toolbar-right { display: inline-flex; align-items: center; gap: 8px; }
 .search-scopes, .search-archive-filter { display: flex; gap: 3px; padding: 3px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-subtle); }
-.search-scopes button, .search-archive-filter button { border: 0; border-radius: 7px; padding: 5px 10px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.search-scopes button, .search-archive-filter button { display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; padding: 5px 10px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
 .search-scopes button.active, .search-archive-filter button.active { background: var(--primary-alpha-12); color: var(--sb-brand); font-weight: 600; }
 .search-hit-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 500; flex-shrink: 0; }
 .search-hit-badge--archived { background: var(--bg-subtle); border: 1px solid var(--border-subtle); color: var(--text-muted); }

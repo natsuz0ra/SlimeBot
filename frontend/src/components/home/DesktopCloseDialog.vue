@@ -61,13 +61,13 @@ function onCancel() {
 
     <template #footer>
       <button type="button" class="close-btn close-btn--cancel" :disabled="submitting" @click="onCancel">
-        {{ t('cancel') }}
+        <span class="control-label">{{ t('cancel') }}</span>
       </button>
       <button type="button" class="close-btn close-btn--background" :disabled="submitting" @click="choose('tray')">
-        {{ t('desktopCloseBackground') }}
+        <span class="control-label">{{ t('desktopCloseBackground') }}</span>
       </button>
       <button type="button" class="close-btn close-btn--quit" :disabled="submitting" @click="choose('quit')">
-        {{ t('desktopCloseQuitNow') }}
+        <span class="control-label">{{ t('desktopCloseQuitNow') }}</span>
       </button>
     </template>
   </AppDialog>
@@ -130,6 +130,9 @@ function onCancel() {
 }
 
 .close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 7px 14px;
   border-radius: 8px;
   font-size: 13px;

@@ -399,7 +399,7 @@ onUnmounted(() => { generation++; listRequest?.abort(); detailRequest?.abort(); 
       </div>
       <div class="schedule-filters" role="group" :aria-label="t('scheduleFilterStatus')">
         <button v-for="item in statuses" :key="item" type="button" :aria-pressed="status === item" :class="{ active: status === item }" @click="status = item">
-          {{ t(item ? `scheduleRunStatus_${item}` : 'scheduleAllRuns') }}
+          <span class="control-label">{{ t(item ? `scheduleRunStatus_${item}` : 'scheduleAllRuns') }}</span>
         </button>
       </div>
       <div v-if="error" class="schedule-error" role="alert">
@@ -673,6 +673,9 @@ button:focus-visible, select:focus-visible {
   margin-bottom: 12px;
 }
 .schedule-filters button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 5px 10px;
   border: 1px solid transparent;
   border-radius: 7px;
@@ -743,6 +746,8 @@ button:focus-visible, select:focus-visible {
 }
 .schedule-badge {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   padding: 2px 6px;
   border-radius: 5px;

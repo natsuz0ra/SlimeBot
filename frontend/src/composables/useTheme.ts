@@ -4,8 +4,10 @@ const STORAGE_KEY = 'slimebot:theme'
 const THEME_SWITCHING_CLASS = 'theme-switching'
 const THEME_CIRCLE_TRANSITION_CLASS = 'theme-circle-transition'
 const THEME_CIRCLE_CAPTURING_CLASS = 'theme-circle-capturing'
+const THEME_REVEAL_STYLE_ID = 'slimebot-theme-reveal-style'
 const THEME_TRANSITION_DURATION_MS = 220
 const THEME_CIRCLE_TRANSITION_DURATION_MS = 400
+const SAFE_CSS_COLOR_RE = /^[#(),.%\s\w/-]+$/
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 type ResolvedTheme = 'dark' | 'light'
@@ -50,7 +52,14 @@ function applyTheme(theme: ResolvedTheme) {
 
 export function resolveThemeTransitionOrigin(source?: ThemeTransitionSource): ThemeTransitionOrigin | null {
   if (!source) return null
-  if ('x' in source && 'y' in source && typeof source.x === 'number' && typeof source.y === 'number') {
+  if (
+    !('currentTarget' in source) &&
+    !('target' in source) &&
+    'x' in source &&
+    'y' in source &&
+    typeof source.x === 'number' &&
+    typeof source.y === 'number'
+  ) {
     if (Number.isFinite(source.x) && Number.isFinite(source.y)) {
       return { x: source.x, y: source.y }
     }
@@ -92,6 +101,26 @@ export function computeThemeRevealRadius(origin: ThemeTransitionOrigin, width: n
   )
 }
 
+export function computeThemeRevealGeometry(
+  origin: ThemeTransitionOrigin,
+  width: number,
+  height: number,
+): { originXPercent: number; originYPercent: number; radiusPercent: number } {
+  const safeWidth = Math.max(1, width)
+  const safeHeight = Math.max(1, height)
+  const radius = computeThemeRevealRadius(origin, safeWidth, safeHeight)
+  // CSS Shapes Level 1 resolves percentage circle() radii against hypot(W, H) / sqrt(2).
+  // Expressing both center and radius in percentages keeps the reveal invariant to
+  // devicePixelRatio and avoids Chromium's ClipPathPaintWorklet applying unscaled CSS px
+  // to the physical-pixel ::view-transition-new(root) backing store under Windows DPI scaling.
+  const referenceLength = Math.hypot(safeWidth, safeHeight) / Math.SQRT2
+  return {
+    originXPercent: (origin.x / safeWidth) * 100,
+    originYPercent: (origin.y / safeHeight) * 100,
+    radiusPercent: ((radius + 1) / referenceLength) * 100,
+  }
+}
+
 const themePreference = ref<ThemePreference>('system')
 const isDark = ref<boolean>(false)
 const isThemeTransitioning = ref<boolean>(false)
@@ -102,6 +131,72 @@ let warmupTimer: number | null = null
 let viewTransitionWarmedUp = false
 let systemThemeMedia: MediaQueryList | null = null
 let systemThemeListenerRegistered = false
+let themeRevealSheet: CSSStyleSheet | null = null
+let themeRevealStyleEl: HTMLStyleElement | null = null
+
+function normalizePreviousBackground(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed === 'transparent' || trimmed === 'rgba(0, 0, 0, 0)') return ''
+  return SAFE_CSS_COLOR_RE.test(trimmed) ? trimmed : ''
+}
+
+function buildThemeRevealCSS(
+  origin: ThemeTransitionOrigin,
+  width: number,
+  height: number,
+  durationMs: number,
+  previousBackground: string,
+): string {
+  const { originXPercent, originYPercent, radiusPercent } = computeThemeRevealGeometry(origin, width, height)
+  const originPoint = `${originXPercent.toFixed(4)}% ${originYPercent.toFixed(4)}%`
+  const endRadius = `${radiusPercent.toFixed(4)}%`
+  const rules: string[] = []
+  const safeBackground = normalizePreviousBackground(previousBackground)
+  if (safeBackground) {
+    rules.push(`html.${THEME_CIRCLE_TRANSITION_CLASS}::view-transition { background-color: ${safeBackground}; }`)
+  }
+  rules.push(
+    `html.${THEME_CIRCLE_TRANSITION_CLASS}::view-transition-new(root) { animation-duration: ${durationMs}ms; }`,
+    `@keyframes theme-reveal { from { clip-path: circle(0% at ${originPoint}); } to { clip-path: circle(${endRadius} at ${originPoint}); } }`,
+  )
+  return rules.join('\n')
+}
+
+function setThemeRevealCSS(css: string) {
+  if (typeof document === 'undefined') return
+  if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in document) {
+    try {
+      if (!themeRevealSheet) {
+        const sheet = new CSSStyleSheet()
+        if (typeof sheet.replaceSync === 'function') {
+          sheet.replaceSync(css)
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+          themeRevealSheet = sheet
+          return
+        }
+      } else {
+        themeRevealSheet.replaceSync(css)
+        if (!document.adoptedStyleSheets.includes(themeRevealSheet)) {
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, themeRevealSheet]
+        }
+        return
+      }
+    } catch {
+      themeRevealSheet = null
+    }
+  }
+  let styleEl = themeRevealStyleEl
+  if (!styleEl || !styleEl.isConnected) {
+    styleEl = document.getElementById(THEME_REVEAL_STYLE_ID) as HTMLStyleElement | null
+    if (!styleEl) {
+      styleEl = document.createElement('style')
+      styleEl.id = THEME_REVEAL_STYLE_ID
+      document.head.appendChild(styleEl)
+    }
+    themeRevealStyleEl = styleEl
+  }
+  styleEl.textContent = css
+}
 
 function prefersReducedMotion() {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -127,18 +222,14 @@ function setThemeSwitchingClass(active: boolean) {
 }
 
 function setThemeCircleClass(active: boolean) {
+  const root = document.documentElement
   if (active) {
-    document.documentElement.classList.add(THEME_CIRCLE_TRANSITION_CLASS, THEME_CIRCLE_CAPTURING_CLASS)
+    root.classList.add(THEME_CIRCLE_TRANSITION_CLASS)
     isThemeTransitioning.value = true
     return
   }
-  const root = document.documentElement
   root.classList.remove(THEME_CIRCLE_TRANSITION_CLASS, THEME_CIRCLE_CAPTURING_CLASS)
-  root.style.removeProperty('--theme-reveal-origin')
-  root.style.removeProperty('--theme-reveal-radius')
-  root.style.removeProperty('--theme-reveal-duration')
-  root.style.removeProperty('--theme-previous-bg')
-  if (!document.documentElement.classList.contains(THEME_SWITCHING_CLASS)) {
+  if (!root.classList.contains(THEME_SWITCHING_CLASS)) {
     isThemeTransitioning.value = false
   }
 }
@@ -250,19 +341,28 @@ function applyResolvedTheme(
     setThemeSwitchingClass(false)
     cancelActiveViewTransition()
     const seq = ++transitionSeq
-    const radius = computeThemeRevealRadius(origin, window.innerWidth, window.innerHeight)
-    root.style.setProperty('--theme-previous-bg', previousBackground)
-    root.style.setProperty('--theme-reveal-origin', origin.x + 'px ' + origin.y + 'px')
-    root.style.setProperty('--theme-reveal-radius', radius + 'px')
-    root.style.setProperty('--theme-reveal-duration', THEME_CIRCLE_TRANSITION_DURATION_MS + 'ms')
+    setThemeRevealCSS(
+      buildThemeRevealCSS(origin, window.innerWidth, window.innerHeight, THEME_CIRCLE_TRANSITION_DURATION_MS, previousBackground),
+    )
     setThemeCircleClass(true)
 
     let transition: ViewTransition
     try {
       transition = startViewTransition(async () => {
         if (seq !== transitionSeq) return
-        commitTheme(false)
-        await nextTick()
+        root.classList.add(THEME_CIRCLE_CAPTURING_CLASS)
+        try {
+          commitTheme(false)
+          await nextTick()
+          if (seq !== transitionSeq) return
+          // Flush styles while transitions are disabled so removing the capture class
+          // never triggers mid- or end-animation transitions or full-DOM style recalcs.
+          void root.offsetHeight
+        } finally {
+          if (seq === transitionSeq) {
+            root.classList.remove(THEME_CIRCLE_CAPTURING_CLASS)
+          }
+        }
       })
     } catch {
       setThemeCircleClass(false)

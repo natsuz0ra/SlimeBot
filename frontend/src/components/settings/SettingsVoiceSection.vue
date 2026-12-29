@@ -8,7 +8,6 @@ import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import VoiceLocalModels from '@/components/settings/VoiceLocalModels.vue'
 import VoiceMicrophoneList from '@/components/settings/VoiceMicrophoneList.vue'
 import VoiceMicrophoneTest from '@/components/settings/VoiceMicrophoneTest.vue'
-import VoiceShortcutInput from '@/components/settings/VoiceShortcutInput.vue'
 import { llmAPI } from '@/api/llm'
 import { voiceAPI, voiceOptions, voiceSettingsChanged, type VoiceOptions, type VoiceStatus } from '@/api/voice'
 import { useVoiceInput } from '@/composables/chat/useVoiceInput'
@@ -325,7 +324,7 @@ watch(() => props.workingDirectory, () => {
   testResult.value = ''
   void loadVoice()
 })
-watch(() => [draft, options.value.microphonePriority, options.value.gesture, options.value.shortcut,
+watch(() => [draft, options.value.microphonePriority, options.value.gesture,
   options.value.translate, options.value.removeFillers, options.value.cleanupEnabled, options.value.cleanupModel,
   options.value.filterSilence, options.value.preview, options.value.acceleration, options.value.idle], flushSave, { deep: true })
 watch([words, projectWords, () => options.value.prompt, () => options.value.cleanupInstructions,
@@ -426,10 +425,6 @@ onBeforeUnmount(() => {
           <div class="voice-setting-row">
             <span>{{ t('voiceGesture') }}</span>
             <AppSelect v-model="options.gesture" :options="gestureOptions" :aria-label="t('voiceGesture')" />
-          </div>
-          <div class="voice-setting-row">
-            <span>{{ t('voiceShortcut') }}</span>
-            <VoiceShortcutInput v-model="options.shortcut" />
           </div>
           <div class="voice-setting-row">
             <span>{{ t('voiceTest') }}</span>

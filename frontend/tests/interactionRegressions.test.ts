@@ -262,22 +262,68 @@ test('voiceNoSpeech clears pending auto-send while preserving the existing draft
   assert.deepEqual(send.mock.calls.map(call => call.arguments), [['send']])
 })
 
-test('shortcut editing leaves Tab and uncapturable Escape chords to the surrounding dialog', async t => {
-  const { mountSFC } = rendererFixture(t, {}, {}, { slimebotDesktop: { platform: 'win32' } })
-  const emitted = t.mock.fn()
-  const input = await mountSFC<{ capture(event: KeyboardEvent): void }>('settings/VoiceShortcutInput', { modelValue: '' }, emitted)
+test('dictation uses the shortcuts recorder, preserves voice options and handles conflicts', async t => {
+  const { mountSFC, browserWindow } = rendererFixture(t, { slimebotDesktop: { platform: 'win32' } })
+  const { settingAPI } = await server.ssrLoadModule('/src/api/settings.ts')
+  t.mock.method(settingAPI, 'get', async () => ({ keyboardShortcuts: {} }))
+  const general = t.mock.method(settingAPI, 'update', async () => ({}))
+  let current = status({ shortcut: 'mod+alt+p', gesture: 'hold', prompt: 'Keep me' })
+  t.mock.method(voiceAPI, 'status', async () => current)
+  const update = t.mock.method(voiceAPI, 'updateSettings', async ({ options }: UpdateVoiceSettingsPayload) => {
+    current = status(options)
+    return current
+  })
+  const changed = t.mock.fn()
+  browserWindow.addEventListener('slimebot:voice-settings-changed', changed)
+  const input = await mountSFC<{
+    startRecording(action: string): void
+    keycapParts(action: string): string[]
+    onWindowKeydown(event: KeyboardEvent): void
+    pendingConflict: Ref<{ conflictAction: string } | null>
+    applyChord(action: string, chord: string, clear: string): Promise<void>
+    resetAll(): void
+  }>('settings/SettingsShortcutsTab')
+  await flush()
+  assert.deepEqual(input.keycapParts('dictation'), ['Ctrl', 'Alt', 'P'])
   for (const [key, shiftKey] of [['Tab', false], ['Tab', true], ['Escape', false], ['Escape', true]] as const) {
+    input.startRecording('dictation')
     const event = keyboardEvent('keydown', key, { shiftKey })
     const stop = t.mock.method(event, 'stopPropagation')
-    input.capture(event)
+    input.onWindowKeydown(event)
     assert.equal(event.defaultPrevented, false)
     assert.equal(stop.mock.callCount(), 0)
   }
-  assert.equal(emitted.mock.callCount(), 0)
+  input.startRecording('dictation')
+  input.onWindowKeydown(keyboardEvent('keydown', 'k', { ctrlKey: true }))
+  assert.equal(input.pendingConflict.value?.conflictAction, 'toggle-search')
+  input.startRecording('toggle-search')
+  input.onWindowKeydown(keyboardEvent('keydown', 'p', { ctrlKey: true, altKey: true }))
+  assert.equal(input.pendingConflict.value?.conflictAction, 'dictation')
+  assert.equal(update.mock.callCount(), 0)
+  input.startRecording('dictation')
   const shortcut = keyboardEvent('keydown', 'Escape', { ctrlKey: true })
-  input.capture(shortcut)
+  input.onWindowKeydown(shortcut)
   assert.equal(shortcut.defaultPrevented, true)
-  assert.deepEqual(emitted.mock.calls[0]?.arguments, ['update:modelValue', 'mod+escape'])
+  await flush()
+  assert.equal(current.options.shortcut, 'mod+escape')
+  assert.equal(current.options.gesture, 'hold')
+  assert.equal(current.options.prompt, 'Keep me')
+  assert.equal(changed.mock.callCount(), 1)
+  input.startRecording('dictation')
+  input.onWindowKeydown(keyboardEvent('keydown', 'Backspace'))
+  await flush()
+  assert.equal(current.options.shortcut, '')
+  input.resetAll()
+  await flush()
+  assert.equal(current.options.shortcut, 'mod+shift+d')
+  assert.equal(general.mock.callCount(), 0)
+  await input.applyChord('toggle-search', 'mod+shift+d', 'dictation')
+  assert.equal(current.options.shortcut, '')
+  assert.deepEqual(general.mock.calls[0]?.arguments[0], { keyboardShortcuts: { 'toggle-search': 'mod+shift+d' } })
+  input.resetAll()
+  await flush()
+  assert.equal(current.options.shortcut, 'mod+shift+d')
+  assert.deepEqual(general.mock.calls[1]?.arguments[0], { keyboardShortcuts: {} })
 })
 
 test('invalid UTF-8 byte lengths and dictionary counts leave unrelated voice settings autosaves usable', async t => {

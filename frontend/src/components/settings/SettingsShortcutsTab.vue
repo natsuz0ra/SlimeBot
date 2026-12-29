@@ -3,6 +3,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle, Keyboard, RotateCcw, Search, X } from 'lucide-vue-next'
 import AppTextInput from '@/components/ui/AppTextInput.vue'
+import { voiceAPI, voiceOptions, voiceSettingsChanged } from '@/api/voice'
+import { formatVoiceShortcut, matchesVoiceShortcut, voiceShortcutFromEvent } from '@/utils/voiceInput'
+import { queueVoiceSettingsSave, waitForVoiceSettingsSaves } from '@/utils/voiceSettingsAutosave'
 import { useToast } from '@/composables/useToast'
 import { useShortcutSettings } from '@/composables/useShortcutSettings'
 import {
@@ -11,32 +14,64 @@ import {
   detectMacPlatform,
   effectiveShortcutForAction,
   findShortcutConflict,
+  matchesShortcutChord,
   formatShortcutChord,
   formatShortcutChordParts,
-  isShortcutCustomized,
   shortcutFromKeyboardEvent,
   type CustomizableShortcutAction,
   type ShortcutCategory,
-  type ShortcutDefinition,
+  type KeyboardShortcutOverrides,
 } from '@/utils/shortcuts'
 
 const { t } = useI18n()
 const toast = useToast()
 const isMac = detectMacPlatform()
 const isDesktop = typeof window !== 'undefined' && Boolean(window.slimebotDesktop)
-const { shortcutOverrides, loadShortcutSettings, saveShortcutOverrides, setShortcutOverride, resetAllShortcuts } = useShortcutSettings()
+const { shortcutOverrides, loadShortcutSettings, saveShortcutOverrides } = useShortcutSettings()
+
+type Action = CustomizableShortcutAction | 'dictation'
+const voiceDefault = voiceOptions().shortcut
+const voiceChord = ref<string>()
+const voiceLoading = ref(true)
+const definitions = [...CUSTOMIZABLE_SHORTCUTS, {
+  action: 'dictation', category: 'chat', labelKey: 'voiceShortcut', descriptionKey: 'voiceShortcutHint',
+} as const]
+
+async function loadVoiceChord() {
+  voiceLoading.value = true
+  try {
+    await waitForVoiceSettingsSaves()
+    voiceChord.value = voiceOptions((await voiceAPI.status()).options).shortcut
+  } catch {
+    voiceChord.value = undefined
+  } finally {
+    voiceLoading.value = false
+  }
+}
+
+function currentChord(action: Action) {
+  return action === 'dictation' ? voiceChord.value ?? '' : effectiveShortcutForAction(action, isDesktop, shortcutOverrides.value)
+}
+
+function defaultChord(action: Action) {
+  return action === 'dictation' ? voiceDefault : defaultShortcutForAction(action, isDesktop)
+}
+
+function chordLabel(action: Action, chord = currentChord(action)) {
+  return action === 'dictation' ? formatVoiceShortcut(chord, isMac) : formatShortcutChord(chord, isMac)
+}
 
 const searchQuery = ref('')
-const recordingAction = ref<CustomizableShortcutAction | null>(null)
+const recordingAction = ref<Action | null>(null)
 const pendingConflict = ref<{
-  action: CustomizableShortcutAction
-  conflictAction: CustomizableShortcutAction
+  action: Action
+  conflictAction: Action
   chord: string
 } | null>(null)
 const saving = ref(false)
 
 const customizedCount = computed(() =>
-  CUSTOMIZABLE_SHORTCUTS.filter(item => isShortcutCustomized(item.action, isDesktop, shortcutOverrides.value)).length,
+  definitions.filter(item => isCustomized(item.action)).length,
 )
 
 const categories: Array<{ key: ShortcutCategory; titleKey: string }> = [
@@ -48,29 +83,31 @@ const filteredGroups = computed(() => {
   const term = searchQuery.value.trim().toLowerCase()
   return categories
     .map(cat => {
-      const items = CUSTOMIZABLE_SHORTCUTS.filter(item => {
+      const items = definitions.filter(item => {
         if (item.category !== cat.key) return false
         if (!term) return true
         const title = t(item.labelKey).toLowerCase()
         const desc = t(item.descriptionKey).toLowerCase()
-        const chord = formatShortcutChord(effectiveShortcutForAction(item.action, isDesktop, shortcutOverrides.value), isMac).toLowerCase()
-        return title.includes(term) || desc.includes(term) || chord.includes(term)
+        const chord = chordLabel(item.action).replace(/\s/g, '').toLowerCase()
+        return title.includes(term) || desc.includes(term) || chord.includes(term.replace(/\s/g, ''))
       })
       return { ...cat, items }
     })
     .filter(group => group.items.length > 0)
 })
 
-function keycapParts(action: CustomizableShortcutAction): string[] {
-  const chord = effectiveShortcutForAction(action, isDesktop, shortcutOverrides.value)
+function keycapParts(action: Action): string[] {
+  const chord = currentChord(action)
+  if (action === 'dictation' && chord) return chordLabel(action).split(' + ')
   return chord ? formatShortcutChordParts(chord, isMac) : []
 }
 
-function isCustomized(action: CustomizableShortcutAction): boolean {
-  return isShortcutCustomized(action, isDesktop, shortcutOverrides.value)
+function isCustomized(action: Action): boolean {
+  if (action === 'dictation' && voiceChord.value === undefined) return false
+  return currentChord(action) !== defaultChord(action)
 }
 
-function startRecording(action: CustomizableShortcutAction) {
+function startRecording(action: Action) {
   pendingConflict.value = null
   recordingAction.value = recordingAction.value === action ? null : action
 }
@@ -79,23 +116,30 @@ function stopRecording() {
   recordingAction.value = null
 }
 
-async function applyChord(action: CustomizableShortcutAction, chord: string, clearConflictAction?: CustomizableShortcutAction) {
-  if (saving.value) return
+// Dictation stays in voice options so older profiles and the composer share one binding.
+async function saveBindings(next: KeyboardShortcutOverrides, voice: string | undefined, all = false) {
+  if (saving.value || voiceLoading.value) return
   saving.value = true
+  const previous = shortcutOverrides.value
+  const changed = JSON.stringify(next) !== JSON.stringify(previous)
   try {
-    const next = { ...shortcutOverrides.value }
-    if (clearConflictAction) {
-      next[clearConflictAction] = ''
+    if (changed) await saveShortcutOverrides(next)
+    if (voice !== undefined && voice !== voiceChord.value) {
+      try {
+        await queueVoiceSettingsSave(async () => {
+          const { options } = await voiceAPI.status()
+          const status = await voiceAPI.updateSettings({ options: { ...options, shortcut: voice } })
+          voiceChord.value = status.options.shortcut
+          window.dispatchEvent(new Event(voiceSettingsChanged))
+        })
+      } catch (error) {
+        if (changed) await saveShortcutOverrides(previous)
+        throw error
+      }
     }
-    const defChord = defaultShortcutForAction(action, isDesktop)
-    if (chord === defChord) {
-      delete next[action]
-    } else {
-      next[action] = chord
-    }
-    await saveShortcutOverrides(next)
     pendingConflict.value = null
-    recordingAction.value = null
+    stopRecording()
+    if (all) toast.success(t('shortcutsResetSuccess'))
   } catch {
     toast.error(t('shortcutsSaveFailed'))
   } finally {
@@ -103,53 +147,48 @@ async function applyChord(action: CustomizableShortcutAction, chord: string, cle
   }
 }
 
-async function resetOne(action: CustomizableShortcutAction) {
-  if (saving.value) return
-  saving.value = true
-  try {
-    await setShortcutOverride(action, undefined)
-    if (pendingConflict.value?.action === action) pendingConflict.value = null
-  } catch {
-    toast.error(t('shortcutsSaveFailed'))
-  } finally {
-    saving.value = false
+function applyChord(action: Action, chord: string, clear?: Action) {
+  const next = { ...shortcutOverrides.value }
+  if (clear && clear !== 'dictation') next[clear] = ''
+  if (action !== 'dictation') {
+    if (chord === defaultChord(action)) delete next[action]
+    else next[action] = chord
   }
+  return saveBindings(next, action === 'dictation' ? chord : clear === 'dictation' ? '' : undefined)
 }
 
-async function clearOne(action: CustomizableShortcutAction) {
-  if (saving.value) return
-  saving.value = true
-  try {
-    await setShortcutOverride(action, '')
-    recordingAction.value = null
-    if (pendingConflict.value?.action === action) pendingConflict.value = null
-  } catch {
-    toast.error(t('shortcutsSaveFailed'))
-  } finally {
-    saving.value = false
+function requestChord(action: Action, chord: string, event?: KeyboardEvent) {
+  let conflict: Action | null
+  if (action === 'dictation') {
+    conflict = CUSTOMIZABLE_SHORTCUTS.find(item => event
+      ? matchesShortcutChord(currentChord(item.action), event, isMac)
+      : currentChord(item.action) === chord)?.action ?? null
+  } else {
+    const voice = currentChord('dictation')
+    conflict = (event ? matchesVoiceShortcut(voice, event, isMac) : voice === chord)
+      ? 'dictation' : findShortcutConflict(shortcutOverrides.value, action, chord, isDesktop)
   }
+  if (conflict) {
+    pendingConflict.value = { action, conflictAction: conflict, chord }
+    stopRecording()
+    return
+  }
+  void applyChord(action, chord)
 }
 
-async function resetAll() {
-  if (saving.value || customizedCount.value === 0) return
-  saving.value = true
-  try {
-    await resetAllShortcuts()
-    pendingConflict.value = null
-    recordingAction.value = null
-    toast.success(t('shortcutsResetSuccess'))
-  } catch {
-    toast.error(t('shortcutsSaveFailed'))
-  } finally {
-    saving.value = false
-  }
+function resetAll() {
+  if (customizedCount.value) void saveBindings({}, voiceChord.value === undefined ? undefined : voiceDefault, true)
 }
 
 function onWindowKeydown(event: KeyboardEvent) {
   const targetAction = recordingAction.value
-  if (!targetAction) return
+  if (!targetAction || saving.value) return
   if (event.isComposing || event.keyCode === 229) return
-
+  if (targetAction === 'dictation' && (event.key === 'Tab' ||
+      (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey))) {
+    stopRecording()
+    return
+  }
   event.preventDefault()
   event.stopPropagation()
 
@@ -162,29 +201,22 @@ function onWindowKeydown(event: KeyboardEvent) {
     }
   }
   if ((event.key === 'Backspace' || event.key === 'Delete') && !hasModifier) {
-    void clearOne(targetAction)
+    void applyChord(targetAction, '')
     return
   }
 
-  const captured = shortcutFromKeyboardEvent(event, isMac)
-  if (!captured) return
-
-  const conflict = findShortcutConflict(shortcutOverrides.value, targetAction, captured, isDesktop)
-  if (conflict) {
-    pendingConflict.value = { action: targetAction, conflictAction: conflict, chord: captured }
-    recordingAction.value = null
-    return
-  }
-  void applyChord(targetAction, captured)
+  const captured = targetAction === 'dictation' ? voiceShortcutFromEvent(event, isMac) : shortcutFromKeyboardEvent(event, isMac)
+  if (captured) requestChord(targetAction, captured, event)
 }
 
-function conflictLabel(action: CustomizableShortcutAction): string {
-  const def = CUSTOMIZABLE_SHORTCUTS.find((item: ShortcutDefinition) => item.action === action)
+function conflictLabel(action: Action): string {
+  const def = definitions.find(item => item.action === action)
   return def ? t(def.labelKey) : action
 }
 
 onMounted(() => {
   void loadShortcutSettings()
+  void loadVoiceChord()
   window.addEventListener('keydown', onWindowKeydown, true)
 })
 
@@ -222,7 +254,7 @@ onUnmounted(() => {
         <button
           type="button"
           class="shortcuts-reset-all"
-          :disabled="customizedCount === 0 || saving"
+          :disabled="customizedCount === 0 || saving || voiceLoading"
           @click="resetAll"
         >
           <RotateCcw :size="13" aria-hidden="true" />
@@ -240,7 +272,7 @@ onUnmounted(() => {
       <AlertTriangle :size="15" class="shortcuts-conflict-icon" aria-hidden="true" />
       <div class="shortcuts-conflict-text">
         {{ t('shortcutsConflictMessage', {
-          chord: formatShortcutChord(pendingConflict.chord, isMac),
+          chord: chordLabel(pendingConflict.action, pendingConflict.chord),
           other: conflictLabel(pendingConflict.conflictAction),
         }) }}
       </div>
@@ -251,7 +283,7 @@ onUnmounted(() => {
         <button
           type="button"
           class="shortcuts-conflict-btn shortcuts-conflict-btn--primary"
-          :disabled="saving"
+          :disabled="saving || voiceLoading"
           @click="applyChord(pendingConflict.action, pendingConflict.chord, pendingConflict.conflictAction)"
         >
           <span class="control-label">{{ t('shortcutsConflictReplace') }}</span>
@@ -295,20 +327,26 @@ onUnmounted(() => {
               v-if="isCustomized(item.action)"
               type="button"
               class="shortcut-row-reset"
-              :disabled="saving"
+              :disabled="saving || voiceLoading"
               v-tooltip="t('shortcutsResetSingle')"
               :aria-label="t('shortcutsResetSingle')"
-              @click="resetOne(item.action)"
+              @click="requestChord(item.action, defaultChord(item.action))"
             >
               <RotateCcw :size="13" aria-hidden="true" />
             </button>
 
             <button
+              v-if="item.action === 'dictation' && voiceChord === undefined"
+              type="button" class="shortcut-recorder-btn" :disabled="voiceLoading" @click="loadVoiceChord"
+            >{{ t(voiceLoading ? 'loading' : 'voiceRetry') }}</button>
+            <button
+              v-else
               type="button"
+              :disabled="saving || voiceLoading"
               class="shortcut-recorder-btn"
               :class="{ 'shortcut-recorder-btn--recording': recordingAction === item.action }"
               :aria-pressed="recordingAction === item.action"
-              :aria-label="`${t(item.labelKey)}: ${recordingAction === item.action ? t('shortcutsPressKeys') : (formatShortcutChord(effectiveShortcutForAction(item.action, isDesktop, shortcutOverrides), isMac) || t('shortcutsUnbound'))}`"
+              :aria-label="`${t(item.labelKey)}: ${recordingAction === item.action ? t('shortcutsPressKeys') : (chordLabel(item.action) || t('shortcutsUnbound'))}`"
               @click="startRecording(item.action)"
             >
               <span v-if="recordingAction === item.action" class="shortcut-recording-label">

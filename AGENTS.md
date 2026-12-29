@@ -231,7 +231,7 @@ Quick index (feature -> first place to inspect):
 - Computer Use and cua-driver lifecycle: `internal/services/computer/`, shared tool and service types in `internal/domain/computer_use.go`, `internal/tools/computer.go`, `internal/server/controller/computer_use.go`, `frontend/src/components/settings/SettingsComputerUseTab.vue`, and `cli/src/utils/computer.ts` (`slimebot cua` and Ink `/cua`)
 - Update checking/apply flow: `internal/updater/`, `internal/server/controller/update.go`
 - Build/version metadata: `internal/version/`
-- Desktop settings page UI: `frontend/src/components/settings/`, `frontend/src/composables/settings/`, `frontend/src/pages/`
+- Desktop settings page UI: `frontend/src/components/settings/`, `frontend/src/composables/settings/`, `frontend/src/pages/`. `SettingsShortcutsTab.vue` edits keyboard bindings including dictation, which is persisted via the voice settings API.
 - Desktop memory settings: `frontend/src/components/settings/SettingsMemoryTab.vue`, `frontend/src/api/memory.ts`
 - Desktop privacy settings and previews: `frontend/src/components/settings/SettingsPrivacyTab.vue`, `frontend/src/api/privacy.ts`
 - Desktop update center and about tab: `frontend/src/components/settings/SettingsUpdateTab.vue`, `frontend/src/components/settings/SettingsAboutTab.vue`, `frontend/src/api/update.ts`

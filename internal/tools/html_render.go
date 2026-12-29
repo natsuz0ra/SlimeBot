@@ -190,8 +190,8 @@ func (htmlRenderTool) Description() string {
 func (htmlRenderTool) Commands() []Command {
 	return []Command{{Name: "render", Description: "Render an interactive visual in a sandboxed frame.", Params: []CommandParam{
 		{Name: "title", Required: true, Description: "Short display title, up to 200 characters.", Schema: map[string]any{"type": "string", "maxLength": htmlRenderTitleMax}},
-		{Name: "html", Required: true, Description: "Self-contained HTML document or fragment, 1 to 524288 bytes. Use inline style and scripts. External resources are unavailable.", Schema: map[string]any{"type": "string"}},
-		{Name: "height", Description: "Initial height in CSS pixels. Defaults to 360 and is clamped to 80–2000.", Schema: map[string]any{"type": "number", "default": htmlRenderHeight}},
+		{Name: "html", Required: true, Description: "HTML document or fragment, 1–524288 bytes. Inline styles and scripts only; no external resources.", Schema: map[string]any{"type": "string"}},
+		{Name: "height", Description: "Initial CSS pixel height. Default 360, clamped to 80–2000.", Schema: map[string]any{"type": "number", "default": htmlRenderHeight}},
 	}}}
 }
 

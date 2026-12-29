@@ -56,16 +56,16 @@ func (f *fileEditTool) Description() string {
 func (f *fileEditTool) Commands() []Command {
 	return []Command{{
 		Name:        "edit",
-		Description: "Supports single operation and batch edits. Existing files must be fully read with file_read first.",
+		Description: "Edit once or in batch. Fully read existing files with file_read first.",
 		Params: []CommandParam{
 			toolReasonParam,
 			{Name: "file_path", Required: false, Description: "Single-edit mode file path.", Example: "/path/to/file.go"},
 			{Name: "old_string", Required: false, Description: "Single-edit mode old text.", Example: "old text"},
 			{Name: "new_string", Required: false, Description: "Single-edit mode new text.", Example: "new text"},
 			{Name: "replace_all", Required: false, Description: "Single-edit mode replace all matches.", Example: "false"},
-			{Name: "line_selector", Required: false, Description: "Precise line range selector: {start_line,end_line}.", Schema: map[string]any{"type": "object"}},
-			{Name: "occurrence_selector", Required: false, Description: "Precise nth occurrence selector: {nth}.", Schema: map[string]any{"type": "object"}},
-			{Name: "anchor_context", Required: false, Description: "Precise anchor selector: {before,target,after}.", Schema: map[string]any{"type": "object"}},
+			{Name: "line_selector", Required: false, Description: "Line range: {start_line,end_line}.", Schema: map[string]any{"type": "object"}},
+			{Name: "occurrence_selector", Required: false, Description: "Occurrence: {nth}.", Schema: map[string]any{"type": "object"}},
+			{Name: "anchor_context", Required: false, Description: "Anchor: {before,target,after}.", Schema: map[string]any{"type": "object"}},
 			{Name: "strict_mode", Required: false, Description: "Matching mode: exact|normalized (default exact).", Example: "exact"},
 			{Name: "edits", Required: false, Description: "Batch mode edits: [{file_path,operations:[{old_string,new_string,replace_all}]}].", Schema: map[string]any{
 				"type": "array",

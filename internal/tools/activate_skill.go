@@ -10,7 +10,7 @@ import (
 
 type activateSkillTool struct{}
 
-const skillResourceDescription = "Optional relative path to a reference file listed in <skill_resources> (e.g. references/storage-schema.md) to load on demand."
+const skillResourceDescription = "Load a relative path from <skill_resources> on demand (e.g. references/storage-schema.md)."
 
 func init() {
 	Register(&activateSkillTool{})
@@ -19,7 +19,7 @@ func init() {
 func (a *activateSkillTool) Name() string { return constants.ActivateSkillTool }
 
 func (a *activateSkillTool) Description() string {
-	return "Load a skill guide or one of its reference files by name. Call only when the task matches the skill description."
+	return "Load a matching skill guide or reference by name. Call only for tasks matching the skill description."
 }
 
 func (a *activateSkillTool) Commands() []Command {

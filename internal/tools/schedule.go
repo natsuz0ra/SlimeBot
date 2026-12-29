@@ -28,39 +28,39 @@ func (s *scheduleTool) Description() string {
 
 func (s *scheduleTool) Commands() []Command {
 	idParam := CommandParam{Name: "task_id", Required: true, Description: "Scheduled task ID.", Example: "b9e4a2d1"}
-	workingDirectory := CommandParam{Name: "working_directory", Description: "Optional directory for each run. Leave empty to use the source session directory."}
-	timezone := CommandParam{Name: "timezone", Description: "IANA timezone for the schedule. Defaults to Local.", Example: "Asia/Shanghai"}
-	deliveryTarget := CommandParam{Name: "delivery_target", Description: "local (default), origin (send here when requested in a messaging chat), a platform ID for its homeChannel, or platform:chat_id for a specific chat. Use schedule__targets to inspect routes.", Example: "telegram:-1001234567"}
-	deliveryThread := CommandParam{Name: "delivery_thread_id", Description: "Optional platform-specific thread/topic ID. Keep it separate from delivery_target."}
+	workingDirectory := CommandParam{Name: "working_directory", Description: "Run directory. Defaults to the source session directory."}
+	timezone := CommandParam{Name: "timezone", Description: "IANA timezone. Default Local.", Example: "Asia/Shanghai"}
+	deliveryTarget := CommandParam{Name: "delivery_target", Description: "local (default), origin (requesting messaging chat), platform ID (homeChannel), or platform:chat_id. Inspect routes with schedule__targets.", Example: "telegram:-1001234567"}
+	deliveryThread := CommandParam{Name: "delivery_thread_id", Description: "Platform thread/topic ID, separate from delivery_target."}
 	scheduleKind := CommandParam{
 		Name:        "schedule_kind",
 		Required:    true,
-		Description: "Schedule kind. Use once for an exact time, interval for every N minutes, or cron for a 5-field cron expression.",
+		Description: "once: exact time; interval: every N minutes; cron: 5-field expression.",
 		Example:     "interval",
 		Schema:      map[string]any{"type": "string", "enum": []string{"once", "interval", "cron"}},
 	}
 	return withToolReasons([]Command{
 		{
 			Name:        "create",
-			Description: "Create a scheduled chat task in the current or specified session. Convert natural language times into explicit structured parameters before calling.",
+			Description: "Schedule a chat task for the current or specified session. Convert natural language times to structured fields.",
 			Params: []CommandParam{
 				{Name: "name", Required: true, Description: "Short user-facing task name.", Example: "每日项目摘要"},
 				{Name: "prompt", Required: true, Description: "Self-contained instruction to send when the task runs.", Example: "总结项目状态并指出阻塞。"},
-				{Name: "session_id", Required: false, Description: "Optional source/owner chat session ID. Each run creates a new chat session. Defaults to the current chat session.", Example: "session-id"},
+				{Name: "session_id", Required: false, Description: "Owner session ID. Defaults to current; each run creates a new chat.", Example: "session-id"},
 				scheduleKind,
 				{Name: "run_at", Required: false, Description: "RFC3339 timestamp for once schedules.", Example: "2026-05-24T09:00:00+08:00"},
 				{Name: "interval_minutes", Required: false, Description: "Positive interval in minutes for interval schedules.", Example: "60", Schema: map[string]any{"type": "integer", "minimum": 1}},
 				{Name: "cron_expr", Required: false, Description: "5-field cron expression for cron schedules.", Example: "0 9 * * *"},
-				{Name: "model_config_id", Required: false, Description: "Optional model config ID. Defaults to global default model at run time.", Example: "model-id"},
+				{Name: "model_config_id", Required: false, Description: "Model config ID. Defaults to the global default at run time.", Example: "model-id"},
 				{Name: "thinking_level", Required: false, Description: "Optional thinking level: off, minimal, low, medium, high, xhigh, max. Defaults to off.", Example: "off"},
 				{Name: "approval_mode", Required: false, Description: "Optional approval mode for runs. Defaults to auto.", Example: "auto", Schema: map[string]any{"type": "string", "enum": []string{"standard", "auto_review", "auto"}}},
-				{Name: "max_runs", Required: false, Description: "Optional maximum run count. 0 means unlimited.", Example: "0", Schema: map[string]any{"type": "integer", "minimum": 0}},
+				{Name: "max_runs", Required: false, Description: "Maximum runs. 0 means unlimited.", Example: "0", Schema: map[string]any{"type": "integer", "minimum": 0}},
 				workingDirectory, timezone, deliveryTarget, deliveryThread,
 			},
 		},
-		{Name: "list", Description: "List scheduled tasks.", Params: []CommandParam{{Name: "include_inactive", Required: false, Description: "Whether to include paused and completed tasks.", Example: "true", Schema: map[string]any{"type": "boolean"}}}},
+		{Name: "list", Description: "List scheduled tasks.", Params: []CommandParam{{Name: "include_inactive", Required: false, Description: "Include paused and completed tasks.", Example: "true", Schema: map[string]any{"type": "boolean"}}}},
 		{Name: "runs", Description: "Inspect recent scheduled runs, their answer previews and delivery outcomes.", Params: []CommandParam{
-			{Name: "task_id", Description: "Optional scheduled task ID to filter by."},
+			{Name: "task_id", Description: "Filter by task ID."},
 			{Name: "status", Description: "Optional execution status.", Schema: map[string]any{"type": "string", "enum": []string{"running", "ok", "error", "interrupted"}}},
 			{Name: "limit", Description: "Maximum number of runs, defaults to 20.", Schema: map[string]any{"type": "integer", "minimum": 1, "maximum": 50}},
 		}},
@@ -71,7 +71,7 @@ func (s *scheduleTool) Commands() []Command {
 		{Name: "trigger", Description: "Run a scheduled task on the next scheduler tick.", Params: []CommandParam{idParam}},
 		{
 			Name:        "update",
-			Description: "Update selected fields of a scheduled task. Omitted fields are left unchanged.",
+			Description: "Update a scheduled task. Omitted fields stay unchanged.",
 			Params: []CommandParam{
 				idParam,
 				{Name: "name", Required: false, Description: "New task name.", Example: "工作日摘要"},

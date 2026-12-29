@@ -116,7 +116,7 @@ func init() { Register(&requestSecretTool{}) }
 func (*requestSecretTool) Name() string { return constants.RequestSecretTool }
 
 func (*requestSecretTool) Description() string {
-	return "Request credentials through a dedicated sensitive input form. Always use this tool for passwords (including sudo), API keys, tokens, PINs and pairing codes. Never ask for these in ordinary chat. The tool returns only temporary file paths and status. Read from the file directly in the authorized command, without printing, inspecting, or copying the value into chat, tool arguments or logs."
+	return "Always request passwords (including sudo), API keys, tokens, PINs, and pairing codes via this sensitive form. Never ask in chat. Returns only temporary file paths and status. Read the file directly in the authorized command. Never print, inspect, or copy secrets into chat, tool arguments, or logs."
 }
 
 func (t *requestSecretTool) Commands() []Command {

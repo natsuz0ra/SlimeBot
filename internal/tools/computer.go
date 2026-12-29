@@ -48,14 +48,14 @@ func (computerTool) Commands() []Command {
 		typed("pid", "Process ID.", "integer", false),
 		typed("window_id", "Window ID.", "integer", false),
 	}
-	snapshot := str("snapshot_id", "Current snapshot ID from computer__observe.", true)
-	element := str("element", "Element token returned in the snapshot.", false)
-	x := typed("x", "X in the attached screenshot, in pixels.", "number", false)
-	y := typed("y", "Y in the attached screenshot, in pixels.", "number", false)
+	snapshot := str("snapshot_id", "Latest computer__observe snapshot ID.", true)
+	element := str("element", "Snapshot element token.", false)
+	x := typed("x", "Screenshot X in pixels.", "number", false)
+	y := typed("y", "Screenshot Y in pixels.", "number", false)
 	button := enum("button", "Mouse button. Defaults to left.", false, "left", "right", "middle")
 	delivery := []CommandParam{
-		enum("delivery_mode", "Use background first. Request foreground only if the driver reports that background input is unavailable.", false, "background", "foreground"),
-		typed("bring_to_front", "Explicitly raise the target window before acting.", "boolean", false),
+		enum("delivery_mode", "Try background first. Use foreground only if the driver reports background input unavailable.", false, "background", "foreground"),
+		typed("bring_to_front", "Raise target before acting.", "boolean", false),
 	}
 	requiredElement := element
 	requiredElement.Required = true
@@ -66,8 +66,8 @@ func (computerTool) Commands() []Command {
 		}},
 		{Name: "list_windows", Description: "List windows with application name, process ID, and window ID."},
 		{Name: "list_apps", Description: "List applications known to the driver."},
-		{Name: "observe", Description: "Observe the selected window. som returns elements and a screenshot by default. Re-observe before each action.", Params: slices.Concat(target, []CommandParam{
-			enum("mode", "som returns elements and pixels, ax returns elements, and vision returns pixels.", false, "som", "ax", "vision"),
+		{Name: "observe", Description: "Inspect the target window. Default som returns elements and screenshot. Re-observe before every action.", Params: slices.Concat(target, []CommandParam{
+			enum("mode", "som: elements and pixels; ax: elements; vision: pixels.", false, "som", "ax", "vision"),
 			typed("max_elements", "Maximum accessibility elements to return.", "integer", false),
 		})},
 		{Name: "click", Description: "Click an element token, or x and y from the snapshot screenshot.", Params: slices.Concat([]CommandParam{

@@ -39,13 +39,13 @@ func (t *todoTool) Description() string {
 
 func (t *todoTool) Commands() []Command {
 	return []Command{
-		{Name: "list", Description: "List the current session todo items."},
+		{Name: "list", Description: "List session todos."},
 		{
 			Name:        "update",
-			Description: "Replace the current session todo list. Use exactly one in_progress item while work remains.",
+			Description: "Replace session todos. Keep exactly one in_progress item while work remains.",
 			Params: []CommandParam{
 				{Name: "items", Required: true, Description: "Todo items: [{id,content,status}], status is pending|in_progress|completed.", Schema: map[string]any{"type": "array"}},
-				{Name: "note", Required: false, Description: "Optional short note for this update."},
+				{Name: "note", Required: false, Description: "Short update note."},
 			},
 		},
 	}

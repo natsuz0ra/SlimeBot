@@ -32,12 +32,12 @@ func (g *globTool) Description() string {
 func (g *globTool) Commands() []Command {
 	return []Command{{
 		Name:        "find",
-		Description: "Find files matching a filename or glob pattern. Use this for filename searches; set path to ~/Downloads when the user mentions downloads/下载目录. Returns matching paths sorted by modification time.",
+		Description: "Find files by name or glob, sorted by modification time; set path to ~/Downloads for downloads/下载目录.",
 		Params: []CommandParam{
-			{Name: "pattern", Required: true, Description: "Glob pattern to match files against.", Example: "**/*.go"},
+			{Name: "pattern", Required: true, Description: "File glob.", Example: "**/*.go"},
 			{Name: "path", Required: false, Description: "Directory to search. Defaults to current working directory.", Example: "/path/to/repo"},
 			{Name: "limit", Required: false, Description: "Maximum files to return. Default 100, max 1000.", Example: "100"},
-			{Name: "offset", Required: false, Description: "Skip the first N files before applying limit.", Example: "0"},
+			{Name: "offset", Required: false, Description: "Files to skip before limit.", Example: "0"},
 		},
 	}}
 }

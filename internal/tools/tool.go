@@ -25,7 +25,7 @@ type Command struct {
 
 var toolReasonParam = CommandParam{
 	Name:        "reason",
-	Description: "Short user-facing explanation of why this tool call is needed and what it will do. Must accurately match the actual parameters.",
+	Description: "Brief user-facing purpose and action, matching the arguments.",
 }
 
 func withToolReasons(commands []Command, names ...string) []Command {

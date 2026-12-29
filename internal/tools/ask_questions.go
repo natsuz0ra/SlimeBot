@@ -25,25 +25,23 @@ func init() {
 func (a *askQuestionsTool) Name() string { return constants.AskQuestionsTool }
 
 func (a *askQuestionsTool) Description() string {
-	return "Ask the user structured clarification questions when the request is ambiguous or has multiple possible interpretations. " +
-		"Use this tool when you need to disambiguate user intent before proceeding. " +
-		"Each question can have up to 5 preset options; the UI always adds a custom-input option automatically. " +
-		"Each option can include an optional description for more context. " +
-		"The user's answers will be returned as human-readable text (question and selected answer in plain text)."
+	return "Ask structured questions before proceeding when user intent is ambiguous. " +
+		"Up to 5 presets per question; the UI always adds custom input. " +
+		"Option descriptions are optional. " +
+		"Returns each question and selected answer as plain text."
 }
 
 func (a *askQuestionsTool) Commands() []Command {
 	return []Command{
 		{
 			Name: "ask",
-			Description: "Use this tool to ask the user multiple choice questions to clarify ambiguity, gather preferences, confirm decisions, or resolve conflicting requirements. " +
-				"Each question can have up to 5 preset options; the UI always provides a custom-input option automatically so the user is never constrained to only presets. " +
-				"Use this tool proactively when:\n" +
-				"- The user request could be interpreted in multiple ways\n" +
-				"- Key details are missing and there are several likely alternatives\n" +
-				"- A decision between technical approaches, frameworks, or strategies is needed\n" +
-				"- Preferences or configuration choices affect the outcome\n" +
-				"Do NOT guess or assume when you could ask instead. Clarifying early prevents rework and leads to better results.",
+			Description: "Ask multiple-choice questions to clarify intent, gather preferences, confirm decisions, or resolve conflicts. " +
+				"Up to 5 presets per question; the UI adds custom input. " +
+				"Ask early rather than guessing when:\n" +
+				"- The request has multiple interpretations\n" +
+				"- Missing details have several plausible answers\n" +
+				"- Technical approaches, frameworks, or strategies need a decision\n" +
+				"- Preferences or configuration affect the outcome.",
 			Params: []CommandParam{
 				{
 					Name:        "questions",

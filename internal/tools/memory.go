@@ -50,7 +50,7 @@ func (m *memoryTool) Commands() []Command {
 	return []Command{
 		{
 			Name:        "add",
-			Description: "Add a durable long-term memory entry. Save explicit corrections, stable preferences, user profile facts, project conventions, and recurring tool/API lessons. Do not save current task progress, temporary todos, commit/PR numbers, or facts likely to expire soon.",
+			Description: "Save explicit corrections, stable preferences, user facts, project conventions, or recurring tool/API lessons. Exclude task progress, temporary todos, commit/PR numbers, and short-lived facts.",
 			Params:      []CommandParam{targetParam, contentParam},
 		},
 		{

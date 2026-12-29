@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"fmt"
 	"sort"
 
 	"slimebot/internal/constants"
@@ -61,7 +60,7 @@ func BuildRegistryToolDefs() []domain.ToolDef {
 
 			defs = append(defs, domain.ToolDef{
 				Name:        ModelFunctionName(t.Name(), cmd.Name),
-				Description: fmt.Sprintf("[%s] %s", t.Name(), cmd.Description),
+				Description: cmd.Description,
 				Parameters:  params,
 			})
 		}

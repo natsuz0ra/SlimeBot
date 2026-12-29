@@ -61,10 +61,10 @@ func (w *webSearchTool) Description() string {
 func (w *webSearchTool) Commands() []Command {
 	return []Command{{
 		Name:        "search",
-		Description: "Run a web search and return structured results with source links.",
+		Description: "Web search with structured results and source links.",
 		Params: []CommandParam{{
 			Name: "query", Required: true,
-			Description: "Search query. Prefer complete and specific questions over empty or vague keywords.",
+			Description: "Prefer specific, complete questions over vague or empty keywords.",
 			Example:     "Who is Leo Messi?",
 		}},
 	}}

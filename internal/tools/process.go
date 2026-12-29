@@ -297,15 +297,15 @@ func (p *processTool) Description() string {
 
 func (p *processTool) Commands() []Command {
 	return withToolReasons([]Command{
-		{Name: "list", Description: "List managed background processes for this runtime."},
+		{Name: "list", Description: "List this runtime's managed background processes."},
 		{
 			Name:        "status",
-			Description: "Show status and captured output summary for one managed background process.",
+			Description: "Show managed process status and captured output summary.",
 			Params:      []CommandParam{{Name: "process_id", Required: true, Description: "Managed process id.", Example: "proc-1"}},
 		},
 		{
 			Name:        "stop",
-			Description: "Request cancellation for one running managed background process.",
+			Description: "Request cancellation of a running managed process.",
 			Params:      []CommandParam{{Name: "process_id", Required: true, Description: "Managed process id.", Example: "proc-1"}},
 		},
 	}, "stop")

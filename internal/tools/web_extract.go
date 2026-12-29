@@ -31,7 +31,7 @@ func (w *webExtractTool) Description() string {
 func (w *webExtractTool) Commands() []Command {
 	return []Command{{
 		Name:        "extract",
-		Description: "Extract readable text from one http/https URL. Use web_search for discovery and this tool for known pages.",
+		Description: "Extract readable text from one known HTTP(S) page. Use web_search to discover pages.",
 		Params: []CommandParam{
 			{Name: "url", Required: true, Description: "HTTP or HTTPS URL to extract.", Example: "https://example.com/page"},
 		},

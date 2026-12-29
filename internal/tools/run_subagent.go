@@ -17,7 +17,7 @@ func init() {
 func (r *runSubagentTool) Name() string { return constants.RunSubagentTool }
 
 func (r *runSubagentTool) Description() string {
-	return "[subagent] Delegate bounded, concise, independent sub-tasks to a nested agent with isolated context (no chat history). Prefer this only when separate focused research, codebase inspection, validation, or summarization has a clear stopping point. The parent agent remains responsible for integrating the result."
+	return "Delegate focused, independent research, code inspection, validation, or summarization with a clear stopping point. The subagent has no chat history. Integrate its result yourself."
 }
 
 func (r *runSubagentTool) Commands() []Command {
@@ -26,9 +26,9 @@ func (r *runSubagentTool) Commands() []Command {
 			Name:        "run",
 			Description: "Run one bounded, independent nested-agent task.",
 			Params: []CommandParam{
-				{Name: "title", Required: true, Description: "Short one-line title for the sub-agent task, about 80 characters or less."},
-				{Name: "task", Required: true, Description: "Concrete self-contained task for the sub-agent, including the expected deliverable and boundaries."},
-				{Name: "context", Description: "Optional compressed background from the main assistant; include only state the isolated sub-agent needs."},
+				{Name: "title", Required: true, Description: "One-line title, about 80 characters max."},
+				{Name: "task", Required: true, Description: "Self-contained task with deliverable and boundaries."},
+				{Name: "context", Description: "Brief background limited to what the subagent needs."},
 			},
 		},
 	}
@@ -71,15 +71,15 @@ func BuildRunSubagentToolDef() domain.ToolDef {
 			"properties": map[string]any{
 				"task": map[string]any{
 					"type":        "string",
-					"description": "Concrete self-contained task for the sub-agent, including the expected deliverable and boundaries.",
+					"description": "Self-contained task with deliverable and boundaries.",
 				},
 				"title": map[string]any{
 					"type":        "string",
-					"description": "Short one-line title for the sub-agent task, about 80 characters or less.",
+					"description": "One-line title, about 80 characters max.",
 				},
 				"context": map[string]any{
 					"type":        "string",
-					"description": "Optional compressed background from the main assistant; include only state the isolated sub-agent needs.",
+					"description": "Brief background limited to what the subagent needs.",
 				},
 			},
 			"required": []string{"title", "task"},

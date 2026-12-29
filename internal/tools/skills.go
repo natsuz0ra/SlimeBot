@@ -22,7 +22,7 @@ func (s *skillsTool) Commands() []Command {
 	return []Command{
 		{
 			Name:        "list",
-			Description: "List installed and discovered skills with id, name, enabled state, source, and description.",
+			Description: "List installed/discovered skills with ID, name, enabled state, source, and description.",
 		},
 		{
 			Name:        "view",

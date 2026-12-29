@@ -34,7 +34,7 @@ func (f *fileReadTool) Description() string {
 func (f *fileReadTool) Commands() []Command {
 	return []Command{{
 		Name:        "read",
-		Description: fmt.Sprintf("Read UTF-8 text files or inspect local image files (PNG/JPEG/WebP/GIF/BMP) directly. Prefer batch mode via requests[].ranges[] when reading multiple non-contiguous lines or ranges in one file; use single-file mode (file_path/offset/limit) for simple one-range reads or image inspection. Default max %d lines per range.", fileReadDefaultMaxLines),
+		Description: fmt.Sprintf("Read UTF-8 text or local images (PNG/JPEG/WebP/GIF/BMP). Prefer batch mode via requests[].ranges[] for disjoint ranges. Use single-file mode (file_path/offset/limit) for simple one-range reads or images. Default max %d lines per range.", fileReadDefaultMaxLines),
 		Params: []CommandParam{
 			{Name: "file_path", Required: false, Description: "Single-file mode path.", Example: "/path/to/file.go"},
 			{Name: "offset", Required: false, Description: "Single-file mode 1-based start line.", Example: "120"},

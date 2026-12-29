@@ -35,20 +35,20 @@ func (g *grepTool) Description() string {
 func (g *grepTool) Commands() []Command {
 	return []Command{{
 		Name:        "search",
-		Description: "Search file contents using ripgrep. Defaults to returning files with matches; use glob__find instead when the user is looking for a filename.",
+		Description: "Search file contents with ripgrep. Returns matching files by default; use glob__find instead when the user is looking for a filename.",
 		Params: []CommandParam{
-			{Name: "pattern", Required: true, Description: "Regular expression pattern to search for.", Example: "func\\s+BuildToolDefs"},
+			{Name: "pattern", Required: true, Description: "Search regex.", Example: "func\\s+BuildToolDefs"},
 			{Name: "path", Required: false, Description: "File or directory to search. Defaults to current working directory.", Example: "/path/to/repo"},
-			{Name: "glob", Required: false, Description: "Glob pattern(s) to filter files, split on spaces or commas except brace groups.", Example: "*.go"},
-			{Name: "output_mode", Required: false, Description: "One of content, files_with_matches, or count. Defaults to files_with_matches.", Example: "content"},
-			{Name: "type", Required: false, Description: "Ripgrep file type filter passed to --type.", Example: "go"},
+			{Name: "glob", Required: false, Description: "File globs separated by spaces or commas outside brace groups.", Example: "*.go"},
+			{Name: "output_mode", Required: false, Description: "content, count, or files_with_matches (default).", Example: "content"},
+			{Name: "type", Required: false, Description: "Ripgrep --type filter.", Example: "go"},
 			{Name: "case_insensitive", Required: false, Description: "Case insensitive search.", Example: "true", Schema: map[string]any{"type": "boolean"}},
 			{Name: "context", Required: false, Description: "Lines before and after each match in content mode.", Example: "2"},
 			{Name: "before", Required: false, Description: "Lines before each match in content mode.", Example: "2"},
 			{Name: "after", Required: false, Description: "Lines after each match in content mode.", Example: "2"},
 			{Name: "line_numbers", Required: false, Description: "Show line numbers in content mode. Defaults to true.", Example: "true", Schema: map[string]any{"type": "boolean"}},
 			{Name: "head_limit", Required: false, Description: "Limit output entries after offset. Default 250, max 1000. Use 0 for unlimited.", Example: "100"},
-			{Name: "offset", Required: false, Description: "Skip the first N output entries before applying head_limit.", Example: "0"},
+			{Name: "offset", Required: false, Description: "Entries to skip before head_limit.", Example: "0"},
 			{Name: "multiline", Required: false, Description: "Enable multiline mode and dotall matching.", Example: "false", Schema: map[string]any{"type": "boolean"}},
 		},
 	}}

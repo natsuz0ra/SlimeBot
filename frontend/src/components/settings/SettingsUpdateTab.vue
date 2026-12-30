@@ -302,6 +302,14 @@ onMounted(async () => {
   border: 1px solid var(--card-border);
 }
 
+@supports (text-box: trim-both cap alphabetic) {
+  .update-status-text .control-label {
+    display: block;
+    margin-block: 0;
+    padding-block: 0.25em;
+  }
+}
+
 .update-status-text {
   min-width: 0;
   overflow: hidden;

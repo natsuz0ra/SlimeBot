@@ -194,7 +194,7 @@ onUnmounted(() => {
     >
       <span class="flex items-center gap-1.5 min-w-0 truncate">
         <ProviderIcon v-if="selectedOption?.icon || selectedOption?.providerProtocol" :icon="selectedOption.icon" :protocol="selectedOption.providerProtocol" :size="size === 'md' ? 16 : 14" />
-        <span class="truncate">{{ selectedLabel }}</span>
+        <span class="select-label truncate">{{ selectedLabel }}</span>
       </span>
       <ChevronDown
         :size="size === 'xs' ? 12 : 14"
@@ -233,7 +233,7 @@ onUnmounted(() => {
               ]"
               @click="select(opt.value)"
             >
-              <span class="min-w-0 flex-1">{{ opt.label }}</span>
+              <span class="control-label min-w-0 flex-1">{{ opt.label }}</span>
               <ProviderIcon v-if="!hideOptionIcons && !opt.group && (opt.icon || opt.providerProtocol)" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
               <span v-if="opt.value === modelValue" class="select-option-dot w-1.5 h-1.5 rounded-full flex-shrink-0" aria-hidden="true" />
             </button>
@@ -250,6 +250,14 @@ onUnmounted(() => {
 }
 .select-trigger {
   color: var(--text-secondary);
+}
+
+@supports (text-box: trim-both cap alphabetic) {
+  .select-label {
+    text-box: trim-both cap alphabetic;
+    /* Keep glyphs inside the clipping box used for ellipsis. */
+    padding-block: max(0px, (1lh - 1cap) / 2);
+  }
 }
 
 .select-trigger-block {

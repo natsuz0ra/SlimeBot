@@ -745,6 +745,8 @@ button.account-edit-btn:hover {
 @media (prefers-reduced-motion: no-preference) {
   @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
     .settings-disclosure::details-content {
+      /* Keep child margins inside the animated height until the last frame. */
+      display: flow-root;
       interpolate-size: allow-keywords;
       block-size: 0;
       opacity: 0;

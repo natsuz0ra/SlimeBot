@@ -198,11 +198,24 @@ func TestBuildContextMessages_ServerMode_NoWorkingDir(t *testing.T) {
 	t.Fatal("expected runtime environment message with config directory")
 }
 
+func TestDefaultShellFollowsSettingsAcrossTurns(t *testing.T) {
+	ctx := context.Background()
+	store := sandboxSettingsStore{values: map[string]string{}}
+	svc := NewChatService(nil, store, nil, nil, nil)
+	for _, path := range []string{"/bin/bash", "/bin/sh"} {
+		store.values["terminal_default_shell"] = path
+		rt := svc.agent.newTurnToolRuntime(ctx, "test", nil, nil)
+		if rt.DefaultShell != path || !strings.Contains(svc.buildRuntimeEnvironmentPrompt(ctx, t.TempDir()), "- Default shell: "+path+"\n") {
+			t.Fatalf("expected runtime and prompt to use %q", path)
+		}
+	}
+}
+
 func TestBuildRuntimeEnvironmentPrompt_UsesSessionWorkingDir(t *testing.T) {
 	svc := NewChatService(nil, nil, nil, nil, nil)
 	svc.SetRunContext(RunContext{ConfigHomeDir: t.TempDir()})
 	workingDir := t.TempDir()
-	prompt := svc.buildRuntimeEnvironmentPrompt(workingDir)
+	prompt := svc.buildRuntimeEnvironmentPrompt(context.Background(), workingDir)
 	if !strings.Contains(prompt, "- Current working directory: "+workingDir+"\n") {
 		t.Fatalf("expected session working directory in runtime prompt, got %q", prompt)
 	}

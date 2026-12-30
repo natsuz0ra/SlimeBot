@@ -15,6 +15,43 @@ import (
 	sandboxpolicy "slimebot/internal/sandbox"
 )
 
+func TestExecConfiguredShell(t *testing.T) {
+	const gitBash = `C:\Program Files\Git\bin\bash.exe`
+	for _, tc := range []struct{ preferred, requested, name, flag string }{
+		{gitBash, "auto", gitBash, "-lc"},
+		{gitBash, "bash", gitBash, "-lc"},
+		{gitBash, "powershell", "powershell", "-NoProfile"},
+		{"pwsh.exe", "auto", "pwsh.exe", "-NoProfile"},
+		{"CMD.EXE", "auto", "CMD.EXE", "/C"},
+		{"/bin/zsh", "auto", "/bin/zsh", "-c"},
+		{"unknown.exe", "auto", "powershell", "-NoProfile"},
+	} {
+		inv, err := buildExecInvocation("windows", execRunConfig{command: "echo ok", shell: tc.requested, defaultShell: tc.preferred})
+		if err != nil || inv.commandName != tc.name || inv.commandArgs[0] != tc.flag {
+			t.Fatalf("%+v: got %+v, %v", tc, inv, err)
+		}
+	}
+}
+
+func TestExecGitBashOnWindows(t *testing.T) {
+	const path = `C:\Program Files\Git\bin\bash.exe`
+	if _, err := os.Stat(path); runtime.GOOS != "windows" || err != nil {
+		t.Skip("requires Git Bash on Windows")
+	}
+	ctx := WithTurnToolRuntime(context.Background(), TurnToolRuntime{DefaultShell: path})
+	dir := t.TempDir()
+	res, err := (&execTool{}).run(ctx, map[string]any{
+		"command": "test -n \"$BASH_VERSION\" && pwd -W", "working_directory": dir, "description": "Verify Git Bash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := parseExecOutput(t, res.Output)
+	if out.Shell != "bash" || out.ExitCode != 0 || !strings.EqualFold(filepath.Clean(strings.TrimSpace(out.Stdout)), filepath.Clean(dir)) {
+		t.Fatalf("unexpected Git Bash result: %+v", out)
+	}
+}
+
 func TestBuildExecInvocationRequiresCommand(t *testing.T) {
 	_, err := buildExecInvocation("linux", execRunConfig{command: "", shell: "auto"})
 	if err == nil {

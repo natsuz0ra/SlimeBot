@@ -56,6 +56,7 @@ type SubagentRunner interface {
 // TurnToolRuntime carries the dependencies of a tool execution. Value copies
 // share the concurrency-safe session stores. Each child owns its skill map.
 type TurnToolRuntime struct {
+	DefaultShell            string
 	SessionID               string
 	SandboxPolicy           *sandbox.Policy
 	ReadFileState           *ReadFileState

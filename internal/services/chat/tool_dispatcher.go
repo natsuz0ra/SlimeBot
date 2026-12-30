@@ -346,9 +346,18 @@ func (b *toolCallBatch) executeOrdinary(ctx context.Context, invocation toolInvo
 	return result
 }
 
+func configuredShell(ctx context.Context, store domain.SettingsStore) string {
+	if store == nil {
+		return ""
+	}
+	shell, _ := store.GetSetting(ctx, "terminal_default_shell")
+	return shell
+}
+
 func (a *AgentService) newTurnToolRuntime(ctx context.Context, sessionID string, policy *sandbox.Policy, activated map[string]struct{}) tools.TurnToolRuntime {
 	runtime := tools.TurnToolRuntime{
-		SessionID: sessionID, SandboxPolicy: policy, ActivatedSkills: activated,
+		DefaultShell: configuredShell(ctx, a.settingsStore),
+		SessionID:    sessionID, SandboxPolicy: policy, ActivatedSkills: activated,
 		ReadFileState:           a.getSessionReadFileState(sessionID),
 		TodoState:               a.getSessionTodoState(sessionID),
 		ProcessManager:          a.getSessionProcessManager(sessionID),

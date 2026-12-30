@@ -36,6 +36,7 @@ type execTool struct{}
 
 // execRunConfig is the parsed configuration for exec__run.
 type execRunConfig struct {
+	defaultShell       string
 	command            string
 	shell              string
 	timeoutMs          int
@@ -77,7 +78,7 @@ func init() {
 func (e *execTool) Name() string { return "exec" }
 
 func (e *execTool) Description() string {
-	return "Execute one terminal command using shell auto-routing (Windows=PowerShell, Linux/macOS=bash/sh). Use for host command execution only, including from subagents under the parent approval flow. Prefer specialized tools for file reads/writes/search. Avoid interactive commands and dangerous destructive operations unless explicitly requested and approved."
+	return "Execute one terminal command in the configured default shell. Use for host command execution only, including from subagents under the parent approval flow. Prefer specialized tools for file reads/writes/search. Avoid interactive commands and dangerous destructive operations unless explicitly requested and approved."
 }
 
 func (e *execTool) Commands() []Command {
@@ -88,7 +89,7 @@ func (e *execTool) Commands() []Command {
 			Params: []CommandParam{
 				{Name: "command", Required: true, Description: "Single command string to execute.", Example: "go test ./..."},
 				{Name: "timeout_ms", Required: false, Description: "Timeout in ms. Default 30000 (600000 for automatic background execution), max 600000.", Example: "120000"},
-				{Name: "shell", Required: false, Description: "Shell selection: auto|bash|sh|powershell|cmd. Default auto.", Example: "auto"},
+				{Name: "shell", Required: false, Description: "Shell selection: auto|bash|sh|powershell|cmd. Auto uses the configured shell.", Example: "auto"},
 				{Name: "working_directory", Required: false, Description: "Must be an existing directory.", Example: "g:\\gitCode\\SlimeBot"},
 				{Name: "description", Required: false, Description: "Briefly explain the actual command and why in plain language, in the user's language. Required without reason.", Example: "Run unit tests for tools package"},
 				{Name: "reason", Required: false, Description: "Fallback for description. Same language, brevity, and accuracy requirements.", Example: "Verify the subagent's code change"},
@@ -119,6 +120,7 @@ func (e *execTool) run(ctx context.Context, params map[string]any) (*ExecuteResu
 		return nil, err
 	}
 
+	cfg.defaultShell = turnToolRuntimeFromContext(ctx).DefaultShell
 	invocation, err := buildExecInvocation(runtime.GOOS, cfg)
 	if err != nil {
 		return nil, err
@@ -388,32 +390,49 @@ func buildExecInvocation(goos string, cfg execRunConfig) (execInvocation, error)
 		return execInvocation{}, fmt.Errorf("invalid shell value: %s (allowed: auto|bash|sh|powershell|cmd)", cfg.shell)
 	}
 
-	shell := cfg.shell
-	if shell == "auto" {
-		if goos == "windows" {
-			shell = "powershell"
-		} else {
-			shell = resolvePosixAutoShell()
-		}
-	}
-
+	shell, name := resolveExecShell(goos, cfg.shell, cfg.defaultShell)
+	args := []string{"-c", cfg.command}
 	switch shell {
 	case "powershell":
-		return execInvocation{
-			commandName:      "powershell",
-			commandArgs:      []string{"-NoProfile", "-NonInteractive", "-Command", wrapPowerShellUTF8Command(cfg.command)},
-			shell:            "powershell",
-			workingDirectory: cfg.workingDirectory,
-		}, nil
+		args = []string{"-NoProfile", "-NonInteractive", "-Command", wrapPowerShellUTF8Command(cfg.command)}
 	case "cmd":
-		return execInvocation{commandName: "cmd", commandArgs: []string{"/C", cfg.command}, shell: "cmd", workingDirectory: cfg.workingDirectory}, nil
+		args = []string{"/C", cfg.command}
 	case "bash":
-		return execInvocation{commandName: "bash", commandArgs: []string{"-lc", cfg.command}, shell: "bash", workingDirectory: cfg.workingDirectory}, nil
-	case "sh":
-		return execInvocation{commandName: "sh", commandArgs: []string{"-c", cfg.command}, shell: "sh", workingDirectory: cfg.workingDirectory}, nil
-	default:
-		return execInvocation{}, fmt.Errorf("unsupported shell: %s", shell)
+		args = []string{"-lc", cfg.command}
 	}
+	return execInvocation{commandName: name, commandArgs: args, shell: shell, workingDirectory: cfg.workingDirectory}, nil
+}
+
+// DefaultExecShell reports the executable used by auto for the runtime prompt.
+func DefaultExecShell(preferred string) string {
+	_, name := resolveExecShell(runtime.GOOS, "auto", preferred)
+	return name
+}
+
+func resolveExecShell(goos, requested, preferred string) (string, string) {
+	// Only settings may provide an executable path. Match explicit requests
+	// too, so "bash" does not pick up WSL instead of the configured Git Bash.
+	preferred = strings.TrimSpace(preferred)
+	base := filepath.Base(strings.ReplaceAll(preferred, "\\", "/"))
+	kind := strings.TrimSuffix(strings.ToLower(base), ".exe")
+	switch kind {
+	case "pwsh":
+		kind = "powershell"
+	case "powershell", "cmd", "bash", "sh", "zsh", "fish", "dash", "ksh":
+	default:
+		kind = ""
+	}
+	if kind != "" && (requested == "auto" || requested == kind) {
+		return kind, preferred
+	}
+	if requested == "auto" {
+		if goos == "windows" {
+			requested = "powershell"
+		} else {
+			requested = resolvePosixAutoShell()
+		}
+	}
+	return requested, requested
 }
 
 func resolvePosixAutoShell() string {

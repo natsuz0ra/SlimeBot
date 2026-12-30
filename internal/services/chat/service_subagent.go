@@ -50,7 +50,7 @@ func (s *ChatService) BuildSubagentMessages(ctx context.Context, sessionID, task
 			msgs = append(msgs, llmsvc.ChatMessage{Role: "system", Content: strings.TrimSpace(catalog), ContextLayer: "skill_catalog"})
 		}
 	}
-	if runtimeEnvPrompt := s.buildRuntimeEnvironmentPrompt(); runtimeEnvPrompt != "" {
+	if runtimeEnvPrompt := s.buildRuntimeEnvironmentPrompt(ctx); runtimeEnvPrompt != "" {
 		msgs = append(msgs, llmsvc.ChatMessage{Role: "system", Content: runtimeEnvPrompt, ContextLayer: "runtime"})
 	}
 

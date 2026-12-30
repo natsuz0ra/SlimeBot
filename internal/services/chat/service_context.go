@@ -306,7 +306,7 @@ func (s *ChatService) buildContextTail(ctx context.Context, workingDirectory, ca
 	if memory != "" {
 		messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: memory, ContextLayer: "memory"})
 	}
-	runtimePrompt := strings.Join(nonEmptyStrings(s.buildRuntimeEnvironmentPrompt(workingDirectory), responseStyleHint(ctx)), "\n\n")
+	runtimePrompt := strings.Join(nonEmptyStrings(s.buildRuntimeEnvironmentPrompt(ctx, workingDirectory), responseStyleHint(ctx)), "\n\n")
 	messages = append(messages, llmsvc.ChatMessage{Role: "system", Content: runtimePrompt, ContextLayer: "runtime"})
 	return messages, nil
 }
@@ -761,8 +761,9 @@ func (s *ChatService) buildAgentsInstructionsPrompt(ctx context.Context) (string
 	return "# Global Custom Instructions\n\n<USER_INSTRUCTIONS>\n" + globalContent + "\n</USER_INSTRUCTIONS>", nil
 }
 
-func (s *ChatService) buildRuntimeEnvironmentPrompt(workingDirectory ...string) string {
+func (s *ChatService) buildRuntimeEnvironmentPrompt(ctx context.Context, workingDirectory ...string) string {
 	envInfo := CollectEnvInfo()
+	envInfo.Shell = tools.DefaultExecShell(configuredShell(ctx, s.settingsStore))
 	body := strings.TrimSpace(envInfo.FormatForPrompt())
 	if body == "" {
 		return ""
@@ -771,6 +772,7 @@ func (s *ChatService) buildRuntimeEnvironmentPrompt(workingDirectory ...string) 
 	var b strings.Builder
 	b.WriteString("## Runtime Environment\n")
 	b.WriteString(body)
+	b.WriteByte('\n')
 
 	rc := s.runContext
 	if rc.ConfigHomeDir != "" {

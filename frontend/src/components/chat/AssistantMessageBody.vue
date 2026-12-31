@@ -247,9 +247,8 @@ const replyText = computed(() => cleanAssistantReply(props.item.content, ctx.get
 const showWebCitations = computed(() => (
   !isStreaming.value
   && webCitations.value.length > 0
-  && (
-    sections.value.output.some(row => row.kind === 'entry' && (row.entry.kind === 'text' || row.entry.kind === 'plan' || row.entry.kind === 'html_render'))
-    || Boolean(replyText.value)
+  && sections.value.output.some(
+    row => row.kind === 'entry' && (row.entry.kind === 'text' || row.entry.kind === 'plan' || row.entry.kind === 'html_render'),
   )
 ))
 const showMessageActions = computed(() => !isStreaming.value && !isEmptyPlaceholder.value && Boolean(replyText.value))

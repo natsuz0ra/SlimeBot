@@ -415,6 +415,17 @@ it('shows web citations only after the final assistant reply finishes', async ()
   item.content = ''
   await nextTick()
   expect(root.querySelector('.web-citations')).toBeNull()
+
+  // Intermediate process prose before web_search stays folded in activity and
+  // must not trigger web citations when no final answer follows.
+  timeline.value = [
+    { id: 'intro', kind: 'text', content: 'Let me search for that.' },
+    { id: 'ws-start', kind: 'tool_start', toolCallId: 'ws-1', toolName: 'web_search', command: 'search' },
+    { id: 'ws-res', kind: 'tool_result', toolCallId: 'ws-1', toolName: 'web_search', command: 'search', status: 'completed' },
+  ]
+  item.content = 'Let me search for that.'
+  await nextTick()
+  expect(root.querySelector('.web-citations')).toBeNull()
 })
 
 it('displays search modes and saved provider key reuse in the web search dialog', async () => {

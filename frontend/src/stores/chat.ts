@@ -15,6 +15,7 @@ import { markToolApprovalDecision } from '@/utils/toolApprovals'
 import { parseAskQuestionsQuestions } from '@/utils/toolDisplay'
 import { parseSecretRequest, SECRET_TOOL, type SecretValues } from '../../../shared/chat-protocol/secretRequest.js'
 import { acpAgentIdFromEngine } from '@/utils/acp'
+import { prefetchHistoryHtml } from '@/utils/htmlRender'
 import { measureSessionOpen, scheduleHistoryFill } from '@/utils/sessionOpen'
 import { clampOlderHistoryPageSize } from '@/utils/historyPagination'
 import { saveCompletedCompactions } from '@/utils/contextCompactionTimeline'
@@ -538,6 +539,7 @@ export const useChatStore = defineStore('chat', () => {
         throw new Error('Search result no longer exists')
       }
       timing.received()
+      if (progressive) prefetchHistoryHtml(id, history, sessionAPI.getHtmlRender)
       releaseIdleSocket(id)
       if (selected) {
         sessionMetadata.set(id, selected)

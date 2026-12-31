@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import type { ToolCallItem } from '../src/api/chat'
+import type { ToolCallItem, SessionHistoryPayload } from '../src/api/chat'
 import {
   HTML_RENDER_SANDBOX, clampHtmlRenderHeight, collectHtmlRenders, htmlRenderThemeCSS, readHtmlRenderHeight,
-  readHtmlRenderMetadata, rememberHtmlRenderHeight, rememberedHtmlRenderHeight, wrapHtmlRender,
+  loadHtmlRenderSource, prefetchHistoryHtml, readHtmlRenderMetadata, rememberHtmlRenderHeight, rememberedHtmlRenderHeight, wrapHtmlRender,
 } from '../src/utils/htmlRender'
 import { getReplyRows, splitReplyActivity } from '../src/utils/replyActivity'
 
@@ -215,4 +215,22 @@ test('bridge shrinks below the viewport and applies a theme update without reloa
     { type: 'sb-html-render-hover', token: 'token', hovered: true },
     { type: 'sb-html-render-hover', token: 'token', hovered: false },
   ])
+})
+
+test('history prefetch shares in-flight HTML with the card and retries failures', async () => {
+  let calls = 0
+  const fetch = async () => {
+    if (++calls === 1) throw new Error('offline')
+    return '<p>ready</p>'
+  }
+  const history = {
+    messages: [{ id: 'reply' }],
+    toolCallsByAssistantMessageId: { reply: [tool] },
+  } as unknown as SessionHistoryPayload
+  prefetchHistoryHtml(sessionId, history, fetch)
+  assert.equal(calls, 1)
+  await assert.rejects(loadHtmlRenderSource(sessionId, id, fetch), /offline/)
+  assert.equal(await loadHtmlRenderSource(sessionId, id, fetch), '<p>ready</p>')
+  assert.equal(await loadHtmlRenderSource(sessionId, id, fetch), '<p>ready</p>')
+  assert.equal(calls, 2)
 })

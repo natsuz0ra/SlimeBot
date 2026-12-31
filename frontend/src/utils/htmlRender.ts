@@ -1,4 +1,4 @@
-import type { ToolCallItem } from '../api/chat'
+import type { SessionHistoryPayload, ToolCallItem } from '../api/chat'
 
 export const HTML_RENDER_SANDBOX = 'allow-scripts'
 export const HTML_RENDER_DEFAULT_HEIGHT = 360
@@ -58,6 +58,41 @@ export function rememberHtmlRenderHeight(id: string, height: number) {
 
 export function rememberedHtmlRenderSource(sessionId: string, id: string): string | undefined {
   return cachedHtmlSources.get(`${sessionId}:${id}`)
+}
+
+type FetchSource = (sessionId: string, id: string) => Promise<string>
+const pendingSources = new Map<string, Promise<string>>()
+
+export function loadHtmlRenderSource(sessionId: string, id: string, fetchSource: FetchSource) {
+  const cached = rememberedHtmlRenderSource(sessionId, id)
+  if (cached !== undefined) return Promise.resolve(cached)
+  const key = `${sessionId}:${id}`
+  const pending = pendingSources.get(key)
+  if (pending) return pending
+  const request = fetchSource(sessionId, id).then(source => {
+    rememberHtmlRenderSource(sessionId, id, source)
+    return source
+  }).finally(() => pendingSources.delete(key))
+  pendingSources.set(key, request)
+  return request
+}
+
+// Start the newest visuals before Vue mounts the timeline. Never block text on HTML.
+export function prefetchHistoryHtml(sessionId: string, history: SessionHistoryPayload, fetchSource: FetchSource) {
+  const ids = new Set<string>()
+  for (let i = history.messages.length - 1; i >= 0; i--) {
+    const tools = history.toolCallsByAssistantMessageId?.[history.messages[i]!.id]
+    if (!tools) continue
+    for (let j = tools.length - 1; j >= 0; j--) {
+      const tool = tools[j]!
+      if (tool.toolName !== 'html_render' || tool.status !== 'completed' || tool.parentToolCallId) continue
+      const render = readHtmlRenderMetadata(tool.metadata, sessionId)
+      if (!render || ids.has(render.id) || rememberedHtmlRenderSource(sessionId, render.id) !== undefined) continue
+      ids.add(render.id)
+      void loadHtmlRenderSource(sessionId, render.id, fetchSource).catch(() => {})
+      if (ids.size === 2) return
+    }
+  }
 }
 
 export function rememberHtmlRenderSource(sessionId: string, id: string, source: string) {

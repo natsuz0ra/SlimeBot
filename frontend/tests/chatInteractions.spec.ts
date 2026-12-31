@@ -245,24 +245,29 @@ it('keeps the inline HTML title accessible and exposes copy and expand without a
   expect(root.querySelector('[role="status"]')?.textContent).toContain(render.title)
   expect(root.querySelector('button')).toBeNull()
   await vi.waitFor(() => expect(root.querySelector('iframe')?.title).toBe(render.title))
-  expect(root.textContent).not.toContain(render.title)
-  expect(root.querySelector('[role="status"]')).toBeNull()
   const frame = root.querySelector('iframe')!
   const token = /const token = "([^"]+)"/.exec(frame.srcdoc)?.[1]
   expect(token).toBeTruthy()
+  expect(root.querySelector('[role="status"]')).toBeTruthy()
+  window.dispatchEvent(new MessageEvent('message', {
+    source: frame.contentWindow, data: { type: 'sb-html-render-height', token, height: 240 },
+  }))
+  await nextTick()
+  expect(root.textContent).not.toContain(render.title)
+  expect(root.querySelector('[role="status"]')).toBeNull()
   const hover = async (source: Window | null, value: string | undefined, hovered: boolean) => {
     window.dispatchEvent(new MessageEvent('message', {
       source, data: { type: 'sb-html-render-hover', token: value, hovered },
     }))
     await nextTick()
-    return frame.parentElement!.classList.contains('frame-hovered')
+    return frame.closest('.html-render-card')!.classList.contains('frame-hovered')
   }
   expect(await hover(window, token, true)).toBe(false)
   expect(await hover(frame.contentWindow, 'wrong', true)).toBe(false)
   expect(await hover(frame.contentWindow, token, true)).toBe(true)
   window.dispatchEvent(new Event('pointermove'))
   await nextTick()
-  expect(frame.parentElement!.classList.contains('frame-hovered')).toBe(false)
+  expect(frame.closest('.html-render-card')!.classList.contains('frame-hovered')).toBe(false)
   expect(await hover(frame.contentWindow, token, true)).toBe(true)
   expect(await hover(frame.contentWindow, token, false)).toBe(false)
   const copy = getButton(root, 'Copy HTML')!
@@ -282,10 +287,10 @@ it('keeps a streaming visual compact until the frame reports its first height', 
   const render = { id: 'live-chart', title: 'Chart', height: 1600 }
   vi.spyOn(sessionAPI, 'getHtmlRender').mockResolvedValue('<p>Chart</p>')
   const root = mount({ render: () => h(HtmlRenderCard, { sessionId: 'chat', render, streaming: true }) })
-  await nextTick()
-  await nextTick()
+  await vi.waitFor(() => expect(root.querySelector('iframe')).toBeTruthy())
   const frame = root.querySelector('iframe')!
-  expect(frame.style.height).toBe('40px')
+  expect(frame.parentElement!.style.height).toBe('40px')
+  expect(frame.style.height).toBe('1600px')
   expect(root.querySelector('[role="status"]')).toBeTruthy()
   const token = /const token = "([^"]+)"/.exec(frame.srcdoc)?.[1]
   window.dispatchEvent(new MessageEvent('message', {
@@ -294,7 +299,34 @@ it('keeps a streaming visual compact until the frame reports its first height', 
   await nextTick()
   expect(root.querySelector('iframe')).toBe(frame)
   expect(frame.style.height).toBe('280px')
+  expect(frame.parentElement!.style.height).toBe('280px')
   expect(root.querySelector('[role="status"]')).toBeNull()
+})
+
+it('reserves the measured height on return without replaying the live expansion', async () => {
+  const fetch = vi.spyOn(sessionAPI, 'getHtmlRender').mockResolvedValue('<p>Cached</p>')
+  const visible = ref(true)
+  const render = { id: 'return-chart', title: 'Chart', height: 1200 }
+  const root = mount({ render: () => visible.value ? h(HtmlRenderCard, { sessionId: 'chat', render }) : null })
+  const viewport = () => root.querySelector<HTMLElement>('.html-render-viewport')!
+  expect(viewport().style.height).toBe('1200px')
+  expect(viewport().classList.contains('live')).toBe(false)
+  await vi.waitFor(() => expect(root.querySelector('iframe')).toBeTruthy())
+  const frame = root.querySelector('iframe')!
+  const token = /const token = "([^"]+)"/.exec(frame.srcdoc)?.[1]
+  window.dispatchEvent(new MessageEvent('message', {
+    source: frame.contentWindow, data: { type: 'sb-html-render-height', token, height: 980 },
+  }))
+  await nextTick()
+  expect(viewport().style.height).toBe('980px')
+  visible.value = false
+  await nextTick()
+  visible.value = true
+  await nextTick()
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(viewport().style.height).toBe('980px')
+  expect(viewport().classList.contains('live')).toBe(false)
+  expect(root.querySelector('[role="status"]')).toBeTruthy()
 })
 
 it('identifies failed HTML renders without exposing unavailable controls', async () => {

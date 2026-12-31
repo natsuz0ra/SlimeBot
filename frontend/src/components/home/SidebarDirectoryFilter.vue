@@ -323,16 +323,19 @@ onUnmounted(() => {
 
 .dir-filter-menu {
   z-index: 9999;
-  border-radius: 11px;
-  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-radius: 14px;
+  padding: 5px;
   max-height: min(300px, 56vh);
   overflow-y: auto;
 }
 
 .dir-filter-divider {
   height: 1px;
-  margin: 4px 6px;
-  background: var(--border-subtle);
+  margin: 4px 9px;
+  background: var(--glass-menu-sep);
 }
 
 .dir-filter-option {
@@ -340,32 +343,44 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  font-size: 12px;
-  color: var(--text-secondary);
+  padding: 6px 9px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  color: var(--text-primary);
   text-align: left;
   cursor: pointer;
-  transition: background 110ms ease, color 110ms ease;
-}
-
-.dir-filter-option:hover,
-.dir-filter-option:focus-visible {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  outline: none;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .dir-filter-option--active {
-  background: var(--primary-alpha-08);
+  background: var(--primary-alpha-14);
   color: var(--sb-brand);
   font-weight: 500;
 }
 
+.dir-filter-option:hover,
+.dir-filter-option:focus-visible,
 .dir-filter-option--active:hover,
 .dir-filter-option--active:focus-visible {
-  background: var(--primary-alpha-12);
-  color: var(--sb-brand);
+  background: var(--glass-menu-active-bg);
+  color: var(--glass-menu-active-fg);
+  outline: none;
+}
+
+.dir-filter-option:hover .dir-filter-option-icon,
+.dir-filter-option:focus-visible .dir-filter-option-icon {
+  opacity: 1;
+}
+
+.dir-filter-option:hover .dir-filter-option-count,
+.dir-filter-option:focus-visible .dir-filter-option-count {
+  color: var(--glass-menu-active-muted);
+  opacity: 1;
+}
+
+.dir-filter-option:hover .dir-filter-option-check,
+.dir-filter-option:focus-visible .dir-filter-option-check {
+  color: var(--glass-menu-active-fg);
 }
 
 .dir-filter-option-icon {

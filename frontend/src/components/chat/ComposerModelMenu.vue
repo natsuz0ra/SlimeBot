@@ -417,11 +417,12 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
   z-index: 9999;
   width: 500px;
   max-width: calc(100vw - 16px);
-  background: var(--glass-composer-menu);
-  backdrop-filter: var(--glass-blur-l3);
-  border: 1px solid var(--border-default);
-  border-radius: 12px;
-  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
+  background: var(--glass-menu-bg);
+  -webkit-backdrop-filter: var(--glass-menu-blur);
+  backdrop-filter: var(--glass-menu-blur);
+  border: 0.5px solid var(--glass-menu-border);
+  border-radius: 14px;
+  box-shadow: var(--glass-menu-shadow);
   color: var(--text-primary);
   font-size: 13px;
 }
@@ -459,22 +460,37 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
   cursor: pointer;
 }
 
-.provider-tab:hover, .menu-option:hover, .favorite-toggle:hover {
+.provider-tab:hover, .favorite-toggle:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.menu-option:hover,
+.turn-options-list .menu-option:hover,
+.approval-picker .menu-option:hover {
+  background: var(--glass-menu-active-bg);
+  color: var(--glass-menu-active-fg);
+}
+.menu-option:hover .option-check,
+.turn-options-list .menu-option:hover .option-check,
+.approval-picker .menu-option:hover .option-check {
+  color: var(--glass-menu-active-fg);
 }
 
 .model-row:hover {
-  background: var(--bg-hover);
+  background: var(--glass-menu-active-bg);
+  color: var(--glass-menu-active-fg);
 }
 
-.model-row:hover .model-option {
+.model-row:hover .model-option,
+.model-row:hover .favorite-toggle,
+.model-row:hover .option-check {
   background: transparent;
-  color: var(--text-primary);
+  color: var(--glass-menu-active-fg);
 }
 
 .model-row-selected:hover {
-  background: var(--primary-alpha-10);
+  background: var(--glass-menu-active-bg);
 }
 
 .provider-tab[aria-pressed='true'] {
@@ -539,7 +555,8 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
 .model-row, .approval-row {
   display: flex;
   align-items: center;
-  border-radius: 7px;
+  border-radius: 9px;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .menu-option, .favorite-toggle {
@@ -550,11 +567,12 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
   min-width: 0;
   min-height: 28px;
   width: 100%;
-  padding: 3px 7px;
-  border-radius: 7px;
-  color: var(--text-secondary);
+  padding: 3px 8px;
+  border-radius: 9px;
+  color: var(--text-primary);
   text-align: left;
   cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .menu-option > svg, .model-search > svg { flex-shrink: 0; }
@@ -653,11 +671,13 @@ button.turn-header { border-radius: 0; padding: 0 10px; }
   min-width: 112px;
   max-width: calc(100% - 14px);
   max-height: calc(100% - var(--footer-height) - 10px);
-  padding: 4px;
-  border: 1px solid var(--menu-border);
-  border-radius: 9px;
-  background: var(--menu-bg);
-  box-shadow: var(--menu-shadow);
+  padding: 5px;
+  border: 0.5px solid var(--glass-menu-border);
+  border-radius: 14px;
+  background: var(--glass-menu-bg);
+  -webkit-backdrop-filter: var(--glass-menu-blur);
+  backdrop-filter: var(--glass-menu-blur);
+  box-shadow: var(--glass-menu-shadow);
   transform-origin: bottom right;
 }
 

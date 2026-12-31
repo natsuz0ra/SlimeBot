@@ -56,10 +56,11 @@
 .desktop-icon[aria-pressed="true"] { background: var(--primary-alpha-10); color: var(--sb-brand); }
 
 .glass-card {
-  background: var(--glass-card);
-  backdrop-filter: var(--glass-blur-l2);
-  border: 1px solid var(--border-default);
-  box-shadow: var(--glass-rim);
+  background: var(--glass-rail-bg);
+  -webkit-backdrop-filter: var(--glass-menu-blur);
+  backdrop-filter: var(--glass-menu-blur);
+  border: 0.5px solid var(--glass-menu-border);
+  box-shadow: var(--glass-rail-shadow);
 }
 .composer-suggestion-menu {
   position: absolute;
@@ -67,17 +68,18 @@
   inset: auto 0 calc(100% + 6px);
   max-width: 460px;
   overflow: hidden;
-  border: 1px solid var(--menu-border);
-  border-radius: 10px;
-  backdrop-filter: var(--glass-blur-l3);
-  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
+  border: 0.5px solid var(--glass-menu-border);
+  border-radius: 14px;
+  background: var(--glass-menu-bg);
+  -webkit-backdrop-filter: var(--glass-menu-blur);
+  backdrop-filter: var(--glass-menu-blur);
+  box-shadow: var(--glass-menu-shadow);
 }
 .floating-session-menu, .top-menu-glass {
-  background: var(--glass-popover);
-  backdrop-filter: var(--glass-blur-l3);
-  border: 1px solid var(--border-default);
-  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
-}
-.composer-suggestion-menu, .floating-session-menu, .header-bar .top-menu-glass {
-  background: var(--glass-composer-menu);
+  background: var(--glass-menu-bg);
+  -webkit-backdrop-filter: var(--glass-menu-blur);
+  backdrop-filter: var(--glass-menu-blur);
+  border: 0.5px solid var(--glass-menu-border);
+  border-radius: 14px;
+  box-shadow: var(--glass-menu-shadow);
 }

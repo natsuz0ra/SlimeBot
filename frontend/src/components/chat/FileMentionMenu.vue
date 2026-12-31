@@ -39,11 +39,11 @@ watch(() => props.active, async () => {
 
 <style scoped>
 .file-mention-heading { padding: 8px 12px 4px; color: var(--text-muted); font-size: 11px; font-weight: 600; }
-.file-mention-options { max-height: min(240px, 32dvh); overflow-y: auto; padding: 2px 6px 6px; }
-.file-mention-options button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 7px; border-radius: 6px; color: var(--text-primary); text-align: left; cursor: pointer; }
-.file-mention-options button[aria-selected="true"] { background: var(--primary-alpha-08); color: var(--sb-brand); }
+.file-mention-options { max-height: min(240px, 32dvh); overflow-y: auto; padding: 2px 5px 5px; display: flex; flex-direction: column; gap: 1px; }
+.file-mention-options button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 9px; border-radius: 9px; color: var(--text-primary); text-align: left; cursor: pointer; transition: background-color 110ms ease, color 110ms ease; }
+.file-mention-options button[aria-selected="true"] { background: var(--glass-menu-active-bg); color: var(--glass-menu-active-fg); }
 .file-mention-options svg { flex-shrink: 0; }
 .file-mention-options span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .file-mention-status, .file-mention-hint { padding: 6px 12px; color: var(--text-muted); font-size: 11px; }
-.file-mention-hint { border-top: 1px solid var(--border-subtle); }
+.file-mention-hint { border-top: 1px solid var(--glass-menu-sep); }
 </style>

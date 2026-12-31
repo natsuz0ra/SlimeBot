@@ -42,12 +42,13 @@ watch(() => props.active, async () => {
 </template>
 
 <style scoped>
-.slash-options { max-height: min(280px, 38dvh); overflow-y: auto; padding: 6px; }
-.slash-group { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
-.slash-options button { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 8px; border-radius: 6px; color: var(--text-primary); text-align: left; cursor: pointer; }
-.slash-options button[aria-selected="true"] { background: var(--primary-alpha-08); }
-.slash-options button[aria-selected="true"] strong { color: var(--sb-brand); }
+.slash-options { max-height: min(280px, 38dvh); overflow-y: auto; padding: 5px; }
+.slash-group { padding: 6px 9px 4px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.slash-options button { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 9px; border-radius: 9px; color: var(--text-primary); text-align: left; cursor: pointer; transition: background-color 110ms ease, color 110ms ease; }
+.slash-options button[aria-selected="true"] { background: var(--glass-menu-active-bg); color: var(--glass-menu-active-fg); }
+.slash-options button[aria-selected="true"] strong { color: var(--glass-menu-active-fg); }
+.slash-options button[aria-selected="true"] span { color: var(--glass-menu-active-muted); }
 .slash-options strong { flex: 0 1 auto; min-width: 0; font: 600 13px var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .slash-options span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); font-size: 12px; }
-.slash-hint { min-height: 26px; padding: 4px 12px; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 11px; }
+.slash-hint { min-height: 26px; padding: 4px 12px; border-top: 1px solid var(--glass-menu-sep); color: var(--text-muted); font-size: 11px; }
 </style>

@@ -1543,55 +1543,56 @@ onUnmounted(() => {
     <Transition name="session-menu-pop">
       <div
         v-if="sessions.activeSessionMenu && floatingSession && canManageSession(floatingSession.id)"
-        class="floating-session-menu fixed z-[80] min-w-40 w-max rounded-xl py-1 overflow-hidden"
+        class="floating-session-menu fixed z-[80] min-w-44 w-max flex flex-col gap-0.5 p-[5px] overflow-hidden"
         :style="{ left: `${sessions.activeSessionMenu.x}px`, top: `${sessions.activeSessionMenu.y}px` }"
         @click.stop
       >
         <button
           v-if="!isMessagePlatformSessionId(floatingSession.id) && !floatingSession.isArchived"
-          type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm whitespace-nowrap cursor-pointer menu-item"
+          type="button" class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] whitespace-nowrap cursor-pointer menu-item"
           @click="toggleSessionPin(floatingSession)"
         >
-          <component :is="floatingSession.isPinned ? PinOff : Pin" :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+          <component :is="floatingSession.isPinned ? PinOff : Pin" :size="15" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
           {{ t(floatingSession.isPinned ? 'sessionUnpin' : 'sessionPin') }}
         </button>
         <button
           v-if="!isMessagePlatformSessionId(floatingSession.id)"
-          type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm whitespace-nowrap cursor-pointer menu-item"
+          type="button" class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] whitespace-nowrap cursor-pointer menu-item"
           @click="toggleSessionArchive(floatingSession)"
         >
-          <component :is="floatingSession.isArchived ? ArchiveRestore : Archive" :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+          <component :is="floatingSession.isArchived ? ArchiveRestore : Archive" :size="15" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
           {{ t(floatingSession.isArchived ? 'sessionUnarchive' : 'sessionArchive') }}
         </button>
         <button
           type="button"
-          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm whitespace-nowrap transition-colors duration-150 cursor-pointer menu-item"
+          class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] whitespace-nowrap cursor-pointer menu-item"
           @click="sessions.renameFromFloatingMenu"
         >
-          <Pencil :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+          <Pencil :size="15" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
           <span>{{ t('rename') }}</span>
         </button>
         <button
-          type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm whitespace-nowrap cursor-pointer menu-item"
+          type="button" class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] whitespace-nowrap cursor-pointer menu-item"
           :disabled="sessions.forkingSession"
           @click="sessions.forkSession(floatingSession.id)"
         >
-          <GitFork :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+          <GitFork :size="15" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
           {{ t('sessionFork') }}
         </button>
         <button
-          type="button" class="w-full flex items-center gap-2.5 px-3 h-9 text-sm whitespace-nowrap cursor-pointer menu-item"
+          type="button" class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] whitespace-nowrap cursor-pointer menu-item"
           @click="showSessionExport(floatingSession)"
         >
-          <Download :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+          <Download :size="15" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
           {{ t('sessionExport') }}
         </button>
+        <div class="menu-divider" role="separator" />
         <button
           type="button"
-          class="w-full flex items-center gap-2.5 px-3 h-9 text-sm whitespace-nowrap border-t border-[var(--border-subtle)] transition-colors duration-150 cursor-pointer menu-item-danger"
+          class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] whitespace-nowrap cursor-pointer menu-item-danger"
           @click="sessions.deleteFromFloatingMenu"
         >
-          <Trash2 :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+          <Trash2 :size="15" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
           <span>{{ t('delete') }}</span>
         </button>
       </div>

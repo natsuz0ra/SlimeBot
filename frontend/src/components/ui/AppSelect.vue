@@ -215,7 +215,7 @@ onUnmounted(() => {
           role="listbox"
           :aria-label="ariaLabel || selectedLabel"
           :style="dropdownStyle"
-          class="select-panel z-[9999] rounded-xl py-1"
+          class="select-panel z-[9999] flex flex-col gap-0.5 p-[5px]"
           @click.stop
           @keydown="onOptionKeydown"
         >
@@ -226,7 +226,7 @@ onUnmounted(() => {
               role="option"
               tabindex="-1"
               :aria-selected="opt.value === modelValue"
-              class="select-option w-full text-left px-3 py-2 cursor-pointer transition-all duration-100 flex items-center gap-2"
+              class="select-option w-full text-left px-2.5 py-1.5 cursor-pointer transition-colors duration-100 flex items-center gap-2"
               :class="[
                 size === 'xs' ? 'text-xs' : size === 'md' ? 'text-[13px]' : 'text-sm',
                 opt.value === modelValue ? 'select-option-active' : 'select-option-default',
@@ -235,7 +235,6 @@ onUnmounted(() => {
             >
               <span class="control-label min-w-0 flex-1">{{ opt.label }}</span>
               <ProviderIcon v-if="!hideOptionIcons && !opt.group && (opt.icon || opt.providerProtocol)" :icon="opt.icon" :protocol="opt.providerProtocol" :size="14" />
-              <span v-if="opt.value === modelValue" class="select-option-dot w-1.5 h-1.5 rounded-full flex-shrink-0" aria-hidden="true" />
             </button>
           </template>
         </div>
@@ -245,9 +244,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.select-option-dot {
-  background: var(--sb-brand);
-}
 .select-trigger {
   color: var(--text-secondary);
 }
@@ -285,31 +281,40 @@ onUnmounted(() => {
 }
 
 .select-panel {
-  background: var(--menu-bg);
-  border: 1px solid var(--menu-border);
-  box-shadow: var(--menu-shadow);
-  backdrop-filter: blur(16px);
+  background: var(--glass-menu-bg);
+  border: 0.5px solid var(--glass-menu-border);
+  border-radius: 14px;
+  box-shadow: var(--glass-menu-shadow);
+  -webkit-backdrop-filter: var(--glass-menu-blur);
+  backdrop-filter: var(--glass-menu-blur);
   max-height: min(320px, 60vh);
   overflow-y: auto;
 }
-.select-group-label { display: flex; align-items: center; gap: 7px; padding: 9px 12px 5px; border-top: 1px solid var(--menu-border); color: var(--text-secondary); font-size: 12px; font-weight: 600; letter-spacing: .01em; }
-.select-group-label--md { font-size: 14px; color: var(--text-primary); }
-.select-group-label:first-child { border-top: 0; }
+.select-group-label { display: flex; align-items: center; gap: 7px; padding: 8px 10px 4px; margin-top: 2px; border-top: 1px solid var(--glass-menu-sep); color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: .01em; }
+.select-group-label--md { font-size: 13px; color: var(--text-primary); }
+.select-group-label:first-child { margin-top: 0; border-top: 0; }
+
+.select-option {
+  border-radius: 9px;
+}
 
 .select-option-active {
-  background: var(--primary-alpha-10);
+  background: var(--primary-alpha-14);
   color: var(--sb-brand);
   font-weight: 500;
 }
 
 .select-option-default {
-  color: var(--text-secondary);
-}
-.select-option-default:hover {
-  background: var(--primary-alpha-07);
   color: var(--text-primary);
 }
-.select-option:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
+.select-option-default:hover,
+.select-option-default:focus-visible,
+.select-option-active:hover,
+.select-option-active:focus-visible {
+  background: var(--glass-menu-active-bg);
+  color: var(--glass-menu-active-fg);
+}
+.select-option:focus-visible { outline: none; }
 
 /* Transitions */
 .select-dropdown-enter-active,

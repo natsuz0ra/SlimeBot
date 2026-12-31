@@ -143,17 +143,30 @@
 }
 
 .menu-item {
-  color: var(--text-secondary);
-}
-.menu-item:hover {
-  background: var(--bg-hover);
+  border-radius: 9px;
   color: var(--text-primary);
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.menu-item:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--glass-menu-active-bg);
+  color: var(--glass-menu-active-fg);
+}
+.menu-item:disabled {
+  opacity: 0.48;
+  cursor: default;
 }
 .menu-item-danger {
+  border-radius: 9px;
   color: var(--color-danger);
+  transition: background-color 110ms ease, color 110ms ease;
 }
-.menu-item-danger:hover {
-  background: var(--danger-alpha-08);
+.menu-item-danger:is(:hover, :focus-visible) {
+  background: var(--glass-menu-danger-hover);
+}
+.menu-divider {
+  height: 1px;
+  margin: 4px 9px;
+  background: var(--glass-menu-sep);
 }
 
 .status-warning {

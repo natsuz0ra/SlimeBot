@@ -253,11 +253,13 @@ onUnmounted(() => {
   overscroll-behavior: contain;
   scrollbar-width: none;
   padding: 14px;
-  border: 1px solid var(--menu-border);
-  border-radius: 10px;
+  border: 0.5px solid var(--glass-menu-border);
+  border-radius: 14px;
   color: var(--text-primary);
-  background: var(--menu-bg);
-  box-shadow: var(--menu-shadow);
+  background: var(--glass-menu-bg);
+  -webkit-backdrop-filter: var(--glass-menu-blur);
+  backdrop-filter: var(--glass-menu-blur);
+  box-shadow: var(--glass-menu-shadow);
 }
 .context-usage-panel::-webkit-scrollbar {
   display: none;

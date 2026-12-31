@@ -69,13 +69,13 @@ watch([menu, () => props.position], ([element, position], _, onCleanup) => {
 <template>
   <Teleport to="body">
     <div
-      ref="menu" class="app-context-menu fixed z-[85] rounded-xl p-1"
+      ref="menu" class="app-context-menu fixed z-[85] flex flex-col gap-0.5 p-[5px]"
       :style="{ left: `${coordinates.x}px`, top: `${coordinates.y}px` }"
       role="group" :aria-label="label" @contextmenu.prevent
     >
       <button
         v-for="item in items" :key="item.id" type="button" :disabled="item.disabled"
-        class="app-context-menu-item flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm"
+        class="app-context-menu-item flex w-full items-center gap-2.5 px-2.5 text-left text-[13px]"
         :class="{ 'app-context-menu-item--danger': item.danger }"
         @mousedown.prevent @click="activate(item)"
       >
@@ -89,21 +89,35 @@ watch([menu, () => props.position], ([element, position], _, onCleanup) => {
 
 <style scoped>
 .app-context-menu {
-  min-width: 156px;
+  min-width: 168px;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
   overflow: auto;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
-  box-shadow: var(--floating-elevation-shadow);
+  border: 0.5px solid var(--glass-menu-border);
+  border-radius: 14px;
+  background: var(--glass-menu-bg);
+  -webkit-backdrop-filter: var(--glass-menu-blur);
+  backdrop-filter: var(--glass-menu-blur);
+  box-shadow: var(--glass-menu-shadow);
 }
 .app-context-menu-item {
   min-height: 32px;
+  border-radius: 9px;
   color: var(--text-primary);
   cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 .app-context-menu-item--danger { color: var(--color-danger); }
-.app-context-menu-item:not(:disabled):is(:hover, :focus-visible) { background: var(--bg-hover); }
+.app-context-menu-item:not(:disabled):not(.app-context-menu-item--danger):is(:hover, :focus-visible) {
+  background: var(--glass-menu-active-bg);
+  color: var(--glass-menu-active-fg);
+}
+.app-context-menu-item:not(:disabled):not(.app-context-menu-item--danger):is(:hover, :focus-visible) .app-context-menu-shortcut {
+  color: var(--glass-menu-active-muted);
+}
+.app-context-menu-item--danger:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--glass-menu-danger-hover);
+}
 .app-context-menu-item:disabled { opacity: 0.45; cursor: default; }
 .app-context-menu-shortcut {
   padding-inline-start: 10px;

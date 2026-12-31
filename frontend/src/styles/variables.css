@@ -107,6 +107,35 @@
   --glass-composer-menu: color-mix(in srgb, var(--menu-bg) 72%, var(--glass-popover));
   --glass-inspector: rgba(251, 251, 253, .90);
   --glass-popover: rgba(255, 255, 255, .88);
+  --glass-menu-bg:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.44) 0%, rgba(255, 255, 255, 0.06) 42%, transparent 100%),
+    rgba(248, 249, 252, 0.72);
+  --glass-menu-border: rgba(15, 23, 42, 0.14);
+  --glass-menu-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.78),
+    inset 0 1px 1px rgba(255, 255, 255, 0.96),
+    0 20px 48px rgba(15, 23, 42, 0.16),
+    0 4px 14px rgba(15, 23, 42, 0.07);
+  --glass-menu-blur: blur(28px) saturate(210%);
+  --glass-menu-sep: rgba(15, 23, 42, 0.09);
+  --glass-menu-active-bg: #6366f1;
+  --glass-menu-active-fg: #ffffff;
+  --glass-menu-active-muted: rgba(255, 255, 255, 0.82);
+  --glass-menu-danger-hover: rgba(220, 38, 38, 0.12);
+  --glass-rail-bg:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.28) 44%, transparent 100%),
+    rgba(255, 255, 255, 0.92);
+  --glass-rail-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.78),
+    inset 0 1px 1px rgba(255, 255, 255, 0.96);
+  --glass-dialog-bg:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.35) 42%, transparent 100%),
+    rgba(255, 255, 255, 0.94);
+  --glass-dialog-scrim: rgba(15, 23, 42, 0.22);
+  --glass-dialog-blur: blur(28px) saturate(180%);
+  --glass-dialog-cancel-bg: rgba(255, 255, 255, 0.92);
+  --glass-dialog-cancel-hover: rgba(15, 23, 42, 0.06);
+  --glass-dialog-cancel-border: rgba(15, 23, 42, 0.13);
   --glass-modal: rgba(255, 255, 255, .92);
   --glass-scrim: rgba(15, 23, 42, .32);
   --glass-rim: inset 0 1px 0 rgba(255, 255, 255, .88);
@@ -297,6 +326,34 @@
   --glass-composer: rgba(27, 27, 33, .88);
   --glass-inspector: rgba(19, 19, 24, .86);
   --glass-popover: rgba(28, 28, 36, .86);
+  --glass-menu-bg:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.015) 40%, transparent 100%),
+    rgba(34, 35, 42, 0.74);
+  --glass-menu-border: rgba(0, 0, 0, 0.55);
+  --glass-menu-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 22px 52px rgba(0, 0, 0, 0.56),
+    0 4px 14px rgba(0, 0, 0, 0.34);
+  --glass-menu-sep: rgba(255, 255, 255, 0.11);
+  --glass-menu-active-bg: #6366f1;
+  --glass-menu-active-fg: #ffffff;
+  --glass-menu-active-muted: rgba(255, 255, 255, 0.84);
+  --glass-menu-danger-hover: rgba(248, 113, 113, 0.18);
+  --glass-rail-bg:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 42%, transparent 100%),
+    rgba(28, 29, 36, 0.9);
+  --glass-rail-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.13),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  --glass-dialog-bg:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 40%, transparent 100%),
+    rgba(28, 29, 36, 0.94);
+  --glass-dialog-scrim: rgba(6, 6, 9, 0.48);
+  --glass-dialog-blur: blur(28px) saturate(180%);
+  --glass-dialog-cancel-bg: rgba(255, 255, 255, 0.09);
+  --glass-dialog-cancel-hover: rgba(255, 255, 255, 0.15);
+  --glass-dialog-cancel-border: rgba(255, 255, 255, 0.14);
   --glass-modal: rgba(23, 23, 29, .90);
   --glass-scrim: rgba(6, 6, 9, .56);
   --glass-rim: inset 0 1px 0 rgba(255, 255, 255, .085);

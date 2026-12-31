@@ -571,9 +571,9 @@ function isHighlightedLine(line: number) {
 .workspace-editor-main:hover:not(:disabled) { background: var(--bg-hover); }
 .workspace-editor-chevron:hover { background: var(--bg-hover); color: var(--text-primary); }
 .workspace-editor-main:disabled { color: var(--text-secondary); opacity: .45; cursor: default; }
-.workspace-editor-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 40; min-width: 184px; padding: 4px; border: 1px solid var(--menu-border); border-radius: 8px; background: var(--menu-bg); box-shadow: var(--menu-shadow); }
-.workspace-editor-menu button { display: block; width: 100%; padding: 7px 9px; border-radius: 5px; color: var(--text-primary); text-align: left; font-size: 12px; white-space: nowrap; cursor: pointer; }
-.workspace-editor-menu button:hover:not(:disabled) { background: var(--bg-hover); }
+.workspace-editor-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 40; min-width: 184px; padding: 5px; border: 0.5px solid var(--glass-menu-border); border-radius: 14px; background: var(--glass-menu-bg); -webkit-backdrop-filter: var(--glass-menu-blur); backdrop-filter: var(--glass-menu-blur); box-shadow: var(--glass-menu-shadow); display: flex; flex-direction: column; gap: 1px; }
+.workspace-editor-menu button { display: block; width: 100%; padding: 7px 9px; border-radius: 9px; color: var(--text-primary); text-align: left; font-size: 12.5px; white-space: nowrap; cursor: pointer; transition: background-color 110ms ease, color 110ms ease; }
+.workspace-editor-menu button:hover:not(:disabled) { background: var(--glass-menu-active-bg); color: var(--glass-menu-active-fg); }
 .workspace-editor-menu button:disabled { color: var(--text-muted); opacity: .55; cursor: default; }
 .workspace-markdown { flex: 1; min-height: 0; overflow: auto; padding: 16px; background: var(--bg-subtle); font-size: 13px; line-height: 1.65; }
 .workspace-markdown :deep(.markdown-code-block) { position: relative; max-width: 100%; margin: 10px 0; }

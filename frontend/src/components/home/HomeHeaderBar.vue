@@ -125,67 +125,68 @@ function onClearPrivacyClick() {
         <Transition name="top-menu-pop">
           <div
             v-if="topMenuVisible"
-            class="absolute top-[calc(100%+6px)] left-0 w-max min-w-44 max-w-[calc(100vw-2rem)] origin-top-left rounded-lg py-1 overflow-hidden z-[85] top-menu-glass"
+            class="absolute top-[calc(100%+6px)] left-0 w-max min-w-48 max-w-[calc(100vw-2rem)] origin-top-left flex flex-col gap-0.5 p-[5px] overflow-hidden z-[85] top-menu-glass"
             @click.stop
           >
             <button
               v-if="!platform"
               type="button"
-              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
+              class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] cursor-pointer menu-item"
               @click="dismissTopMenu(); emit('pinCurrent')"
             >
-              <component :is="currentSession.isPinned ? PinOff : Pin" :size="14" :stroke-width="1.75" aria-hidden="true" />
+              <component :is="currentSession.isPinned ? PinOff : Pin" :size="15" :stroke-width="1.75" aria-hidden="true" />
               {{ t(currentSession.isPinned ? 'sessionUnpin' : 'sessionPin') }}
             </button>
             <button
               type="button"
-              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item"
+              class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] cursor-pointer menu-item"
               @click="onRenameClick"
             >
-              <Pencil :size="14" :stroke-width="1.75" aria-hidden="true" />
+              <Pencil :size="15" :stroke-width="1.75" aria-hidden="true" />
               <span>{{ t('rename') }}</span>
             </button>
             <button
               type="button"
-              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm cursor-pointer menu-item"
+              class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] cursor-pointer menu-item"
               @click="dismissTopMenu(); emit('exportCurrent')"
             >
-              <Download :size="14" :stroke-width="1.75" aria-hidden="true" />
+              <Download :size="15" :stroke-width="1.75" aria-hidden="true" />
               {{ t('sessionExport') }}
             </button>
             <button
               v-if="acpAgentName"
               type="button"
-              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item"
+              class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] cursor-pointer menu-item"
               @click="dismissTopMenu(); emit('resetACPSession')"
             >
-              <RotateCcw :size="14" :stroke-width="1.75" aria-hidden="true" />
+              <RotateCcw :size="15" :stroke-width="1.75" aria-hidden="true" />
               <span>{{ t('acpRestartSession') }}</span>
             </button>
             <button
               v-if="currentSession.workingDirectory?.trim()"
               type="button"
-              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm transition-colors duration-150 cursor-pointer menu-item"
+              class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] cursor-pointer menu-item"
               @click="onCheckpointsClick"
             >
-              <History :size="14" :stroke-width="1.75" aria-hidden="true" />
+              <History :size="15" :stroke-width="1.75" aria-hidden="true" />
               <span>{{ t('checkpoints.title') }}</span>
             </button>
             <button
               v-if="!platform"
               type="button"
-              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm text-left transition-colors duration-150 cursor-pointer menu-item"
+              class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] text-left cursor-pointer menu-item"
               @click="onClearPrivacyClick"
             >
-              <ShieldOff :size="14" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
+              <ShieldOff :size="15" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
               <span>{{ t('sessionPrivacyDestroyTitle') }}</span>
             </button>
+            <div class="menu-divider" role="separator" />
             <button
               type="button"
-              class="w-full flex items-center gap-2.5 px-3 h-9 text-sm border-t border-[var(--border-subtle)] transition-colors duration-150 cursor-pointer menu-item-danger"
+              class="w-full flex items-center gap-2.5 px-2.5 h-8 text-[13px] cursor-pointer menu-item-danger"
               @click="emit('removeCurrent')"
             >
-              <Trash2 :size="14" :stroke-width="1.75" aria-hidden="true" />
+              <Trash2 :size="15" :stroke-width="1.75" aria-hidden="true" />
               <span>{{ t('delete') }}</span>
             </button>
           </div>

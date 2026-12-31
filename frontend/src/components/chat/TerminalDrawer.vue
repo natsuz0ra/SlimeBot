@@ -353,6 +353,6 @@ function drag(event: PointerEvent) {
   .terminal-send span { position: absolute; width: 0; overflow: hidden; white-space: nowrap; }
   .terminal-extra summary { display: inline-flex; }
   .terminal-extra:not([open]) .terminal-extra-menu { display: none; }
-  .terminal-extra-menu { position: absolute; z-index: 4; right: 0; top: 30px; padding: 4px; border: 1px solid var(--menu-border); border-radius: 8px; background: var(--menu-bg); }
+  .terminal-extra-menu { position: absolute; z-index: 4; right: 0; top: 30px; padding: 5px; border: 0.5px solid var(--glass-menu-border); border-radius: 14px; background: var(--glass-menu-bg); -webkit-backdrop-filter: var(--glass-menu-blur); backdrop-filter: var(--glass-menu-blur); box-shadow: var(--glass-menu-shadow); }
 }
 </style>

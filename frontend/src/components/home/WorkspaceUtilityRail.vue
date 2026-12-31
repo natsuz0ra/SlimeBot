@@ -132,24 +132,25 @@ watch(() => props.historicalAgents.length, count => {
 .utility-rail-resize-handle { position: absolute; top: 12px; left: 0; bottom: 12px; width: 7px; z-index: 14; cursor: col-resize; pointer-events: auto; }
 .utility-rail-resize-handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; border-radius: 999px; background: transparent; transition: background 140ms ease; }
 .utility-rail-resize-handle:hover::after, .utility-rail-resize-handle.is-resizing::after { background: var(--primary-alpha-38); }
-.utility-card { display: flex; flex-direction: column; flex: 0 0 auto; gap: 2px; min-width: 0; padding: 6px; border-radius: 12px; pointer-events: auto; }
-.utility-card hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--border-subtle); }
+.utility-card { display: flex; flex-direction: column; flex: 0 0 auto; gap: 1px; min-width: 0; padding: 5px; border-radius: 14px; pointer-events: auto; }
+.utility-card hr { margin: 4px 9px; border: 0; border-top: 1px solid var(--glass-menu-sep); }
 .utility-dir { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.utility-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 6px 8px; min-height: 30px; border-radius: 7px; text-align: left; font-size: 12px; line-height: 1.25; }
+.utility-dir .desktop-icon { border-radius: 8px; }
+.utility-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 6px 9px; min-height: 31px; border-radius: 9px; color: var(--text-primary); text-align: left; font-size: 12.5px; line-height: 1.25; transition: background-color 110ms ease, color 110ms ease; }
 .utility-row-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex-shrink: 0; color: var(--text-muted); }
 .utility-row-icon svg { display: block; flex-shrink: 0; }
 .utility-row-label { min-width: 0; line-height: 1.25; }
 .utility-row-value { flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; line-height: 1; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .utility-row .utility-editor { color: var(--sb-brand); }
-.utility-row:disabled { opacity: .55; cursor: default; }
-button.utility-row:not(:disabled):hover, .utility-agent:hover { background: var(--bg-hover); }
+.utility-row:disabled { opacity: .52; cursor: default; }
+button.utility-row:not(:disabled):hover, button.utility-row:not(:disabled):focus-visible, .utility-agent:hover, .utility-agent:focus-visible { background: var(--bg-hover); }
 .utility-stats { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; font-family: var(--font-mono); font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; }
 .utility-stats span:first-child { color: var(--tool-success-text); }
 .utility-stats span:nth-child(2) { color: var(--tool-error-text); }
-.utility-agent-list, .utility-agent-history-list { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.utility-agent-list, .utility-agent-history-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .utility-agent-list { max-height: min(200px, 28vh); }
 .utility-agent-history-list { max-height: min(220px, 32vh); }
-.utility-agent { display: flex; flex-direction: column; flex: 0 0 auto; min-width: 0; padding: 5px 8px; border: 1px solid var(--border-subtle); border-radius: 8px; text-align: left; font-size: 12px; }
+.utility-agent { display: flex; flex-direction: column; flex: 0 0 auto; min-width: 0; padding: 6px 9px; border: 1px solid transparent; border-radius: 9px; color: var(--text-primary); text-align: left; font-size: 12px; transition: background-color 110ms ease, color 110ms ease; }
 .utility-agent small { color: var(--text-secondary); font-size: 11px; }
 .utility-agent-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .utility-agent-dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }

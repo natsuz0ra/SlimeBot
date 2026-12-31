@@ -194,20 +194,22 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.branch-trigger { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; min-width: 0; padding: 6px 8px; border-radius: 7px; color: var(--text-secondary); text-align: left; font-size: 12px; }
-.branch-trigger svg, .branch-search svg { flex-shrink: 0; color: var(--text-muted); }
+.branch-trigger { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 31px; min-width: 0; padding: 6px 9px; border-radius: 9px; color: var(--text-primary); text-align: left; font-size: 12.5px; transition: background-color 110ms ease, color 110ms ease; }
+.branch-trigger svg, .branch-search svg { flex-shrink: 0; color: var(--text-muted); transition: color 110ms ease; }
 .branch-trigger code, .branch-list code { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
 .branch-trigger:not(:disabled):hover, .branch-trigger[aria-expanded='true'] { background: var(--bg-hover); }
+.branch-trigger:disabled { color: var(--text-secondary); opacity: 0.55; }
 .branch-trigger:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: -2px; }
-.branch-menu { position: fixed; z-index: 9999; display: flex; flex-direction: column; gap: 4px; overflow: hidden; padding: 6px; border: 1px solid var(--menu-border); border-radius: 10px; color: var(--text-primary); background: var(--glass-composer-menu); backdrop-filter: var(--glass-blur-l3); box-shadow: var(--menu-shadow); }
-.branch-search { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; padding: 6px; border-bottom: 1px solid var(--border-subtle); }
+.branch-menu { position: fixed; z-index: 9999; display: flex; flex-direction: column; gap: 4px; overflow: hidden; padding: 5px; border: 0.5px solid var(--glass-menu-border); border-radius: 14px; color: var(--text-primary); background: var(--glass-menu-bg); -webkit-backdrop-filter: var(--glass-menu-blur); backdrop-filter: var(--glass-menu-blur); box-shadow: var(--glass-menu-shadow); }
+.branch-search { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; padding: 6px 8px; border-bottom: 1px solid var(--glass-menu-sep); }
 .branch-search:focus-within { border-color: var(--sb-brand); }
 .branch-search input { width: 100%; min-width: 0; background: transparent; outline: 0; font-size: 13px; }
 .branch-search input::placeholder { color: var(--text-muted); }
-.branch-list { min-height: 0; overflow-y: auto; }
-.branch-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 7px; border-radius: 6px; font-size: 12px; text-align: left; }
-.branch-list button[data-highlighted='true']:not(:disabled) { background: var(--primary-alpha-08); }
-.branch-list button[aria-selected='true'] { color: var(--sb-brand); }
+.branch-list { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.branch-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 9px; border-radius: 9px; font-size: 12.5px; text-align: left; color: var(--text-primary); transition: background-color 110ms ease, color 110ms ease; }
+.branch-list button[aria-selected='true'] { color: var(--sb-brand); font-weight: 500; }
+.branch-list button[data-highlighted='true']:not(:disabled) { background: var(--glass-menu-active-bg); color: var(--glass-menu-active-fg); }
+.branch-list button[data-highlighted='true']:not(:disabled) span { color: var(--glass-menu-active-muted); }
 .branch-list button:disabled { opacity: .65; }
 .branch-list span { flex-shrink: 0; color: var(--text-muted); font-size: 11px; }
 .branch-state { padding: 7px 6px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }

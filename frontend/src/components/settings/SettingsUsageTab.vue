@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { useI18n } from 'vue-i18n'
 import { usageAPI, type UsageGroup, type UsageSummary } from '@/api/usage'
+import { useSlidingIndicator } from '@/composables/useSlidingIndicator'
 import { useToast } from '@/composables/useToast'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { formatCompactNumber } from '@/utils/contextSize'
@@ -24,10 +25,26 @@ const emit = defineEmits<{
 const { t, locale } = useI18n()
 const toast = useToast()
 const loading = ref(false)
+const hasLoaded = ref(false)
+const refreshing = ref(false)
 const group = ref<UsageGroup>('session')
+const displayGroup = ref<UsageGroup>('session')
 const range = ref<UsageTimeRange>(defaultUsageTimeRange)
 const rows = ref<UsageSummary[]>([])
+const groupTabsRef = ref<HTMLElement>()
+const rangeTabsRef = ref<HTMLElement>()
+const summaryCache = new Map<string, UsageSummary[]>()
 let activeController: AbortController | null = null
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+
+const {
+  indicatorStyle: groupIndicatorStyle,
+  indicatorAnimated: groupIndicatorAnimated,
+} = useSlidingIndicator(groupTabsRef, [group, locale])
+const {
+  indicatorStyle: rangeIndicatorStyle,
+  indicatorAnimated: rangeIndicatorAnimated,
+} = useSlidingIndicator(rangeTabsRef, [range, locale])
 
 const totals = computed(() => rows.value.reduce(
   (acc, row) => ({
@@ -41,7 +58,7 @@ const totals = computed(() => rows.value.reduce(
 ))
 
 function label(row: UsageSummary) {
-  return formatUsageRowLabel(group.value, row, {
+  return formatUsageRowLabel(displayGroup.value, row, {
     unclassified: t('usageUnclassified'),
     telegram: t('telegram'),
     translate: t,
@@ -50,17 +67,17 @@ function label(row: UsageSummary) {
 
 function rowTooltip(row: UsageSummary) {
   const base = label(row)
-  if (group.value === 'session' && row.rootSessionId && base !== row.rootSessionId) {
+  if (displayGroup.value === 'session' && row.rootSessionId && base !== row.rootSessionId) {
     return `${base} (${row.rootSessionId})`
   }
-  if (group.value === 'model' && row.modelConfigId) {
+  if (displayGroup.value === 'model' && row.modelConfigId) {
     return `${base} (${row.modelConfigId})`
   }
   return { text: base, truncate: true }
 }
 
 function isPlatformRow(row: UsageSummary) {
-  return group.value === 'session' && isMessagePlatformSessionId(row.rootSessionId)
+  return displayGroup.value === 'session' && isMessagePlatformSessionId(row.rootSessionId)
 }
 
 function exactNumber(value: number) {
@@ -78,22 +95,45 @@ function isCanceledError(error: unknown) {
 
 async function load() {
   activeController?.abort()
+  clearTimeout(refreshTimer)
   const controller = new AbortController()
   activeController = controller
+  const requestGroup = group.value
+  const requestRange = range.value
+  const cacheKey = `${requestGroup}:${requestRange}`
+  const cached = summaryCache.get(cacheKey)
+  if (cached) {
+    rows.value = cached
+    displayGroup.value = requestGroup
+    hasLoaded.value = true
+  }
   loading.value = true
+  refreshing.value = false
+  if (hasLoaded.value && !cached) {
+    refreshTimer = setTimeout(() => {
+      if (activeController === controller) refreshing.value = true
+    }, 150)
+  }
   try {
-    const windowRange = resolveUsageTimeRange(range.value)
-    const result = await usageAPI.summary(group.value, {
+    const windowRange = resolveUsageTimeRange(requestRange)
+    const result = await usageAPI.summary(requestGroup, {
       ...windowRange,
       signal: controller.signal,
     })
-    if (activeController === controller) rows.value = result
+    if (activeController === controller) {
+      summaryCache.set(cacheKey, result)
+      rows.value = result
+      displayGroup.value = requestGroup
+      hasLoaded.value = true
+    }
   } catch (error) {
     if (activeController !== controller || isCanceledError(error)) return
     toast.error(t('usageLoadFailed'))
   } finally {
     if (activeController === controller) {
+      clearTimeout(refreshTimer)
       loading.value = false
+      refreshing.value = false
     }
   }
 }
@@ -102,6 +142,7 @@ watch([group, range], load)
 onMounted(load)
 
 onUnmounted(() => {
+  clearTimeout(refreshTimer)
   activeController?.abort()
   activeController = null
 })
@@ -111,22 +152,26 @@ onUnmounted(() => {
   <div class="usage-tab">
     <p class="usage-description">{{ t('usageDescription') }}</p>
     <div class="usage-toolbar">
-      <div class="usage-btn-group" role="group" :aria-label="t('usageSettings')">
+      <div ref="groupTabsRef" class="usage-btn-group" role="group" :aria-label="t('usageSettings')">
+        <span class="usage-segment-indicator" :class="{ animated: groupIndicatorAnimated }" :style="groupIndicatorStyle" aria-hidden="true" />
         <button
           v-for="item in ['session', 'model', 'project'] as UsageGroup[]"
           :key="item"
           type="button"
+          :aria-pressed="group === item"
           :class="{ active: group === item }"
           @click="group = item"
         >
           <span class="control-label">{{ t(`usageGroup_${item}`) }}</span>
         </button>
       </div>
-      <div class="usage-btn-group" role="group" :aria-label="t('usageRangeLabel')">
+      <div ref="rangeTabsRef" class="usage-btn-group" role="group" :aria-label="t('usageRangeLabel')">
+        <span class="usage-segment-indicator" :class="{ animated: rangeIndicatorAnimated }" :style="rangeIndicatorStyle" aria-hidden="true" />
         <button
           v-for="item in usageTimeRanges"
           :key="item"
           type="button"
+          :aria-pressed="range === item"
           :class="{ active: range === item }"
           @click="range = item"
         >
@@ -135,65 +180,67 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="!loading && rows.length" class="usage-summary-strip">
-      <div class="usage-stat">
-        <span>{{ t('usageRequests') }}</span>
-        <strong v-tooltip="exactNumber(totals.requests)">{{ compactNumber(totals.requests) }}</strong>
-      </div>
-      <div class="usage-stat">
-        <span>{{ t('usageInput') }}</span>
-        <strong v-tooltip="exactNumber(totals.input)">{{ compactNumber(totals.input) }}</strong>
-      </div>
-      <div class="usage-stat">
-        <span>{{ t('usageOutput') }}</span>
-        <strong v-tooltip="exactNumber(totals.output)">{{ compactNumber(totals.output) }}</strong>
-      </div>
-      <div class="usage-stat">
-        <span>{{ t('usageCacheRead') }}</span>
-        <strong v-tooltip="exactNumber(totals.cacheRead)">{{ compactNumber(totals.cacheRead) }}</strong>
-      </div>
-      <div class="usage-stat" v-tooltip="t('usageCacheHitRateHint')">
-        <span>{{ t('usageCacheHitRate') }}</span>
-        <strong>{{ formatCacheHitRate(totals.cacheRead, totals.totalInput, locale) }}</strong>
-      </div>
-    </div>
-
-    <div v-if="loading" class="usage-empty"><LoadingSpinner /></div>
-    <div v-else-if="!rows.length" class="usage-empty">{{ t('usageEmpty') }}</div>
-    <div v-else class="usage-table">
-      <div class="usage-row usage-head">
-        <span>{{ t(`usageGroup_${group}`) }}</span>
-        <span>{{ t('usageRequests') }}</span>
-        <span>{{ t('usageInput') }}</span>
-        <span>{{ t('usageOutput') }}</span>
-        <span>{{ t('usageCacheRead') }}</span>
-        <span v-tooltip="t('usageCacheHitRateHint')">{{ t('usageCacheHitRate') }}</span>
-      </div>
-      <div v-for="row in rows" :key="row.groupKey" class="usage-row">
-        <div class="usage-name-cell">
-          <button
-            v-if="group === 'session' && canJumpToUsageSession(row)"
-            type="button"
-            class="usage-session-link"
-            v-tooltip="rowTooltip(row)"
-            @click="emit('openSession', row.rootSessionId!)"
-          >
-            {{ label(row) }}
-          </button>
-          <strong v-else v-tooltip="rowTooltip(row)">{{ label(row) }}</strong>
-          <span v-if="group === 'session' && row.sessionKind === 'task_run'" class="usage-badge usage-badge--accent">
-            <span class="control-label">{{ t('usageSessionTaskRun') }}</span>
-          </span>
-          <span v-else-if="isPlatformRow(row)" class="usage-badge usage-badge--accent"><span class="control-label">IM</span></span>
-          <span v-if="group === 'session' && !row.sessionExists" class="usage-badge usage-badge--muted">
-            <span class="control-label">{{ t('usageSessionDeleted') }}</span>
-          </span>
+    <div v-if="!hasLoaded && loading" class="usage-empty"><LoadingSpinner /></div>
+    <div v-else class="usage-content" :class="{ 'is-refreshing': refreshing }">
+      <div v-if="rows.length" class="usage-summary-strip">
+        <div class="usage-stat">
+          <span>{{ t('usageRequests') }}</span>
+          <strong v-tooltip="exactNumber(totals.requests)">{{ compactNumber(totals.requests) }}</strong>
         </div>
-        <span v-tooltip="exactNumber(row.requestCount)">{{ compactNumber(row.requestCount) }}</span>
-        <span v-tooltip="exactNumber(row.totalInputTokens ?? row.inputTokens)">{{ compactNumber(row.totalInputTokens ?? row.inputTokens) }}</span>
-        <span v-tooltip="exactNumber(row.outputTokens)">{{ compactNumber(row.outputTokens) }}</span>
-        <span v-tooltip="exactNumber(row.cacheReadInputTokens)">{{ compactNumber(row.cacheReadInputTokens) }}</span>
-        <span>{{ formatCacheHitRate(row.cacheReadInputTokens, row.totalInputTokens ?? 0, locale) }}</span>
+        <div class="usage-stat">
+          <span>{{ t('usageInput') }}</span>
+          <strong v-tooltip="exactNumber(totals.input)">{{ compactNumber(totals.input) }}</strong>
+        </div>
+        <div class="usage-stat">
+          <span>{{ t('usageOutput') }}</span>
+          <strong v-tooltip="exactNumber(totals.output)">{{ compactNumber(totals.output) }}</strong>
+        </div>
+        <div class="usage-stat">
+          <span>{{ t('usageCacheRead') }}</span>
+          <strong v-tooltip="exactNumber(totals.cacheRead)">{{ compactNumber(totals.cacheRead) }}</strong>
+        </div>
+        <div class="usage-stat" v-tooltip="t('usageCacheHitRateHint')">
+          <span>{{ t('usageCacheHitRate') }}</span>
+          <strong>{{ formatCacheHitRate(totals.cacheRead, totals.totalInput, locale) }}</strong>
+        </div>
+      </div>
+
+      <div v-if="!rows.length" class="usage-empty">{{ t('usageEmpty') }}</div>
+      <div v-else class="usage-table">
+        <div class="usage-row usage-head">
+          <span>{{ t(`usageGroup_${displayGroup}`) }}</span>
+          <span>{{ t('usageRequests') }}</span>
+          <span>{{ t('usageInput') }}</span>
+          <span>{{ t('usageOutput') }}</span>
+          <span>{{ t('usageCacheRead') }}</span>
+          <span v-tooltip="t('usageCacheHitRateHint')">{{ t('usageCacheHitRate') }}</span>
+        </div>
+        <div v-for="row in rows" :key="`${displayGroup}:${row.groupKey}`" class="usage-row">
+          <div class="usage-name-cell">
+            <button
+              v-if="displayGroup === 'session' && canJumpToUsageSession(row)"
+              type="button"
+              class="usage-session-link"
+              v-tooltip="rowTooltip(row)"
+              @click="emit('openSession', row.rootSessionId!)"
+            >
+              {{ label(row) }}
+            </button>
+            <strong v-else v-tooltip="rowTooltip(row)">{{ label(row) }}</strong>
+            <span v-if="displayGroup === 'session' && row.sessionKind === 'task_run'" class="usage-badge usage-badge--accent">
+              <span class="control-label">{{ t('usageSessionTaskRun') }}</span>
+            </span>
+            <span v-else-if="isPlatformRow(row)" class="usage-badge usage-badge--accent"><span class="control-label">IM</span></span>
+            <span v-if="displayGroup === 'session' && !row.sessionExists" class="usage-badge usage-badge--muted">
+              <span class="control-label">{{ t('usageSessionDeleted') }}</span>
+            </span>
+          </div>
+          <span v-tooltip="exactNumber(row.requestCount)">{{ compactNumber(row.requestCount) }}</span>
+          <span v-tooltip="exactNumber(row.totalInputTokens ?? row.inputTokens)">{{ compactNumber(row.totalInputTokens ?? row.inputTokens) }}</span>
+          <span v-tooltip="exactNumber(row.outputTokens)">{{ compactNumber(row.outputTokens) }}</span>
+          <span v-tooltip="exactNumber(row.cacheReadInputTokens)">{{ compactNumber(row.cacheReadInputTokens) }}</span>
+          <span>{{ formatCacheHitRate(row.cacheReadInputTokens, row.totalInputTokens ?? 0, locale) }}</span>
+        </div>
       </div>
     </div>
   </div>
@@ -202,12 +249,16 @@ onUnmounted(() => {
 <style scoped>
 .usage-tab { display: flex; flex-direction: column; gap: 16px; color: var(--text-primary); container-type: inline-size; }
 .usage-description { margin: 0; font-size: 12px; color: var(--text-muted); line-height: 1.7; }
-button { padding: 6px 11px; border: 1px solid var(--input-border); border-radius: 8px; cursor: pointer; color: var(--text-secondary); background: var(--input-bg); font-size: 12px; transition: border-color 140ms ease, color 140ms ease, background 140ms ease; }
-button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-hover); color: var(--text-primary); }
-button.active { color: var(--sb-brand); border-color: var(--sb-brand); background: var(--primary-alpha-10); }
 .usage-toolbar { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; }
-.usage-btn-group { display: flex; gap: 6px; flex-wrap: wrap; }
-.usage-btn-group button { display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding-block: 0; line-height: 1.25; }
+.usage-btn-group { position: relative; display: inline-flex; gap: 3px; flex-wrap: wrap; padding: 3px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-subtle); }
+.usage-segment-indicator { position: absolute; top: 0; left: 0; z-index: 0; border-radius: 7px; background: var(--primary-alpha-12); pointer-events: none; will-change: transform, width; }
+.usage-segment-indicator.animated { transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), width 220ms cubic-bezier(0.22, 1, 0.36, 1), height 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease; }
+.usage-btn-group button { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding-inline: 10px; padding-block: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: 12px; line-height: 1.25; cursor: pointer; transition: color 180ms ease; }
+.usage-btn-group button:hover:not(.active) { color: var(--text-primary); }
+.usage-btn-group button.active { color: var(--sb-brand); font-weight: 600; }
+.usage-btn-group button:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 1px; }
+.usage-content { display: flex; flex-direction: column; gap: 16px; transition: opacity 160ms ease; }
+.usage-content.is-refreshing { opacity: 0.65; }
 .usage-summary-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .usage-stat { padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-subtle); display: flex; flex-direction: column; gap: 4px; font-variant-numeric: tabular-nums; }
 .usage-stat span { font-size: 11px; color: var(--text-muted); }
@@ -224,6 +275,9 @@ button.active { color: var(--sb-brand); border-color: var(--sb-brand); backgroun
 .usage-badge--accent { color: var(--sb-brand); background: var(--primary-alpha-10); }
 .usage-head { color: var(--text-muted); background: var(--bg-subtle); }
 .usage-empty { padding: 30px; display: flex; justify-content: center; color: var(--text-muted); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .usage-segment-indicator.animated { transition: none; }
+}
 @container (max-width: 490px) {
   .usage-summary-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Archive, ArrowUpRight, Code2, FileSearch, Folder, MessageSquareText, Search } from 'lucide-vue-next'
 import { sessionAPI, type ChatSearchArchiveFilter, type ChatSearchHit, type ChatSearchScope } from '@/api/chat'
 import AppDialog from '@/components/ui/AppDialog.vue'
+import { useSlidingIndicator } from '@/composables/useSlidingIndicator'
 import { highlightSearchText } from '@/utils/chatSearch'
 import { workspaceDirectoryName } from '@/utils/sessionGroups'
 
@@ -20,8 +21,20 @@ const error = ref('')
 const opening = ref(false)
 const input = ref<HTMLInputElement>()
 const results = ref<HTMLElement>()
+const scopeTabsRef = ref<HTMLElement>()
+const archiveTabsRef = ref<HTMLElement>()
 const scopes = ['all', 'messages', 'code', 'titles'] as const
 const archiveFilters: ChatSearchArchiveFilter[] = ['all', 'active', 'archived']
+const {
+  indicatorStyle: scopeIndicatorStyle,
+  indicatorAnimated: scopeIndicatorAnimated,
+  syncIndicator: syncScopeIndicator,
+} = useSlidingIndicator(scopeTabsRef, [scope, locale])
+const {
+  indicatorStyle: archiveIndicatorStyle,
+  indicatorAnimated: archiveIndicatorAnimated,
+  syncIndicator: syncArchiveIndicator,
+} = useSlidingIndicator(archiveTabsRef, [archiveFilter, locale])
 const needle = computed(() => query.value.trim())
 const formatter = computed(() => new Intl.DateTimeFormat(locale.value, { month: 'short', day: 'numeric' }))
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -67,6 +80,8 @@ watch(() => props.visible, async (visible) => {
     if (props.initialQuery !== undefined && props.initialQuery !== query.value) query.value = props.initialQuery
     else if (needle.value) void search()
     await nextTick()
+    syncScopeIndicator(false)
+    syncArchiveIndicator(false)
     input.value?.focus()
     input.value?.select()
   }
@@ -104,11 +119,13 @@ function moveResult(direction: number) {
         <span v-if="loading" class="search-spinner" aria-hidden="true" />
       </div>
       <div class="search-toolbar">
-        <div class="search-scopes" :aria-label="t('chatSearchScope')">
+        <div ref="scopeTabsRef" class="search-scopes" :aria-label="t('chatSearchScope')">
+          <span class="segment-indicator" :class="{ animated: scopeIndicatorAnimated }" :style="scopeIndicatorStyle" aria-hidden="true" />
           <button v-for="item in scopes" :key="item" type="button" :aria-pressed="scope === item" :class="{ active: scope === item }" @click="scope = item"><span class="control-label">{{ t(`chatSearchScope_${item}`) }}</span></button>
         </div>
         <div class="search-toolbar-right">
-          <div class="search-archive-filter" :aria-label="t('chatSearchArchiveFilter')">
+          <div ref="archiveTabsRef" class="search-archive-filter" :aria-label="t('chatSearchArchiveFilter')">
+            <span class="segment-indicator" :class="{ animated: archiveIndicatorAnimated }" :style="archiveIndicatorStyle" aria-hidden="true" />
             <button v-for="mode in archiveFilters" :key="mode" type="button" :aria-pressed="archiveFilter === mode" :class="{ active: archiveFilter === mode }" @click="archiveFilter = mode">
               <span class="control-label">{{ t(`chatSearchArchive_${mode}`) }}</span>
             </button>
@@ -163,9 +180,12 @@ function moveResult(direction: number) {
 .search-field input::placeholder { color: var(--text-muted); }
 .search-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 16px 0 10px; }
 .search-toolbar-right { display: inline-flex; align-items: center; gap: 8px; }
-.search-scopes, .search-archive-filter { display: flex; gap: 3px; padding: 3px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-subtle); }
-.search-scopes button, .search-archive-filter button { display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; padding: 5px 10px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
-.search-scopes button.active, .search-archive-filter button.active { background: var(--primary-alpha-12); color: var(--sb-brand); font-weight: 600; }
+.search-scopes, .search-archive-filter { position: relative; display: flex; gap: 3px; padding: 3px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-subtle); }
+.segment-indicator { position: absolute; top: 0; left: 0; z-index: 0; border-radius: 7px; background: var(--primary-alpha-12); pointer-events: none; will-change: transform, width; }
+.segment-indicator.animated { transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), width 220ms cubic-bezier(0.22, 1, 0.36, 1), height 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease; }
+.search-scopes button, .search-archive-filter button { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; padding: 5px 10px; background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer; transition: color 180ms ease; }
+.search-scopes button:hover:not(.active), .search-archive-filter button:hover:not(.active) { color: var(--text-primary); }
+.search-scopes button.active, .search-archive-filter button.active { color: var(--sb-brand); font-weight: 600; }
 .search-hit-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 500; flex-shrink: 0; }
 .search-hit-badge--archived { background: var(--bg-subtle); border: 1px solid var(--border-subtle); color: var(--text-muted); }
 .search-hit-workspace { display: inline-flex; align-items: center; gap: 3px; color: var(--text-muted); }
@@ -196,6 +216,6 @@ mark { color: var(--text-primary); background: var(--primary-alpha-20); border-r
 kbd { padding: 2px 5px; border: 1px solid var(--input-border); border-radius: 4px; font: inherit; }
 .search-spinner { width: 16px; height: 16px; flex-shrink: 0; border: 2px solid var(--primary-alpha-20); border-top-color: var(--sb-brand); border-radius: 50%; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .search-spinner { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .search-spinner { animation: none; } .segment-indicator.animated { transition: none; } }
 @media (max-width: 480px) { .search-hit { gap: 9px; padding: 12px 6px; } .search-hit-arrow { display: none; } .search-scopes button { padding-inline: 9px; } .search-footer { font-size: 10px; } }
 </style>

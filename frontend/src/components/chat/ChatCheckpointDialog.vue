@@ -7,6 +7,7 @@ import { checkpointAPI, type Checkpoint, type CheckpointDetail, type CheckpointD
 import AppDialog from '@/components/ui/AppDialog.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
+import { useSlidingIndicator } from '@/composables/useSlidingIndicator'
 import CheckpointDiffView from './CheckpointDiff.vue'
 
 const props = defineProps<{
@@ -22,7 +23,12 @@ const { t, locale } = useI18n()
 const dateFormatter = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }))
 const checkpoints = ref<Checkpoint[]>([])
 const viewMode = ref<'session' | 'history'>('session')
+const modeTabsRef = ref<HTMLElement>()
 const sessionFiles = ref<SessionFileChange[]>([])
+const {
+  indicatorStyle: modeIndicatorStyle,
+  indicatorAnimated: modeIndicatorAnimated,
+} = useSlidingIndicator(modeTabsRef, [viewMode, locale, () => sessionFiles.value.length, () => checkpoints.value.length])
 const sessionSelectedPath = ref('')
 const sessionDiff = ref<CheckpointDiff>()
 const sessionLoading = ref(false)
@@ -388,7 +394,8 @@ function onClose() {
 
     <section v-else class="checkpoint-browser">
       <div class="checkpoint-toolbar">
-        <div class="checkpoint-mode-tabs" role="tablist">
+        <div ref="modeTabsRef" class="checkpoint-mode-tabs" role="tablist">
+          <span class="checkpoint-mode-indicator" :class="{ animated: modeIndicatorAnimated }" :style="modeIndicatorStyle" aria-hidden="true" />
           <button type="button" role="tab" :aria-selected="viewMode === 'session'" :class="{ active: viewMode === 'session' }" @click="viewMode = 'session'">
             {{ t('checkpoints.modeSession') }}
             <span v-if="sessionFiles.length" class="checkpoint-tab-count">{{ sessionFiles.length }}</span>
@@ -613,6 +620,7 @@ function onClose() {
 .checkpoint-toolbar { margin-bottom: 0.75rem; }
 
 .checkpoint-mode-tabs {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -623,7 +631,25 @@ function onClose() {
   flex-shrink: 0;
 }
 
+.checkpoint-mode-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 6px;
+  background: var(--bg-main);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  pointer-events: none;
+  will-change: transform, width;
+}
+
+.checkpoint-mode-indicator.animated {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), width 220ms cubic-bezier(0.22, 1, 0.36, 1), height 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+
 .checkpoint-mode-tabs button {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -635,12 +661,19 @@ function onClose() {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  transition: color 180ms ease;
+}
+
+.checkpoint-mode-tabs button:hover:not(.active) {
+  color: var(--text-primary);
 }
 
 .checkpoint-mode-tabs button.active {
-  background: var(--bg-main);
   color: var(--text-primary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .checkpoint-mode-indicator.animated { transition: none; }
 }
 
 .checkpoint-tab-count {

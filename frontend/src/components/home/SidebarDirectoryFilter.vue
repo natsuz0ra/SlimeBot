@@ -36,25 +36,29 @@ function calcDropdownStyle() {
   const rect = triggerRef.value.getBoundingClientRect()
   const spaceBelow = window.innerHeight - rect.bottom
   const spaceAbove = rect.top
-  const width = `${Math.max(rect.width, 204)}px`
+  const minW = Math.max(rect.width, 204)
+  const width = `${minW}px`
+  const left = `${Math.max(8, Math.min(rect.left, window.innerWidth - minW - 8))}px`
 
   if (spaceBelow < 200 && spaceAbove > spaceBelow) {
     goUp.value = true
     dropdownStyle.value = {
       position: 'fixed',
       bottom: `${window.innerHeight - rect.top + 6}px`,
-      left: `${rect.left}px`,
+      left,
       minWidth: width,
-      maxWidth: '264px',
+      maxWidth: 'min(264px, calc(100vw - 16px))',
+      maxHeight: `${Math.max(96, Math.min(300, spaceAbove - 14))}px`,
     }
   } else {
     goUp.value = false
     dropdownStyle.value = {
       position: 'fixed',
       top: `${rect.bottom + 6}px`,
-      left: `${rect.left}px`,
+      left,
       minWidth: width,
-      maxWidth: '264px',
+      maxWidth: 'min(264px, calc(100vw - 16px))',
+      maxHeight: `${Math.max(96, Math.min(300, spaceBelow - 14))}px`,
     }
   }
 }

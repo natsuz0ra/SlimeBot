@@ -184,6 +184,29 @@ const slashCommands = computed(() => getSlashCommands(
   skills.value, command => t(`slashCommand.${command}`), name => t('slashSkillPrompt', { name }),
 ))
 const floatingSession = computed(() => store.sessions.find(session => session.id === sessions.activeSessionMenu?.id))
+const floatingSessionMenuRef = ref<HTMLElement | null>(null)
+
+function clampFloatingSessionMenu() {
+  const menu = floatingSessionMenuRef.value
+  const active = sessions.activeSessionMenu
+  if (!menu || !active) return
+  const width = menu.offsetWidth
+  const height = menu.offsetHeight
+  if (!width && !height) return
+  const nextX = Math.max(8, Math.min(active.x, window.innerWidth - width - 8))
+  const nextY = Math.max(8, Math.min(active.y, window.innerHeight - height - 8))
+  if (nextX !== active.x || nextY !== active.y) {
+    sessions.activeSessionMenu = { ...active, x: nextX, y: nextY }
+  }
+}
+
+watch(
+  [floatingSessionMenuRef, () => sessions.activeSessionMenu?.id, () => sessions.activeSessionMenu?.x, () => sessions.activeSessionMenu?.y],
+  () => {
+    clampFloatingSessionMenu()
+  },
+  { flush: 'post' },
+)
 const acpAgentName = computed(() => {
   const agentId = sessions.currentSession?.acpAgentId
   if (!agentId) return undefined
@@ -1543,7 +1566,8 @@ onUnmounted(() => {
     <Transition name="session-menu-pop">
       <div
         v-if="sessions.activeSessionMenu && floatingSession && canManageSession(floatingSession.id)"
-        class="floating-session-menu fixed z-[80] min-w-44 w-max flex flex-col gap-0.5 p-[5px] overflow-hidden"
+        ref="floatingSessionMenuRef"
+        class="floating-session-menu fixed z-[80] min-w-44 w-max max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] flex flex-col gap-0.5 p-[5px] overflow-y-auto"
         :style="{ left: `${sessions.activeSessionMenu.x}px`, top: `${sessions.activeSessionMenu.y}px` }"
         @click.stop
       >

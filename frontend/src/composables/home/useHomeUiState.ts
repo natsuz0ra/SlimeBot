@@ -58,8 +58,8 @@ export function useHomeUiState() {
     const rawY = isContextMenu ? event.clientY + 4 : rect.top
     activeSessionMenu.value = {
       id: sessionId,
-      x: Math.max(8, Math.min(rawX, window.innerWidth - 168)),
-      y: Math.max(8, Math.min(rawY, window.innerHeight - 200)),
+      x: Math.max(8, rawX),
+      y: Math.max(8, rawY),
     }
   }
 

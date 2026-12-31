@@ -51,24 +51,27 @@ function calcDropdownStyle() {
   const spaceBelow = window.innerHeight - rect.bottom
   const spaceAbove = rect.top
   const minWidth = `${rect.width}px`
+  const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - rect.width - 8))
 
   if (spaceBelow < 180 && spaceAbove > spaceBelow) {
     goUp.value = true
     dropdownStyle.value = {
       position: 'fixed',
       bottom: `${window.innerHeight - rect.top + 4}px`,
-      left: `${rect.left}px`,
+      left: `${clampedLeft}px`,
       minWidth,
       maxWidth: 'calc(100vw - 16px)',
+      maxHeight: `${Math.max(96, Math.min(320, spaceAbove - 12))}px`,
     }
   } else {
     goUp.value = false
     dropdownStyle.value = {
       position: 'fixed',
       top: `${rect.bottom + 4}px`,
-      left: `${rect.left}px`,
+      left: `${clampedLeft}px`,
       minWidth,
       maxWidth: 'calc(100vw - 16px)',
+      maxHeight: `${Math.max(96, Math.min(320, spaceBelow - 12))}px`,
     }
   }
 }

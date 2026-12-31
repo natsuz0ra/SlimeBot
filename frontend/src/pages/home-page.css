@@ -41,6 +41,25 @@
   opacity: 0;
   pointer-events: none;
 }
+/* Lock header padding and toggle transitions to the exact frame Vue's
+   <Transition name="sidebar"> swaps enter-from/leave-from -> enter-to/leave-to,
+   preventing the title from jumping right/left before the sidebar starts moving. */
+.desktop-mac.desktop-sidebar-hidden .sidebar-panel.sidebar-leave-from + main .header-bar {
+  padding-left: 12px;
+}
+.sidebar-panel.sidebar-leave-from + main .header-sidebar-toggle-wrap {
+  width: 0;
+  margin-inline-end: 0;
+  opacity: 0;
+}
+.desktop-mac .sidebar-panel.sidebar-enter-from + main .header-bar {
+  padding-left: 82px;
+}
+.sidebar-panel.sidebar-enter-from + main .header-sidebar-toggle-wrap {
+  width: 28px;
+  margin-inline-end: 8px;
+  opacity: 1;
+}
 .desktop-windows .desktop-drag, .desktop-mac .desktop-drag { -webkit-app-region: drag; user-select: none; }
 .desktop-drag :is(button, input, select, textarea, a, [role="button"], [contenteditable], .top-menu-glass) { -webkit-app-region: no-drag; }
 .desktop-body { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; background: var(--bg-main); }

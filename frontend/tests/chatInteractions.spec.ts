@@ -278,6 +278,25 @@ it('keeps the inline HTML title accessible and exposes copy and expand without a
   expect(dialog.querySelector('iframe')?.title).toBe(render.title)
 })
 
+it('keeps a streaming visual compact until the frame reports its first height', async () => {
+  const render = { id: 'live-chart', title: 'Chart', height: 1600 }
+  vi.spyOn(sessionAPI, 'getHtmlRender').mockResolvedValue('<p>Chart</p>')
+  const root = mount({ render: () => h(HtmlRenderCard, { sessionId: 'chat', render, streaming: true }) })
+  await nextTick()
+  await nextTick()
+  const frame = root.querySelector('iframe')!
+  expect(frame.style.height).toBe('40px')
+  expect(root.querySelector('[role="status"]')).toBeTruthy()
+  const token = /const token = "([^"]+)"/.exec(frame.srcdoc)?.[1]
+  window.dispatchEvent(new MessageEvent('message', {
+    source: frame.contentWindow, data: { type: 'sb-html-render-height', token, height: 280 },
+  }))
+  await nextTick()
+  expect(root.querySelector('iframe')).toBe(frame)
+  expect(frame.style.height).toBe('280px')
+  expect(root.querySelector('[role="status"]')).toBeNull()
+})
+
 it('identifies failed HTML renders without exposing unavailable controls', async () => {
   vi.spyOn(sessionAPI, 'getHtmlRender').mockRejectedValue(new Error('missing'))
   const render = { id: 'unavailable', title: 'Weekly costs', height: 240 }
@@ -778,6 +797,23 @@ it('prioritizes pending interactions and removes the activity border without rem
     expect(shell.dataset.activity).toBe(expected)
     expect(shell.querySelector('[contenteditable]')).toBe(editor)
   }
+})
+
+it('retains the glow for fade-out and cancels cleanup when streaming restarts', async () => {
+  const { root, isStreaming } = await mountComposer('', { isStreaming: true })
+  const shell = root.querySelector<HTMLElement>('.composer-shell')!
+  vi.useFakeTimers()
+  isStreaming.value = false
+  await nextTick()
+  expect(shell.dataset.glow).toBe('streaming')
+  isStreaming.value = true
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(250)
+  expect(shell.dataset.glow).toBe('streaming')
+  isStreaming.value = false
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(250)
+  expect(shell.dataset.glow).toBeUndefined()
 })
 
 it('accepts dropped assets, path references, pasted files and picked files while streaming', async () => {

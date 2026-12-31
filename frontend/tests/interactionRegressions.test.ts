@@ -263,7 +263,9 @@ test('voiceNoSpeech clears pending auto-send while preserving the existing draft
 })
 
 test('dictation uses the shortcuts recorder, preserves voice options and handles conflicts', async t => {
-  const { mountSFC, browserWindow } = rendererFixture(t, { slimebotDesktop: { platform: 'win32' } })
+  // The renderer reads the desktop bridge through both window and globalThis.
+  const bridge = { slimebotDesktop: { platform: 'win32' } }
+  const { mountSFC, browserWindow } = rendererFixture(t, bridge, {}, bridge)
   const { settingAPI } = await server.ssrLoadModule('/src/api/settings.ts')
   t.mock.method(settingAPI, 'get', async () => ({ keyboardShortcuts: {} }))
   const general = t.mock.method(settingAPI, 'update', async () => ({}))

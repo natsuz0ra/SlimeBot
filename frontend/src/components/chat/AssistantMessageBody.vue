@@ -430,6 +430,7 @@ onUnmounted(() => {
             v-else-if="row.entry.kind === 'html_render'"
             :session-id="item.sessionId"
             :render="row.entry.render"
+            :streaming="isStreaming"
           />
 
           <ThinkingBlock

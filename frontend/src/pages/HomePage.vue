@@ -113,6 +113,25 @@ const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
 const rollingBackMessage = ref(false)
 const rollbackComposerSessionId = ref('')
 const composerFooterRef = ref<HTMLElement | null>(null)
+const welcomeComposerRef = ref<HTMLElement | null>(null)
+watch(() => ui.isEmptySession, async (empty, wasEmpty) => {
+  const welcome = welcomeComposerRef.value
+  if (empty || !wasEmpty || !welcome || !store.waiting || !store.messages[0]?.clientSubmissionId
+    || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+  const start = welcome.getBoundingClientRect()
+  await nextTick()
+  const footer = composerFooterRef.value
+  const target = footer?.querySelector<HTMLElement>('.composer-shell')
+  if (!target || !footer) return
+  const end = target.getBoundingClientRect()
+  const dy = start.top + start.height / 2 - end.top - end.height / 2
+  const easing = 'cubic-bezier(0.22, 1, 0.36, 1)'
+  target.animate?.([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 320, easing })
+  footer.parentElement?.querySelector('.chat-content-scroll')?.animate?.([
+    { opacity: 0, transform: 'translateY(10px)' },
+    { opacity: 1, transform: 'none' },
+  ], { duration: 240, easing })
+})
 const composerFooterHeight = ref(0)
 const effectiveComposerFooterHeight = computed(() =>
   sessions.isMessagePlatformSession ? 0 : composerFooterHeight.value,
@@ -1284,7 +1303,7 @@ onUnmounted(() => {
               </p>
 
               <!-- Centered composer -->
-              <div v-if="!sessions.isMessagePlatformSession" class="w-full max-w-[680px]">
+              <div v-if="!sessions.isMessagePlatformSession" ref="welcomeComposerRef" class="w-full max-w-[680px]">
                 <ChatComposer
                   ref="composerRef"
                   v-model="composer.inputValue"

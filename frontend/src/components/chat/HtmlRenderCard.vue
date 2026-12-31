@@ -14,6 +14,7 @@ import {
 } from '@/utils/htmlRender'
 
 const props = defineProps<{
+  streaming?: boolean
   sessionId: string
   render: Pick<HtmlRender, 'id' | 'title' | 'height'>
 }>()
@@ -28,12 +29,14 @@ const inlineHeight = ref(rememberedHtmlRenderHeight(props.render))
 const expandedHeight = ref(inlineHeight.value)
 const html = ref<string>()
 const inlineDocument = ref('')
+const preparing = ref(false)
 const expandedDocument = ref('')
 const expanded = ref(false)
 const frameHovered = ref(false)
 const failed = ref(false)
 const copied = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | undefined
+let loadFallback: ReturnType<typeof setTimeout> | undefined
 let inlineToken = ''
 let expandedToken = ''
 
@@ -64,13 +67,19 @@ watch(frameHovered, (hovered, _, onCleanup) => {
 
 watch([() => props.sessionId, () => props.render.id] as const, async ([sessionId, renderId], _, onCleanup) => {
   let current = true
-  onCleanup(() => { current = false })
+  onCleanup(() => {
+    current = false
+    clearTimeout(loadFallback)
+  })
   expanded.value = false
   frameHovered.value = false
   failed.value = false
   copied.value = false
   inlineHeight.value = rememberedHtmlRenderHeight(props.render)
   const cached = rememberedHtmlRenderSource(sessionId, renderId)
+  // Reserve the full height for history, but don't push live messages out of
+  // the viewport while a new visual is still being fetched or parsed.
+  preparing.value = !!props.streaming && cached === undefined
   if (cached !== undefined) {
     html.value = cached
     inlineToken = crypto.randomUUID()
@@ -87,9 +96,21 @@ watch([() => props.sessionId, () => props.render.id] as const, async ([sessionId
     inlineToken = crypto.randomUUID()
     inlineDocument.value = wrapHtmlRender(source, inlineToken, currentTheme())
   } catch {
-    if (current) failed.value = true
+    if (current) {
+      preparing.value = false
+      failed.value = true
+    }
   }
 }, { immediate: true })
+
+function onInlineLoad() {
+  sendTheme(inlineFrame.value, inlineToken)
+  // load can precede the bridge's first animation-frame measurement.
+  if (preparing.value) {
+    clearTimeout(loadFallback)
+    loadFallback = setTimeout(() => { preparing.value = false }, 200)
+  }
+}
 
 function onFrameMessage(event: MessageEvent) {
   if (event.source && event.source === inlineFrame.value?.contentWindow) {
@@ -104,7 +125,9 @@ function onFrameMessage(event: MessageEvent) {
     }
     const height = readHtmlRenderHeight(event.data, inlineToken)
     if (height === undefined) return
-    const previousHeight = inlineHeight.value
+    clearTimeout(loadFallback)
+    const previousHeight = preparing.value ? 40 : inlineHeight.value
+    preparing.value = false
     const delta = height - previousHeight
     if (delta !== 0) {
       const card = cardRef.value
@@ -169,7 +192,7 @@ onUnmounted(() => {
 
 <template>
   <div ref="cardRef" class="html-render-card relative max-w-full" :class="{ 'frame-hovered': frameHovered }">
-    <div v-if="inlineDocument" class="html-render-actions">
+    <div v-if="inlineDocument && !preparing" class="html-render-actions">
       <button
         type="button"
         :aria-label="t('htmlRenderExpand')"
@@ -188,19 +211,23 @@ onUnmounted(() => {
     </div>
     <iframe
       v-if="inlineDocument"
+      :key="inlineToken"
       ref="inlineFrame"
+      :inert="preparing"
+      :class="{ preparing }"
       class="html-render-frame html-render-frame--inline"
       :title="render.title"
       :sandbox="HTML_RENDER_SANDBOX"
       :srcdoc="inlineDocument"
-      :style="{ height: inlineHeight + 'px' }"
+      :style="{ height: (preparing ? 40 : inlineHeight) + 'px' }"
       referrerpolicy="no-referrer"
-      @load="sendTheme(inlineFrame, inlineToken)"
+      @load="onInlineLoad"
     />
     <div
-      v-else
+      v-if="!inlineDocument || preparing"
       class="html-render-status"
-      :style="failed ? undefined : { height: inlineHeight + 'px' }"
+      :class="{ preparing, overlay: preparing && inlineDocument }"
+      :style="failed || preparing ? undefined : { height: inlineHeight + 'px' }"
       role="status"
     >
       {{ t(failed ? 'htmlRenderLoadFailed' : 'htmlRenderLoading', { title: render.title }) }}
@@ -233,7 +260,23 @@ onUnmounted(() => {
   border: 0;
 }
 .html-render-frame--inline {
-  transition: height 140ms ease-out;
+  transition: height 220ms ease-out, opacity 180ms ease-out;
+}
+.html-render-frame--inline.preparing {
+  opacity: 0;
+}
+.html-render-status.preparing {
+  min-height: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  overflow: hidden;
+  place-items: center start;
+}
+.html-render-status.overlay {
+  position: absolute;
+  inset: 0;
 }
 .html-render-status {
   display: grid;

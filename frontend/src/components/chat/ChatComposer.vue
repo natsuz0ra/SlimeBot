@@ -290,6 +290,18 @@ function onVoiceCancelClick() {
   void nextTick(() => voiceButtonRef.value?.focus())
 }
 
+const activity = computed(() => props.waitingInteraction ? 'waiting' : props.isStreaming ? 'streaming' : undefined)
+// Keep the last palette and orbit only until the opacity transition finishes.
+const glow = ref(activity.value)
+watch(activity, (next, _, onCleanup) => {
+  if (next || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    glow.value = next
+    return
+  }
+  const timer = window.setTimeout(() => { glow.value = undefined }, 220)
+  onCleanup(() => window.clearTimeout(timer))
+})
+
 const showStopAction = computed(() => props.isStreaming &&
   (props.sendBlocked || (voiceInput.state === 'idle' && props.sendDisabled)))
 const showSteerAction = computed(() => props.isStreaming && !showStopAction.value)
@@ -1015,7 +1027,8 @@ onUnmounted(() => {
     :label="t('composerEditActions')" @close="editMenu = null" />
   <div
     class="composer-shell rounded-xl"
-    :data-activity="waitingInteraction ? 'waiting' : isStreaming ? 'streaming' : undefined"
+    :data-activity="activity"
+    :data-glow="glow"
   >
     <div class="input-container composer-focus-glow glass-card focus-ring rounded-xl">
       <div v-if="planConfirmationVisible" class="plan-confirm-inline" data-plan-confirmation="true">
@@ -1632,13 +1645,13 @@ onUnmounted(() => {
   --composer-focus-halo: var(--primary-alpha-18);
 }
 
-.composer-shell[data-activity="streaming"] {
+.composer-shell[data-glow="streaming"] {
   --composer-beam-mid: #818cf8;
   --composer-beam-tip: #38bdf8;
   --composer-beam-light: #c7d2fe;
 }
 
-.composer-shell[data-activity="waiting"] {
+.composer-shell[data-glow="waiting"] {
   --composer-color: var(--color-warning);
   --composer-focus-halo: var(--warning-alpha-12);
   --composer-beam-mid: #f59e0b;
@@ -1668,20 +1681,20 @@ onUnmounted(() => {
   box-shadow: var(--glass-rim), 0 0 0 1px var(--composer-color), 0 0 0 var(--composer-focus-spread) var(--composer-focus-halo), 0 4px 14px rgb(0 0 0 / 6%);
 }
 
-.composer-shell[data-activity] {
+.composer-shell[data-glow] {
   position: relative;
   isolation: isolate;
 }
 
-.composer-shell[data-activity] > .input-container {
+.composer-shell[data-glow] > .input-container {
   /* The idle composer is translucent. Keep the rotating halo behind an opaque surface. */
   position: relative;
   background: var(--bg-elevated);
   backdrop-filter: none;
 }
 
-.composer-shell[data-activity] > .input-container::before,
-.composer-shell[data-activity]::after {
+.composer-shell[data-glow] > .input-container::before,
+.composer-shell[data-glow]::after {
   content: "";
   position: absolute;
   pointer-events: none;
@@ -1692,9 +1705,10 @@ onUnmounted(() => {
     transparent 180deg, var(--composer-color) 228deg, var(--composer-beam-mid) 244deg,
     var(--composer-beam-tip) 256deg, var(--composer-beam-light) 262deg, transparent 280deg);
   animation: composer-orbit 4.6s linear infinite;
+  transition: opacity 220ms ease-out;
 }
 
-.composer-shell[data-activity] > .input-container::before {
+.composer-shell[data-glow] > .input-container::before {
   inset: -1px;
   padding: 1.5px;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -1703,27 +1717,36 @@ onUnmounted(() => {
   mask-composite: exclude;
 }
 
-.composer-shell[data-activity]::after {
+.composer-shell[data-glow]::after {
   inset: 0;
   z-index: -1;
   filter: blur(8px);
   opacity: 0.72;
-  transition: opacity 200ms ease;
 }
 
-.composer-shell[data-activity="streaming"]:focus-within::after {
+.composer-shell[data-glow="streaming"]:focus-within::after {
   opacity: 1;
 }
 
+/* Also start transparent when the footer mounts mid-turn. */
+@starting-style {
+  .composer-shell[data-glow] > .input-container::before,
+  .composer-shell[data-glow]::after,
+  .composer-shell[data-glow]:focus-within::after { opacity: 0; }
+}
+
+.composer-shell[data-glow]:not([data-activity]) > .input-container::before,
+.composer-shell[data-glow]:not([data-activity])::after { opacity: 0; }
+
 @media (prefers-reduced-motion: reduce) {
-  .composer-shell[data-activity] > .input-container::before,
-  .composer-shell[data-activity]::after {
+  .composer-shell[data-glow] > .input-container::before,
+  .composer-shell[data-glow]::after {
     content: none;
     animation: none;
     filter: none;
   }
 
-  .composer-shell[data-activity] > .input-container {
+  .composer-shell[data-glow] > .input-container {
     border-color: var(--composer-color);
   }
 }

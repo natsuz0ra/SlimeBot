@@ -158,7 +158,8 @@ export function useHomeTransitions(options: {
   watch(
     () => store.currentSessionId,
     (nextSessionId, previousSessionId) => {
-      if (nextSessionId === previousSessionId) return
+      // Creating a session assigns its ID before the first message arrives.
+      if (nextSessionId === previousSessionId || (!previousSessionId && isEmptySession.value)) return
       triggerChatContentSwitch(previousSessionId, nextSessionId)
     },
   )

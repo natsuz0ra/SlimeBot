@@ -1628,7 +1628,7 @@ onUnmounted(() => {
   --composer-focus-halo: var(--primary-alpha-12);
 }
 
-.dark .composer-shell {
+:global(.dark) .composer-shell {
   --composer-focus-halo: var(--primary-alpha-18);
 }
 
@@ -1697,7 +1697,9 @@ onUnmounted(() => {
 .composer-shell[data-activity] > .input-container::before {
   inset: -1px;
   padding: 1.5px;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
   mask-composite: exclude;
 }
 

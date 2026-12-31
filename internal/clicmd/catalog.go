@@ -133,6 +133,9 @@ func (c *invocation) models() error {
 		if err != nil {
 			return err
 		}
+		if !c.has("--reveal") {
+			model.BaseURL = safeURL(model.BaseURL)
+		}
 		return c.output(model)
 	}
 	if _, err := svc.Get(c.ctx, id); err != nil {

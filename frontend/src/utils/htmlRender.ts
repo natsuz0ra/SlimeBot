@@ -95,7 +95,7 @@ const themeTokens = [
   ['foreground', '--text-primary', 'CanvasText'],
   ['muted', '--text-secondary', 'GrayText'],
   ['muted-foreground', '--text-muted', 'GrayText'],
-  ['secondary', '--color-secondary', 'LinkText'],
+  ['secondary', '--bg-subtle', 'Canvas'],
   ['card', '--bg-elevated', 'Canvas'],
   ['popover', '--menu-bg', 'Canvas'],
   ['border', '--border-subtle', 'GrayText'],

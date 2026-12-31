@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"slimebot/internal/configstore"
 	"slimebot/internal/constants"
@@ -147,17 +148,33 @@ func (c *invocation) doctor() error {
 		}
 		id, _ := store.GetSetting(c.ctx, constants.SettingDefaultModel)
 		if id != "" {
-			model, err := store.GetLLMConfigByID(c.ctx, id)
-			if err != nil {
-				modelInvalid = true
-				checks["defaultModel"] = err.Error()
-			} else {
-				checks["defaultModel"] = id
-				if validEndpoint(model.BaseURL) && model.APIKey != "" {
-					checks["provider"] = model.Provider + " configured"
-				} else {
+			if acpID, isACP := strings.CutPrefix(id, "acp:"); isACP {
+				acpCfg, err := store.GetACPConfig(c.ctx, acpID)
+				if err != nil {
 					modelInvalid = true
-					checks["provider"] = "invalid endpoint or missing credentials"
+					checks["defaultModel"] = err.Error()
+				} else {
+					checks["defaultModel"] = id
+					if strings.TrimSpace(acpCfg.Command) != "" {
+						checks["provider"] = "acp configured"
+					} else {
+						modelInvalid = true
+						checks["provider"] = "missing ACP command"
+					}
+				}
+			} else {
+				model, err := store.GetLLMConfigByID(c.ctx, id)
+				if err != nil {
+					modelInvalid = true
+					checks["defaultModel"] = err.Error()
+				} else {
+					checks["defaultModel"] = id
+					if validEndpoint(model.BaseURL) && model.APIKey != "" {
+						checks["provider"] = model.Provider + " configured"
+					} else {
+						modelInvalid = true
+						checks["provider"] = "invalid endpoint or missing credentials"
+					}
 				}
 			}
 		}

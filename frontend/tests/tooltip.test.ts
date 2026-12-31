@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'vue/compiler-sfc'
-import { computeTooltipPosition, normalizeTooltipBinding } from '../src/utils/tooltip.ts'
+import { computeTooltipPosition, normalizeTooltipBinding, resolveTooltipAnchor } from '../src/utils/tooltip.ts'
 
 test('normalizes strings and options and keeps line breaks', () => {
   assert.deepEqual(normalizeTooltipBinding('  First line\nSecond line  '), {
@@ -46,6 +46,13 @@ test('clamps to the eight-pixel margin when centered text would clip or neither 
   assert.deepEqual(computeTooltipPosition({ ...anchor, left: 280, right: 300 }, tooltip, viewport), { left: 192, top: 32 })
   assert.deepEqual(computeTooltipPosition({ ...anchor, top: 190, bottom: 210 }, tooltip, viewport, 'left'), { left: 22, top: 152 })
   assert.deepEqual(computeTooltipPosition({ left: 35, right: 45, top: 25, bottom: 35 }, tooltip, { width: 130, height: 80 }), { left: 8, top: 32 })
+})
+
+test('anchors tooltips to the hover pointer when inside the target and falls back to the element rect otherwise', () => {
+  const wideAnchor = { left: 20, right: 260, top: 80, bottom: 112 }
+  assert.deepEqual(resolveTooltipAnchor(wideAnchor, { x: 200, y: 96 }), { left: 196, right: 208, top: 92, bottom: 108 })
+  assert.deepEqual(resolveTooltipAnchor(wideAnchor), wideAnchor)
+  assert.deepEqual(resolveTooltipAnchor(wideAnchor, { x: 0, y: 0 }), wideAnchor)
 })
 
 const src = fileURLToPath(new URL('../src', import.meta.url))

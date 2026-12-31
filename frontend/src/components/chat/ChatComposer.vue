@@ -216,7 +216,7 @@ const voiceButtonHint = computed(() => {
   if (reason) return t(reason)
   const gesture = voiceInput.voiceStatus?.options?.gesture
   const hint = t(gesture === 'hold' ? 'voiceGestureHold' : gesture === 'toggle' ? 'voiceGestureToggle' : 'voiceRecordingHint')
-  return [hint, formatVoiceShortcut(voiceShortcut.value, isMac)].filter(Boolean).join(' · ')
+  return [hint, formatVoiceShortcut(voiceShortcut.value, isMac)].filter(Boolean).join('\n')
 })
 
 function syncEditorEmpty() {

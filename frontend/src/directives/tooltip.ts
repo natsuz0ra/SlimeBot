@@ -3,14 +3,17 @@ import {
   computeTooltipPosition,
   isTooltipTargetTruncated,
   normalizeTooltipBinding,
+  resolveTooltipAnchor,
   TOOLTIP_HOVER_DELAY_MS,
   type TooltipBinding,
   type TooltipConfig,
+  type TooltipPoint,
 } from '../utils/tooltip'
 
 interface TooltipTarget {
   anchor: Element
   config: TooltipConfig | null
+  pointer?: TooltipPoint
 }
 
 const tooltipId = 'sb-tooltip'
@@ -39,14 +42,21 @@ function updateDescription(anchor: Element, visible: boolean) {
   else anchor.removeAttribute('aria-describedby')
 }
 
+function onPointerMove(event: MouseEvent) {
+  if (active && timer !== undefined) {
+    active.pointer = { x: event.clientX, y: event.clientY }
+  }
+}
+
 function show() {
   timer = undefined
+  window.removeEventListener('mousemove', onPointerMove, true)
   if (!active?.config || !active.anchor.isConnected || active.anchor.closest('[inert]')) {
     hide()
     return
   }
 
-  const { anchor, config } = active
+  const { anchor, config, pointer } = active
   const rect = anchor.getBoundingClientRect()
   if ((rect.width === 0 && rect.height === 0) || (config.truncate && !isTooltipTargetTruncated(anchor))) {
     hide()
@@ -56,7 +66,7 @@ function show() {
   const element = getTooltip()
   element.textContent = config.text
   const { left, top } = computeTooltipPosition(
-    rect,
+    resolveTooltipAnchor(rect, pointer),
     element.getBoundingClientRect(),
     { width: window.innerWidth, height: window.innerHeight },
     config.placement,
@@ -100,6 +110,7 @@ function isKeyboardFocus(anchor: Element): boolean {
 function hide() {
   if (timer !== undefined) window.clearTimeout(timer)
   timer = undefined
+  window.removeEventListener('mousemove', onPointerMove, true)
   if (!active) return
   tooltip?.classList.remove('is-visible')
   updateDescription(active.anchor, false)
@@ -109,20 +120,27 @@ function hide() {
   window.removeEventListener('resize', hide)
 }
 
-function activate(target: TooltipTarget, immediate: boolean) {
+function activate(target: TooltipTarget, immediate: boolean, pointer?: TooltipPoint) {
   const { anchor, config } = target
   if (!config || (config.truncate && !isTooltipTargetTruncated(anchor))) {
     if (active === target) hide()
     return
   }
-  if (target === active && (timer === undefined || !immediate)) return
+  if (target === active && (timer === undefined || !immediate)) {
+    if (pointer) target.pointer = pointer
+    return
+  }
   hide()
+  target.pointer = pointer
   active = target
   window.addEventListener('click', hide, true)
   window.addEventListener('scroll', hide, true)
   window.addEventListener('resize', hide)
   if (immediate || config.instant) show()
-  else timer = window.setTimeout(show, TOOLTIP_HOVER_DELAY_MS)
+  else {
+    window.addEventListener('mousemove', onPointerMove, { capture: true, passive: true })
+    timer = window.setTimeout(show, TOOLTIP_HOVER_DELAY_MS)
+  }
 }
 
 function syncTarget(element: Element, binding: DirectiveBinding<TooltipBinding>) {
@@ -148,7 +166,10 @@ function syncTarget(element: Element, binding: DirectiveBinding<TooltipBinding>)
     return
   }
 
-  const onHover = () => activate(entry, false)
+  const onHover = (event: Event) => {
+    const pointer = event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : undefined
+    activate(entry, false, pointer)
+  }
   const onFocus = () => { if (isKeyboardFocus(anchor)) activate(entry, true) }
   const onLeave = () => { if (active === entry) hide() }
   const entry = {
@@ -187,7 +208,8 @@ function showDelegatedTooltip(event: MouseEvent | FocusEvent, immediate: boolean
     text: anchor.dataset.sbTooltip,
     truncate: anchor.hasAttribute('data-sb-tooltip-truncate'),
   })
-  if (config) activate({ anchor, config }, immediate)
+  const pointer = !immediate && event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : undefined
+  if (config) activate({ anchor, config }, immediate, pointer)
 }
 
 function hideDelegatedTooltip(event: MouseEvent | FocusEvent) {

@@ -39,6 +39,11 @@ export function isTooltipTargetTruncated(anchor: Element): boolean {
     || Array.from(anchor.children).some(child => !!child.textContent?.trim() && overflows(child))
 }
 
+export interface TooltipPoint {
+  x: number
+  y: number
+}
+
 type AnchorRect = Pick<DOMRectReadOnly, 'left' | 'right' | 'top' | 'bottom'>
 type Dimensions = { width: number; height: number }
 
@@ -49,6 +54,24 @@ const oppositePlacement: Record<TooltipPlacement, TooltipPlacement> = {
   bottom: 'top',
   left: 'right',
   right: 'left',
+}
+
+export function resolveTooltipAnchor(rect: AnchorRect, pointer?: TooltipPoint): AnchorRect {
+  if (
+    !pointer
+    || pointer.x < rect.left - 1
+    || pointer.x > rect.right + 1
+    || pointer.y < rect.top - 1
+    || pointer.y > rect.bottom + 1
+  ) {
+    return rect
+  }
+  return {
+    left: pointer.x - 4,
+    right: pointer.x + 8,
+    top: pointer.y - 4,
+    bottom: pointer.y + 12,
+  }
 }
 
 export function computeTooltipPosition(

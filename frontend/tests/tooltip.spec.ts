@@ -278,6 +278,31 @@ it.each(['disconnected', 'inert', 'zero-size'])('discards a delayed tooltip when
   expect(vi.getTimerCount()).toBe(0)
 })
 
+it('positions hover tooltips at the latest cursor coordinates before showing and uses the anchor for keyboard focus', () => {
+  const { button, rect } = mountTrigger()
+  rect.mockReturnValue(new DOMRect(40, 100, 320, 32))
+  vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(800)
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(600)
+
+  button.dispatchEvent(new MouseEvent('mouseenter', { clientX: 80, clientY: 116 }))
+  window.dispatchEvent(new MouseEvent('mousemove', { clientX: 280, clientY: 120 }))
+  vi.advanceTimersByTime(TOOLTIP_HOVER_DELAY_MS)
+
+  const tooltip = visibleTooltip() as HTMLElement
+  expect(tooltip.style.left).toBe('282px')
+  expect(tooltip.style.top).toBe('108px')
+
+  button.dispatchEvent(new MouseEvent('mouseleave'))
+  expect(visibleTooltip()).toBeNull()
+
+  vi.spyOn(button, 'matches').mockReturnValue(true)
+  press('Tab')
+  button.focus()
+  const keyboardTooltip = visibleTooltip() as HTMLElement
+  expect(keyboardTooltip.style.left).toBe('200px')
+  expect(keyboardTooltip.style.top).toBe('92px')
+})
+
 it('clears directive and delegated hover timers and listeners when they are disposed', () => {
   const { button, unmount } = mountTrigger()
   hover(button)

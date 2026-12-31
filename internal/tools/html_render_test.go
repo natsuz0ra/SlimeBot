@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,6 +22,25 @@ func TestHTMLRenderRegistry(t *testing.T) {
 	}
 	if containsToolDefName(BuildRegistryToolDefs(), "html_render__render") {
 		t.Fatal("html_render must use its stable function name")
+	}
+}
+
+func TestHTMLRenderInlineGuidance(t *testing.T) {
+	def := findSpecialToolDef(BuildRegistryToolDefs(), "html_render")
+	if def == nil {
+		t.Fatal("missing html_render definition")
+	}
+	required, _ := def.Parameters["required"].([]string)
+	if !slices.Contains(required, "title") || !slices.Contains(required, "html") {
+		t.Fatalf("expected title and html to be required, got %v", required)
+	}
+	properties, _ := def.Parameters["properties"].(map[string]any)
+	html, _ := properties["html"].(map[string]any)
+	guidance, _ := html["description"].(string)
+	for _, term := range []string{"transparent", "outer wrapper", "banner title", "side padding", "--foreground", "--muted-foreground", "--card", "--border", "--primary", "100vh", "height: 100%"} {
+		if !strings.Contains(guidance, term) {
+			t.Errorf("missing inline HTML guidance for %q", term)
+		}
 	}
 }
 

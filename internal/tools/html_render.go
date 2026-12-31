@@ -184,13 +184,17 @@ func init() { Register(htmlRenderTool{}) }
 func (htmlRenderTool) Name() string { return "html_render" }
 
 func (htmlRenderTool) Description() string {
-	return "Show a self-contained HTML visual inline in the SlimeBot Desktop conversation."
+	return "Show a self-contained HTML visual directly on the SlimeBot Desktop chat canvas."
 }
 
 func (htmlRenderTool) Commands() []Command {
-	return []Command{{Name: "render", Description: "Render an interactive visual in a sandboxed frame.", Params: []CommandParam{
-		{Name: "title", Required: true, Description: "Short display title, up to 200 characters.", Schema: map[string]any{"type": "string", "maxLength": htmlRenderTitleMax}},
-		{Name: "html", Required: true, Description: "HTML document or fragment, 1–524288 bytes. Inline styles and scripts only; no external resources.", Schema: map[string]any{"type": "string"}},
+	const guidance = "HTML document or fragment, 1–524288 bytes. Inline styles and scripts only. No external resources. " +
+		"Keep html, body and the outer wrapper transparent, without an outer card, border, banner title or extra side padding. " +
+		"Use injected theme variables such as --background, --foreground, --muted-foreground, --card, --border and --primary. " +
+		"Let content determine height. Never use 100vh or height: 100% on html or body."
+	return []Command{{Name: "render", Description: "Render a sandboxed, frameless visual inline in chat.", Params: []CommandParam{
+		{Name: "title", Required: true, Description: "Short accessible name for the visual, loading and error messages, and expanded dialog (up to 200 characters).", Schema: map[string]any{"type": "string", "maxLength": htmlRenderTitleMax}},
+		{Name: "html", Required: true, Description: guidance, Schema: map[string]any{"type": "string"}},
 		{Name: "height", Description: "Initial CSS pixel height. Default 360, clamped to 80–2000.", Schema: map[string]any{"type": "number", "default": htmlRenderHeight}},
 	}}}
 }

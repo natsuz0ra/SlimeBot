@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AppWindow, Check, Copy, Maximize2 } from 'lucide-vue-next'
+import { Check, Copy, Maximize2 } from 'lucide-vue-next'
 import { sessionAPI } from '@/api/chat'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import { useTheme } from '@/composables/useTheme'
@@ -30,6 +30,7 @@ const html = ref<string>()
 const inlineDocument = ref('')
 const expandedDocument = ref('')
 const expanded = ref(false)
+const frameHovered = ref(false)
 const failed = ref(false)
 const copied = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | undefined
@@ -50,10 +51,22 @@ watch(isDark, () => {
   sendTheme(expandedFrame.value, expandedToken)
 }, { flush: 'post' })
 
+// A cross-process frame may miss pointerleave. Re-arm the frame when the pointer returns to the host.
+watch(frameHovered, (hovered, _, onCleanup) => {
+  if (!hovered) return
+  function clearHover() {
+    frameHovered.value = false
+    inlineFrame.value?.contentWindow?.postMessage({ type: 'sb-html-render-hover-reset', token: inlineToken }, '*')
+  }
+  window.addEventListener('pointermove', clearHover, { capture: true, once: true })
+  onCleanup(() => window.removeEventListener('pointermove', clearHover, true))
+})
+
 watch([() => props.sessionId, () => props.render.id] as const, async ([sessionId, renderId], _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   expanded.value = false
+  frameHovered.value = false
   failed.value = false
   copied.value = false
   inlineHeight.value = rememberedHtmlRenderHeight(props.render)
@@ -80,6 +93,10 @@ watch([() => props.sessionId, () => props.render.id] as const, async ([sessionId
 
 function onFrameMessage(event: MessageEvent) {
   if (event.source && event.source === inlineFrame.value?.contentWindow) {
+    if (event.data?.type === 'sb-html-render-hover' && event.data.token === inlineToken) {
+      frameHovered.value = event.data.hovered === true
+      return
+    }
     const clickedImage = readHtmlRenderImageClick(event.data, inlineToken)
     if (clickedImage) {
       openImageLightbox({ src: clickedImage.src, alt: clickedImage.alt || props.render.title })
@@ -151,29 +168,23 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="cardRef" class="html-render-card relative max-w-full overflow-hidden rounded-xl">
-    <div class="html-render-header">
-      <div class="html-render-title-wrap min-w-0">
-        <AppWindow :size="14" class="html-render-title-icon shrink-0" aria-hidden="true" />
-        <span class="html-render-title truncate" v-tooltip.truncate="render.title">{{ render.title }}</span>
-      </div>
-      <div v-if="inlineDocument" class="html-render-actions">
-        <button
-          type="button"
-          :aria-label="t('htmlRenderExpand')"
-          v-tooltip="t('htmlRenderExpand')"
-          @click="expand"
-        ><Maximize2 :size="14" aria-hidden="true" /></button>
-        <button
-          type="button"
-          :aria-label="t(copied ? 'htmlRenderCopied' : 'htmlRenderCopy')"
-          v-tooltip="t(copied ? 'htmlRenderCopied' : 'htmlRenderCopy')"
-          @click="copyHtml"
-        >
-          <Check v-if="copied" :size="14" aria-hidden="true" />
-          <Copy v-else :size="14" aria-hidden="true" />
-        </button>
-      </div>
+  <div ref="cardRef" class="html-render-card relative max-w-full" :class="{ 'frame-hovered': frameHovered }">
+    <div v-if="inlineDocument" class="html-render-actions">
+      <button
+        type="button"
+        :aria-label="t('htmlRenderExpand')"
+        v-tooltip="t('htmlRenderExpand')"
+        @click="expand"
+      ><Maximize2 :size="14" aria-hidden="true" /></button>
+      <button
+        type="button"
+        :aria-label="t(copied ? 'htmlRenderCopied' : 'htmlRenderCopy')"
+        v-tooltip="t(copied ? 'htmlRenderCopied' : 'htmlRenderCopy')"
+        @click="copyHtml"
+      >
+        <Check v-if="copied" :size="14" aria-hidden="true" />
+        <Copy v-else :size="14" aria-hidden="true" />
+      </button>
     </div>
     <iframe
       v-if="inlineDocument"
@@ -212,41 +223,14 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.html-render-card {
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-main);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-}
-.html-render-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 36px;
-  padding: 5px 8px 5px 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-subtle);
-}
-.html-render-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
-}
-.html-render-title-icon {
-  color: var(--text-muted);
-}
-.html-render-title {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.4;
+.html-render-card,
+.html-render-frame {
+  background: transparent;
 }
 .html-render-frame {
   display: block;
   width: 100%;
   border: 0;
-  background: var(--bg-main);
 }
 .html-render-frame--inline {
   transition: height 140ms ease-out;
@@ -256,22 +240,40 @@ onUnmounted(() => {
   min-height: 80px;
   place-items: center;
   padding: 12px;
+  border: 1px dashed var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--text-secondary);
 }
 .html-render-actions {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
   display: flex;
-  align-items: center;
   gap: 2px;
-  flex-shrink: 0;
-  color: var(--text-muted);
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  box-shadow: var(--floating-elevation-shadow);
+  color: var(--text-secondary);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+.html-render-card:is(:hover, :focus-within, .frame-hovered) .html-render-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 .html-render-actions button {
   display: grid;
   width: 26px;
   height: 26px;
   place-items: center;
-  border-radius: 6px;
+  border-radius: 50%;
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
 }
@@ -280,8 +282,12 @@ onUnmounted(() => {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
+.html-render-actions button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
 @media (prefers-reduced-motion: reduce) {
   .html-render-frame--inline,
+  .html-render-actions,
   .html-render-actions button { transition: none; }
 }
 </style>

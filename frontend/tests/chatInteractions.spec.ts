@@ -14,6 +14,7 @@ import type { WebSearchMode, WebSearchProvider } from '../src/types/settings'
 import type { ReplyTimelineEntry } from '../src/types/chat'
 import BackgroundTasksBar from '../src/components/chat/BackgroundTasksBar.vue'
 import ChatComposer from '../src/components/chat/ChatComposer.vue'
+import HtmlRenderCard from '../src/components/chat/HtmlRenderCard.vue'
 import ChatCollapse from '../src/components/chat/ChatCollapse.vue'
 import ContextUsagePopover from '../src/components/chat/ContextUsagePopover.vue'
 import SessionSearchBar from '../src/components/chat/SessionSearchBar.vue'
@@ -235,6 +236,55 @@ function getButton(container: ParentNode, name: string) {
   return Array.from(container.querySelectorAll('button')).find(button =>
     button.getAttribute('aria-label') === name || button.textContent?.trim().startsWith(name))
 }
+
+it('keeps the inline HTML title accessible and exposes copy and expand without a permanent header', async () => {
+  const source = '<p>Chart contents</p>'
+  const render = { id: 'inline-chart', title: 'Monthly sales', height: 240 }
+  vi.spyOn(sessionAPI, 'getHtmlRender').mockResolvedValue(source)
+  const root = mount({ render: () => h(HtmlRenderCard, { sessionId: 'chat', render }) })
+  expect(root.querySelector('[role="status"]')?.textContent).toContain(render.title)
+  expect(root.querySelector('button')).toBeNull()
+  await vi.waitFor(() => expect(root.querySelector('iframe')?.title).toBe(render.title))
+  expect(root.textContent).not.toContain(render.title)
+  expect(root.querySelector('[role="status"]')).toBeNull()
+  const frame = root.querySelector('iframe')!
+  const token = /const token = "([^"]+)"/.exec(frame.srcdoc)?.[1]
+  expect(token).toBeTruthy()
+  const hover = async (source: Window | null, value: string | undefined, hovered: boolean) => {
+    window.dispatchEvent(new MessageEvent('message', {
+      source, data: { type: 'sb-html-render-hover', token: value, hovered },
+    }))
+    await nextTick()
+    return frame.parentElement!.classList.contains('frame-hovered')
+  }
+  expect(await hover(window, token, true)).toBe(false)
+  expect(await hover(frame.contentWindow, 'wrong', true)).toBe(false)
+  expect(await hover(frame.contentWindow, token, true)).toBe(true)
+  window.dispatchEvent(new Event('pointermove'))
+  await nextTick()
+  expect(frame.parentElement!.classList.contains('frame-hovered')).toBe(false)
+  expect(await hover(frame.contentWindow, token, true)).toBe(true)
+  expect(await hover(frame.contentWindow, token, false)).toBe(false)
+  const copy = getButton(root, 'Copy HTML')!
+  copy.focus()
+  expect(document.activeElement).toBe(copy)
+  copy.click()
+  await vi.waitFor(() => expect(getButton(root, 'HTML copied')).toBe(copy))
+  expect(clipboard.writeText).toHaveBeenCalledWith(source)
+  getButton(root, 'Expand visual')!.click()
+  await nextTick()
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain(render.title)
+  expect(dialog.querySelector('iframe')?.title).toBe(render.title)
+})
+
+it('identifies failed HTML renders without exposing unavailable controls', async () => {
+  vi.spyOn(sessionAPI, 'getHtmlRender').mockRejectedValue(new Error('missing'))
+  const render = { id: 'unavailable', title: 'Weekly costs', height: 240 }
+  const root = mount({ render: () => h(HtmlRenderCard, { sessionId: 'chat', render }) })
+  await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain('Could not load Weekly costs'))
+  expect(root.querySelector('iframe, button')).toBeNull()
+})
 
 it('hides unavailable inferred images and keeps the fallback for explicit file references', async () => {
   const inferred = mount({ render: () => h(MessageImagePreviews, {

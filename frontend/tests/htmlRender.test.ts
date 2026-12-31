@@ -115,6 +115,18 @@ test('Electron keeps renderer credentials in the top frame and blocks subframe n
   assert.deepEqual(request({ url: 'data:image/png;base64,AAA', initiatorOrigin: 'null' }), { cancelled: false, authorization: undefined })
 })
 
+test('the transparent document exposes theme tokens and lets content override its gutter', () => {
+  const theme = htmlRenderThemeCSS({ getPropertyValue: name => name === '--color-warning' ? '#fbbf24' : '' }, true)
+  for (const name of ['background', 'foreground', 'muted', 'muted-foreground', 'secondary', 'card', 'popover',
+    'border', 'ring', 'primary', 'accent', 'destructive', 'warning', 'success', 'code-background', 'radius', 'font-sans', 'font-mono']) {
+    assert.match(theme, new RegExp(';--' + name + ':[^;]+;'))
+  }
+  assert.match(theme, /--warning:#fbbf24;/)
+  const wrapped = wrapHtmlRender('<style>html{padding:0}</style><div>Plot</div>', 'token', theme)
+  assert.match(wrapped, /html,body\{background:transparent;margin:0\}/)
+  assert.match(wrapped, /html\{[^}]*padding:4px;[\s\S]*body\{display:flow-root\}[\s\S]*html\{padding:0\}/)
+})
+
 test('the bridge injects theme and policy before visual scripts and works with fragments', () => {
   const style = { getPropertyValue(name: string) {
     return ({ '--bg-main': ' #123456 ', '--sb-brand': '#ccff00', '--font-mono': 'Consolas', '--text-primary': '</style>' } as Record<string, string>)[name] ?? ''
@@ -144,29 +156,44 @@ test('bridge shrinks below the viewport and applies a theme update without reloa
   const events = new Map<string, (data?: unknown) => void>()
   const documentEvents = new Map<string, () => void>()
   const themeStyle = { textContent: ':root{}' }
-  const root = { scrollHeight: 360, getBoundingClientRect: () => ({ height: 100 }) }
-  const body = { offsetHeight: 80, scrollHeight: 80, getBoundingClientRect: () => ({ top: 8 }) }
+  const root = { scrollHeight: 360, getBoundingClientRect: () => ({ height: 88 }) }
+  const body = { offsetHeight: 80, scrollHeight: 92, getBoundingClientRect: () => ({ top: 4 }) }
   const messages: unknown[] = []
   const parent = { postMessage: (message: unknown) => messages.push(JSON.parse(JSON.stringify(message))) }
   let measure: (() => void) | undefined
-  runInNewContext(script, {
+  const context = {
     parent, innerHeight: 360, scrollY: 0,
     addEventListener: (name: string, fn: () => void) => events.set(name, fn),
     requestAnimationFrame: (fn: () => void) => { measure = fn },
-    getComputedStyle: () => ({ marginBottom: '8px' }),
+    getComputedStyle: (element: unknown) => element === root ? { paddingBottom: '4px' } : { marginBottom: '0px' },
     ResizeObserver: class { observe() {} },
     document: {
       documentElement: root, body,
       currentScript: { previousElementSibling: { previousElementSibling: themeStyle } },
       addEventListener: (name: string, fn: () => void) => documentEvents.set(name, fn),
     },
-  })
+  }
+  runInNewContext(script, context)
   documentEvents.get('DOMContentLoaded')?.()
   measure?.()
   assert.deepEqual(messages, [{ type: 'sb-html-render-height', token: 'token', height: 100 }])
+  context.innerHeight = root.scrollHeight = 100
+  events.get('resize')?.()
+  measure?.()
+  assert.equal(messages.length, 1, 'resizing to the reported height must not add the gutter again')
+  body.scrollHeight = 80
+  events.get('resize')?.()
+  measure?.()
+  assert.deepEqual(messages[1], { type: 'sb-html-render-height', token: 'token', height: 88 })
   const message = { type: 'sb-html-render-theme', css: ':root{color-scheme:dark}', token: 'token' }
   events.get('message')?.({ source: {}, data: message })
   assert.equal(themeStyle.textContent, ':root{}')
   events.get('message')?.({ source: parent, data: message })
   assert.equal(themeStyle.textContent, message.css)
+  documentEvents.get('pointermove')?.()
+  documentEvents.get('pointerleave')?.()
+  assert.deepEqual(messages.slice(2), [
+    { type: 'sb-html-render-hover', token: 'token', hovered: true },
+    { type: 'sb-html-render-hover', token: 'token', hovered: false },
+  ])
 })

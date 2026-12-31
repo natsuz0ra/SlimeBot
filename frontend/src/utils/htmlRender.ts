@@ -94,10 +94,19 @@ const themeTokens = [
   ['background', '--bg-main', 'Canvas'],
   ['foreground', '--text-primary', 'CanvasText'],
   ['muted', '--text-secondary', 'GrayText'],
+  ['muted-foreground', '--text-muted', 'GrayText'],
+  ['secondary', '--color-secondary', 'LinkText'],
   ['card', '--bg-elevated', 'Canvas'],
+  ['popover', '--menu-bg', 'Canvas'],
   ['border', '--border-subtle', 'GrayText'],
+  ['ring', '--focus-ring', 'Highlight'],
   ['primary', '--sb-brand', 'LinkText'],
-  ['radius', '--rounded-xl', '0.75rem'],
+  ['accent', '--color-accent', 'LinkText'],
+  ['destructive', '--color-danger', '#b91c1c'],
+  ['warning', '--color-warning', '#b45309'],
+  ['success', '--color-success', '#15803d'],
+  ['code-background', '--tool-command-bg', 'Canvas'],
+  ['radius', '--radius-xl', '0.75rem'],
   ['font-sans', '--font-sans', 'system-ui, sans-serif'],
   ['font-mono', '--font-mono', 'ui-monospace, monospace'],
 ] as const
@@ -134,16 +143,30 @@ export function wrapHtmlRender(html: string, token: string, theme: string): stri
   const bridge = '<meta http-equiv="Content-Security-Policy" content="' + framePolicy + '">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
     + '<style>' + theme + '</style>'
-    + '<style>html{background:var(--background);color:var(--foreground);font-family:var(--font-sans)}'
+    + '<style>html,body{background:transparent;margin:0}'
+    + 'html{box-sizing:border-box;padding:4px;color:var(--foreground);font-family:var(--font-sans)}'
     + 'body{display:flow-root}code,pre{font-family:var(--font-mono)}img{cursor:zoom-in}</style>'
     + '<script>(() => {'
     + 'const token = ' + JSON.stringify(token).replace(/</g, '\\u003c') + ';'
     + `
       const themeStyle = document.currentScript.previousElementSibling.previousElementSibling;
+      // Pointer events can go directly to an out-of-process iframe, bypassing parent :hover.
+      function reportHover() {
+        parent.postMessage({ type: "sb-html-render-hover", token, hovered: true }, "*");
+      }
+      function watchHover() {
+        document.addEventListener("pointermove", reportHover, { capture: true, once: true });
+      }
+      watchHover();
+      document.addEventListener("pointerleave", () => {
+        parent.postMessage({ type: "sb-html-render-hover", token, hovered: false }, "*");
+        watchHover();
+      });
       addEventListener("message", (event) => {
         const data = event.data;
-        if (event.source === parent && data?.type === "sb-html-render-theme" &&
-            data.token === token && typeof data.css === "string") themeStyle.textContent = data.css;
+        if (event.source !== parent || data?.token !== token) return;
+        if (data.type === "sb-html-render-hover-reset") watchHover();
+        if (data.type === "sb-html-render-theme" && typeof data.css === "string") themeStyle.textContent = data.css;
       });
       addEventListener("click", (event) => {
         const href = event.target?.closest?.("a[href]")?.getAttribute("href");
@@ -175,8 +198,10 @@ export function wrapHtmlRender(html: string, token: string, theme: string): stri
           pending = false;
           // Root scrollHeight has a viewport minimum. Let a smaller document shrink.
           const margin = parseFloat(getComputedStyle(body).marginBottom) || 0;
+          // The body top already includes the root's top gutter. Add the bottom gutter once, even for overflow.
+          const gutter = parseFloat(getComputedStyle(root).paddingBottom) || 0;
           const height = Math.ceil(Math.max(
-            body.getBoundingClientRect().top + scrollY + Math.max(body.offsetHeight, body.scrollHeight) + margin,
+            body.getBoundingClientRect().top + scrollY + Math.max(body.offsetHeight, body.scrollHeight) + margin + gutter,
             root.getBoundingClientRect().height,
             root.scrollHeight > innerHeight ? root.scrollHeight : 0
           ));

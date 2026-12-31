@@ -14,6 +14,7 @@ import type { WebSearchMode, WebSearchProvider } from '../src/types/settings'
 import type { ReplyTimelineEntry } from '../src/types/chat'
 import BackgroundTasksBar from '../src/components/chat/BackgroundTasksBar.vue'
 import ChatComposer from '../src/components/chat/ChatComposer.vue'
+import ComposerModelMenu from '../src/components/chat/ComposerModelMenu.vue'
 import HtmlRenderCard from '../src/components/chat/HtmlRenderCard.vue'
 import ChatCollapse from '../src/components/chat/ChatCollapse.vue'
 import ContextUsagePopover from '../src/components/chat/ContextUsagePopover.vue'
@@ -1423,4 +1424,61 @@ it('finds literal Unicode ranges across Markdown nodes without changing their ma
   const before = message.innerHTML
   expect(findMessageSearchRanges(message, 'Ä.+中').map(range => range.toString())).toEqual(['ä.+中', 'Ä.+中'])
   expect(message.innerHTML).toBe(before)
+})
+
+it('hides approval checkmark and collapses approval picker on outside click', async () => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  const trigger = document.createElement('button')
+  document.body.appendChild(trigger)
+  try {
+    const onClose = vi.fn()
+    const onApprovalModeChange = vi.fn()
+    mount({
+      setup: () => () => h(ComposerModelMenu, {
+        id: 'composer-model-test',
+        open: true,
+        trigger,
+        modelSelectOptions: [{ value: 'm1', label: 'Model One', group: 'OpenAI' }],
+        selectedModelId: 'm1',
+        currentModelLabel: 'Model One',
+        thinkingSelectOptions: [{ value: 'off', label: 'Off' }],
+        selectedThinkingLevel: 'off',
+        currentThinkingLabel: 'Off',
+        subagentModelSelectOptions: [],
+        selectedSubagentModelId: '',
+        planMode: false,
+        approvalMode: 'standard',
+        onClose,
+        onApprovalModeChange,
+      }),
+    })
+    await nextTick()
+
+    const menu = document.getElementById('composer-model-test')!
+    expect(menu).not.toBeNull()
+    const approvalTrigger = menu.querySelector<HTMLButtonElement>('.approval-trigger')!
+    approvalTrigger.click()
+    await nextTick()
+
+    const approvalPicker = document.getElementById('composer-model-test-approval')!
+    expect(approvalPicker).not.toBeNull()
+    expect(approvalTrigger.getAttribute('aria-expanded')).toBe('true')
+    expect(approvalPicker.querySelector('.option-check')).toBeNull()
+
+    const searchInput = menu.querySelector<HTMLInputElement>('.model-search input')!
+    searchInput.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(approvalTrigger.getAttribute('aria-expanded')).toBe('false')
+    expect(onClose).not.toHaveBeenCalled()
+
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(onClose).toHaveBeenCalledOnce()
+  } finally {
+    trigger.remove()
+    vi.unstubAllGlobals()
+  }
 })

@@ -53,6 +53,7 @@ const panel = ref<HTMLElement | null>(null)
 const searchInput = ref<HTMLInputElement | null>(null)
 const modelList = ref<HTMLElement | null>(null)
 const approvalTrigger = ref<HTMLButtonElement | null>(null)
+const approvalPicker = ref<HTMLElement | null>(null)
 const subagentTrigger = ref<HTMLButtonElement | null>(null)
 const subagentBack = ref<HTMLButtonElement | null>(null)
 const search = ref('')
@@ -140,8 +141,19 @@ function closeSubagent() {
 }
 
 function onOutsideInteraction(event: PointerEvent | FocusEvent) {
-  const target = event.target as Node
-  if (!panel.value?.contains(target) && !props.trigger?.contains(target)) closeMenu()
+  const target = event.target as Node | null
+  if (!target) return
+  if (!panel.value?.contains(target) && !props.trigger?.contains(target)) {
+    closeMenu()
+    return
+  }
+  if (
+    approvalOpen.value
+    && !approvalPicker.value?.contains(target)
+    && !approvalTrigger.value?.contains(target)
+  ) {
+    approvalOpen.value = false
+  }
 }
 
 function onKeyDown(event: KeyboardEvent) {
@@ -387,7 +399,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
             <ChevronUp :size="14" aria-hidden="true" />
           </button>
           <Transition name="approval-picker-popover">
-            <div v-if="approvalOpen" :id="`${id}-approval`" class="approval-picker sb-scrollbar" role="group" :aria-label="t('approvalMode')">
+            <div v-if="approvalOpen" :id="`${id}-approval`" ref="approvalPicker" class="approval-picker sb-scrollbar" role="group" :aria-label="t('approvalMode')">
               <div v-for="option in approvalModeOptions" :key="option.value" class="approval-row" :class="`approval-tone-${option.tone}`">
                 <button
                   type="button"
@@ -398,7 +410,6 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
                 >
                   <span class="approval-dot" aria-hidden="true" />
                   <span class="min-w-0 flex-1 truncate">{{ t(option.labelKey) }}</span>
-                  <Check v-if="option.value === approvalMode" :size="14" class="option-check" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -417,12 +428,11 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
   z-index: 9999;
   width: 500px;
   max-width: calc(100vw - 16px);
-  background: var(--glass-menu-bg);
-  -webkit-backdrop-filter: var(--glass-menu-blur);
-  backdrop-filter: var(--glass-menu-blur);
-  border: 0.5px solid var(--glass-menu-border);
-  border-radius: 14px;
-  box-shadow: var(--glass-menu-shadow);
+  background: var(--glass-composer-menu);
+  backdrop-filter: var(--glass-blur-l3);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
   color: var(--text-primary);
   font-size: 13px;
 }
@@ -460,37 +470,22 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
   cursor: pointer;
 }
 
-.provider-tab:hover, .favorite-toggle:hover {
+.provider-tab:hover, .menu-option:hover, .favorite-toggle:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.menu-option:hover,
-.turn-options-list .menu-option:hover,
-.approval-picker .menu-option:hover {
-  background: var(--glass-menu-active-bg);
-  color: var(--glass-menu-active-fg);
-}
-.menu-option:hover .option-check,
-.turn-options-list .menu-option:hover .option-check,
-.approval-picker .menu-option:hover .option-check {
-  color: var(--glass-menu-active-fg);
-}
-
 .model-row:hover {
-  background: var(--glass-menu-active-bg);
-  color: var(--glass-menu-active-fg);
+  background: var(--bg-hover);
 }
 
-.model-row:hover .model-option,
-.model-row:hover .favorite-toggle,
-.model-row:hover .option-check {
+.model-row:hover .model-option {
   background: transparent;
-  color: var(--glass-menu-active-fg);
+  color: var(--text-primary);
 }
 
 .model-row-selected:hover {
-  background: var(--glass-menu-active-bg);
+  background: var(--primary-alpha-10);
 }
 
 .provider-tab[aria-pressed='true'] {
@@ -555,8 +550,7 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
 .model-row, .approval-row {
   display: flex;
   align-items: center;
-  border-radius: 9px;
-  transition: background-color 110ms ease, color 110ms ease;
+  border-radius: 7px;
 }
 
 .menu-option, .favorite-toggle {
@@ -567,12 +561,11 @@ watch([() => props.open, panel], ([open, element], _, onCleanup) => {
   min-width: 0;
   min-height: 28px;
   width: 100%;
-  padding: 3px 8px;
-  border-radius: 9px;
-  color: var(--text-primary);
+  padding: 3px 7px;
+  border-radius: 7px;
+  color: var(--text-secondary);
   text-align: left;
   cursor: pointer;
-  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .menu-option > svg, .model-search > svg { flex-shrink: 0; }
@@ -668,21 +661,18 @@ button.turn-header { border-radius: 0; padding: 0 10px; }
   right: 7px;
   bottom: calc(var(--footer-height) + 4px);
   width: max-content;
-  min-width: 112px;
   max-width: calc(100% - 14px);
   max-height: calc(100% - var(--footer-height) - 10px);
-  padding: 5px;
-  border: 0.5px solid var(--glass-menu-border);
-  border-radius: 14px;
-  background: var(--glass-menu-bg);
-  -webkit-backdrop-filter: var(--glass-menu-blur);
-  backdrop-filter: var(--glass-menu-blur);
-  box-shadow: var(--glass-menu-shadow);
+  padding: 4px;
+  border: 1px solid var(--menu-border);
+  border-radius: 9px;
+  background: var(--menu-bg);
+  box-shadow: var(--menu-shadow);
   transform-origin: bottom right;
 }
 
+.approval-row .menu-option { padding-right: 10px; }
 .approval-row .menu-option[aria-pressed='true'] { background: var(--approval-bg); color: var(--approval-color); }
-.approval-row .option-check { color: var(--approval-color); }
 
 .composer-model-menu button:focus-visible {
   outline: 1px solid var(--sb-brand);

@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Check, Copy, Maximize2 } from 'lucide-vue-next'
 import { sessionAPI } from '@/api/chat'
 import AppDialog from '@/components/ui/AppDialog.vue'
-import { useTheme } from '@/composables/useTheme'
+import { deferUntilThemeTransitionReady, useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
 import { openImageLightbox } from '@/composables/useImageLightbox'
 import { copyTextToClipboard } from '@/utils/clipboard'
@@ -46,7 +46,13 @@ function currentTheme() {
 }
 
 function sendTheme(frame: HTMLIFrameElement | null, token: string) {
-  frame?.contentWindow?.postMessage({ type: 'sb-html-render-theme', token, css: currentTheme() }, '*')
+  const post = () => {
+    const target = frame?.contentWindow
+    if (!target) return
+    target.postMessage({ type: 'sb-html-render-theme', token, css: currentTheme() }, '*')
+  }
+  if (deferUntilThemeTransitionReady(post)) return
+  post()
 }
 
 watch(isDark, () => {

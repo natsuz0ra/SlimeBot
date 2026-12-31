@@ -127,8 +127,6 @@ const isThemeTransitioning = ref<boolean>(false)
 let themeTransitionTimer: number | null = null
 let activeViewTransition: ViewTransition | null = null
 let transitionSeq = 0
-let warmupTimer: number | null = null
-let viewTransitionWarmedUp = false
 let systemThemeMedia: MediaQueryList | null = null
 let systemThemeListenerRegistered = false
 let themeRevealSheet: CSSStyleSheet | null = null
@@ -153,10 +151,12 @@ function buildThemeRevealCSS(
   const rules: string[] = []
   const safeBackground = normalizePreviousBackground(previousBackground)
   if (safeBackground) {
-    rules.push(`html.${THEME_CIRCLE_TRANSITION_CLASS}::view-transition { background-color: ${safeBackground}; }`)
+    // Keep the native canvas and snapshot backdrop on the old color until
+    // the new body has fully covered them, including during compositor updates.
+    rules.push(`html.${THEME_CIRCLE_TRANSITION_CLASS}, html.${THEME_CIRCLE_TRANSITION_CLASS}::view-transition { background-color: ${safeBackground}; }`)
   }
   rules.push(
-    `html.${THEME_CIRCLE_TRANSITION_CLASS}::view-transition-new(root) { animation-duration: ${durationMs}ms; }`,
+    `html.${THEME_CIRCLE_TRANSITION_CLASS}::view-transition-new(root) { clip-path: circle(0% at ${originPoint}); animation-duration: ${durationMs}ms; }`,
     `@keyframes theme-reveal { from { clip-path: circle(0% at ${originPoint}); } to { clip-path: circle(${endRadius} at ${originPoint}); } }`,
   )
   return rules.join('\n')
@@ -234,43 +234,20 @@ function setThemeCircleClass(active: boolean) {
   }
 }
 
-function clearWarmupTimer() {
-  if (typeof warmupTimer === 'number') {
-    window.clearTimeout(warmupTimer)
-    warmupTimer = null
-  }
-}
+// Sandboxed subframes cannot be frozen by the host's ViewTransition update
+// callback. Updating them during capture lets them paint on top of the paused
+// old host for a frame; deferring until transition.ready guarantees the old
+// root snapshot already covers the viewport before the subframe repaints.
+let readyUpdates: (() => void)[] | undefined
 
-function scheduleViewTransitionWarmup() {
-  if (viewTransitionWarmedUp || typeof window === 'undefined' || prefersReducedMotion()) return
-  if (typeof document.startViewTransition !== 'function') return
-  clearWarmupTimer()
-  warmupTimer = window.setTimeout(() => {
-    warmupTimer = null
-    if (viewTransitionWarmedUp || activeViewTransition || prefersReducedMotion()) return
-    if (typeof document.startViewTransition !== 'function') return
-    viewTransitionWarmedUp = true
-    const seq = ++transitionSeq
-    document.documentElement.classList.add(THEME_CIRCLE_TRANSITION_CLASS)
-    let transition: ViewTransition
-    try {
-      transition = document.startViewTransition(() => {})
-    } catch {
-      document.documentElement.classList.remove(THEME_CIRCLE_TRANSITION_CLASS)
-      return
-    }
-    activeViewTransition = transition
-    void transition.ready.catch(() => {})
-    void transition.finished.finally(() => {
-      if (seq !== transitionSeq) return
-      activeViewTransition = null
-      document.documentElement.classList.remove(THEME_CIRCLE_TRANSITION_CLASS)
-    })
-  }, 800)
+export function deferUntilThemeTransitionReady(update: () => void): boolean {
+  if (!readyUpdates) return false
+  readyUpdates.push(update)
+  return true
 }
 
 function cancelActiveViewTransition() {
-  clearWarmupTimer()
+  readyUpdates = undefined
   transitionSeq++
   if (activeViewTransition) {
     const previous = activeViewTransition
@@ -336,7 +313,6 @@ function applyResolvedTheme(
   if (origin && startViewTransition) {
     const root = document.documentElement
     const previousBackground = getComputedStyle(root).backgroundColor
-    viewTransitionWarmedUp = true
     clearThemeTransitionTimer()
     setThemeSwitchingClass(false)
     cancelActiveViewTransition()
@@ -345,6 +321,17 @@ function applyResolvedTheme(
       buildThemeRevealCSS(origin, window.innerWidth, window.innerHeight, THEME_CIRCLE_TRANSITION_DURATION_MS, previousBackground),
     )
     setThemeCircleClass(true)
+
+    const updates: (() => void)[] = []
+    readyUpdates = updates
+    let flushedReadyUpdates = false
+    const flushReadyUpdates = () => {
+      if (flushedReadyUpdates) return
+      flushedReadyUpdates = true
+      if (readyUpdates === updates) readyUpdates = undefined
+      if (seq !== transitionSeq) return
+      for (const run of updates) run()
+    }
 
     let transition: ViewTransition
     try {
@@ -365,6 +352,7 @@ function applyResolvedTheme(
         }
       })
     } catch {
+      if (readyUpdates === updates) readyUpdates = undefined
       setThemeCircleClass(false)
       startThemeTransition()
       commitTheme()
@@ -373,9 +361,10 @@ function applyResolvedTheme(
 
     activeViewTransition = transition
 
-    void transition.ready.catch(() => {})
+    void transition.ready.then(flushReadyUpdates, flushReadyUpdates)
     void transition.finished.finally(() => {
       if (seq !== transitionSeq) return
+      flushReadyUpdates()
       activeViewTransition = null
       setThemeCircleClass(false)
       syncDesktopTitleBar()
@@ -419,7 +408,6 @@ export function useTheme() {
     ensureSystemThemeListener()
     const preference = getInitialThemePreference()
     setThemePreference(preference, { force: true })
-    scheduleViewTransitionWarmup()
   }
 
   function toggleTheme(source?: ThemeTransitionSource) {

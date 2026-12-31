@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   computeThemeRevealGeometry,
   computeThemeRevealRadius,
+  deferUntilThemeTransitionReady,
   resolveThemeTransitionOrigin,
   useTheme,
 } from '../src/composables/useTheme'
@@ -260,6 +261,42 @@ describe('useTheme circular reveal transition', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(true)
     expect(document.documentElement.classList.contains('theme-circle-transition')).toBe(false)
     expect(document.documentElement.classList.contains('theme-switching')).toBe(false)
+  })
+
+  it('keeps the circular reveal in a streaming chat and defers sandbox theme updates until ready', async () => {
+    const live = document.createElement('section')
+    live.className = 'messages-section'
+    live.dataset.streaming = 'true'
+    live.innerHTML = '<iframe class="html-render-frame"></iframe>'
+    document.body.appendChild(live)
+    const ready = deferred<void>()
+    const finished = deferred<void>()
+    const applySandboxTheme = vi.fn()
+    let done!: Promise<void>
+    document.startViewTransition = vi.fn((update: () => Promise<void>) => {
+      done = update()
+      return { ready: ready.promise, updateCallbackDone: done, finished: finished.promise, skipTransition: vi.fn() }
+    }) as unknown as typeof document.startViewTransition
+    const { init, toggleTheme } = useTheme()
+    try {
+      init()
+      toggleTheme({ x: 30, y: 760 })
+      expect(document.startViewTransition).toHaveBeenCalledOnce()
+      expect(deferUntilThemeTransitionReady(applySandboxTheme)).toBe(true)
+      await done
+      expect(document.documentElement.classList.contains('theme-circle-capturing')).toBe(false)
+      expect(applySandboxTheme).not.toHaveBeenCalled()
+      ready.resolve()
+      await ready.promise
+      await Promise.resolve()
+      expect(applySandboxTheme).toHaveBeenCalledOnce()
+      expect(deferUntilThemeTransitionReady(applySandboxTheme)).toBe(false)
+      finished.resolve()
+      await finished.promise
+    } finally {
+      live.remove()
+      init()
+    }
   })
 
   it('falls back to theme-switching class when startViewTransition is unavailable', () => {

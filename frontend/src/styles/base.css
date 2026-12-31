@@ -31,6 +31,7 @@ html, body {
   height: 100%;
   overflow: hidden;
   background: var(--bg-main);
+  color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -116,6 +117,15 @@ html.theme-circle-capturing *::after {
   transition: none !important;
 }
 
+/* Freeze descendant animations (spinners, thinking pulse, composer beam) during the
+   root ViewTransition so competing compositor layers and PaintWorklets cannot race
+   with ::view-transition-new(root)'s clip-path reveal. */
+html.theme-circle-transition body *,
+html.theme-circle-transition body *::before,
+html.theme-circle-transition body *::after {
+  animation-play-state: paused !important;
+}
+
 html.theme-circle-transition::view-transition {
   pointer-events: none;
   background-color: var(--bg-main);
@@ -135,18 +145,10 @@ html.theme-circle-transition::view-transition-old(root) {
 
 html.theme-circle-transition::view-transition-new(root) {
   z-index: 2;
-  background-color: var(--bg-main);
+  /* Keep the old snapshot visible wherever the live layer has no pixels. */
+  background-color: transparent;
   will-change: clip-path;
-  /* Bind the reveal when Chromium creates the snapshot, including on repeated
-     WebGL captures. The 1ms defaults are used by the idle warmup; live switches
-     override the duration and keyframes in an isolated stylesheet to avoid
-     inherited :root custom-property invalidation at transition end. */
-  animation: theme-reveal 1ms cubic-bezier(0.4, 0, 0.2, 1) both;
-}
-
-@keyframes theme-reveal {
-  from { clip-path: circle(0% at 0% 0%); }
-  to { clip-path: circle(0.1% at 0% 0%); }
+  animation: theme-reveal 400ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

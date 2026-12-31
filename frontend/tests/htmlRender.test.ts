@@ -156,7 +156,19 @@ test('bridge shrinks below the viewport and applies a theme update without reloa
   const events = new Map<string, (data?: unknown) => void>()
   const documentEvents = new Map<string, () => void>()
   const themeStyle = { textContent: ':root{}' }
-  const root = { scrollHeight: 360, getBoundingClientRect: () => ({ height: 88 }) }
+  const classEvents: string[] = []
+  const root = {
+    scrollHeight: 360,
+    getBoundingClientRect: () => ({ height: 88 }),
+    classList: {
+      add: (name: string) => classEvents.push('+' + name),
+      remove: (name: string) => classEvents.push('-' + name),
+    },
+    get offsetHeight() {
+      classEvents.push('flush')
+      return 88
+    },
+  }
   const body = { offsetHeight: 80, scrollHeight: 92, getBoundingClientRect: () => ({ top: 4 }) }
   const messages: unknown[] = []
   const parent = { postMessage: (message: unknown) => messages.push(JSON.parse(JSON.stringify(message))) }
@@ -188,7 +200,14 @@ test('bridge shrinks below the viewport and applies a theme update without reloa
   const message = { type: 'sb-html-render-theme', css: ':root{color-scheme:dark}', token: 'token' }
   events.get('message')?.({ source: {}, data: message })
   assert.equal(themeStyle.textContent, ':root{}')
-  events.get('message')?.({ source: parent, data: message })
+  const acknowledgements: string[] = []
+  const port = { postMessage: (value: string) => {
+    assert.equal(themeStyle.textContent, message.css)
+    acknowledgements.push(value)
+  } }
+  events.get('message')?.({ source: parent, data: message, ports: [port] })
+  assert.deepEqual(classEvents, ['+sb-theme-updating', 'flush', '-sb-theme-updating'])
+  assert.deepEqual(acknowledgements, ['applied'])
   assert.equal(themeStyle.textContent, message.css)
   documentEvents.get('pointermove')?.()
   documentEvents.get('pointerleave')?.()

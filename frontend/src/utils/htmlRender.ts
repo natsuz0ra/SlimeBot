@@ -145,7 +145,8 @@ export function wrapHtmlRender(html: string, token: string, theme: string): stri
     + '<style>' + theme + '</style>'
     + '<style>html,body{background:transparent;margin:0}'
     + 'html{box-sizing:border-box;padding:4px;color:var(--foreground);font-family:var(--font-sans)}'
-    + 'body{display:flow-root}code,pre{font-family:var(--font-mono)}img{cursor:zoom-in}</style>'
+    + 'body{display:flow-root}code,pre{font-family:var(--font-mono)}img{cursor:zoom-in}'
+    + 'html.sb-theme-updating,html.sb-theme-updating *,html.sb-theme-updating *::before,html.sb-theme-updating *::after{transition:none!important}</style>'
     + '<script>(() => {'
     + 'const token = ' + JSON.stringify(token).replace(/</g, '\\u003c') + ';'
     + `
@@ -166,7 +167,17 @@ export function wrapHtmlRender(html: string, token: string, theme: string): stri
         const data = event.data;
         if (event.source !== parent || data?.token !== token) return;
         if (data.type === "sb-html-render-hover-reset") watchHover();
-        if (data.type === "sb-html-render-theme" && typeof data.css === "string") themeStyle.textContent = data.css;
+        if (data.type === "sb-html-render-theme" && typeof data.css === "string") {
+          const root = document.documentElement;
+          root.classList?.add("sb-theme-updating");
+          themeStyle.textContent = data.css;
+          void root.offsetHeight;
+          root.classList?.remove("sb-theme-updating");
+          // Acknowledge immediately in the same frame; waiting for rAF keeps the host's
+          // startViewTransition callback open across a VSync and lets the subframe paint
+          // its new cards on top of the paused old host before the reveal begins.
+          event.ports?.[0]?.postMessage("applied");
+        }
       });
       addEventListener("click", (event) => {
         const href = event.target?.closest?.("a[href]")?.getAttribute("href");

@@ -153,7 +153,7 @@ onUnmounted(() => {
       >
         <div
           ref="panelRef"
-          class="dialog-panel relative flex flex-col overflow-hidden rounded-xl"
+          class="dialog-panel relative flex flex-col overflow-hidden"
           :class="{ 'dialog-glass-panel': variant, 'dialog-settings-panel': variant === 'settings' }"
           :style="{ width: '100%', maxWidth: width, maxHeight: '90vh' }"
           role="dialog"
@@ -222,21 +222,43 @@ onUnmounted(() => {
 
 <style scoped>
 .dialog-panel {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.24);
+  border-radius: 16px;
+  background: var(--glass-dialog-bg);
+  -webkit-backdrop-filter: var(--glass-dialog-blur);
+  backdrop-filter: var(--glass-dialog-blur);
+  border: 0.5px solid var(--glass-menu-border);
+  box-shadow: var(--glass-menu-shadow);
 }
 
-.dialog-backdrop { background: var(--overlay-backdrop); }
-.dialog-glass-backdrop { background: var(--glass-scrim); backdrop-filter: blur(6px); }
-.dialog-panel.dialog-glass-panel {
+.dialog-backdrop {
+  background: var(--glass-dialog-scrim);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.dialog-glass-backdrop {
+  background: var(--glass-dialog-scrim);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.dialog-panel.dialog-settings-panel {
+  border-radius: 14px;
   background: var(--glass-modal);
+  -webkit-backdrop-filter: var(--glass-blur-l3);
   backdrop-filter: var(--glass-blur-l3);
-  border-color: var(--border-default);
-  box-shadow: var(--glass-rim-strong), var(--glass-shadow);
+  border: 0.5px solid var(--glass-menu-border);
+  box-shadow: var(--glass-menu-shadow);
 }
 .dialog-settings-panel { height: min(680px, calc(100dvh - 64px)); }
 .dialog-settings-panel .dialog-header { height: 44px; flex-shrink: 0; }
+
+.dialog-cancel-btn {
+  background: var(--glass-dialog-cancel-bg);
+  border: 1px solid var(--glass-dialog-cancel-border);
+  color: var(--text-primary);
+}
+.dialog-cancel-btn:hover:not(:disabled) {
+  background: var(--glass-dialog-cancel-hover);
+}
 
 .dialog-title {
   color: var(--text-primary);
@@ -244,6 +266,11 @@ onUnmounted(() => {
 
 .dialog-close-btn {
   color: var(--text-muted);
+  outline: none;
+}
+.dialog-close-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 .dialog-close-btn:hover:not(:disabled) {
   background: var(--bg-hover);

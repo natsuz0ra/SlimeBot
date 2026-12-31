@@ -69,7 +69,7 @@ const shortcutHelpItems = computed(() => getShortcutHelpItems(Boolean(props.isMa
     @update:visible="emit('update:deleteConfirmVisible', $event)"
     @confirm="emit('confirmDeleteSession')"
   >
-    <p class="sb-text-secondary text-sm">{{ t('confirmDelete') }}</p>
+    <p class="sb-text-primary text-sm leading-relaxed">{{ t('confirmDelete') }}</p>
   </AppDialog>
 
   <ToolExecutionDetailDialog

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"slimebot/internal/constants"
 	"slimebot/internal/domain"
@@ -30,6 +31,7 @@ type ToolDispatcher struct {
 	runtime            tools.TurnToolRuntime
 
 	activatedSkillsMu sync.Mutex
+	lastPoll          []string
 }
 
 type toolCallBatch struct {
@@ -41,6 +43,9 @@ type toolCallBatch struct {
 	deferredImages    []llmsvc.ChatMessage
 	traceErr          error
 	keepAnswerOnError bool
+	polls             []string
+	observations      []string
+	inspections       int
 }
 
 type toolInvocation struct {
@@ -52,7 +57,32 @@ type toolInvocation struct {
 func (d *ToolDispatcher) dispatch(ctx context.Context, opts AgentLoopOptions, messages []llmsvc.ChatMessage, calls []llmsvc.ToolCallInfo) (keepAnswer bool, err error) {
 	batch := toolCallBatch{ToolDispatcher: d, opts: opts, messages: messages}
 	err = batch.dispatch(ctx, calls)
+	if err == nil && opts.steering != nil && opts.Cooperative == nil && d.runtime.ProcessManager != nil {
+		batch.pauseRepeatedPolls(ctx, len(calls))
+	}
 	return batch.keepAnswerOnError, err
+}
+
+// Only pause an observation-only batch. A first probe or a batch doing
+// independent work must return immediately. Bound the pause for stalled jobs.
+func (b *toolCallBatch) pauseRepeatedPolls(ctx context.Context, count int) {
+	previous := b.lastPoll
+	b.lastPoll = nil
+	if b.inspections != count || len(b.polls) == 0 || len(b.observations) != count {
+		return
+	}
+	// Compare the whole batch so a new target, an error or changing file
+	// size is immediately visible, even when another process is unchanged.
+	b.lastPoll = b.observations
+	if !slices.Equal(previous, b.observations) {
+		return
+	}
+	for _, id := range b.polls {
+		if done := b.runtime.ProcessManager.AutoWakeDone(id); done != nil {
+			b.opts.steering.waitForProgress(ctx, done, 45*time.Second)
+			return
+		}
+	}
 }
 
 func (b *toolCallBatch) dispatch(ctx context.Context, calls []llmsvc.ToolCallInfo) error {
@@ -211,6 +241,13 @@ func (b *toolCallBatch) flushParallelJobs(ctx context.Context) {
 	}, func(outcome parallelToolOutcome) {
 		b.recordResult(ctx, outcome.toolCallID, outcome.messageContent)
 	})
+	if b.inspections > 0 {
+		for _, outcome := range outcomes {
+			if outcome.status == constants.ToolCallStatusCompleted {
+				b.observations = append(b.observations, outcome.output)
+			}
+		}
+	}
 	for _, message := range appendToolOutcomes(nil, outcomes) {
 		if message.Role == "tool" {
 			b.messages = append(b.messages, message)
@@ -223,6 +260,23 @@ func (b *toolCallBatch) flushParallelJobs(ctx context.Context) {
 
 func (b *toolCallBatch) enqueue(ctx context.Context, index int, invocation toolInvocation) error {
 	call, params := invocation.call, invocation.params
+	if !invocation.isMCP && invocation.toolName == "process" {
+		switch invocation.command {
+		case "status":
+			id, _ := params["process_id"].(string)
+			b.polls = append(b.polls, strings.TrimSpace(id))
+			b.inspections++
+		case "inspect":
+			if ids, ok := params["process_ids"].([]any); ok && len(ids) <= 32 {
+				for _, v := range ids {
+					if id, ok := v.(string); ok {
+						b.polls = append(b.polls, strings.TrimSpace(id))
+					}
+				}
+				b.inspections++
+			}
+		}
+	}
 	silent := isSilentInternalTool(invocation.resolvedToolInvocation)
 	isSubagent := invocation.toolName == constants.RunSubagentTool
 	if b.callbacks.OnToolCallStart != nil && !isSubagent && !silent {

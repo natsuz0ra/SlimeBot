@@ -85,17 +85,17 @@ func (e *execTool) Commands() []Command {
 	return []Command{
 		{
 			Name:        "run",
-			Description: "Run one host command. Returns JSON: stdout/stderr/exit_code/timed_out/truncated/shell/working_directory/duration_ms/sandbox_permissions. Include description or reason. Subagents inherit the parent's approval mode. Keep commands short, quote paths with spaces, avoid unnecessary sleep/poll loops, and prefer safer git operations.",
+			Description: "Run one short command. Quote spaced paths. Return JSON with output and exit status. Subagents inherit approvals.",
 			Params: []CommandParam{
-				{Name: "command", Required: true, Description: "Single command string to execute.", Example: "go test ./..."},
-				{Name: "timeout_ms", Required: false, Description: "Timeout in ms. Default 30000 (600000 for automatic background execution), max 600000.", Example: "120000"},
-				{Name: "shell", Required: false, Description: "Shell selection: auto|bash|sh|powershell|cmd. Auto uses the configured shell.", Example: "auto"},
+				{Name: "command", Required: true, Description: "Command string.", Example: "go test ./..."},
+				{Name: "timeout_ms", Required: false, Description: "Max 600000 ms. Default 30000, auto-wake 600000.", Example: "120000"},
+				{Name: "shell", Required: false, Description: "auto|bash|sh|powershell|cmd.", Example: "auto"},
 				{Name: "working_directory", Required: false, Description: "Must be an existing directory.", Example: "g:\\gitCode\\SlimeBot"},
-				{Name: "description", Required: false, Description: "Briefly explain the actual command and why in plain language, in the user's language. Required without reason.", Example: "Run unit tests for tools package"},
-				{Name: "reason", Required: false, Description: "Fallback for description. Same language, brevity, and accuracy requirements.", Example: "Verify the subagent's code change"},
-				{Name: "sandbox_permissions", Required: false, Description: "Use default normally. Set required_approval only when the command needs to bypass OS sandbox restrictions.", Example: "default", Schema: map[string]any{"type": "string", "enum": []string{execSandboxPermissionsDefault, execSandboxPermissionsReqApproval}}},
-				{Name: "background", Required: false, Description: "Start in background and return process_id immediately. With wake_on_completion, you may end the turn and resume automatically on completion. Otherwise the user must resume manually. Do not poll or sleep.", Example: "false"},
-				{Name: "yield_time_ms", Required: false, Description: "Wait 0..30000 ms before backgrounding. Default 10000 with auto wake-up. Starts only once.", Example: "1000"},
+				{Name: "description", Required: false, Description: "Explain command and purpose in user's language unless reason supplied.", Example: "Run unit tests for tools package"},
+				{Name: "reason", Required: false, Description: "Alias for description.", Example: "Verify the subagent's code change"},
+				{Name: "sandbox_permissions", Required: false, Description: "Default unless OS sandbox escalation is needed.", Example: "default", Schema: map[string]any{"type": "string", "enum": []string{execSandboxPermissionsDefault, execSandboxPermissionsReqApproval}}},
+				{Name: "background", Required: false, Description: "Return process_id immediately. End turn if wake_on_completion is true; otherwise user must resume.", Example: "false"},
+				{Name: "yield_time_ms", Required: false, Description: "Wait 0..30000 ms before detaching (default 10000).", Example: "1000"},
 			},
 		},
 	}

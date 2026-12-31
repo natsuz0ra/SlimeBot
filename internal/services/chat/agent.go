@@ -630,6 +630,7 @@ func (a *AgentService) RunAgentLoop(
 		}
 
 		if changes, wakes := opts.steering.drainTurnInputs(false); len(changes) > 0 || len(wakes) > 0 {
+			dispatcher.lastPoll = nil
 			if err := appendTurnInputs(changes, wakes); err != nil {
 				return finalAnswer.String(), err
 			}

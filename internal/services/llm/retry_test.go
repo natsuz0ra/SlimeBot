@@ -48,6 +48,7 @@ func TestClassifyModelRetryTransportAndStreamErrors(t *testing.T) {
 		err    error
 		reason string
 	}{
+		{"quota exhausted", WithRetryStatus(errors.New("insufficient_quota"), &http.Response{StatusCode: 429}), ""},
 		{"eof", io.EOF, "Connection closed early"},
 		{"incomplete", io.ErrUnexpectedEOF, "Connection closed early"},
 		{"truncated JSON frame", truncatedFrame, "Connection closed early"},

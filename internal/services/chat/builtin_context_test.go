@@ -90,7 +90,7 @@ func TestBuiltinContextBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(defs) != 45 || len(items) != 1 || catalog == "" {
+	if len(defs) != 46 || len(items) != 1 || catalog == "" {
 		t.Fatalf("unexpected fixture: %d tools, %d skills", len(defs), len(items))
 	}
 	system := contextsvc.EstimateText(strings.TrimSpace(prompts.SystemPrompt()))

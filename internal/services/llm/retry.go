@@ -76,6 +76,14 @@ func modelRetryDelay(attempt int, retryAfter time.Duration, random float64) time
 
 var temporaryProviderCode = regexp.MustCompile(`\b(?:unavailable|internal)\b`)
 
+// IsQuotaExhausted distinguishes explicit billing failures from temporary
+// throttling. A bare HTTP 429 remains retryable.
+func IsQuotaExhausted(err error) bool {
+	return err != nil && containsAnyPhrase(strings.ToLower(err.Error()), []string{
+		"insufficient_quota", "billing_hard_limit_reached", "free usage limit reached", "insufficient balance",
+	})
+}
+
 // ClassifyRetryError only returns fixed labels or standard HTTP status text for
 // display. Provider messages can contain credentials or arbitrary markup.
 func ClassifyRetryError(ctx context.Context, err error) (retryable bool, reason string, statusCode int, retryAfter time.Duration) {
@@ -88,7 +96,7 @@ func ClassifyRetryError(ctx context.Context, err error) (retryable bool, reason 
 		retryAfter = ParseRetryAfter(upstream.RetryAfter, time.Now())
 	}
 	message := strings.ToLower(err.Error())
-	if IsContextWindowExceeded(ClassifyContextError(err)) || IsImagePayloadRejected(err) || containsAnyPhrase(message, []string{
+	if IsQuotaExhausted(err) || IsContextWindowExceeded(ClassifyContextError(err)) || IsImagePayloadRejected(err) || containsAnyPhrase(message, []string{
 		"invalid_api_key", "invalid api key", "incorrect api key", "api key not valid", "authentication_error",
 		"model_not_found", "model not found", "model does not exist", "prompt too long", "input too long",
 		"refusal", "model refused", "content_filter", "content filter", "blocked the prompt", "safety policy",

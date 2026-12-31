@@ -239,13 +239,22 @@ func (m *ProcessManager) List() []managedProcess {
 }
 
 func (m *ProcessManager) Get(id string) (managedProcess, bool) {
+	item, _, ok := m.snapshot(id)
+	return item, ok
+}
+
+func (m *ProcessManager) snapshot(id string) (managedProcess, <-chan struct{}, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	item := m.items[strings.TrimSpace(id)]
 	if item == nil {
-		return managedProcess{}, false
+		return managedProcess{}, nil, false
 	}
-	return *item, true
+	var done <-chan struct{}
+	if item.Status == "running" && m.specs[item.ID].AutoWake && item.notify != nil {
+		done = item.done
+	}
+	return *item, done, true
 }
 
 func (m *ProcessManager) Stop(id string) (managedProcess, bool) {
@@ -297,15 +306,23 @@ func (p *processTool) Description() string {
 
 func (p *processTool) Commands() []Command {
 	return withToolReasons([]Command{
-		{Name: "list", Description: "List this runtime's managed background processes."},
+		{
+			Name:        "inspect",
+			Description: "Batch status and file stats, 1-32 targets.",
+			Params: []CommandParam{
+				{Name: "process_ids", Description: "Session process IDs.", Schema: map[string]any{"type": "array", "items": map[string]any{"type": "string"}}},
+				{Name: "paths", Description: "Literal paths.", Schema: map[string]any{"type": "array", "items": map[string]any{"type": "string"}}},
+			},
+		},
+		{Name: "list", Description: "List managed processes."},
 		{
 			Name:        "status",
-			Description: "Show managed process status and captured output summary.",
+			Description: "Status and final output.",
 			Params:      []CommandParam{{Name: "process_id", Required: true, Description: "Managed process id.", Example: "proc-1"}},
 		},
 		{
 			Name:        "stop",
-			Description: "Request cancellation of a running managed process.",
+			Description: "Cancel a process.",
 			Params:      []CommandParam{{Name: "process_id", Required: true, Description: "Managed process id.", Example: "proc-1"}},
 		},
 	}, "stop")
@@ -313,6 +330,8 @@ func (p *processTool) Commands() []Command {
 
 func (p *processTool) Execute(ctx context.Context, command string, params map[string]any) (*ExecuteResult, error) {
 	switch command {
+	case "inspect":
+		return inspectTargets(ctx, params)
 	case "list":
 		return p.list(ctx, params)
 	case "status":
@@ -341,9 +360,12 @@ func (p *processTool) status(ctx context.Context, params map[string]any) (*Execu
 	if id == "" {
 		return nil, fmt.Errorf("process_id is required")
 	}
-	item, ok := processManagerFromContext(ctx).Get(id)
+	item, done, ok := processManagerFromContext(ctx).snapshot(id)
 	if !ok {
 		return nil, fmt.Errorf("managed process not found: %s", id)
+	}
+	if done != nil {
+		return &ExecuteResult{Output: id + " [running] Completion will be delivered automatically. Do independent work or end this turn. Repeated checks may wait for completion."}, nil
 	}
 	return &ExecuteResult{Output: formatManagedProcess(item, true)}, nil
 }
@@ -409,6 +431,13 @@ func (m *ProcessManager) StopAndWait(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// AutoWakeDone observes completion without taking ownership or cancelling
+// the command when the observing turn is interrupted.
+func (m *ProcessManager) AutoWakeDone(id string) <-chan struct{} {
+	_, done, _ := m.snapshot(id)
+	return done
 }
 
 // RunningSpecs reports the policies of commands still able to write.

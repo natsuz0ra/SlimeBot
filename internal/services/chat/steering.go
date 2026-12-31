@@ -32,6 +32,7 @@ type turnInbox struct {
 	pendingBackground []backgroundWake
 	accepted          map[string]SteeringMessage
 	changed           chan struct{}
+	backgroundChanged chan struct{}
 	finished          bool
 	delivered         <-chan struct{}
 	done              chan struct{}
@@ -177,7 +178,35 @@ func (i *turnInbox) enqueueBackground(wake backgroundWake) bool {
 		return false
 	}
 	i.pendingBackground = append(i.pendingBackground, wake)
+	if i.backgroundChanged != nil {
+		close(i.backgroundChanged)
+		i.backgroundChanged = nil
+	}
 	return true
+}
+
+// An idle wait must not consume inputs or cancel an approval when another
+// background command finishes. The loop drains both queues on its next step.
+func (i *turnInbox) waitForProgress(ctx context.Context, done <-chan struct{}, limit time.Duration) {
+	i.mu.Lock()
+	if i.closed || !i.ready || len(i.pending) > 0 || len(i.pendingBackground) > 0 {
+		i.mu.Unlock()
+		return
+	}
+	if i.backgroundChanged == nil {
+		i.backgroundChanged = make(chan struct{})
+	}
+	changed, background := i.changed, i.backgroundChanged
+	i.mu.Unlock()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-changed:
+	case <-background:
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 func (i *turnInbox) removeBackground(taskID string) bool {

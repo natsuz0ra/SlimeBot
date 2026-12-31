@@ -43,6 +43,7 @@
   "memory__replace": {"properties":{"content":{"example":"用户偏好中文回复。","type":"string"},"old_text":{"example":"用户偏好中文","type":"string"},"target":{"enum":["memory","user"],"example":"memory","type":"string"}},"required":["target","old_text","content"],"type":"object"},
   "plan_complete__submit": {"properties":{"title":{"type":"string"}},"type":"object"},
   "plan_start": {"properties":{},"type":"object"},
+  "process__inspect": {"properties":{"paths":{"items":{"type":"string"},"type":"array"},"process_ids":{"items":{"type":"string"},"type":"array"}},"type":"object"},
   "process__list": {"properties":{},"type":"object"},
   "process__status": {"properties":{"process_id":{"example":"proc-1","type":"string"}},"required":["process_id"],"type":"object"},
   "process__stop": {"properties":{"process_id":{"example":"proc-1","type":"string"},"reason":{"type":"string"}},"required":["process_id"],"type":"object"},

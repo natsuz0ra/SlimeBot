@@ -133,6 +133,7 @@ type Run struct {
 	provider          string
 	model             string
 	cooldownUntil     time.Time
+	quotaUntil        time.Time
 	runtimeState      RuntimeState
 	cacheClock        PromptCacheClock
 	requestCacheTTL   string
@@ -416,6 +417,7 @@ func (r *Run) view(c llm.ModelRuntimeConfig, tools []llm.ToolDef, prune bool) ([
 	}
 	messages := append([]llm.ChatMessage{}, r.prefix...)
 	messages = append(messages, rawMessages(items)...)
+	compactObservations(messages[len(r.prefix):])
 	messages = append(messages, r.projectionTail(len(r.activeCheckpoints()) > 0, r.managedState(512))...)
 	if err := validatePairing(messages); err != nil {
 		return nil, nil, err
@@ -515,8 +517,16 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		}
 	}()
 	for !r.service.disabled && (tokens >= b.Pressure || force || (calls > 0 && tokens > b.Target)) && calls < 4 {
-		if time.Now().Before(r.cooldownUntil) && (!force || p.Reason == "idle") && tokens <= b.HardInput {
-			break
+		quotaPaused := time.Now().Before(r.quotaUntil) && p.Reason != "manual"
+		if (quotaPaused || time.Now().Before(r.cooldownUntil)) && (!force || p.Reason == "idle") {
+			if reason == "" && tokens > b.HardInput && !r.emergencyPruned {
+				if err := emergencyPrune(); err != nil {
+					return p, err
+				}
+			}
+			if tokens <= b.HardInput {
+				break
+			}
 		}
 		// Summary requests run without an explicit wire output cap; fitSummary bounds the stored checkpoint.
 		summaryConfig := c
@@ -589,7 +599,9 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 			summaryErr = nil
 		}
 		usage := ""
-		if !hit {
+		if quotaPaused && !hit {
+			summaryErr = errors.New("insufficient_quota: summary temporarily unavailable")
+		} else if !hit {
 			summary, usage, summaryErr = r.summarize(ctx, summaryConfig, selected, checkpointBudget)
 			r.service.cacheResult(cacheKey(r.scope, cp.InputHash), summary, summaryErr)
 		} else {
@@ -598,7 +610,11 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 		var sizeErr *summarySizeError
 		user, _ := compactionAnchors(items)
 		historyOmitted := false
-		if end <= user && errors.As(summaryErr, &sizeErr) && ctx.Err() == nil &&
+		quotaFailure := llm.IsQuotaExhausted(summaryErr)
+		if quotaFailure && !quotaPaused {
+			r.quotaUntil = time.Now().Add(10 * time.Minute)
+		}
+		if end <= user && (errors.As(summaryErr, &sizeErr) || (quotaFailure && reason == "")) && ctx.Err() == nil &&
 			(p.Reason == "manual" || (reason == "" && (force || tokens > b.HardInput))) {
 			if omitted, ok := historyExcerpt(selected, ids, checkpointBudget); ok {
 				summary, summaryErr = omitted, nil
@@ -668,6 +684,9 @@ func (r *Run) PrepareWithReason(ctx context.Context, c llm.ModelRuntimeConfig, t
 				r.snapshot.Head.CompactionFailures = 0
 				r.snapshot.Head.CompactionCooldownUntil = nil
 				r.cooldownUntil = time.Time{}
+				if !quotaFailure {
+					r.quotaUntil = time.Time{}
+				}
 				p.Compacted = true
 				p.CompactedAt = cp.UpdatedAt.Format(time.RFC3339Nano)
 				p.CompactionBeforeTokens = cp.BeforeTokens
@@ -888,7 +907,7 @@ func (r *Run) summarize(ctx context.Context, c llm.ModelRuntimeConfig, items []i
 		backoffs := [...]time.Duration{600 * time.Millisecond, 1500 * time.Millisecond}
 		for attempt := 0; ; attempt++ {
 			output.Reset()
-			res, callErr := provider.StreamChatWithTools(ctx, reqConfig, reqMessages, nil, llm.StreamCallbacks{OnChunk: func(text string) error {
+			res, callErr := provider.StreamChatWithTools(ctx, reqConfig, reqMessages, nil, llm.StreamCallbacks{DisableSDKRetries: true, OnChunk: func(text string) error {
 				if len(text) > activeLimit-output.Len() {
 					return &summarySizeError{reason: "摘要输出超过上限"}
 				}
@@ -1108,7 +1127,7 @@ func isCompleteSummaryFinishReason(reason string) bool {
 }
 
 func isTransientCompactionError(err error) bool {
-	if err == nil {
+	if err == nil || llm.IsQuotaExhausted(err) {
 		return false
 	}
 	msg := strings.ToLower(err.Error())

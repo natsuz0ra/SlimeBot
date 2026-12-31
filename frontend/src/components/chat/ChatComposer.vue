@@ -67,6 +67,7 @@ const props = defineProps<{
   sendBlocked: boolean
   stopDisabled: boolean
   isStreaming: boolean
+  waitingInteraction?: boolean
   backgroundTasks?: BackgroundTaskData[]
   backgroundTaskCount?: number
   stopBackgroundTask: (taskId: string) => Promise<boolean>
@@ -1012,249 +1013,254 @@ onUnmounted(() => {
   </div>
   <AppContextMenu v-if="editMenu" :position="editMenu" :items="editorMenuItems"
     :label="t('composerEditActions')" @close="editMenu = null" />
-  <div class="input-container composer-focus-glow glass-card focus-ring rounded-xl">
-    <div v-if="planConfirmationVisible" class="plan-confirm-inline" data-plan-confirmation="true">
-      <div class="plan-confirm-copy">{{ t('planConfirmPrompt') }}</div>
-      <div class="plan-confirm-actions">
-        <button
-          type="button"
-          class="plan-confirm-btn plan-confirm-btn--cancel"
-          @click="emit('planCancel')"
-        >
-          <span class="control-label">{{ t('planConfirmCancel') }}</span>
-        </button>
-        <button
-          type="button"
-          class="plan-confirm-btn plan-confirm-btn--execute"
-          @click="emit('planExecute')"
-        >
-          <span class="control-label">{{ t('planConfirmExecute') }}</span>
-        </button>
-      </div>
-    </div>
-    <template v-else>
-    <div v-if="pendingFiles.length > 0" class="px-3 pt-3 pb-1 flex flex-wrap gap-2">
-      <div v-if="isStreaming" role="status" class="basis-full text-xs sb-text-muted">{{ t('uploadPendingStreaming') }}</div>
-      <div
-        v-for="(file, idx) in pendingFiles"
-        :key="`${file.name}-${idx}`"
-        class="chat-upload-chip group/tip inline-flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 max-w-[260px]"
-      >
-        <button
-          v-if="previewUrls.get(file)"
-          type="button"
-          class="chat-upload-preview-trigger inline-flex min-w-0 flex-1 items-center gap-2 text-left"
-          :aria-label="file.name"
-          @click="openPendingImagePreview(file)"
-        >
-          <img
-            :src="previewUrls.get(file)"
-            :alt="file.name"
-            class="chat-upload-thumb"
-          />
-          <TruncationTooltip inherit-group :text="file.name" wrapper-class="min-w-0 flex-1" content-class="text-xs" />
-          <span class="text-[10px] opacity-70 shrink-0">{{ getFileExt(file.name) }} {{ formatSize(file.size) }}</span>
-        </button>
-        <template v-else>
-          <TruncationTooltip inherit-group :text="file.name" wrapper-class="min-w-0 flex-1" content-class="text-xs" />
-          <span class="text-[10px] opacity-70 shrink-0">{{ getFileExt(file.name) }} {{ formatSize(file.size) }}</span>
-        </template>
-        <button type="button" class="opacity-80 hover:opacity-100 cursor-pointer shrink-0" @click="emit('removeFile', idx)">
-          <MdiIcon :path="mdiClose" :size="12" />
-        </button>
-      </div>
-    </div>
-    <input
-      ref="fileInputRef"
-      type="file"
-      class="hidden"
-      multiple
-      @change="onFileChange"
-    >
-    <div class="composer-textarea-wrap relative">
-      <EditorContent
-        :editor="editor"
-        class="composer-tiptap-host"
-      />
-      <Transition name="prompt-suggestion-fade">
-        <div
-          v-if="showPromptSuggestion"
-          class="prompt-suggestion-overlay"
-          data-prompt-suggestion="true"
-        >
-          <span class="prompt-suggestion-text">{{ normalizedPromptSuggestion }}</span>
+  <div
+    class="composer-shell rounded-xl"
+    :data-activity="waitingInteraction ? 'waiting' : isStreaming ? 'streaming' : undefined"
+  >
+    <div class="input-container composer-focus-glow glass-card focus-ring rounded-xl">
+      <div v-if="planConfirmationVisible" class="plan-confirm-inline" data-plan-confirmation="true">
+        <div class="plan-confirm-copy">{{ t('planConfirmPrompt') }}</div>
+        <div class="plan-confirm-actions">
           <button
             type="button"
-            tabindex="-1"
-            class="prompt-suggestion-tab-pill"
-            v-tooltip="t('promptSuggestionAcceptHint')"
-            @mousedown.prevent="acceptPromptSuggestion"
+            class="plan-confirm-btn plan-confirm-btn--cancel"
+            @click="emit('planCancel')"
           >
-            <span class="prompt-suggestion-tab-glyph" aria-hidden="true">⇥</span>
-            <span>Tab</span>
+            <span class="control-label">{{ t('planConfirmCancel') }}</span>
+          </button>
+          <button
+            type="button"
+            class="plan-confirm-btn plan-confirm-btn--execute"
+            @click="emit('planExecute')"
+          >
+            <span class="control-label">{{ t('planConfirmExecute') }}</span>
           </button>
         </div>
-      </Transition>
-    </div>
-    <div class="relative flex items-center justify-between gap-2 px-3 pt-0.5 pb-2 z-10">
-      <div class="flex min-w-0 items-center gap-1.5">
-        <button
-          type="button"
-          class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0 attach-btn"
-          :aria-label="t('uploadAttachLabel')"
-          v-tooltip="`${t('uploadAttachLabel')}\n${t('uploadDropHint')}`"
-          @click="openFilePicker"
-        >
-          <MdiIcon :path="mdiPaperclip" :size="15" />
-        </button>
-        <button
-          v-if="planMode"
-          type="button"
-          class="composer-plan-chip min-w-0 group/plan-chip"
-          @click="emit('planToggle')"
-        >
-          <span class="composer-plan-chip-label truncate">{{ t('planModeLabel') }}</span>
-          <MdiIcon :path="mdiClose" :size="12" class="composer-plan-chip-icon" />
-        </button>
       </div>
-      <div class="flex min-w-0 items-center gap-2">
-        <ContextUsagePopover
-          v-if="contextUsage"
-          :usage="contextUsage"
-          :model-label="currentModelLabel"
-          :turn-metrics="turnMetrics"
-          :is-streaming="isStreaming"
-          :compacting="contextCompacting"
-          :disabled="isStreaming"
-          @compact="emit('compactContext')"
-        />
-        <button
-          ref="menuTriggerRef"
-          type="button"
-          class="composer-model-trigger flex min-w-0 items-center rounded-lg transition-colors duration-150 cursor-pointer"
-          :aria-label="modelTriggerTitle"
-          :aria-expanded="menuOpen"
-          :aria-controls="menuOpen ? modelMenuId : undefined"
-          aria-haspopup="dialog"
-          v-tooltip.truncate="modelTriggerTitle"
-          @click="menuOpen = !menuOpen"
-        >
-          <ProviderIcon v-if="currentModel?.icon || currentModel?.providerProtocol" :icon="currentModel.icon" :protocol="currentModel.providerProtocol" :size="15" />
-          <span class="min-w-0 max-w-[min(360px,42vw)] truncate">{{ triggerLabels.model }}</span>
-          <span v-if="triggerLabels.thinking" class="composer-model-thinking min-w-0 truncate">{{ triggerLabels.thinking }}</span>
-        </button>
-        <div class="composer-voice-controls flex h-8 shrink-0 items-center"
-          :class="{ 'composer-voice-pill': voiceInput.state !== 'idle' }">
+      <template v-else>
+        <div v-if="pendingFiles.length > 0" class="px-3 pt-3 pb-1 flex flex-wrap gap-2">
+          <div v-if="isStreaming" role="status" class="basis-full text-xs sb-text-muted">{{ t('uploadPendingStreaming') }}</div>
           <div
-            class="composer-voice-expand"
-            :inert="voiceInput.state === 'idle' || undefined"
+            v-for="(file, idx) in pendingFiles"
+            :key="`${file.name}-${idx}`"
+            class="chat-upload-chip group/tip inline-flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 max-w-[260px]"
           >
-            <div class="composer-voice-expand-inner">
+            <button
+              v-if="previewUrls.get(file)"
+              type="button"
+              class="chat-upload-preview-trigger inline-flex min-w-0 flex-1 items-center gap-2 text-left"
+              :aria-label="file.name"
+              @click="openPendingImagePreview(file)"
+            >
+              <img
+                :src="previewUrls.get(file)"
+                :alt="file.name"
+                class="chat-upload-thumb"
+              />
+              <TruncationTooltip inherit-group :text="file.name" wrapper-class="min-w-0 flex-1" content-class="text-xs" />
+              <span class="text-[10px] opacity-70 shrink-0">{{ getFileExt(file.name) }} {{ formatSize(file.size) }}</span>
+            </button>
+            <template v-else>
+              <TruncationTooltip inherit-group :text="file.name" wrapper-class="min-w-0 flex-1" content-class="text-xs" />
+              <span class="text-[10px] opacity-70 shrink-0">{{ getFileExt(file.name) }} {{ formatSize(file.size) }}</span>
+            </template>
+            <button type="button" class="opacity-80 hover:opacity-100 cursor-pointer shrink-0" @click="emit('removeFile', idx)">
+              <MdiIcon :path="mdiClose" :size="12" />
+            </button>
+          </div>
+        </div>
+        <input
+          ref="fileInputRef"
+          type="file"
+          class="hidden"
+          multiple
+          @change="onFileChange"
+        >
+        <div class="composer-textarea-wrap relative">
+          <EditorContent
+            :editor="editor"
+            class="composer-tiptap-host"
+          />
+          <Transition name="prompt-suggestion-fade">
+            <div
+              v-if="showPromptSuggestion"
+              class="prompt-suggestion-overlay"
+              data-prompt-suggestion="true"
+            >
+              <span class="prompt-suggestion-text">{{ normalizedPromptSuggestion }}</span>
               <button
                 type="button"
-                class="composer-voice-cancel flex size-6 items-center justify-center rounded-full cursor-pointer"
-                v-tooltip="t('voiceCancelRecording')"
-                :aria-label="t('voiceCancelRecording')"
-                @pointerdown.prevent
-                @click="onVoiceCancelClick"
+                tabindex="-1"
+                class="prompt-suggestion-tab-pill"
+                v-tooltip="t('promptSuggestionAcceptHint')"
+                @mousedown.prevent="acceptPromptSuggestion"
               >
-                <MdiIcon :path="mdiClose" :size="13" />
+                <span class="prompt-suggestion-tab-glyph" aria-hidden="true">⇥</span>
+                <span>Tab</span>
               </button>
-              <Transition name="voice-stage-fade" mode="out-in">
-                <div v-if="lastVoiceStage === 'recording'" key="recording" class="composer-voice-stage">
-                  <span class="composer-voice-dot" aria-hidden="true" />
-                  <span v-if="voiceInput.interimTranscript" class="composer-voice-preview" role="status">
-                    {{ voiceInput.interimTranscript }}
-                  </span>
-                  <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(voiceInput.elapsedSeconds) }}</span>
-                  <span class="composer-voice-wave" aria-hidden="true">
-                    <span
-                      v-for="(level, index) in voiceInput.audioLevels"
-                      :key="index"
-                      :style="{ height: `${Math.round(3 + level * 11)}px`, opacity: (0.45 + level * 0.47).toFixed(2) }"
-                    />
-                  </span>
-                </div>
-                <div v-else key="transcribing" class="composer-voice-stage">
-                  <span class="composer-voice-transcribing" role="status">
-                    <LoadingSpinner size-class="w-3 h-3" aria-hidden="true" />
-                    <span class="truncate">{{ t('voiceTranscribing') }}</span>
-                  </span>
-                  <button v-if="voiceInput.canSkipPostProcessing" type="button" class="composer-voice-skip"
-                    v-tooltip="t('voiceSkipCleanup')" @pointerdown.prevent @click="voiceInput.skipPostProcessing">
-                    {{ t('voiceSkipCleanup') }}
-                  </button>
-                </div>
-              </Transition>
             </div>
-          </div>
-          <button
-            v-if="voiceInput.state !== 'transcribing'"
-            ref="voiceButtonRef"
-            type="button"
-            class="composer-voice-trigger flex items-center justify-center"
-            :class="{
-              'attach-btn': voiceInput.state === 'idle',
-              'composer-voice-trigger--unavailable': voiceUnavailable,
-              'composer-voice-trigger--confirm btn-primary': voiceInput.state === 'recording',
-            }"
-            v-tooltip="voiceButtonHint"
-            :aria-label="voiceButtonLabel"
-            :aria-disabled="voiceInput.blockedReason ? true : undefined"
-            @pointerdown="!voiceInput.blockedReason && voiceInput.onPointerDown($event)"
-            @pointerup="voiceInput.onPointerUp"
-            @pointercancel="voiceInput.onPointerCancel"
-            @lostpointercapture="voiceInput.onPointerCancel"
-            @contextmenu.prevent
-            @click="!voiceInput.blockedReason && voiceInput.onClick($event)"
-          >
-            <Transition name="voice-icon-swap" mode="out-in">
-              <MdiIcon
-                :key="voiceInput.state === 'recording' ? 'check' : voiceUnavailable ? 'off' : 'mic'"
-                :path="voiceInput.state === 'recording' ? mdiCheck : voiceUnavailable ? mdiMicrophoneOff : mdiMicrophoneOutline"
-                :size="17"
-              />
-            </Transition>
-          </button>
+          </Transition>
         </div>
-        <button
-          type="button"
-          v-tooltip="primaryActionTooltip"
-          :aria-label="primaryActionLabel"
-          class="composer-primary-action flex size-8 shrink-0 items-center justify-center rounded-full cursor-pointer"
-          :class="showStopAction ? 'stop-btn' : 'send-btn'"
-          :disabled="primaryActionDisabled"
-          @click="onPrimaryAction"
-        >
-          <span v-if="showStopAction" class="composer-stop-icon" aria-hidden="true" />
-          <CornerUpRight v-else-if="showSteerAction" class="composer-send-icon composer-send-icon--steer" :size="16" :stroke-width="2.2" aria-hidden="true" />
-          <ArrowUp v-else class="composer-send-icon" :size="16" :stroke-width="2.2" aria-hidden="true" />
-        </button>
-      </div>
+        <div class="relative flex items-center justify-between gap-2 px-3 pt-0.5 pb-2 z-10">
+          <div class="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              class="w-8 h-8 flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer flex-shrink-0 attach-btn"
+              :aria-label="t('uploadAttachLabel')"
+              v-tooltip="`${t('uploadAttachLabel')}\n${t('uploadDropHint')}`"
+              @click="openFilePicker"
+            >
+              <MdiIcon :path="mdiPaperclip" :size="15" />
+            </button>
+            <button
+              v-if="planMode"
+              type="button"
+              class="composer-plan-chip min-w-0 group/plan-chip"
+              @click="emit('planToggle')"
+            >
+              <span class="composer-plan-chip-label truncate">{{ t('planModeLabel') }}</span>
+              <MdiIcon :path="mdiClose" :size="12" class="composer-plan-chip-icon" />
+            </button>
+          </div>
+          <div class="flex min-w-0 items-center gap-2">
+            <ContextUsagePopover
+              v-if="contextUsage"
+              :usage="contextUsage"
+              :model-label="currentModelLabel"
+              :turn-metrics="turnMetrics"
+              :is-streaming="isStreaming"
+              :compacting="contextCompacting"
+              :disabled="isStreaming"
+              @compact="emit('compactContext')"
+            />
+            <button
+              ref="menuTriggerRef"
+              type="button"
+              class="composer-model-trigger flex min-w-0 items-center rounded-lg transition-colors duration-150 cursor-pointer"
+              :aria-label="modelTriggerTitle"
+              :aria-expanded="menuOpen"
+              :aria-controls="menuOpen ? modelMenuId : undefined"
+              aria-haspopup="dialog"
+              v-tooltip.truncate="modelTriggerTitle"
+              @click="menuOpen = !menuOpen"
+            >
+              <ProviderIcon v-if="currentModel?.icon || currentModel?.providerProtocol" :icon="currentModel.icon" :protocol="currentModel.providerProtocol" :size="15" />
+              <span class="min-w-0 max-w-[min(360px,42vw)] truncate">{{ triggerLabels.model }}</span>
+              <span v-if="triggerLabels.thinking" class="composer-model-thinking min-w-0 truncate">{{ triggerLabels.thinking }}</span>
+            </button>
+            <div class="composer-voice-controls flex h-8 shrink-0 items-center"
+              :class="{ 'composer-voice-pill': voiceInput.state !== 'idle' }">
+              <div
+                class="composer-voice-expand"
+                :inert="voiceInput.state === 'idle' || undefined"
+              >
+                <div class="composer-voice-expand-inner">
+                  <button
+                    type="button"
+                    class="composer-voice-cancel flex size-6 items-center justify-center rounded-full cursor-pointer"
+                    v-tooltip="t('voiceCancelRecording')"
+                    :aria-label="t('voiceCancelRecording')"
+                    @pointerdown.prevent
+                    @click="onVoiceCancelClick"
+                  >
+                    <MdiIcon :path="mdiClose" :size="13" />
+                  </button>
+                  <Transition name="voice-stage-fade" mode="out-in">
+                    <div v-if="lastVoiceStage === 'recording'" key="recording" class="composer-voice-stage">
+                      <span class="composer-voice-dot" aria-hidden="true" />
+                      <span v-if="voiceInput.interimTranscript" class="composer-voice-preview" role="status">
+                        {{ voiceInput.interimTranscript }}
+                      </span>
+                      <span class="composer-voice-timer tabular-nums" role="timer">{{ formatRecordingDuration(voiceInput.elapsedSeconds) }}</span>
+                      <span class="composer-voice-wave" aria-hidden="true">
+                        <span
+                          v-for="(level, index) in voiceInput.audioLevels"
+                          :key="index"
+                          :style="{ height: `${Math.round(3 + level * 11)}px`, opacity: (0.45 + level * 0.47).toFixed(2) }"
+                        />
+                      </span>
+                    </div>
+                    <div v-else key="transcribing" class="composer-voice-stage">
+                      <span class="composer-voice-transcribing" role="status">
+                        <LoadingSpinner size-class="w-3 h-3" aria-hidden="true" />
+                        <span class="truncate">{{ t('voiceTranscribing') }}</span>
+                      </span>
+                      <button v-if="voiceInput.canSkipPostProcessing" type="button" class="composer-voice-skip"
+                        v-tooltip="t('voiceSkipCleanup')" @pointerdown.prevent @click="voiceInput.skipPostProcessing">
+                        {{ t('voiceSkipCleanup') }}
+                      </button>
+                    </div>
+                  </Transition>
+                </div>
+              </div>
+              <button
+                v-if="voiceInput.state !== 'transcribing'"
+                ref="voiceButtonRef"
+                type="button"
+                class="composer-voice-trigger flex items-center justify-center"
+                :class="{
+                  'attach-btn': voiceInput.state === 'idle',
+                  'composer-voice-trigger--unavailable': voiceUnavailable,
+                  'composer-voice-trigger--confirm btn-primary': voiceInput.state === 'recording',
+                }"
+                v-tooltip="voiceButtonHint"
+                :aria-label="voiceButtonLabel"
+                :aria-disabled="voiceInput.blockedReason ? true : undefined"
+                @pointerdown="!voiceInput.blockedReason && voiceInput.onPointerDown($event)"
+                @pointerup="voiceInput.onPointerUp"
+                @pointercancel="voiceInput.onPointerCancel"
+                @lostpointercapture="voiceInput.onPointerCancel"
+                @contextmenu.prevent
+                @click="!voiceInput.blockedReason && voiceInput.onClick($event)"
+              >
+                <Transition name="voice-icon-swap" mode="out-in">
+                  <MdiIcon
+                    :key="voiceInput.state === 'recording' ? 'check' : voiceUnavailable ? 'off' : 'mic'"
+                    :path="voiceInput.state === 'recording' ? mdiCheck : voiceUnavailable ? mdiMicrophoneOff : mdiMicrophoneOutline"
+                    :size="17"
+                  />
+                </Transition>
+              </button>
+            </div>
+            <button
+              type="button"
+              v-tooltip="primaryActionTooltip"
+              :aria-label="primaryActionLabel"
+              class="composer-primary-action flex size-8 shrink-0 items-center justify-center rounded-full cursor-pointer"
+              :class="showStopAction ? 'stop-btn' : 'send-btn'"
+              :disabled="primaryActionDisabled"
+              @click="onPrimaryAction"
+            >
+              <span v-if="showStopAction" class="composer-stop-icon" aria-hidden="true" />
+              <CornerUpRight v-else-if="showSteerAction" class="composer-send-icon composer-send-icon--steer" :size="16" :stroke-width="2.2" aria-hidden="true" />
+              <ArrowUp v-else class="composer-send-icon" :size="16" :stroke-width="2.2" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <ComposerModelMenu
+          :id="modelMenuId"
+          :open="menuOpen"
+          :trigger="menuTriggerRef"
+          :model-select-options="modelSelectOptions"
+          :selected-model-id="selectedModelId"
+          :current-model-label="currentModelLabel"
+          :thinking-select-options="thinkingSelectOptions"
+          :selected-thinking-level="selectedThinkingLevel"
+          :current-thinking-label="currentThinkingLabel"
+          :subagent-model-select-options="subagentModelSelectOptions"
+          :selected-subagent-model-id="selectedSubagentModelId"
+          :external-engine="externalEngine"
+          :plan-mode="planMode"
+          :approval-mode="approvalMode"
+          @close="menuOpen = false"
+          @model-change="emit('modelChange', $event)"
+          @thinking-change="emit('thinkingChange', $event)"
+          @subagent-model-change="emit('subagentModelChange', $event)"
+          @plan-toggle="emit('planToggle')"
+          @approval-mode-change="emit('approvalModeChange', $event)"
+        />
+      </template>
     </div>
-    <ComposerModelMenu
-      :id="modelMenuId"
-      :open="menuOpen"
-      :trigger="menuTriggerRef"
-      :model-select-options="modelSelectOptions"
-      :selected-model-id="selectedModelId"
-      :current-model-label="currentModelLabel"
-      :thinking-select-options="thinkingSelectOptions"
-      :selected-thinking-level="selectedThinkingLevel"
-      :current-thinking-label="currentThinkingLabel"
-      :subagent-model-select-options="subagentModelSelectOptions"
-      :selected-subagent-model-id="selectedSubagentModelId"
-      :external-engine="externalEngine"
-      :plan-mode="planMode"
-      :approval-mode="approvalMode"
-      @close="menuOpen = false"
-      @model-change="emit('modelChange', $event)"
-      @thinking-change="emit('thinkingChange', $event)"
-      @subagent-model-change="emit('subagentModelChange', $event)"
-      @plan-toggle="emit('planToggle')"
-      @approval-mode-change="emit('approvalModeChange', $event)"
-    />
-    </template>
   </div>
 </template>
 
@@ -1607,6 +1613,39 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 
+@property --composer-beam-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes composer-orbit {
+  to { --composer-beam-angle: 360deg; }
+}
+
+.composer-shell {
+  --composer-color: var(--sb-brand);
+  --composer-focus-halo: var(--primary-alpha-12);
+}
+
+.dark .composer-shell {
+  --composer-focus-halo: var(--primary-alpha-18);
+}
+
+.composer-shell[data-activity="streaming"] {
+  --composer-beam-mid: #818cf8;
+  --composer-beam-tip: #38bdf8;
+  --composer-beam-light: #c7d2fe;
+}
+
+.composer-shell[data-activity="waiting"] {
+  --composer-color: var(--color-warning);
+  --composer-focus-halo: var(--warning-alpha-12);
+  --composer-beam-mid: #f59e0b;
+  --composer-beam-tip: #fbbf24;
+  --composer-beam-light: #fde68a;
+}
+
 .composer-focus-glow {
   --composer-focus-spread: 4px;
 }
@@ -1625,12 +1664,66 @@ onUnmounted(() => {
 }
 
 .input-container.glass-card:focus-within {
-  border-color: var(--sb-brand);
-  box-shadow: var(--glass-rim), 0 0 0 1px var(--sb-brand), 0 0 0 var(--composer-focus-spread) var(--primary-alpha-12), 0 4px 14px rgb(0 0 0 / 6%);
+  border-color: var(--composer-color);
+  box-shadow: var(--glass-rim), 0 0 0 1px var(--composer-color), 0 0 0 var(--composer-focus-spread) var(--composer-focus-halo), 0 4px 14px rgb(0 0 0 / 6%);
 }
 
-:global(.dark) .input-container.glass-card:focus-within {
-  box-shadow: var(--glass-rim), 0 0 0 1px var(--sb-brand), 0 0 0 var(--composer-focus-spread) var(--primary-alpha-18), 0 4px 14px rgb(0 0 0 / 6%);
+.composer-shell[data-activity] {
+  position: relative;
+  isolation: isolate;
+}
+
+.composer-shell[data-activity] > .input-container {
+  /* The idle composer is translucent. Keep the rotating halo behind an opaque surface. */
+  position: relative;
+  background: var(--bg-elevated);
+  backdrop-filter: none;
+}
+
+.composer-shell[data-activity] > .input-container::before,
+.composer-shell[data-activity]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  border-radius: inherit;
+  background: conic-gradient(from var(--composer-beam-angle),
+    transparent 0deg, var(--composer-color) 48deg, var(--composer-beam-mid) 64deg,
+    var(--composer-beam-tip) 76deg, var(--composer-beam-light) 82deg, transparent 100deg,
+    transparent 180deg, var(--composer-color) 228deg, var(--composer-beam-mid) 244deg,
+    var(--composer-beam-tip) 256deg, var(--composer-beam-light) 262deg, transparent 280deg);
+  animation: composer-orbit 4.6s linear infinite;
+}
+
+.composer-shell[data-activity] > .input-container::before {
+  inset: -1px;
+  padding: 1.5px;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.composer-shell[data-activity]::after {
+  inset: 0;
+  z-index: -1;
+  filter: blur(8px);
+  opacity: 0.72;
+  transition: opacity 200ms ease;
+}
+
+.composer-shell[data-activity="streaming"]:focus-within::after {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-shell[data-activity] > .input-container::before,
+  .composer-shell[data-activity]::after {
+    content: none;
+    animation: none;
+    filter: none;
+  }
+
+  .composer-shell[data-activity] > .input-container {
+    border-color: var(--composer-color);
+  }
 }
 
 .composer-textarea-wrap {

@@ -89,6 +89,7 @@ const globalSearchQuery = ref<string>()
 const sessionSearchVisible = ref(false)
 const sessionSearchBar = ref<InstanceType<typeof SessionSearchBar>>()
 const sessionSearchTarget = ref<SessionSearchTarget>()
+const waitingInteraction = computed(() => store.pendingApprovalToolCallIds.length > 0 || !!store.pendingQuestions)
 const latestTurnMetrics = computed(() => {
   const batches = store.replyBatches
   for (let i = batches.length - 1; i >= 0; i--) {
@@ -1301,6 +1302,7 @@ onUnmounted(() => {
                   :send-blocked="composer.sendBlocked"
                   :stop-disabled="composer.stopDisabled"
                   :is-streaming="store.waiting"
+                  :waiting-interaction="waitingInteraction"
                   :background-tasks="store.backgroundTasks"
                   :background-task-count="store.backgroundTaskCount"
                   :pending-files="composer.pendingFiles"
@@ -1401,6 +1403,7 @@ onUnmounted(() => {
                 :send-blocked="composer.sendBlocked"
                 :stop-disabled="composer.stopDisabled"
                 :is-streaming="store.waiting"
+                :waiting-interaction="waitingInteraction"
                 :background-tasks="store.backgroundTasks"
                 :background-task-count="store.backgroundTaskCount"
                 :pending-files="composer.pendingFiles"

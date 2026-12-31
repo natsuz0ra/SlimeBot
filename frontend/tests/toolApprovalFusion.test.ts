@@ -10,7 +10,9 @@ test('HomePage no longer mounts the standalone approval drawer', () => {
   const homePage = readFileSync(resolve(import.meta.dirname, '../src/pages/HomePage.vue'), 'utf8')
 
   assert.doesNotMatch(homePage, /ApprovalDrawer/)
-  assert.doesNotMatch(homePage, /pendingApproval/)
+  assert.doesNotMatch(homePage, /\bpendingApproval\b/)
+  assert.match(homePage, /store\.pendingApprovalToolCallIds\.length > 0 \|\| !!store\.pendingQuestions/)
+  assert.equal(homePage.match(/:waiting-interaction="waitingInteraction"/g)?.length, 2)
 })
 
 test('parent tool call auto-expands when a nested child is awaiting approval', () => {

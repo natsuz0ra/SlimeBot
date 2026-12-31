@@ -690,6 +690,7 @@ it('hides the edit action on covered messages and reuses the typing row when str
 async function mountComposer(value = 'first second', options: { isStreaming?: boolean; workingDirectory?: string } = {}) {
   const model = ref(value)
   const isStreaming = ref(options.isStreaming ?? false)
+  const waitingInteraction = ref(false)
   const pendingFiles = ref<File[]>([])
   const sessionId = ref('chat')
   const replyReference = ref<ComposerReplyReference | null>(null)
@@ -702,6 +703,7 @@ async function mountComposer(value = 'first second', options: { isStreaming?: bo
       selectedModelId: 'model', selectedThinkingLevel: 'off', selectedSubagentModelId: '',
       modelSelectOptions: [], thinkingSelectOptions: [], subagentModelSelectOptions: [], modelOptionsCount: 0,
       sendDisabled: false, sendBlocked: false, stopDisabled: true, isStreaming: isStreaming.value,
+      waitingInteraction: waitingInteraction.value,
       pendingFiles: pendingFiles.value, placeholder: 'Write a message', planMode: false, approvalMode: 'standard',
       workingDirectory: options.workingDirectory ?? '', workspaceEditable: false, stopBackgroundTask: async () => false,
       stopBackgroundTasks: () => false,
@@ -709,8 +711,24 @@ async function mountComposer(value = 'first second', options: { isStreaming?: bo
   })
   await nextTick()
   await nextTick()
-  return { root, model, sessionId, replyReference, composer, pendingFiles, isStreaming, editor: root.querySelector<HTMLElement>('[contenteditable]')! }
+  return { root, model, sessionId, replyReference, composer, pendingFiles, isStreaming, waitingInteraction, editor: root.querySelector<HTMLElement>('[contenteditable]')! }
 }
+
+it('prioritizes pending interactions and removes the activity border without remounting the editor', async () => {
+  const { root, editor, isStreaming, waitingInteraction } = await mountComposer()
+  const shell = root.querySelector<HTMLElement>('.composer-shell')!
+  expect(shell.dataset.activity).toBeUndefined()
+  for (const [streaming, waiting, expected] of [
+    [true, false, 'streaming'], [true, true, 'waiting'], [false, true, 'waiting'],
+    [true, false, 'streaming'], [false, false, undefined],
+  ] as const) {
+    isStreaming.value = streaming
+    waitingInteraction.value = waiting
+    await nextTick()
+    expect(shell.dataset.activity).toBe(expected)
+    expect(shell.querySelector('[contenteditable]')).toBe(editor)
+  }
+})
 
 it('accepts dropped assets, path references, pasted files and picked files while streaming', async () => {
   const image = new File(['image'], 'drop.png', { type: 'image/png' })
@@ -808,7 +826,7 @@ it('shows reply and quote references directly above the composer and dismisses t
   const banner = root.querySelector('.composer-reply-reference')!
   expect(banner.textContent).toContain('Replying to')
   expect(banner.textContent).toContain('A previous reply')
-  expect(banner.nextElementSibling?.classList.contains('input-container')).toBe(true)
+  expect(banner.nextElementSibling?.querySelector(':scope > .input-container')).toBe(root.querySelector('.input-container'))
   composer.value!.focusInput()
   expect(document.activeElement).toBe(editor)
   replyReference.value = { ...replyReference.value, kind: 'quote' }

@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { privacyAPI } from '@/api/privacy'
 import { llmAPI } from '@/api/llm'
 import AppSelect from '@/components/ui/AppSelect.vue'
+import AppTextInput from '@/components/ui/AppTextInput.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import type { PrivacyConfig, PrivacyMappingStatus, PrivacyModelStatus, PrivacyPreview, PrivacyRecord } from '@/types/privacy'
@@ -39,9 +40,6 @@ let saveQueued = false
 let initialized = false
 let disposed = false
 const mappingTTLValid = computed(() => typeof mappingTTL.value === 'number' && Number.isInteger(mappingTTL.value) && mappingTTL.value >= 1 && mappingTTL.value <= maxMappingTTL)
-const mappingModeLabel = computed(() => t(mappings.value?.mode === 'encrypted'
-  ? 'privacyMappingEncrypted'
-  : mappings.value?.mode === 'unavailable' ? 'privacyMappingUnavailable' : 'privacyMappingMemory'))
 const draft = computed(() => config.value ? buildPrivacyConfig({
   ...config.value,
   mappingTtlMinutes: mappingTTLValid.value ? Number(mappingTTL.value) : config.value.mappingTtlMinutes,
@@ -172,6 +170,17 @@ function toggleProvider(id: string, enabled: boolean) {
   config.value.bypassProviderIds = enabled ? [...config.value.bypassProviderIds, id] : config.value.bypassProviderIds.filter(value => value !== id)
 }
 
+function onMappingTTLInput(value: string) {
+  const trimmed = value.trim()
+  mappingTTL.value = trimmed === '' ? '' : Number(trimmed)
+}
+
+function onModelTimeoutInput(value: string) {
+  if (!config.value) return
+  const parsed = Number(value)
+  if (Number.isFinite(parsed)) config.value.modelTimeoutSeconds = parsed
+}
+
 onMounted(async () => {
   await load(true)
   try { const list = await llmAPI.providers(); if (!disposed) providers.value = list }
@@ -210,13 +219,8 @@ onUnmounted(() => {
       </section>
 
       <section class="settings-card privacy-card" :aria-label="t('privacyMappingTitle')">
-        <div class="privacy-mapping-heading">
-          <div>
-            <h3>{{ t('privacyMappingTitle') }}</h3>
-            <p class="settings-item-sub">{{ t('privacyMappingHint') }}</p>
-          </div>
-          <span class="privacy-badge privacy-mapping-status" role="status"><span class="control-label">{{ mappingModeLabel }}</span></span>
-        </div>
+        <h3>{{ t('privacyMappingTitle') }}</h3>
+        <p class="settings-item-sub">{{ t('privacyMappingHint') }}</p>
         <div class="privacy-mapping-fields">
           <div class="privacy-field">
             <span>{{ t('privacyMappingStorage') }}</span>
@@ -230,8 +234,17 @@ onUnmounted(() => {
           </div>
           <label class="privacy-field">
             <span>{{ t('privacyMappingTTL') }}</span>
-            <input v-model.number="mappingTTL" type="number" min="1" :max="maxMappingTTL" step="1" required
-              :aria-invalid="!mappingTTLValid || undefined" :aria-describedby="!mappingTTLValid ? mappingTTLHintId : undefined" />
+            <AppTextInput
+              :model-value="mappingTTL"
+              type="number"
+              min="1"
+              :max="maxMappingTTL"
+              step="1"
+              required
+              :aria-invalid="!mappingTTLValid || undefined"
+              :aria-describedby="!mappingTTLValid ? mappingTTLHintId : undefined"
+              @update:model-value="onMappingTTLInput"
+            />
           </label>
         </div>
         <p v-if="!mappingTTLValid" :id="mappingTTLHintId" class="settings-item-sub" role="status">{{ t('privacyMappingTTLRange') }}</p>
@@ -273,16 +286,16 @@ onUnmounted(() => {
 
       <section class="settings-card privacy-card">
         <div class="privacy-two-columns">
-          <label class="privacy-field"><span>{{ t('privacyWords') }}</span><textarea v-model="words" rows="5" spellcheck="false" :placeholder="t('privacyWordsPlaceholder')" /><span class="settings-item-sub">{{ t('privacyOnePerLine') }}</span></label>
-          <label class="privacy-field"><span>{{ t('privacyAllow') }}</span><textarea v-model="allow" rows="5" spellcheck="false" :placeholder="t('privacyAllowPlaceholder')" /><span class="settings-item-sub">{{ t('privacyAllowHint') }}</span></label>
+          <label class="privacy-field"><span>{{ t('privacyWords') }}</span><AppTextInput v-model="words" multiline rows="5" spellcheck="false" :placeholder="t('privacyWordsPlaceholder')" /><span class="settings-item-sub">{{ t('privacyOnePerLine') }}</span></label>
+          <label class="privacy-field"><span>{{ t('privacyAllow') }}</span><AppTextInput v-model="allow" multiline rows="5" spellcheck="false" :placeholder="t('privacyAllowPlaceholder')" /><span class="settings-item-sub">{{ t('privacyAllowHint') }}</span></label>
         </div>
         <div class="privacy-inline"><label><input v-model="config.ignoreCase" type="checkbox">{{ t('privacyIgnoreCase') }}</label><label><input v-model="config.wholeWords" type="checkbox">{{ t('privacyWholeWords') }}</label></div>
         <details class="privacy-details settings-disclosure"><summary><ChevronRight class="settings-chevron" :size="15" aria-hidden="true" />{{ t('privacyCustomRules') }}</summary>
           <p class="settings-item-sub">{{ t('privacyRulesHint') }}</p>
           <div v-for="(rule, index) in config.rules" :key="index" class="privacy-rule">
-            <label class="privacy-field"><span>{{ t('privacyRuleKind') }}</span><input v-model="rule.kind" maxlength="24" placeholder="CUSTOM" /></label>
-            <label class="privacy-field"><span>{{ t('privacyRulePrefix') }}</span><input v-model="rule.prefix" placeholder="company_key_" /></label>
-            <label class="privacy-field"><span>{{ t('privacyRulePattern') }}</span><input v-model="rule.pattern" placeholder="[A-Z]{3}-[0-9]{8}" spellcheck="false" /></label>
+            <label class="privacy-field"><span>{{ t('privacyRuleKind') }}</span><AppTextInput v-model="rule.kind" maxlength="24" placeholder="CUSTOM" /></label>
+            <label class="privacy-field"><span>{{ t('privacyRulePrefix') }}</span><AppTextInput v-model="rule.prefix" placeholder="company_key_" /></label>
+            <label class="privacy-field"><span>{{ t('privacyRulePattern') }}</span><AppTextInput v-model="rule.pattern" placeholder="[A-Z]{3}-[0-9]{8}" spellcheck="false" /></label>
             <button type="button" class="privacy-button" :aria-label="`${t('privacyRemoveRule')} ${index + 1}`" @click="config.rules.splice(index, 1)"><span class="control-label">{{ t('privacyRemove') }}</span></button>
           </div>
           <button type="button" class="privacy-button" :disabled="config.rules.length >= 32" @click="config.rules.push({ kind: 'CUSTOM', prefix: '', pattern: '' })"><span class="control-label">{{ t('privacyAddRule') }}</span></button>
@@ -290,33 +303,53 @@ onUnmounted(() => {
       </section>
 
       <section class="settings-card privacy-card">
-        <div class="privacy-row"><div><h3>{{ t('privacyLocalModel') }}</h3><p class="settings-item-sub">{{ t('privacyModelHint') }}</p></div><ToggleSwitch v-model="config.modelEnabled" :aria-label="t('privacyLocalModel')" /></div>
-        <div class="privacy-model-status" role="status">
-          <span class="privacy-badge"><span class="control-label">{{ model?.installing ? t('privacyModelInstalling') : model?.installed ? t('privacyModelReady') : t('privacyModelMissing') }}</span></span>
-          <span v-if="model?.running" class="settings-item-sub">{{ t('privacyModelRunning') }}</span>
-          <span v-if="model?.installing" class="settings-item-sub">{{ progress }}%</span>
-          <button v-if="!model?.installed && !model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('install')"><span class="control-label">{{ t('privacyModelInstall') }}</span></button>
-          <button v-if="model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('cancel')"><span class="control-label">{{ t('privacyModelCancel') }}</span></button>
-          <button v-if="model?.installed && !model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('remove')"><span class="control-label">{{ t('privacyModelRemove') }}</span></button>
+        <div class="privacy-row">
+          <div class="min-w-0">
+            <h3>{{ t('privacyLocalModel') }}</h3>
+            <p class="settings-item-sub">{{ t('privacyModelHint') }}</p>
+          </div>
+          <div class="privacy-model-header-actions" role="status">
+            <span v-if="model?.installing" class="privacy-model-meta">{{ progress }}%</span>
+            <span v-else-if="model?.running" class="privacy-model-meta">{{ t('privacyModelRunning') }}</span>
+            <button v-if="!model?.installed && !model?.installing" type="button" class="privacy-button privacy-primary" :disabled="busy" @click="modelAction('install')"><span class="control-label">{{ t('privacyModelInstall') }}</span></button>
+            <button v-if="model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('cancel')"><span class="control-label">{{ t('privacyModelCancel') }}</span></button>
+            <button v-if="model?.installed && !model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('remove')"><span class="control-label">{{ t('privacyModelRemove') }}</span></button>
+            <ToggleSwitch v-if="model?.installed" v-model="config.modelEnabled" :aria-label="t('privacyLocalModel')" />
+          </div>
         </div>
-        <progress v-if="model?.installing" :value="progress" max="100" :aria-label="t('privacyModelInstalling')" />
-        <p v-if="model?.error" class="privacy-alert" role="alert">{{ model.error }}</p>
-        <div class="privacy-two-columns privacy-model-options">
-          <label class="privacy-field">
-            <span>{{ t('privacyThreshold') }} · {{ config.modelThreshold.toFixed(2) }}</span>
-            <input
-              v-model.number="config.modelThreshold"
-              class="privacy-threshold"
-              type="range"
-              min="0.5"
-              max="1"
-              step="0.01"
-              :style="{ '--threshold-progress': `${Math.round((config.modelThreshold - 0.5) * 200)}%` }"
+        <progress v-if="model?.installing" class="privacy-model-progress" :value="progress" max="100" :aria-label="t('privacyModelInstalling')" />
+        <p v-if="model?.error" class="privacy-alert privacy-model-alert" role="alert">{{ model.error }}</p>
+        <div class="privacy-model-settings">
+          <label class="privacy-setting-row">
+            <span class="privacy-setting-label">{{ t('privacyThreshold') }}</span>
+            <span class="privacy-threshold-control">
+              <input
+                v-model.number="config.modelThreshold"
+                class="privacy-threshold"
+                type="range"
+                min="0.5"
+                max="1"
+                step="0.01"
+                :style="{ '--threshold-progress': `${Math.round((config.modelThreshold - 0.5) * 200)}%` }"
+              />
+              <span class="privacy-threshold-value">{{ config.modelThreshold.toFixed(2) }}</span>
+            </span>
+          </label>
+          <label class="privacy-setting-row">
+            <span class="privacy-setting-label">{{ t('privacyTimeout') }}</span>
+            <AppTextInput
+              class="privacy-timeout-input"
+              :model-value="config.modelTimeoutSeconds"
+              type="number"
+              min="1"
+              max="120"
+              @update:model-value="onModelTimeoutInput"
             />
           </label>
-          <label class="privacy-field"><span>{{ t('privacyTimeout') }}</span><input v-model.number="config.modelTimeoutSeconds" type="number" min="1" max="120" /></label>
         </div>
-        <p class="settings-item-sub">{{ t('privacyStrictModel') }}</p>
+        <div class="privacy-model-footer">
+          <p class="settings-item-sub">{{ t('privacyStrictModel') }}</p>
+        </div>
       </section>
 
       <section class="settings-card privacy-card">
@@ -327,7 +360,7 @@ onUnmounted(() => {
 
       <section class="settings-card privacy-card">
         <h3>{{ t('privacyTry') }}</h3><p class="settings-item-sub">{{ t('privacyTryHint') }}</p>
-        <label class="privacy-field"><span class="sr-only">{{ t('privacyTryInput') }}</span><textarea v-model="previewInput" rows="4" spellcheck="false" :placeholder="t('privacyTryPlaceholder')" /></label>
+        <label class="privacy-field privacy-try-field"><span class="sr-only">{{ t('privacyTryInput') }}</span><AppTextInput v-model="previewInput" multiline rows="4" spellcheck="false" :placeholder="t('privacyTryPlaceholder')" /></label>
         <button type="button" class="privacy-button" :disabled="testing || !previewInput.trim()" @click="tryPreview"><span class="control-label">{{ testing ? t('privacyTesting') : t('privacyPreview') }}</span></button>
         <div v-if="preview" class="privacy-preview" aria-live="polite"><p class="settings-item-sub">{{ t('privacyPreviewCount', { count: preview.hits.length }) }}<span v-if="preview.blocked"> · {{ t('privacyBlocked') }}</span></p><pre>{{ preview.text }}</pre><div class="privacy-inline"><span v-for="(hit, index) in preview.hits" :key="index" class="privacy-badge"><span class="control-label">{{ t(`privacyKind_${hit.kind}`, hit.kind) }} · {{ t(`privacyAction_${hit.action}`) }}</span></span></div></div>
       </section>
@@ -358,7 +391,7 @@ onUnmounted(() => {
 .privacy-primary { background: var(--sb-brand); border-color: var(--sb-brand); color: #fff; }
 .privacy-primary:hover:not(:disabled) { background: var(--sb-brand); filter: brightness(.95); }
 .privacy-button:disabled { opacity: .45; cursor: default; }
-.privacy-button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
+.privacy-button:focus-visible, .privacy-threshold:focus-visible, summary:focus-visible { outline: 2px solid var(--sb-brand); outline-offset: 3px; }
 .privacy-kind-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px 24px; margin-top: 18px; }
 .privacy-kind-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
 .privacy-kind-row label, .privacy-inline label, .privacy-provider-list label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
@@ -366,7 +399,6 @@ onUnmounted(() => {
 .privacy-action-select :deep(.select-trigger) {
   min-height: 34px;
 }
-input[type=checkbox] { accent-color: var(--sb-brand); width: 15px; height: 15px; flex-shrink: 0; }
 .privacy-threshold { width: 100%; accent-color: var(--sb-brand); }
 @media (forced-colors: none) {
   .privacy-threshold {
@@ -403,23 +435,31 @@ input[type=checkbox] { accent-color: var(--sb-brand); width: 15px; height: 15px;
 }
 .privacy-two-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
 .privacy-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 13px; }
-.privacy-field textarea, .privacy-field input:not([type=range]) { width: 100%; padding: 10px 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--text-primary); font: inherit; line-height: 1.6; }
-.privacy-mapping-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; column-gap: 18px; row-gap: 6px; }
 .privacy-mapping-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px 20px; margin: 14px 0 8px; }
-.privacy-mapping-fields input, .privacy-mapping-fields :deep(.select-trigger) { min-height: 40px; }
-.privacy-mapping-status { max-width: 100%; overflow-wrap: anywhere; }
+.privacy-mapping-fields :deep(.app-input), .privacy-mapping-fields :deep(.select-trigger) { min-height: 40px; }
 .privacy-mapping-hints { border-top: 1px solid var(--card-border); margin-top: 12px; padding-top: 8px; overflow-wrap: anywhere; }
-.privacy-field textarea { resize: vertical; min-height: 90px; }
-.privacy-inline, .privacy-model-status, .privacy-provider-list { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.privacy-field :deep(.app-textarea) { min-height: 90px; }
+.privacy-inline, .privacy-provider-list { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.privacy-model-header-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.privacy-model-meta { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.privacy-model-progress { display: block; width: 100%; height: 4px; accent-color: var(--sb-brand); margin-top: 14px; border-radius: 999px; overflow: hidden; }
+.privacy-model-alert { margin-top: 14px; }
+.privacy-model-settings { margin-top: 16px; border-top: 1px solid var(--card-border); }
+.privacy-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 0; font-size: 13px; }
+.privacy-setting-row + .privacy-setting-row { border-top: 1px solid var(--card-border); }
+.privacy-setting-label { color: var(--text-primary); }
+.privacy-threshold-control { display: flex; align-items: center; gap: 12px; width: min(230px, 55%); }
+.privacy-threshold-value { min-width: 34px; text-align: right; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--sb-brand); }
+.privacy-setting-row .privacy-timeout-input { width: 108px; height: 36px; padding-block: 0; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.privacy-model-footer { border-top: 1px solid var(--card-border); padding-top: 12px; }
+.privacy-model-footer p { margin-top: 0; }
 .privacy-details { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--card-border); font-size: 13px; }
 .privacy-details > summary { color: var(--text-secondary); }
+.privacy-details > p { margin-top: 10px; }
+.privacy-details > p + .privacy-button { margin-top: 12px; }
 .privacy-rule { display: grid; grid-template-columns: 1fr 1fr 1.6fr auto; gap: 10px; align-items: end; margin: 16px 0; }
-.privacy-model-options { margin: 18px 0 12px; }
-.privacy-model-options .privacy-field > input {
-  height: 40px;
-}
+.privacy-try-field { margin-top: 12px; }
 .privacy-badge { display: inline-flex; align-items: center; justify-content: center; padding: 4px 8px; border-radius: 6px; background: var(--primary-alpha-08); color: var(--text-secondary); font-size: 12px; }
-.privacy-model-status + progress { width: 100%; height: 6px; accent-color: var(--sb-brand); margin-top: 12px; }
 .privacy-alert { border: 1px solid var(--card-border); border-radius: 8px; background: var(--input-bg); color: var(--text-primary); padding: 12px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .privacy-alert button { text-decoration: underline; margin-left: 8px; }
 .privacy-notice { font-size: 13px; color: var(--sb-brand); }

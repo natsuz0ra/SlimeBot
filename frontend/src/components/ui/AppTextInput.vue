@@ -6,15 +6,18 @@ defineOptions({
 })
 
 withDefaults(defineProps<{
-  modelValue: string
+  modelValue?: string | number
   type?: string
+  multiline?: boolean
   placeholder?: string
   autocomplete?: string
   disabled?: boolean
   name?: string
   id?: string
 }>(), {
+  modelValue: '',
   type: 'text',
+  multiline: false,
   placeholder: '',
   autocomplete: undefined,
   disabled: false,
@@ -29,13 +32,26 @@ const emit = defineEmits<{
 const attrs = useAttrs()
 
 function onInput(event: Event) {
-  const target = event.target as HTMLInputElement
+  const target = event.target as HTMLInputElement | HTMLTextAreaElement
   emit('update:modelValue', target.value)
 }
 </script>
 
 <template>
+  <textarea
+    v-if="multiline"
+    v-bind="attrs"
+    :value="modelValue"
+    :placeholder="placeholder"
+    :autocomplete="autocomplete"
+    :disabled="disabled"
+    :name="name"
+    :id="id"
+    class="app-input app-textarea w-full rounded-xl px-3.5 py-2.5 text-sm outline-none"
+    @input="onInput"
+  />
   <input
+    v-else
     v-bind="attrs"
     :type="type"
     :value="modelValue"
@@ -50,19 +66,24 @@ function onInput(event: Event) {
 </template>
 
 <style scoped>
-input.app-input {
+.app-input {
   background: var(--input-bg);
   border: 1px solid var(--input-border);
   color: var(--text-primary);
   transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
 }
 
-input.app-input:focus {
+.app-textarea {
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.app-input:focus {
   border-color: var(--sb-brand);
   box-shadow: var(--focus-ring-shadow);
 }
 
-input.app-input::placeholder {
+.app-input::placeholder {
   color: var(--text-muted);
 }
 </style>

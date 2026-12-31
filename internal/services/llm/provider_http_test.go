@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"slimebot/internal/version"
 )
 
 func TestOpenCodeRoutingHeaders(t *testing.T) {
@@ -42,7 +44,7 @@ func TestOpenCodeRoutingHeaders(t *testing.T) {
 func TestOpenCodeHeadersRespectEndpointAndOverrides(t *testing.T) {
 	for _, base := range []string{"https://opencode.ai.example.test/inference/go/openai/v1", "https://opencode.ai/docs/zen", "http://opencode.ai/zen/v1", "https://api.openai.com/v1"} {
 		target := ResolveInferenceEndpoint(t.Context(), ModelRuntimeConfig{Provider: ProviderOpenAI, BaseURL: base})
-		if target.Headers[openCodeSessionHeader] != "" || target.Headers["User-Agent"] != "" {
+		if target.Headers[openCodeSessionHeader] != "" || target.Headers["User-Agent"] != "SlimeBot/"+version.Info().Version {
 			t.Errorf("unrelated endpoint %s got headers %v", base, target.Headers)
 		}
 	}
@@ -127,6 +129,12 @@ func TestInferenceProviderHeaderDefaults(t *testing.T) {
 	} {
 		cfg := ModelRuntimeConfig{Provider: ProviderOpenAI, PresetID: tt.preset, BaseURL: tt.base}
 		headers := ResolveInferenceEndpoint(conversation, cfg).Headers
+		if tt.defaults == nil {
+			tt.defaults = map[string]string{}
+		}
+		if _, ok := tt.defaults["User-Agent"]; !ok {
+			tt.defaults["User-Agent"] = "SlimeBot/" + version.Info().Version
+		}
 		if len(headers) != len(tt.defaults) {
 			t.Errorf("%s/%s: unexpected headers %v", tt.preset, tt.base, headers)
 		}
@@ -147,6 +155,19 @@ func TestInferenceProviderHeaderDefaults(t *testing.T) {
 		headers := ResolveInferenceEndpoint(t.Context(), ModelRuntimeConfig{BaseURL: base}).Headers
 		if headers["X-Grok-Conv-Id"] != "" || headers[sessionAffinityHeader] != "" {
 			t.Errorf("unscoped %s request got affinity: %v", base, headers)
+		}
+	}
+}
+
+func TestInferenceUserAgent(t *testing.T) {
+	for _, protocol := range []string{ProviderOpenAI, ProviderAnthropic, ProviderGemini} {
+		cfg := ModelRuntimeConfig{Provider: protocol, BaseURL: "https://gateway.example.test"}
+		if got := ResolveInferenceEndpoint(t.Context(), cfg).Headers["User-Agent"]; got != "SlimeBot/"+version.Info().Version {
+			t.Errorf("%s default agent = %q", protocol, got)
+		}
+		cfg.Headers = map[string]string{"user-agent": "explicit"}
+		if got := ResolveInferenceEndpoint(t.Context(), cfg).Headers["User-Agent"]; got != "explicit" {
+			t.Errorf("%s explicit agent = %q", protocol, got)
 		}
 	}
 }

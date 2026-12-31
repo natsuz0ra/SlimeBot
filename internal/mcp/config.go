@@ -9,6 +9,7 @@ import (
 
 // ServerConfig describes how to connect to one MCP server.
 type ServerConfig struct {
+	Type           string            `json:"type,omitempty"`
 	Transport      string            `json:"transport"`
 	Command        string            `json:"command"`
 	Args           []string          `json:"args"`
@@ -30,6 +31,12 @@ func (cfg ServerConfig) requestTimeout() time.Duration {
 func (cfg ServerConfig) EffectiveTransport() string {
 	if transport := strings.TrimSpace(cfg.Transport); transport != "" {
 		return transport
+	}
+	switch kind := strings.TrimSpace(cfg.Type); kind {
+	case "http", "streamable_http":
+		return "streamable_http"
+	case "stdio", "sse":
+		return kind
 	}
 	if strings.TrimSpace(cfg.URL) != "" && strings.TrimSpace(cfg.Command) == "" {
 		return "streamable_http"

@@ -49,9 +49,10 @@
       "properties": {
         "name": { "type": "string", "description": "Defaults to the server key." },
         "enabled": { "type": "boolean", "default": true },
+        "type": { "type": "string", "description": "Claude-compatible transport fallback (stdio, http, streamable_http or sse)." },
         "transport": {
           "enum": ["stdio", "streamable_http", "sse"],
-          "description": "Defaults to streamable_http when only url is given, otherwise stdio."
+          "description": "Overrides type. Without either field, defaults to streamable_http when only url is given, otherwise stdio."
         },
         "command": { "type": "string" },
         "args": { "$ref": "#/$defs/stringList" },

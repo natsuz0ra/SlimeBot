@@ -35,6 +35,11 @@ func TestParseAndValidateConfigInfersTransport(t *testing.T) {
 		raw  string
 		want string
 	}{
+		{`{"type":"sse","url":"https://example.com/mcp"}`, "sse"},
+		{`{"type":"http","url":"https://example.com/mcp","command":"unused"}`, "streamable_http"},
+		{`{"type":"streamable_http","url":"https://example.com/mcp"}`, "streamable_http"},
+		{`{"type":"stdio","command":"demo"}`, "stdio"},
+		{`{"type":"sse","transport":"stdio","command":"demo"}`, "stdio"},
 		{`{"url":"https://example.com/mcp"}`, "streamable_http"},
 		{`{"transport":"sse","url":"https://example.com/mcp"}`, "sse"},
 		{`{"command":"demo","url":"https://example.com/mcp"}`, "stdio"},

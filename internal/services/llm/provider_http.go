@@ -145,7 +145,6 @@ func ResolveInferenceEndpoint(ctx context.Context, cfg ModelRuntimeConfig) Provi
 		for _, name := range []string{openCodeSessionHeader, "X-Opencode-Session-Id", sessionAffinityHeader, "X-Session-Id"} {
 			setDefault(name, id)
 		}
-		setDefault("User-Agent", "SlimeBot/"+version.Info().Version)
 	}
 	host := endpointHost(target.BaseURL)
 	switch {
@@ -153,6 +152,7 @@ func ResolveInferenceEndpoint(ctx context.Context, cfg ModelRuntimeConfig) Provi
 		(host == "api.kimi.ai" || host == "api.kimi.com") && endpointHasPath(target.BaseURL, "/coding"):
 		setDefault("User-Agent", "claude-code/0.1.0")
 	}
+	setDefault("User-Agent", "SlimeBot/"+version.Info().Version)
 	if IsSlotKeyedPromptCache(cfg) {
 		if slot := PromptCacheScopeFromContext(ctx).ScopeID; slot != "" {
 			setDefault("X-Grok-Conv-Id", slot)

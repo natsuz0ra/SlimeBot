@@ -296,3 +296,41 @@ func configTestDir(t *testing.T) string {
 	}
 	return dir
 }
+
+func TestMagpieAtomicReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeConfig(t, path, `{"providers":{"own":{"apiKey":"private"}},"models":{"local":{"providerId":"own"}},"defaultModel":"local"}`)
+	store, err := Open(path, nil)
+	checkErr(t, err)
+	const key = "magpie:anthropic/claude-sonnet-4.5"
+	next := path + ".new"
+	writeConfig(t, next, `{
+      "providers":{"own":{"apiKey":"private"},"magpie":{"baseUrl":"http://localhost/v1"},"magpie-anthropic":{"protocol":"anthropic","baseUrl":"http://localhost"}},
+      "models":{"local":{"providerId":"own"},"magpie:anthropic/claude-sonnet-4.5":{"providerId":"magpie-anthropic","model":"anthropic/claude-sonnet-4.5"}},
+      "defaultModel":"magpie:anthropic/claude-sonnet-4.5",
+      "mcpServers":{"docs":{"type":"sse","url":"https://example.test/sse"}}
+    }`)
+	checkErr(t, os.Rename(next, path))
+	ctx := t.Context()
+	selected, err := store.GetSetting(ctx, constants.SettingDefaultModel)
+	checkErr(t, err)
+	checkEqual(t, key, selected)
+	model, err := store.GetLLMConfigByID(ctx, key)
+	checkErr(t, err)
+	checkEqual(t, "anthropic", model.Provider)
+	checkEqual(t, "anthropic/claude-sonnet-4.5", model.Model)
+	local, err := store.GetLLMConfigByID(ctx, "local")
+	checkErr(t, err)
+	checkEqual(t, "private", local.APIKey)
+	servers, err := store.ListEnabledMCPConfigs(ctx)
+	checkErr(t, err)
+	checkEqual(t, 1, len(servers))
+	cfg, err := mcp.ParseAndValidateConfig(servers[0].Config)
+	checkErr(t, err)
+	checkEqual(t, "sse", cfg.Transport)
+	checkErr(t, store.SetSetting(ctx, constants.SettingLanguage, "zh"))
+	saved := readConfig(t, path)
+	checkEqual(t, 3, len(saved.Providers))
+	checkEqual(t, 2, len(saved.Models))
+	checkEqual(t, key, saved.DefaultModel)
+}

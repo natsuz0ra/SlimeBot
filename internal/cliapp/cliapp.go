@@ -22,7 +22,11 @@ func (e ExitError) Error() string {
 	return fmt.Sprintf("cli exited with status %d", e.Code)
 }
 
-func Run() error {
+func Run() error { return run(false, "", "") }
+
+func Resume(id, name string) error { return run(true, id, name) }
+
+func run(resume bool, id, name string) error {
 	cfg, err := config.LoadValidated()
 	if err != nil {
 		return err
@@ -66,6 +70,9 @@ func Run() error {
 		"SLIMEBOT_CLI_CWD="+cwd,
 		"SLIMEBOT_DAEMON_ATTACHED=1",
 	)
+	if resume {
+		env = append(env, "SLIMEBOT_CLI_RESUME=1", "SLIMEBOT_CLI_SESSION_ID="+id, "SLIMEBOT_CLI_SESSION_NAME="+name)
+	}
 	if useElectronAsNode {
 		env = append(env, "ELECTRON_RUN_AS_NODE=1")
 	}

@@ -67,7 +67,8 @@ func (s *Service) UpdateConfig(ctx context.Context, config Config) (Config, erro
 	return config, err
 }
 
-func (s *Service) Status(ctx context.Context, refresh bool) Status {
+// LocalStatus checks installation without running the driver or fetching releases.
+func (s *Service) LocalStatus() Status {
 	binary := s.manager.resolve()
 	managed := s.manager.managed()
 	status := Status{
@@ -78,11 +79,17 @@ func (s *Service) Status(ctx context.Context, refresh bool) Status {
 	if binary.Path != "" {
 		if stat, err := os.Stat(binary.Path); err == nil && stat.Mode().IsRegular() {
 			status.Installed = true
-			if binary.Version == "" {
-				contract, _ := probeManifest(ctx, binary.Path, s.session.command)
-				status.Version = contract.Version
-			}
 		}
+	}
+	return status
+}
+
+func (s *Service) Status(ctx context.Context, refresh bool) Status {
+	status := s.LocalStatus()
+	managed := s.manager.managed()
+	if status.Installed && status.Version == "" {
+		contract, _ := probeManifest(ctx, status.Executable, s.session.command)
+		status.Version = contract.Version
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

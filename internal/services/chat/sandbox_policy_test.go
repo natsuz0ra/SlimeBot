@@ -81,3 +81,18 @@ func TestResolveSandboxPolicyUsesWebSessionDirectory(t *testing.T) {
 		t.Fatal("CLI cwd changed by web session directory")
 	}
 }
+
+func TestRunSandboxOverrideIsTurnLocal(t *testing.T) {
+	svc := &ChatService{settingsStore: sandboxSettingsStore{values: map[string]string{
+		constants.SettingCLISandboxMode: "workspace-write", constants.SettingCLISandboxNetworkEnabled: "false",
+	}}}
+	ctx := constants.WithClientSurface(t.Context(), constants.ClientSurfaceCLI)
+	override, err := svc.resolveSandboxMode(ctx, "read-only")
+	if err != nil || override.Mode() != "read-only" || override.Network().Enabled {
+		t.Fatalf("override %v, %v", override, err)
+	}
+	next, err := svc.resolveSandboxPolicy(ctx)
+	if err != nil || next.Mode() != "workspace-write" || next.Network().Enabled {
+		t.Fatalf("default changed %v, %v", next, err)
+	}
+}

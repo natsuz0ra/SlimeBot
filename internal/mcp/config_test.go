@@ -54,6 +54,7 @@ func TestParseAndValidateConfigInfersTransport(t *testing.T) {
 func TestStdioClientInheritsAndOverridesEnvironment(t *testing.T) {
 	t.Setenv("SLIMEBOT_MCP_TEST_INHERITED", "parent")
 	t.Setenv("SLIMEBOT_MCP_TEST_OVERRIDE", "old")
+	t.Setenv("SLIMEBOT_PRIVACY_MAPPING_KEY", "must-not-inherit")
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +81,7 @@ func TestStdioEnvironmentHelper(t *testing.T) {
 	if !scanner.Scan() {
 		os.Exit(2)
 	}
-	if os.Getenv("SLIMEBOT_MCP_TEST_INHERITED") != "parent" || os.Getenv("SLIMEBOT_MCP_TEST_OVERRIDE") != "new" {
+	if os.Getenv("SLIMEBOT_MCP_TEST_INHERITED") != "parent" || os.Getenv("SLIMEBOT_MCP_TEST_OVERRIDE") != "new" || os.Getenv("SLIMEBOT_PRIVACY_MAPPING_KEY") != "" {
 		fmt.Println(`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"incorrect child environment"}}`)
 		os.Exit(2)
 	}

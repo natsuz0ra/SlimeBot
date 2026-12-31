@@ -90,10 +90,7 @@ func executeAction(service serviceBackend, action string, stdout io.Writer) erro
 		}
 		printDaemonStatus(stdout, state, status)
 	case "status":
-		osStatus, err := service.Status()
-		if errors.Is(err, kservice.ErrNotInstalled) {
-			osStatus, err = "not installed", nil
-		}
+		osStatus, err := status(service)
 		if err != nil {
 			return err
 		}
@@ -156,4 +153,21 @@ func serviceConfig() *kservice.Config {
 			"UserService": true,
 		},
 	}
+}
+
+// Status reports the OS service state without probing the daemon or starting it.
+func Status() (string, error) {
+	backend, err := newServiceBackend(serviceConfig())
+	if err != nil {
+		return "", err
+	}
+	return status(backend)
+}
+
+func status(backend serviceBackend) (string, error) {
+	state, err := backend.Status()
+	if errors.Is(err, kservice.ErrNotInstalled) {
+		return "not installed", nil
+	}
+	return state, err
 }

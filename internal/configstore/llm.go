@@ -264,6 +264,47 @@ func (d *document) deleteModel(id string) error {
 			}
 		}
 	}
+	if d.DefaultModel == id {
+		d.DefaultModel = ""
+	}
 	delete(d.Models, id)
 	return nil
+}
+
+// AddNamedProvider keeps the CLI's stable ID separate from the display name.
+func (s *Store) AddNamedProvider(ctx context.Context, id string, item domain.LLMProvider) error {
+	return s.write(ctx, func(d *document) error {
+		if id == "" || id == "presets" || sanitizeKey(id) != id {
+			return fmt.Errorf("%w: invalid provider ID", apperrors.ErrInvalidInput)
+		}
+		if _, ok := d.Providers[id]; ok {
+			return fmt.Errorf("%w: provider %q already exists", apperrors.ErrInvalidInput, id)
+		}
+		d.Providers[id] = providerFromDomain(item)
+		return nil
+	})
+}
+
+// ImportModels merges discovery results once, preserving existing user edits.
+func (s *Store) ImportModels(ctx context.Context, providerID string, models []domain.LLMConfig) error {
+	return s.write(ctx, func(d *document) error {
+		if _, ok := d.Providers[providerID]; !ok {
+			return apperrors.ErrNotFound
+		}
+		seen := map[string]bool{}
+		for id, m := range d.Models {
+			if m.ProviderID == providerID {
+				seen[fallback(m.Model, id)] = true
+			}
+		}
+		for _, m := range models {
+			if seen[m.Model] || m.Model == "" {
+				continue
+			}
+			m.ProviderID = providerID
+			d.Models[d.modelKey(m)] = modelFromDomain(m)
+			seen[m.Model] = true
+		}
+		return nil
+	})
 }

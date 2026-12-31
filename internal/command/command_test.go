@@ -196,3 +196,18 @@ func TestExecuteRoutesDaemonAndService(t *testing.T) {
 		t.Fatal("service run is an internal command")
 	}
 }
+
+func TestDirectCommandsPreserveArgumentsAndWriter(t *testing.T) {
+	for _, name := range strings.Fields("run -p --print --resume --continue config provider model mcp doctor session skill instructions usage privacy") {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := Execute(Options{Args: []string{name, "--json"}, Stdout: &out, Direct: func(args []string, w io.Writer) error {
+				_, err := io.WriteString(w, strings.Join(args, " "))
+				return err
+			}})
+			if err != nil || out.String() != name+" --json" {
+				t.Fatalf("%q, %v", out.String(), err)
+			}
+		})
+	}
+}

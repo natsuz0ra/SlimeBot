@@ -40,6 +40,7 @@ internal/
 ├─ app/                      # App composition/wiring
 ├─ apperrors/                # Shared application errors
 ├─ auth/                     # Loopback authentication and random CLI tokens
+├─ clicmd/                   # Direct CLI commands, offline configuration, and headless chat client
 ├─ config/                   # Runtime configuration
 ├─ configstore/              # JSON configuration, schema, SQLite import, and external edit reload
 ├─ constants/                # Shared constants
@@ -236,6 +237,7 @@ Quick index (feature -> first place to inspect):
 - Desktop privacy settings and previews: `frontend/src/components/settings/SettingsPrivacyTab.vue`, `frontend/src/api/privacy.ts`
 - Desktop update center and about tab: `frontend/src/components/settings/SettingsUpdateTab.vue`, `frontend/src/components/settings/SettingsAboutTab.vue`, `frontend/src/api/update.ts`
 - Vue live chat event reduction: `frontend/src/stores/chatSessionReducer.ts` (pure state transitions), `frontend/src/stores/chatSessionRuntime.ts` (Vue/WebSocket/API side effects)
+- Headless CLI and direct commands: `cmd/server/main.go`, `internal/command/`, `internal/clicmd/`, `internal/server/ws/ws_controller.go` (authenticated `/ws/run`, per-turn overrides), `internal/cliapp/cliapp.go` (TUI resume)
 - CLI interaction flow: `cmd/cli/`, `cli/src/controllers/`, `cli/src/components/`, `cli/src/ws/`; feature reducers in `cli/src/reducers/` composed by `cli/src/reducer.ts`
 - CLI session layout and streaming activity: `cli/src/components/Banner.tsx`, `cli/src/components/EmptySessionView.tsx`, `cli/src/components/Timeline.tsx`, `cli/src/utils/timelineFormat.ts`
 - CLI composer history and shortcut labels: `cli/src/hooks/useTextInput.ts`, `cli/src/utils/history.ts`, `cli/src/utils/shortcuts.ts`; desktop platform keys and dictation: `frontend/src/utils/platform.ts`, `frontend/src/utils/shortcuts.ts`, `frontend/src/utils/voiceInput.ts`

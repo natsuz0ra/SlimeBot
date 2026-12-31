@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 
@@ -39,11 +40,14 @@ func newStdioClient(ctx context.Context, cfg *ServerConfig) (Client, error) {
 
 	cmd := exec.Command(command, cfg.Args...)
 	sbruntime.HideConsoleWindow(cmd)
-	if len(cfg.Env) > 0 {
-		cmd.Env = os.Environ()
-		for key, value := range cfg.Env {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
+	// Offline MCP probes do not pass through the application core, which
+	// normally removes this key before starting tools.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(key, "SLIMEBOT_PRIVACY_MAPPING_KEY")
+	})
+	for key, value := range cfg.Env {
+		cmd.Env = append(cmd.Env, key+"="+value)
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

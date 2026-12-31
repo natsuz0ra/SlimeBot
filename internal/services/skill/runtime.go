@@ -136,15 +136,19 @@ func (s *SkillRuntimeService) listAllSkills() ([]domain.Skill, error) {
 		return nil, err
 	}
 	items := make([]domain.Skill, 0, len(localItems))
-	for _, item := range localItems {
-		items = append(items, markLocalSkill(item))
-	}
 
 	s.stateMu.Lock()
 	state, err := loadSkillState(s.statePath)
 	s.stateMu.Unlock()
 	if err != nil {
 		return nil, err
+	}
+	for _, item := range localItems {
+		item = markLocalSkill(item)
+		if enabled, ok := state[item.ID]; ok {
+			item.Enabled = enabled
+		}
+		items = append(items, item)
 	}
 	if s.includeBuiltin {
 		item, err := slimeBotHelpSkill()
@@ -460,7 +464,7 @@ func (s *SkillRuntimeService) resolveSkillDir(item domain.Skill) (string, error)
 	return candidate, nil
 }
 
-// SetSkillEnabled updates the SlimeBot enabled flag for an external read-only skill.
+// SetSkillEnabled updates the SlimeBot enabled flag for a visible skill.
 func (s *SkillRuntimeService) SetSkillEnabled(id string, enabled bool) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -475,9 +479,6 @@ func (s *SkillRuntimeService) SetSkillEnabled(id string, enabled bool) error {
 	}
 	if item == nil {
 		return fmt.Errorf("skill not found: %s", id)
-	}
-	if !item.ReadOnly {
-		return fmt.Errorf("local SlimeBot skills cannot be disabled")
 	}
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()

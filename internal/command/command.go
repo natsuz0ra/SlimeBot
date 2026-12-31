@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+type UsageError struct{ Err error }
+
+func (e UsageError) Error() string { return e.Err.Error() }
+func (e UsageError) Unwrap() error { return e.Err }
+
 type VersionInfo struct {
 	Version string
 	Commit  string
@@ -17,6 +22,7 @@ type Options struct {
 	Args         []string
 	Stdout       io.Writer
 	RunCLI       func() error
+	Direct       func([]string, io.Writer) error
 	RunDesktop   func() error
 	RunDaemon    func() error
 	RunLocalHost func() error
@@ -39,6 +45,11 @@ func Execute(opts Options) error {
 	}
 
 	switch args[0] {
+	case "run", "-p", "--print", "--resume", "--continue", "config", "provider", "model", "mcp", "doctor", "session", "skill", "instructions", "usage", "privacy":
+		if opts.Direct == nil {
+			return fmt.Errorf("direct commands are not configured")
+		}
+		return opts.Direct(args, stdout)
 	case "cli":
 		return call("cli", opts.RunCLI)
 	case "desktop-host":
@@ -71,7 +82,7 @@ func Execute(opts Options) error {
 		printHelp(stdout)
 		return nil
 	default:
-		return fmt.Errorf("unknown command %q\n\n%s", args[0], HelpText())
+		return UsageError{fmt.Errorf("unknown command %q\n\n%s", args[0], HelpText())}
 	}
 }
 
@@ -112,6 +123,20 @@ func printHelp(w io.Writer) {
 func HelpText() string {
 	return `Usage:
   slimebot                          Start the CLI TUI
+  slimebot --resume [id]            Choose or reopen a session in the TUI
+  slimebot --continue               Reopen the latest session in this project
+  slimebot run [prompt]             Run one turn (aliases -p, --print), accepts stdin
+  slimebot config                   path, get, set, unset, edit, validate
+  slimebot provider                 list, presets, add, remove, discover
+  slimebot model                    list, use, add, remove
+  slimebot mcp                      list, get, add, enable, disable, remove, tools
+  slimebot doctor                   Check local configuration and runtime
+  slimebot session                  list, search, export, delete
+  slimebot skill                    list, enable, disable, remove
+  slimebot instructions             show, set, edit
+  slimebot usage                    Summarize token usage and cache hits
+  slimebot privacy                  status, on, off, preview
+  slimebot <command> --help         Show direct command options including --json
   slimebot acp                      Start the ACP agent over stdio
   slimebot daemon                   Run the background daemon in the foreground
   slimebot service install          Register the background service

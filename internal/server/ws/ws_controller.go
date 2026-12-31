@@ -10,6 +10,7 @@ import (
 	"slimebot/internal/domain"
 	"slimebot/internal/logging"
 	"slimebot/internal/mcp"
+	"slimebot/internal/sandbox"
 	"strings"
 	"sync"
 	"time"
@@ -236,6 +237,37 @@ func (w *Controller) stopSession(sessionID string) {
 		}
 	}
 	w.chatService.StopBackground(sessionID)
+}
+
+type runOptions struct {
+	approval string
+	sandbox  sandbox.Mode
+}
+
+// Run uses the existing authenticated chat stream with connection-scoped
+// overrides. A disconnected headless client must not leave a turn waiting.
+func (w *Controller) Run(wr http.ResponseWriter, req *http.Request) {
+	opts := runOptions{sandbox: sandbox.Mode(req.URL.Query().Get("sandbox"))}
+	switch req.URL.Query().Get("approval") {
+	case "auto":
+		opts.approval = constants.ApprovalModeAuto
+	case "ask":
+		opts.approval = constants.ApprovalModeStandard
+	case "read-only":
+		opts.approval = constants.ApprovalModeStandard
+		opts.sandbox = sandbox.ModeReadOnly
+	case "":
+	default:
+		http.Error(wr, "invalid approval mode", http.StatusBadRequest)
+		return
+	}
+	switch opts.sandbox {
+	case "", sandbox.ModeReadOnly, sandbox.ModeWorkspaceWrite, sandbox.ModeDangerFullAccess:
+	default:
+		http.Error(wr, "invalid sandbox mode", http.StatusBadRequest)
+		return
+	}
+	w.Chat(wr, req.WithContext(context.WithValue(req.Context(), runOptions{}, opts)))
 }
 
 // Chat handles a WebSocket: upgrades HTTP, starts read/write loops and chat loop.
@@ -541,7 +573,12 @@ func (w *Controller) handleChatIncoming(
 	startSentAt := time.Now()
 	var firstChunkSentAt time.Time
 	requestID := uuid.NewString()
-	chatCtx, cancel := context.WithCancel(context.WithoutCancel(sessionCtx))
+	opts, headless := sessionCtx.Value(runOptions{}).(runOptions)
+	parent := context.WithoutCancel(sessionCtx)
+	if headless {
+		parent = sessionCtx
+	}
+	chatCtx, cancel := context.WithCancel(parent)
 	delivered := make(chan struct{})
 	defer close(delivered)
 	chatCtx = chatsvc.WithTurnDelivery(chatCtx, delivered)
@@ -580,6 +617,7 @@ func (w *Controller) handleChatIncoming(
 	}
 	request := chatsvc.ChatTurnRequest{
 		SessionID: session.ID, RequestID: requestID, ReceivedAt: receivedAt,
+		ApprovalModeOverride: opts.approval, SandboxModeOverride: opts.sandbox,
 		Content: incoming.Content, DisplayContent: incoming.DisplayContent, ModelID: incoming.ModelID,
 		AttachmentIDs: incoming.AttachmentIDs, ThinkingLevel: incoming.ThinkingLevel, PlanMode: incoming.PlanMode,
 		SubagentModelID: incoming.SubagentModelID,

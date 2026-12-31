@@ -247,6 +247,10 @@ func (s *Store) save(d *document, previous []byte) error {
 	if err != nil {
 		return err
 	}
+	return s.replace(data, previous)
+}
+
+func (s *Store) replace(data, previous []byte) error {
 	return atomicWrite(s.path, data, func() error {
 		current, err := os.ReadFile(s.path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {

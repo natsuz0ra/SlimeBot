@@ -1441,6 +1441,19 @@ export function App({ apiURL, cliToken, version }: AppProps): React.ReactElement
     void checkForUpdatesSilently();
   }, [applyTerminalTitle, loadDefaultModel, loadApprovalMode, loadThinkingLevel, checkForUpdatesSilently, stdout]);
 
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || process.env.SLIMEBOT_CLI_RESUME !== "1") return;
+    resumed.current = true;
+    const id = process.env.SLIMEBOT_CLI_SESSION_ID;
+    if (!id) {
+      void loadSessions();
+      return;
+    }
+    void switchSession({ id, name: process.env.SLIMEBOT_CLI_SESSION_NAME || "", updatedAt: "" })
+      .catch((error: Error) => appendSystem(`Failed to resume session: ${error.message}`));
+  }, [appendSystem, loadSessions, switchSession]);
+
   // Terminal resize.
   useEffect(() => {
     const handleResize = () => { setWidth(Math.max(20, stdout?.columns || 80)); setTerminalRows(stdout?.rows || 24); };

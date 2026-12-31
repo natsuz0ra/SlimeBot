@@ -233,6 +233,10 @@ func New(httpController *controller.HTTPController, wsController *ws.Controller,
 	})
 
 	// WebSocket
+	// Keep per-turn execution overrides exclusive to authenticated CLI clients.
+	if rc.CLIToken != "" {
+		r.With(middleware.RequireLocalToken(rc.CLIToken, ""), middleware.DaemonCLIWorkspace).Get("/ws/run", wsController.Run)
+	}
 	r.With(authmw...).Get("/ws/terminal", wsController.Terminal)
 	r.With(authmw...).Get("/ws/chat", func(w http.ResponseWriter, req *http.Request) {
 		wsController.Chat(w, req)

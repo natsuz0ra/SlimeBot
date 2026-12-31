@@ -18,7 +18,19 @@ func getEnvPath() string {
 }
 
 func EnsureAndLoadEnv() error {
-	if err := ensureAndLoadEnv(getEnvPath(), EnvTemplate()); err != nil {
+	template := EnvTemplate()
+	// Leave paths unset in a custom home so config.Load derives all defaults
+	// from that home. Existing explicit config.cfg values still take priority.
+	if strings.TrimSpace(os.Getenv("SLIMEBOT_HOME")) != "" {
+		lines := strings.Split(template, "\n")
+		for i, line := range lines {
+			if key, _, ok := strings.Cut(line, "=~/.slimebot/"); ok {
+				lines[i] = key + "="
+			}
+		}
+		template = strings.Join(lines, "\n")
+	}
+	if err := ensureAndLoadEnv(getEnvPath(), template); err != nil {
 		return err
 	}
 	proxy, err := ReadEnvValue(ProxyEnvKey)

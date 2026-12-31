@@ -462,7 +462,9 @@ func (a *AgentService) RunAgentLoop(
 	browserAvailable := opts.allowBrowser && opts.Depth == 0 &&
 		scope.Source != "background" && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceWeb &&
 		!constants.IsMessagePlatformSessionID(sessionID) && a.browserAvailable()
-	if a.mcp != nil && len(mcpConfigs) == 0 {
+	// Restricted turns may intentionally skip discovery. They must not
+	// retire the shared host's MCP connections for other sessions.
+	if a.mcp != nil && len(mcpConfigs) == 0 && len(opts.AllowedToolFunctions) == 0 {
 		a.mcp.Reconcile(nil)
 	}
 	toolDefs, mcpToolMeta, mcpWarnings, err := a.buildRuntimeToolDefs(ctx, mcpConfigs, opts.Depth, browserAvailable)

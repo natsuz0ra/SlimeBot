@@ -113,7 +113,9 @@ func (localTurnEngine) prepare(ctx context.Context, s *ChatService, state *chatT
 	}()
 	go func() {
 		defer prepareWG.Done()
-		mcps, mcpErr = s.store.ListEnabledMCPConfigs(ctx)
+		if req.SandboxModeOverride != sandboxpolicy.ModeReadOnly {
+			mcps, mcpErr = s.store.ListEnabledMCPConfigs(ctx)
+		}
 	}()
 	prepareWG.Wait()
 	if contextErr != nil {
@@ -156,7 +158,7 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 	for id := range activatedSkills {
 		previouslyActivated[id] = struct{}{}
 	}
-	sandboxPolicy, err := s.resolveSandboxPolicy(ctx, state.session.WorkingDirectory)
+	sandboxPolicy, err := s.resolveSandboxMode(ctx, req.SandboxModeOverride, state.session.WorkingDirectory)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +175,12 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 
 	ctx = tools.WithBackgroundObserver(ctx, s.backgroundObserver(ctx, state, subagentModelID, approvalMode, planMode))
 	var cooperative *cooperativeLoop
-	if s.cooperative != nil {
+	var allowed map[string]struct{}
+	if req.SandboxModeOverride == sandboxpolicy.ModeReadOnly {
+		// Prevent delegated work or external tools from bypassing a read-only run.
+		allowed = map[string]struct{}{"file_read__read": {}, "grep__search": {}, "glob__find": {}, "context_read": {}}
+	}
+	if s.cooperative != nil && allowed == nil {
 		var rootErr error
 		beginRoot := s.cooperative.Runtime.BeginRoot
 		if hasTurnDelivery(ctx) {
@@ -251,12 +258,13 @@ func (localTurnEngine) run(ctx context.Context, s *ChatService, turn *chatTurn, 
 		onBackgroundWake: func(wake backgroundWake) bool {
 			return s.backgrounds().consumeWakeInTurn(sessionID, wake)
 		},
-		ApprovalMode:       approvalMode,
-		ApprovalAllowRules: allowRules,
-		PlanMode:           planMode,
-		PlanComplete:       &planCompleted,
-		SubagentModelID:    subagentModelID,
-		LatestUsage:        &latestUsage,
+		AllowedToolFunctions: allowed,
+		ApprovalMode:         approvalMode,
+		ApprovalAllowRules:   allowRules,
+		PlanMode:             planMode,
+		PlanComplete:         &planCompleted,
+		SubagentModelID:      subagentModelID,
+		LatestUsage:          &latestUsage,
 		onGeneration: func(duration time.Duration, usage *llmsvc.TokenUsage) {
 			generation += duration
 			if usage != nil && usage.OutputTokens > 0 {

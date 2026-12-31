@@ -10,6 +10,7 @@ import (
 
 	"slimebot/internal/app"
 	"slimebot/internal/cliapp"
+	"slimebot/internal/clicmd"
 	"slimebot/internal/command"
 	"slimebot/internal/logging"
 	"slimebot/internal/runtime"
@@ -26,6 +27,7 @@ func main() {
 	if err := command.Execute(command.Options{
 		Args:         os.Args[1:],
 		RunCLI:       runCLI,
+		Direct:       runDirect,
 		RunDesktop:   runDesktop,
 		RunDaemon:    runDaemon,
 		RunLocalHost: runLocalHost,
@@ -44,6 +46,10 @@ func main() {
 			os.Exit(exitErr.Code)
 		}
 		_, _ = os.Stderr.WriteString(err.Error() + "\n")
+		var usage command.UsageError
+		if errors.As(err, &usage) {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
@@ -125,4 +131,14 @@ const exitLocalHostListen = 73
 
 func runService(args []string, stdout io.Writer) error {
 	return servicecontrol.RunCommand(args, stdout, runDaemon)
+}
+
+func runDirect(args []string, stdout io.Writer) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	err := clicmd.Execute(ctx, args, clicmd.Options{Stdout: stdout, Resume: cliapp.Resume})
+	if ctx.Err() != nil {
+		return cliapp.ExitError{Code: 130}
+	}
+	return err
 }

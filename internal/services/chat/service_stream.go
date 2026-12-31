@@ -47,6 +47,7 @@ type ChatTurnRequest struct {
 	PlanMode             bool
 	SubagentModelID      string
 	ApprovalModeOverride string
+	SandboxModeOverride  sandboxpolicy.Mode
 	EditMessageID        string
 	PlatformOrigin       *domain.ScheduledTaskDeliveryOrigin
 }

@@ -138,8 +138,7 @@ func (s *LLMConfigService) ListProviders(ctx context.Context) ([]domain.LLMProvi
 }
 
 func (s *LLMConfigService) CreateProvider(ctx context.Context, input LLMProviderInput) (*domain.LLMProvider, error) {
-	input.APIKey = strings.TrimSpace(input.APIKey)
-	provider, err := buildProvider(input)
+	provider, err := PrepareProvider(input)
 	if err != nil {
 		return nil, err
 	}
@@ -303,4 +302,10 @@ func (s *LLMConfigService) contextSizeForInput(ctx context.Context, input LLMCon
 		return input.ContextSize, "manual"
 	}
 	return s.defaultContextSize, "fallback"
+}
+
+// PrepareProvider validates a named provider before an explicit-key import.
+func PrepareProvider(input LLMProviderInput) (domain.LLMProvider, error) {
+	input.APIKey = strings.TrimSpace(input.APIKey)
+	return buildProvider(input)
 }

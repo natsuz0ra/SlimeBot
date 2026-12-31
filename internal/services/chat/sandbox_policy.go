@@ -12,6 +12,10 @@ import (
 )
 
 func (s *ChatService) resolveSandboxPolicy(ctx context.Context, workingDirectory ...string) (*sandboxpolicy.Policy, error) {
+	return s.resolveSandboxMode(ctx, "", workingDirectory...)
+}
+
+func (s *ChatService) resolveSandboxMode(ctx context.Context, override sandboxpolicy.Mode, workingDirectory ...string) (*sandboxpolicy.Policy, error) {
 	surface := constants.ClientSurfaceFromContext(ctx)
 	var cwd string
 	if surface == constants.ClientSurfaceCLI && !s.runContext.IsCLI {
@@ -61,6 +65,9 @@ func (s *ChatService) resolveSandboxPolicy(ctx context.Context, workingDirectory
 		if raw, err := s.settingsStore.GetSetting(ctx, allowedDomainsKey); err == nil {
 			allowedDomains = parseStringSliceSetting(raw)
 		}
+	}
+	if override != "" {
+		mode = string(override)
 	}
 	return sandboxpolicy.NewPolicy(sandboxpolicy.Config{
 		Mode:          sandboxpolicy.Mode(mode),

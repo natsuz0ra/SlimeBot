@@ -148,3 +148,18 @@ func TestReadAndUpsertEnvValueUseConfigFile(t *testing.T) {
 		t.Fatalf("expected updated config value, got:\n%s", string(raw))
 	}
 }
+
+func TestCustomHomeDoesNotInheritDefaultHomePaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("SLIMEBOT_HOME", home)
+	for _, key := range []string{"DB_PATH", "SKILLS_ROOT", "CHAT_UPLOAD_ROOT", "WEB_SEARCH_API_KEY", "DAEMON_LISTEN_ADDR"} {
+		t.Setenv(key, "")
+	}
+	if err := EnsureAndLoadEnv(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "config.cfg"))
+	if err != nil || strings.Contains(string(data), "~/.slimebot/") {
+		t.Fatalf("custom home template contains global paths: %v", err)
+	}
+}

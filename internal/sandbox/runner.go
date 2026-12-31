@@ -271,3 +271,13 @@ func buildBubblewrapNetworkOnlyArgs(req CommandRequest) []string {
 	args = append(args, req.CommandArgs...)
 	return args
 }
+
+// CheckRunner verifies that the configured OS sandbox launcher is available
+// without executing any commands.
+func CheckRunner(policy *Policy) error {
+	if policy.Mode() == ModeDangerFullAccess {
+		return nil
+	}
+	_, _, err := buildSandboxedCommand(policy, CommandRequest{Dir: policy.CWD()})
+	return err
+}

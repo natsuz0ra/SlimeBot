@@ -86,7 +86,7 @@
     "sandbox": {
       "type": "object",
       "properties": {
-        "mode": { "type": "string" },
+        "mode": { "enum": ["read-only", "workspace-write", "danger-full-access"] },
         "writableRoots": { "$ref": "#/$defs/stringList" },
         "networkEnabled": { "type": "boolean" },
         "networkAllowedDomains": { "$ref": "#/$defs/stringList" }
@@ -134,7 +134,7 @@
             "provider": { "type": "string", "enum": ["auto", "tavily", "deepseek", "zhipu", "kimi"], "default": "auto" }
           }
         },
-        "approvalMode": { "type": "string" },
+        "approvalMode": { "enum": ["standard", "auto_review", "auto"] },
         "approvalAllowRules": {
           "type": "array",
           "items": {
@@ -158,7 +158,7 @@
           "properties": {
             "defaultModel": { "type": "string" },
             "thinkingLevel": { "type": "string" },
-            "approvalMode": { "type": "string" }
+            "approvalMode": { "enum": ["standard", "auto_review", "auto"] }
           }
         },
         "schedule": {

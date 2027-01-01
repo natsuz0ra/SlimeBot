@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { mdiEyeOffOutline, mdiEyeOutline, mdiLockOutline } from '@mdi/js'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import MdiIcon from '@/components/ui/MdiIcon.vue'
-import { validSecretValue, type SecretRequest, type SecretValues } from '../../../../shared/chat-protocol/secretRequest.js'
+import { invalidSecretFieldIndex, type SecretRequest, type SecretValues } from '../../../../shared/chat-protocol/secretRequest.js'
 
 const props = defineProps<{
   request: SecretRequest
@@ -17,7 +17,8 @@ const form = ref<HTMLFormElement | null>(null)
 const values = shallowRef<SecretValues>(Object.create(null))
 const revealed = ref<string[]>([])
 const failed = ref(false)
-const valid = computed(() => props.request.fields.every((field) => validSecretValue(values.value[field.name] ?? '')))
+const valid = computed(() => invalidSecretFieldIndex(props.request.fields, values.value) === -1 && Object.values(values.value).some(Boolean))
+const allOptional = computed(() => props.request.fields.every(field => !field.required))
 
 function update(name: string, event: Event) {
   const input = event.target as HTMLInputElement
@@ -68,13 +69,13 @@ onBeforeUnmount(clear)
       </h3>
       <p class="secret-reason">{{ request.reason }}</p>
       <label v-for="(field, index) in request.fields" :key="field.name" class="secret-field">
-        <span>{{ field.label }}</span>
+        <span>{{ field.label }}<span v-if="!field.required" class="secret-optional">{{ t('secretOptional') }}</span></span>
         <span class="secret-input-row">
           <input
             :name="field.name" :value="values[field.name] ?? ''" :placeholder="field.placeholder"
             :type="field.sensitive && !revealed.includes(field.name) ? 'password' : 'text'"
             :autofocus="index === 0" autocomplete="off" autocapitalize="off" spellcheck="false"
-            required maxlength="16384" @input="update(field.name, $event)"
+            :required="field.required" maxlength="16384" @input="update(field.name, $event)"
           />
           <button
             v-if="field.sensitive" type="button" class="secret-reveal"
@@ -89,7 +90,7 @@ onBeforeUnmount(clear)
       <p class="secret-note">{{ t('secretPrivacy') }}</p>
       <p v-if="failed" class="secret-error" role="alert">{{ t('secretSendFailed') }}</p>
       <div class="secret-actions">
-        <button type="button" class="secret-decline" @click="send(false)">{{ t('secretDecline') }}</button>
+        <button type="button" class="secret-decline" @click="send(false)">{{ t(allOptional ? 'secretSkip' : 'secretDecline') }}</button>
         <button type="submit" class="btn-primary" :disabled="!valid"><span class="control-label">{{ t('secretSave') }}</span></button>
       </div>
     </form>
@@ -97,6 +98,7 @@ onBeforeUnmount(clear)
 </template>
 
 <style scoped>
+.secret-optional { margin-inline-start: 6px; color: var(--text-muted); font-size: 12px; font-weight: 400; }
 .secret-form { display: grid; gap: 12px; color: var(--text-primary); font-size: 13px; }
 .secret-heading { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
 .secret-heading :deep(svg) { flex-shrink: 0; color: var(--sb-brand); }

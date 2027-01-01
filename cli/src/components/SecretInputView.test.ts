@@ -22,7 +22,7 @@ test("secret entry masks sensitive fields and sends all values after navigating 
   stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
   const request = parseSecretRequest({
     label: "Sign in", reason: "Authenticate",
-    fields: [{ name: "user", label: "Username", sensitive: false }, { name: "pin", label: "PIN" }],
+    fields: [{ name: "user", label: "Username", sensitive: false }, { name: "pin", label: "PIN" }, { name: "extra", label: "Extra", required: false }],
   })!;
   const submissions: (SecretValues | null)[] = [];
   const view = renderSync(createElement(SecretInputView, {
@@ -46,6 +46,9 @@ test("secret entry masks sensitive fields and sends all values after navigating 
     assert.match(output, /•••/);
     assert.doesNotMatch(output, /test-only-pin/);
     await key("\r");
+    assert.match(output, /Extra \(optional\)/);
+    await key("\r");
+    assert.equal(submissions[0]?.extra, undefined);
     assert.equal(submissions[0]?.user, "sample-user");
     assert.equal(submissions[0]?.pin, "test-only-pin");
     await key("\u001b[27u");

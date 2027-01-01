@@ -16,6 +16,37 @@ import (
 	"slimebot/internal/tools"
 )
 
+func TestSecretStoreOptionalFields(t *testing.T) {
+	t.Setenv("SLIMEBOT_HOME", t.TempDir())
+	store := &secretFileStore{}
+	t.Cleanup(func() { _ = store.cleanup() })
+	spec, err := tools.ParseSecretRequest(map[string]any{
+		"label": "Login", "reason": "Connect",
+		"fields": `[{"name":"user","label":"User","sensitive":false},{"name":"pin","label":"PIN","required":false}]`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, payload := range []tools.SecretPayload{
+		{"user": []byte("test")},
+		{"user": []byte("test"), "pin": {}},
+	} {
+		files, err := store.save(spec, payload)
+		if err != nil || len(files) != 1 || files["user"] == "" || len(payload) != 0 {
+			t.Fatal("optional field was not omitted", err)
+		}
+	}
+	for _, payload := range []tools.SecretPayload{
+		{"pin": []byte("123")},
+		{"user": []byte("test"), "extra": {}},
+		{"user": []byte("test"), "pin": make([]byte, tools.MaxSecretBytes+1)},
+	} {
+		if _, err := store.save(spec, payload); err == nil || len(payload) != 0 {
+			t.Fatal("invalid submission accepted or not cleared")
+		}
+	}
+}
+
 func TestSecretStoreFilesAndExpiry(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SLIMEBOT_HOME", home)

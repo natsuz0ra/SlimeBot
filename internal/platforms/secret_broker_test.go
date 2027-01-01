@@ -170,6 +170,8 @@ func TestDispatcherInterceptsSecretReplies(t *testing.T) {
 			invalid: "username=private-user", input: "username=private-user\npassword=test-only key==", want: map[string]string{"username": "private-user", "password": "test-only key=="}},
 		{name: "multi-field command", fields: `[{"name":"username","label":"User"},{"name":"password","label":"Password"}]`,
 			input: "/secret username=private-user password=test-only-key", want: map[string]string{"username": "private-user", "password": "test-only-key"}},
+		{name: "optional field", fields: `[{"name":"username","label":"User"},{"name":"password","label":"Password","required":false}]`,
+			input: "/secret username=private-user", want: map[string]string{"username": "private-user"}},
 		{name: "deny", input: "/deny"},
 		{name: "cancel", input: "/cancel"},
 		{name: "reject", input: "/reject"},

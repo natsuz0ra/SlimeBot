@@ -119,6 +119,9 @@ func (e *platformSecretRequest) prompt(zh bool) string {
 		prompt.WriteString(tr(zh, "请使用以下字段名，每行回复一个 name=value：", "Reply with one name=value per line using these field names:"))
 		for _, field := range e.spec.Fields {
 			prompt.WriteString("\n- " + field.Name + " (" + field.Label + ")")
+			if !field.IsRequired() {
+				prompt.WriteString(tr(zh, "（选填）", " (optional)"))
+			}
 		}
 		prompt.WriteString(tr(zh, "\n也可发送 /secret name=value name=value。", "\nYou can also send /secret name=value name=value."))
 	}
@@ -221,13 +224,20 @@ func parsePlatformSecret(spec tools.SecretRequest, value string, explicit bool) 
 	}
 	var missing []string
 	for _, field := range spec.Fields {
-		if len(secrets[field.Name]) == 0 {
+		if len(secrets[field.Name]) != 0 {
+			continue
+		}
+		if field.IsRequired() {
 			missing = append(missing, field.Name)
 		}
+		delete(secrets, field.Name)
 	}
 	if len(missing) > 0 {
 		fields := strings.Join(missing, ", ")
-		return secrets, secretNotice{"缺少必填字段：" + fields + "。请一次发送所有字段。", "Missing required fields: " + fields + ". Please send all fields together."}
+		return secrets, secretNotice{"缺少必填字段：" + fields + "。请一次发送所有必填字段。", "Missing required fields: " + fields + ". Please send all required fields together."}
+	}
+	if len(secrets) == 0 {
+		return secrets, secretNotice{"请填写至少一项，或发送 /cancel 跳过。", "Provide at least one value or send /cancel to skip."}
 	}
 	return secrets, secretNotice{}
 }

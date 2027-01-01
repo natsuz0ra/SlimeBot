@@ -25,7 +25,10 @@ type SecretField struct {
 	Label       string `json:"label"`
 	Placeholder string `json:"placeholder,omitempty"`
 	Sensitive   *bool  `json:"sensitive,omitempty"`
+	Required    *bool  `json:"required,omitempty"`
 }
+
+func (f SecretField) IsRequired() bool { return f.Required == nil || *f.Required }
 
 type SecretRequest struct {
 	Label       string
@@ -49,15 +52,21 @@ func (r SecretRequest) ValidatePayload(p SecretPayload) bool {
 	if len(r.Fields) == 0 {
 		return len(p) == 1 && validSecretValue(p[SecretValueField])
 	}
-	if len(p) != len(r.Fields) {
-		return false
-	}
+	known, provided := 0, 0
 	for _, field := range r.Fields {
-		if !validSecretValue(p[field.Name]) {
+		value, present := p[field.Name]
+		if present {
+			known++
+		}
+		if !field.IsRequired() && len(value) == 0 {
+			continue
+		}
+		if !validSecretValue(value) {
 			return false
 		}
+		provided++
 	}
-	return true
+	return known == len(p) && provided > 0
 }
 
 func validSecretValue(value []byte) bool { return len(value) > 0 && len(value) <= MaxSecretBytes }
@@ -128,7 +137,7 @@ func (t *requestSecretTool) Commands() []Command {
 			{Name: "reason", Required: true, Description: "Why the credential is needed and how it will be used."},
 			{Name: "placeholder", Description: "Optional input hint for a single value."},
 			{Name: "url", Description: "Optional HTTP(S) URL where the user can retrieve or create the credential."},
-			{Name: "fields", Description: "Optional list of 1 to 8 fields. Names must be unique. Sensitive defaults to true.",
+			{Name: "fields", Description: "Optional list of 1 to 8 uniquely named fields. Each defaults to required and sensitive. Set required to false for optional fields. Omitted values have no file.",
 				Schema: map[string]any{
 					"type": "array", "minItems": 1, "maxItems": MaxSecretFields,
 					"items": map[string]any{
@@ -137,6 +146,7 @@ func (t *requestSecretTool) Commands() []Command {
 							"name":        map[string]any{"type": "string", "pattern": secretFieldName.String()},
 							"label":       map[string]any{"type": "string"},
 							"placeholder": map[string]any{"type": "string"},
+							"required":    map[string]any{"type": "boolean"},
 							"sensitive":   map[string]any{"type": "boolean"},
 						},
 					},

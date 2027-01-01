@@ -95,6 +95,9 @@ func (s *secretFileStore) save(request tools.SecretRequest, payload tools.Secret
 	s.track(dir, ttl)
 	files := make(map[string]string, len(payload))
 	for name, value := range payload {
+		if len(value) == 0 {
+			continue
+		}
 		file, err := os.CreateTemp(dir, "value-")
 		if err == nil {
 			_, writeErr := file.Write(value)

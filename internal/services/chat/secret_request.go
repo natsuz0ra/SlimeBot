@@ -83,6 +83,9 @@ func (b *toolCallBatch) handleRequestSecret(ctx context.Context, invocation tool
 		result.File = files[tools.SecretValueField]
 	} else {
 		result.Files = files
+		if len(files) < len(spec.Fields) {
+			result.Note += " Optional fields without a file were left blank. Continue without them."
+		}
 	}
 	return finish("Secret saved securely (local temporary file).")
 }

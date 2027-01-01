@@ -6,6 +6,7 @@ export interface SecretField {
   label: string
   placeholder: string
   sensitive: boolean
+  required: boolean
 }
 
 export interface SecretRequest {
@@ -34,7 +35,7 @@ export function parseSecretRequest(params?: Record<string, unknown> | null): Sec
   if (!label || !reason) return null
   const url = validateSecretRequestUrl(params.url)
   const placeholder = typeof params.placeholder === 'string' ? params.placeholder : ''
-  if (params.fields === undefined) return { label, reason, url, fields: [{ name: 'value', label, placeholder, sensitive: true }] }
+  if (params.fields === undefined) return { label, reason, url, fields: [{ name: 'value', label, placeholder, sensitive: true, required: true }] }
   let raw: unknown
   try {
     raw = typeof params.fields === 'string' ? JSON.parse(params.fields) : params.fields
@@ -47,6 +48,7 @@ export function parseSecretRequest(params?: Record<string, unknown> | null): Sec
   for (const field of raw) {
     if (!field || typeof field.name !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(field.name) ||
         names.has(field.name) || typeof field.label !== 'string' || !field.label.trim() ||
+        (field.required != null && typeof field.required !== 'boolean') ||
         (field.sensitive != null && typeof field.sensitive !== 'boolean')) return null
     names.add(field.name)
     fields.push({
@@ -54,12 +56,20 @@ export function parseSecretRequest(params?: Record<string, unknown> | null): Sec
       label: field.label.trim(),
       placeholder: typeof field.placeholder === 'string' ? field.placeholder : '',
       sensitive: field.sensitive !== false,
+      required: field.required !== false,
     })
   }
   return { label, reason, url, fields }
 }
 
 export type SecretValues = Record<string, string>
+
+export function invalidSecretFieldIndex(fields: SecretField[], values: SecretValues): number {
+  return fields.findIndex(field => {
+    const value = values[field.name] ?? ''
+    return value === '' ? field.required : !validSecretValue(value)
+  })
+}
 
 const encoder = new TextEncoder()
 
@@ -75,6 +85,7 @@ export function buildSecretSubmission(toolCallId: string, sessionId: string, val
   const secrets: Record<string, string> = Object.create(null)
   if (values !== null) {
     for (const [name, value] of Object.entries(values)) {
+      if (value === '') continue
       const bytes = encoder.encode(value)
       try {
         // Go's []byte JSON decoder accepts base64 and produces a buffer we can wipe.

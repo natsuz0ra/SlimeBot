@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildSecretSubmission, getSecretDisplayStatus, parseSecretRequest, validSecretValue, validateSecretRequestUrl } from '../../shared/chat-protocol/secretRequest.js'
+import { buildSecretSubmission, getSecretDisplayStatus, invalidSecretFieldIndex, parseSecretRequest, validSecretValue, validateSecretRequestUrl } from '../../shared/chat-protocol/secretRequest.js'
 import { buildToolCallSummary, buildToolResultDisplay, filterToolParamsForDetail } from '../src/utils/toolDisplay'
 import { isBatchApprovableTool } from '../src/utils/toolApprovals'
 import type { ToolCallItem } from '../src/api/chat'
 
 test('secret request parameters default to a masked single value or validate multiple fields', () => {
   assert.deepEqual(parseSecretRequest({ label: ' Token ', reason: ' Authenticate ', placeholder: 'Enter token' })?.fields, [
-    { name: 'value', label: 'Token', placeholder: 'Enter token', sensitive: true },
+    { name: 'value', label: 'Token', placeholder: 'Enter token', sensitive: true, required: true },
   ])
   const fields = [{ name: 'id', label: 'User', sensitive: false }, { name: 'pin', label: 'PIN' }]
   for (const fieldParams of [fields, JSON.stringify(fields)]) {
@@ -15,6 +15,18 @@ test('secret request parameters default to a masked single value or validate mul
   }
   assert.equal(parseSecretRequest({ label: 'Credentials', reason: 'Sign in', fields: [fields[0], fields[0]] }), null)
   assert.equal(parseSecretRequest({ label: 'Credentials', reason: 'Sign in', fields: '[1]' }), null)
+})
+
+test('optional values may be omitted but still enforce the byte limit', () => {
+  const fields = [{ name: 'user', label: 'User', sensitive: false }, { name: 'pin', label: 'PIN', required: false }]
+  const params = { label: 'Login', reason: 'Connect', fields }
+  const parsed = parseSecretRequest(params)!.fields
+  assert.deepEqual(parsed.map(field => field.required), [true, false])
+  assert.equal(invalidSecretFieldIndex(parsed, { pin: '123' }), 0)
+  assert.equal(invalidSecretFieldIndex(parsed, { user: 'demo' }), -1)
+  assert.equal(invalidSecretFieldIndex(parsed, { user: 'demo', pin: '密'.repeat(6000) }), 1)
+  assert.deepEqual(Object.keys(buildSecretSubmission('tool', 'session', { user: 'demo', pin: '' }).secrets), ['user'])
+  assert.equal(parseSecretRequest({ ...params, fields: [{ ...fields[0], required: 'false' }] }), null)
 })
 
 test('secret retrieval links require an HTTP(S) host and disallow credentials', () => {

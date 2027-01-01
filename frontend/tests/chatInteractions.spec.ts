@@ -5,6 +5,8 @@ import { sessionAPI, type MessageItem, type ToolCallItem } from '../src/api/chat
 import { apiClient } from '../src/api/client'
 import AssistantMessageBody from '../src/components/chat/AssistantMessageBody.vue'
 import PendingApprovalDock from '../src/components/chat/PendingApprovalDock.vue'
+import SecretRequestDrawer from '../src/components/chat/SecretRequestDrawer.vue'
+import { parseSecretRequest, type SecretValues } from '../../shared/chat-protocol/secretRequest'
 import MessageImagePreviews from '../src/components/chat/MessageImagePreviews.vue'
 import { getAssistantMessageImages, renderMarkdown } from '../src/utils/markdown'
 import { vMarkdownHighlight } from '../src/utils/markdownHighlight'
@@ -399,6 +401,34 @@ it('shows four web sources and expands the remaining external links', async () =
   button.click()
   await nextTick()
   expect(container.querySelectorAll('a')).toHaveLength(4)
+})
+
+it('lets a user save required credentials without filling optional fields', async () => {
+  const request = parseSecretRequest({
+    label: 'Login', reason: 'Connect',
+    fields: [{ name: 'user', label: 'User', sensitive: false }, { name: 'pin', label: 'PIN', required: false }],
+  })!
+  const submitted: SecretValues[] = []
+  mount({ render: () => h(SecretRequestDrawer, {
+    request, toolCallId: 'login',
+    submit: (_id: string, values: SecretValues | null) => { if (values) submitted.push({ ...values }); return true },
+  }) })
+  await nextTick()
+  const form = document.querySelector<HTMLFormElement>('.secret-form')!
+  const user = form.querySelector<HTMLInputElement>('[name="user"]')!
+  const pin = form.querySelector<HTMLInputElement>('[name="pin"]')!
+  const save = form.querySelector<HTMLButtonElement>('[type="submit"]')!
+  expect(user.required).toBe(true)
+  expect(pin.required).toBe(false)
+  expect(pin.type).toBe('password')
+  expect(save.disabled).toBe(true)
+  user.value = 'demo'
+  user.dispatchEvent(new Event('input'))
+  await nextTick()
+  expect(save.disabled).toBe(false)
+  save.click()
+  expect(submitted).toEqual([{ user: 'demo' }])
+  expect(user.value).toBe('')
 })
 
 it('keeps the command approval toggle label aligned beside its icon in both states', async () => {

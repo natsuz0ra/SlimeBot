@@ -1,6 +1,6 @@
 import { Box, Text, useInput } from "ink";
 import { useEffect, useReducer, useRef, useState } from "react";
-import { validSecretValue, type SecretRequest, type SecretValues } from "../../../shared/chat-protocol/secretRequest.js";
+import { invalidSecretFieldIndex, validSecretValue, type SecretRequest, type SecretValues } from "../../../shared/chat-protocol/secretRequest.js";
 import { CLI_THEME } from "../utils/theme.js";
 
 interface Props {
@@ -24,6 +24,7 @@ export default function SecretInputView({ request, onSubmit, columns }: Props) {
   const [notice, setNotice] = useState("");
   const [, redraw] = useReducer((revision: number) => revision + 1, 0);
   const { fields } = request;
+  const allOptional = fields.every((entry) => !entry.required);
   const field = fields[index]!;
 
   useEffect(() => () => {
@@ -38,10 +39,14 @@ export default function SecretInputView({ request, onSubmit, columns }: Props) {
 
   function submit(approved: boolean) {
     if (approved) {
-      const missing = fields.findIndex((entry) => !validSecretValue(values.current[entry.name] ?? ""));
+      const missing = invalidSecretFieldIndex(fields, values.current);
       if (missing >= 0) {
         focus(missing);
-        setNotice("Enter a value for every field before saving.");
+        setNotice("Fill in all required fields before saving.");
+        return;
+      }
+      if (!Object.values(values.current).some(Boolean)) {
+        setNotice("Enter a value or press Esc to skip.");
         return;
       }
     }
@@ -99,7 +104,7 @@ export default function SecretInputView({ request, onSubmit, columns }: Props) {
           const value = values.current[entry.name] ?? "";
           return (
             <Text key={entry.name} color={active ? CLI_THEME.accent : undefined} wrap="truncate-end">
-              {active ? "> " : "  "}{entry.label}{"  "}
+              {active ? "> " : "  "}{entry.label}{entry.required ? "" : " (optional)"}{"  "}
               {value ? formatSecretInputValue(value, entry.sensitive, active && revealed) : <Text dimColor>{entry.placeholder}</Text>}
             </Text>
           );
@@ -108,7 +113,7 @@ export default function SecretInputView({ request, onSubmit, columns }: Props) {
       {notice && <Text color={CLI_THEME.warning}>{notice}</Text>}
       <Text color={CLI_THEME.hint}>
         {fields.length > 1 ? "Tab switch fields · " : ""}
-        Enter {index === fields.length - 1 ? "save securely" : "next field"} · Esc decline
+        Enter {index === fields.length - 1 ? "save securely" : "next field"} · Esc {allOptional ? "skip" : "decline"}
         {field.sensitive ? (revealed ? " · Ctrl+R hide" : " · Ctrl+R reveal") : ""}
       </Text>
     </Box>

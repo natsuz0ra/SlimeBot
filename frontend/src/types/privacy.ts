@@ -12,6 +12,7 @@ export interface PrivacyConfig {
   allow: string[]
   actions: Record<string, PrivacyAction>
   bypassProviderIds: string[]
+  modelMode?: 'rules' | 'smart' | 'strict'
   modelEnabled: boolean
   modelThreshold: number
   modelTimeoutSeconds: number
@@ -40,6 +41,7 @@ export interface PrivacyRecord {
   source: string
   masked: number
   warned: number
+  partial?: boolean
   blocked: boolean
   restored: number
   kinds: Record<string, number>
@@ -55,5 +57,6 @@ export interface PrivacySnapshot {
 export interface PrivacyPreview {
   text: string
   hits: { kind: string; source: string; action: PrivacyAction; start: number; end: number; placeholder?: string }[]
+  partial?: boolean
   blocked: boolean
 }

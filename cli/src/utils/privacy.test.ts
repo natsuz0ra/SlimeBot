@@ -44,6 +44,15 @@ test('privacy status omits sensitive configuration values and displays retention
   assert.ok(!value.includes('sensitive-exception'));
 });
 
+test('privacy mode saves the strategy and legacy flag together', async () => {
+  const state = fixture();
+  for (const [command, mode] of [['mode smart', 'smart'], ['mode rules', 'rules'], ['mode strict', 'strict'], ['model on', 'strict'], ['model off', 'rules']] as const) {
+    await runPrivacyCommand(state.client, command);
+    assert.equal(state.getSaved()?.modelMode, mode);
+    assert.equal(state.getSaved()?.modelEnabled, mode !== 'rules');
+  }
+});
+
 test('privacy destroy calls session mapping purge endpoint', async () => {
   const state = fixture();
   await assert.rejects(runPrivacyCommand(state.client, 'destroy'), /Open or start a session first/);

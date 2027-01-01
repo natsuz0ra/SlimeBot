@@ -135,7 +135,7 @@ func HelpText() string {
   slimebot skill                    list, enable, disable, remove
   slimebot instructions             show, set, edit
   slimebot usage                    Summarize token usage and cache hits
-  slimebot privacy                  status, on, off, preview
+  slimebot privacy                  status, on, off, mode, preview
   slimebot <command> --help         Show direct command options including --json
   slimebot acp                      Start the ACP agent over stdio
   slimebot daemon                   Run the background daemon in the foreground

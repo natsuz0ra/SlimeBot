@@ -92,7 +92,14 @@ func (c *invocation) privacy() error {
 	if c.action == "status" {
 		return c.output(cfg)
 	}
-	cfg.Enabled = c.action == "on"
+	if c.action == "mode" {
+		cfg.ModelMode = c.args[0]
+		if cfg.ModelMode != privacy.ModeRules && cfg.ModelMode != privacy.ModeStrict && cfg.ModelMode != privacy.ModeSmart {
+			return invalid("expected smart, rules or strict")
+		}
+	} else {
+		cfg.Enabled = c.action == "on"
+	}
 	return c.done(svc.UpdateWithMappingSettings(c.ctx, cfg, nil, nil))
 }
 

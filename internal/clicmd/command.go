@@ -89,6 +89,7 @@ var routes = map[string]route{
 	"privacy status":    {"", 0, 0, (*invocation).privacy},
 	"privacy on":        {"", 0, 0, (*invocation).privacy},
 	"privacy off":       {"", 0, 0, (*invocation).privacy},
+	"privacy mode":      {"<smart|rules|strict>", 1, 1, (*invocation).privacy},
 	"privacy preview":   {"<text>", 1, 1, (*invocation).privacy},
 }
 

@@ -66,6 +66,10 @@ The desktop screenshots use v2.8.0. The CLI preview uses the v2.3.3 Ink componen
 
 ### Privacy & Local Masking
 
+With masking enabled, new configurations use Smart mode by default. It scans new messages first and waits up to two seconds for the local model. If the model is unavailable or still scanning, rules alone protect the remaining text and may miss names or addresses. Scans continue locally after the timeout, with encrypted results cached for later requests. Choose Strict to require a complete scan before sending, or Rules only to skip the model.
+
+Switch modes in **Settings → Privacy & masking** or with `/privacy mode smart|strict|rules`. Upgrades preserve the previous model setting. Enabled maps to Strict and disabled maps to Rules only.
+
 ![Privacy and local masking settings](assets/privacy-settings-preview-en.png)
 
 ### CLI TUI

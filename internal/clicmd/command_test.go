@@ -248,6 +248,12 @@ func TestInstructionsSkillsPrivacyDoctor(t *testing.T) {
 	}
 	f.invalid("skill", "remove", "..")
 	f.json("privacy", "on")
+	for _, mode := range []string{"rules", "strict", "smart"} {
+		f.json("privacy", "mode", mode)
+		if out := f.json("privacy", "status"); !strings.Contains(out, `"modelMode":"`+mode+`"`) {
+			t.Fatal(out)
+		}
+	}
 	if out := f.json("privacy", "status"); !strings.Contains(out, `"enabled":true`) {
 		t.Fatal(out)
 	}

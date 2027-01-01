@@ -45,6 +45,16 @@ const draft = computed(() => config.value ? buildPrivacyConfig({
   mappingTtlMinutes: mappingTTLValid.value ? Number(mappingTTL.value) : config.value.mappingTtlMinutes,
 }, words.value, allow.value) : null)
 const totals = computed(() => privacyTotals(records.value))
+const modelModes = computed(() => [
+  { value: 'smart', label: t('privacyModeSmart') },
+  { value: 'rules', label: t('privacyModeRules') },
+  { value: 'strict', label: t('privacyModeStrict') },
+])
+function setModelMode(value: string | number) {
+  if (!config.value || (value !== 'smart' && value !== 'rules' && value !== 'strict')) return
+  config.value.modelMode = value
+  config.value.modelEnabled = value !== 'rules'
+}
 const actionOptions = computed(() => [
   { value: 'mask', label: t('privacyMask') },
   { value: 'warn', label: t('privacyWarn') },
@@ -145,9 +155,9 @@ async function modelAction(action: 'install' | 'cancel' | 'remove') {
     if (action === 'cancel') model.value = await privacyAPI.cancelModel()
     if (action === 'remove') {
       await privacyAPI.removeModel()
-      if (config.value) config.value.modelEnabled = false
+      setModelMode('rules')
       // Removing the model also disables it in saved settings.
-      if (saved.value) { const previous = JSON.parse(saved.value) as PrivacyConfig; previous.modelEnabled = false; saved.value = JSON.stringify(previous) }
+      if (saved.value) { const previous = JSON.parse(saved.value) as PrivacyConfig; previous.modelMode = 'rules'; previous.modelEnabled = false; saved.value = JSON.stringify(previous) }
     }
     await load()
   } catch (err) { error.value = message(err) }
@@ -314,13 +324,21 @@ onUnmounted(() => {
             <button v-if="!model?.installed && !model?.installing" type="button" class="privacy-button privacy-primary" :disabled="busy" @click="modelAction('install')"><span class="control-label">{{ t('privacyModelInstall') }}</span></button>
             <button v-if="model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('cancel')"><span class="control-label">{{ t('privacyModelCancel') }}</span></button>
             <button v-if="model?.installed && !model?.installing" type="button" class="privacy-button" :disabled="busy" @click="modelAction('remove')"><span class="control-label">{{ t('privacyModelRemove') }}</span></button>
-            <ToggleSwitch v-if="model?.installed" v-model="config.modelEnabled" :aria-label="t('privacyLocalModel')" />
           </div>
         </div>
         <progress v-if="model?.installing" class="privacy-model-progress" :value="progress" max="100" :aria-label="t('privacyModelInstalling')" />
         <p v-if="model?.error" class="privacy-alert privacy-model-alert" role="alert">{{ model.error }}</p>
         <div class="privacy-model-settings">
-          <label class="privacy-setting-row">
+          <div class="privacy-setting-row">
+            <span class="privacy-setting-label">{{ t('privacyMode') }}</span>
+            <AppSelect
+              :model-value="config.modelMode ?? (config.modelEnabled ? 'strict' : 'rules')"
+              :options="modelModes"
+              :aria-label="t('privacyMode')"
+              @update:model-value="setModelMode"
+            />
+          </div>
+          <label v-if="config.modelEnabled" class="privacy-setting-row">
             <span class="privacy-setting-label">{{ t('privacyThreshold') }}</span>
             <span class="privacy-threshold-control">
               <input
@@ -335,20 +353,20 @@ onUnmounted(() => {
               <span class="privacy-threshold-value">{{ config.modelThreshold.toFixed(2) }}</span>
             </span>
           </label>
-          <label class="privacy-setting-row">
+          <label v-if="config.modelMode === 'strict'" class="privacy-setting-row">
             <span class="privacy-setting-label">{{ t('privacyTimeout') }}</span>
             <AppTextInput
               class="privacy-timeout-input"
               :model-value="config.modelTimeoutSeconds"
               type="number"
               min="1"
-              max="120"
+              max="900"
               @update:model-value="onModelTimeoutInput"
             />
           </label>
         </div>
         <div class="privacy-model-footer">
-          <p class="settings-item-sub">{{ t('privacyStrictModel') }}</p>
+          <p class="settings-item-sub">{{ t(config.modelMode === 'smart' ? 'privacySmartHint' : config.modelEnabled ? 'privacyStrictModel' : 'privacyRulesHintOnly') }}</p>
         </div>
       </section>
 
@@ -362,14 +380,14 @@ onUnmounted(() => {
         <h3>{{ t('privacyTry') }}</h3><p class="settings-item-sub">{{ t('privacyTryHint') }}</p>
         <label class="privacy-field privacy-try-field"><span class="sr-only">{{ t('privacyTryInput') }}</span><AppTextInput v-model="previewInput" multiline rows="4" spellcheck="false" :placeholder="t('privacyTryPlaceholder')" /></label>
         <button type="button" class="privacy-button" :disabled="testing || !previewInput.trim()" @click="tryPreview"><span class="control-label">{{ testing ? t('privacyTesting') : t('privacyPreview') }}</span></button>
-        <div v-if="preview" class="privacy-preview" aria-live="polite"><p class="settings-item-sub">{{ t('privacyPreviewCount', { count: preview.hits.length }) }}<span v-if="preview.blocked"> · {{ t('privacyBlocked') }}</span></p><pre>{{ preview.text }}</pre><div class="privacy-inline"><span v-for="(hit, index) in preview.hits" :key="index" class="privacy-badge"><span class="control-label">{{ t(`privacyKind_${hit.kind}`, hit.kind) }} · {{ t(`privacyAction_${hit.action}`) }}</span></span></div></div>
+        <div v-if="preview" class="privacy-preview" aria-live="polite"><p class="settings-item-sub">{{ t('privacyPreviewCount', { count: preview.hits.length }) }}<span v-if="preview.partial"> / {{ t('privacyPartial') }}</span><span v-if="preview.blocked"> · {{ t('privacyBlocked') }}</span></p><pre>{{ preview.text }}</pre><div class="privacy-inline"><span v-for="(hit, index) in preview.hits" :key="index" class="privacy-badge"><span class="control-label">{{ t(`privacyKind_${hit.kind}`, hit.kind) }} · {{ t(`privacyAction_${hit.action}`) }}</span></span></div></div>
       </section>
 
       <section class="settings-card privacy-card">
         <div class="privacy-row"><div><h3>{{ t('privacyRecords') }}</h3><p class="settings-item-sub">{{ t('privacyRecordsHint') }}</p></div><button type="button" class="privacy-button" :disabled="!records.length" @click="clearRecords"><span class="control-label">{{ t('privacyClearRecords') }}</span></button></div>
         <div class="privacy-stat-grid"><div><strong>{{ totals.masked }}</strong><span>{{ t('privacyMaskedValues') }}</span></div><div><strong>{{ totals.warned }}</strong><span>{{ t('privacyWarnings') }}</span></div><div><strong>{{ totals.blocked }}</strong><span>{{ t('privacyBlockedRequests') }}</span></div></div>
         <p v-if="!records.length" class="settings-item-sub">{{ t('privacyNoRecords') }}</p>
-        <div v-else class="privacy-records"><details v-for="record in records.slice(0, 30)" :key="record.id" class="privacy-record settings-disclosure"><summary><ChevronRight class="settings-chevron" :size="15" aria-hidden="true" /><time>{{ new Date(record.time).toLocaleTimeString() }}</time><span>{{ record.source || 'LLM' }}</span><span>{{ record.blocked ? t('privacyBlocked') : record.failed ? t('privacyFailed') : t('privacyRecordMasked', { count: record.masked }) }}</span><span class="settings-item-sub">{{ record.durationMs }} ms</span></summary><div class="privacy-record-detail"><span>{{ t('privacyRestored', { count: record.restored }) }}</span><span v-for="(count, kind) in record.kinds" :key="kind">{{ t(`privacyKind_${kind}`, String(kind)) }} × {{ count }}</span><code v-if="record.sessionId">{{ record.sessionId }}</code></div></details></div>
+        <div v-else class="privacy-records"><details v-for="record in records.slice(0, 30)" :key="record.id" class="privacy-record settings-disclosure"><summary><ChevronRight class="settings-chevron" :size="15" aria-hidden="true" /><time>{{ new Date(record.time).toLocaleTimeString() }}</time><span>{{ record.source || 'LLM' }}</span><span>{{ record.blocked ? t('privacyBlocked') : record.failed ? t('privacyFailed') : t('privacyRecordMasked', { count: record.masked }) }}</span><span class="settings-item-sub">{{ record.durationMs }} ms</span></summary><div class="privacy-record-detail"><span v-if="record.partial">{{ t('privacyPartial') }}</span><span>{{ t('privacyRestored', { count: record.restored }) }}</span><span v-for="(count, kind) in record.kinds" :key="kind">{{ t(`privacyKind_${kind}`, String(kind)) }} × {{ count }}</span><code v-if="record.sessionId">{{ record.sessionId }}</code></div></details></div>
       </section>
       <p class="privacy-boundary settings-item-sub">{{ t('privacyBoundary') }}</p>
     </template>

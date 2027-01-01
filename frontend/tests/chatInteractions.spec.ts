@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { sessionAPI, type MessageItem, type ToolCallItem } from '../src/api/chat'
 import { apiClient } from '../src/api/client'
 import AssistantMessageBody from '../src/components/chat/AssistantMessageBody.vue'
+import PendingApprovalDock from '../src/components/chat/PendingApprovalDock.vue'
 import MessageImagePreviews from '../src/components/chat/MessageImagePreviews.vue'
 import { getAssistantMessageImages, renderMarkdown } from '../src/utils/markdown'
 import { vMarkdownHighlight } from '../src/utils/markdownHighlight'
@@ -398,6 +399,22 @@ it('shows four web sources and expands the remaining external links', async () =
   button.click()
   await nextTick()
   expect(container.querySelectorAll('a')).toHaveLength(4)
+})
+
+it('keeps the command approval toggle label aligned beside its icon in both states', async () => {
+  const item: ToolCallItem = {
+    toolCallId: 'pending', toolName: 'exec', command: 'run', params: { command: 'git status' },
+    requiresApproval: true, status: 'pending',
+  }
+  const root = mount({ render: () => h(PendingApprovalDock, { approvals: [{ item }] }) })
+  const toggle = root.querySelector<HTMLButtonElement>('.approval-detail-toggle')!
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(toggle.querySelector('.control-label')?.textContent).toBe(i18n.global.t('approvalDockMore'))
+  toggle.click()
+  await nextTick()
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(toggle.querySelector('.control-label')?.textContent).toBe(i18n.global.t('approvalDockLess'))
+  expect(root.querySelector('.approval-args')?.textContent).toContain('git status')
 })
 
 it('shows web citations only after the final assistant reply finishes', async () => {

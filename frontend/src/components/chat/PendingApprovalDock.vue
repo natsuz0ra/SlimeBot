@@ -118,7 +118,7 @@ async function alwaysAllowCurrent() {
         :aria-expanded="expanded"
         @click="expanded = !expanded"
       >
-        <span>{{ t(expanded ? 'approvalDockLess' : 'approvalDockMore') }}</span>
+        <span class="control-label">{{ t(expanded ? 'approvalDockLess' : 'approvalDockMore') }}</span>
         <component :is="expanded ? ChevronUp : ChevronDown" :size="12" aria-hidden="true" />
       </button>
     </div>
@@ -280,6 +280,8 @@ async function alwaysAllowCurrent() {
 .approval-detail-toggle {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  line-height: 1.4;
   gap: 3px;
   flex-shrink: 0;
   padding: 2px 5px;

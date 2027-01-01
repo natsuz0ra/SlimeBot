@@ -21,11 +21,20 @@ func (h *HTTPController) GetPrivacy(c WebContext) {
 func (h *HTTPController) UpdatePrivacy(c WebContext) {
 	input := struct {
 		privacysvc.Config
+		ModelEnabled       *bool `json:"modelEnabled"`
 		MappingPersistence *bool `json:"mappingPersistence"`
 		MappingTTLMinutes  *int  `json:"mappingTtlMinutes"`
 	}{Config: privacysvc.DefaultConfig()}
+	input.ModelMode = "" // legacy clients use modelEnabled alone
 	if !bindJSONOrBadRequest(c, &input, "Invalid privacy configuration.") {
 		return
+	}
+	if input.ModelMode == "" {
+		if input.ModelEnabled == nil {
+			input.ModelMode = privacysvc.ModeSmart
+		} else {
+			input.Config.ModelEnabled = *input.ModelEnabled
+		}
 	}
 	if input.MappingTTLMinutes != nil {
 		input.Config.MappingTTLMinutes = *input.MappingTTLMinutes
@@ -54,7 +63,7 @@ func (h *HTTPController) PreviewPrivacy(c WebContext) {
 	if !bindJSONOrBadRequest(c, &input, "Invalid preview input.") {
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request().Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(c.Request().Context(), (privacysvc.MaxModelTimeoutSeconds+5)*time.Second)
 	defer cancel()
 	preview, err := h.privacy.PreviewWithConfig(ctx, input.Text, input.Config)
 	if err != nil {
@@ -81,6 +90,7 @@ func (h *HTTPController) RemovePrivacyModel(c WebContext) {
 		jsonInternalError(c, err)
 		return
 	}
+	config.ModelMode = privacysvc.ModeRules
 	config.ModelEnabled = false
 	if err = h.privacy.Update(c.Request().Context(), config); err != nil {
 		jsonInternalError(c, err)

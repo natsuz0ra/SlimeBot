@@ -36,6 +36,7 @@ type Record struct {
 	Restored   int            `json:"restored"`
 	Kinds      map[string]int `json:"kinds"`
 	DurationMS int64          `json:"durationMs"`
+	Partial    bool           `json:"partial,omitempty"`
 	Failed     bool           `json:"failed"`
 }
 
@@ -53,14 +54,16 @@ type scopeState struct {
 type entry struct{ Value, Kind string }
 
 type Service struct {
-	store     domain.SettingsStore
-	dir       string
-	mu        sync.Mutex
-	key       []byte
-	scopes    map[string]scopeState
-	records   []Record
-	ruleCache map[[32]byte][]span
-	model     *LocalModel
+	store      domain.SettingsStore
+	dir        string
+	mu         sync.Mutex
+	key        []byte
+	scopes     map[string]scopeState
+	records    []Record
+	ruleCache  map[[32]byte][]span
+	model      *LocalModel
+	smart      *smartScanner
+	smartEpoch uint64
 
 	mappingDisk     mappingDisk
 	mappingOptions  mappingOptions
@@ -86,7 +89,7 @@ func NewService(store domain.SettingsStore, dir string) *Service {
 		mappingDisk: newMappingDisk(dir), mappingLeases: map[string]*mappingLease{}, now: time.Now,
 	}
 	s.model = NewLocalModel(filepath.Join(dir, "model"))
-	s.detect = s.model.Detect
+
 	return s
 }
 
@@ -101,8 +104,17 @@ func (s *Service) GetConfig(ctx context.Context) (Config, error) {
 	if err != nil {
 		return c, errors.New("cannot read privacy settings")
 	}
-	if raw != "" && json.Unmarshal([]byte(raw), &c) != nil {
-		return c, errInvalidSavedConfig
+	if raw != "" {
+		var legacy struct {
+			Enabled *bool   `json:"modelEnabled"`
+			Mode    *string `json:"modelMode"`
+		}
+		if json.Unmarshal([]byte(raw), &legacy) != nil || json.Unmarshal([]byte(raw), &c) != nil {
+			return c, errInvalidSavedConfig
+		}
+		if legacy.Mode == nil && legacy.Enabled != nil {
+			c.ModelMode = ""
+		}
 	}
 	if c.Validate() != nil {
 		return c, errInvalidSavedConfig
@@ -167,8 +179,11 @@ func (s *Service) UpdateWithMappingSettings(ctx context.Context, c Config, persi
 		}
 		return s.applyMappingSettingsLocked(c)
 	}()
-	if err == nil && !c.ModelEnabled {
-		s.model.Stop()
+	if err == nil && (!c.Enabled || c.ModelMode != ModeSmart) {
+		s.stopSmart()
+		if !c.Enabled || !c.ModelEnabled {
+			s.model.Stop()
+		}
 	}
 	return err
 }
@@ -213,6 +228,7 @@ func (s *Service) Close() {
 	if done != nil {
 		<-done
 	}
+	s.stopSmart()
 	s.model.Cancel()
 	s.model.Stop()
 }
@@ -257,7 +273,7 @@ func (s *Service) beginRequest(ctx context.Context, c Config, preview, restoreOn
 		return nil, err
 	}
 	values := make(map[string]entry, len(state.values))
-	t := &transaction{service: s, config: c, key: s.key, scope: scope, values: values, index: map[string][]entry{}, record: Record{ID: randomID(), Time: time.Now(), SessionID: scope.SessionID, Source: scope.Source, Kinds: map[string]int{}}, preview: preview, mappingContext: ctx, mappingLease: lease, mappingUsed: state.used, mappingEpoch: s.mappingEpoch}
+	t := &transaction{service: s, smartEpoch: s.smartEpoch, config: c, key: s.key, scope: scope, values: values, index: map[string][]entry{}, record: Record{ID: randomID(), Time: time.Now(), SessionID: scope.SessionID, Source: scope.Source, Kinds: map[string]int{}}, preview: preview, mappingContext: ctx, mappingLease: lease, mappingUsed: state.used, mappingEpoch: s.mappingEpoch}
 	encodedConfig, _ := json.Marshal(c)
 	t.configHash = sha256.Sum256(encodedConfig)
 	for p, v := range state.values {
@@ -344,6 +360,7 @@ type Preview struct {
 	Text    string `json:"text"`
 	Hits    []Hit  `json:"hits"`
 	Blocked bool   `json:"blocked"`
+	Partial bool   `json:"partial,omitempty"`
 }
 
 func (s *Service) Preview(ctx context.Context, text string) (Preview, error) {
@@ -375,14 +392,17 @@ func (s *Service) PreviewWithConfig(ctx context.Context, text string, config *Co
 	}
 	if c.ModelEnabled {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(c.ModelTimeoutSeconds)*time.Second)
+		ctx, cancel = scanContext(ctx, c)
 		defer cancel()
+	}
+	if err := t.primeText(ctx, text); err != nil {
+		return Preview{}, err
 	}
 	out, err := t.maskText(ctx, text, "")
 	if errors.Is(err, ErrBlocked) {
 		err = nil
 	}
-	return Preview{out, t.hits, t.record.Blocked}, err
+	return Preview{out, t.hits, t.record.Blocked, t.record.Partial}, err
 }
 
 func randomID() string {

@@ -19,6 +19,22 @@ import (
 )
 
 var ErrBlocked = errors.New("privacy policy blocked this request; nothing was sent")
+var errScanTimeout = errors.New("local privacy scan timed out")
+
+func scanContext(ctx context.Context, c Config) (context.Context, context.CancelFunc) {
+	if c.ModelMode != ModeStrict {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeoutCause(ctx, time.Duration(c.ModelTimeoutSeconds)*time.Second, errScanTimeout)
+}
+
+func (t *transaction) scanError(ctx context.Context) error {
+	if errors.Is(context.Cause(ctx), errScanTimeout) {
+		return fmt.Errorf("local privacy scan timed out after %ds; nothing was sent. Increase the scan timeout in privacy settings or start a shorter conversation", t.config.ModelTimeoutSeconds)
+	}
+	return ctx.Err()
+}
+
 var placeholderRE = regexp.MustCompile(`(?i)\{\{\s*(SB_[A-Z0-9_]{1,24}_[0-9a-f]{32})\s*\}\}`)
 var unresolvedRE = regexp.MustCompile(`(?i)(?:\{\{\s*)?SB_[A-Z0-9_]+_[0-9a-f]{8,}`)
 var toolArgumentsPlaceholderStartRE = regexp.MustCompile(`(?i)\{\{\s*SB_`)
@@ -38,6 +54,9 @@ type transaction struct {
 	suppressRecord   bool
 	processed        int
 	modelCache       map[string][]span
+	smartEpoch       uint64
+	collecting       bool
+	scanTexts        []string
 	scanDuration     time.Duration
 	scanComplete     bool
 	restoreDuration  time.Duration
@@ -96,7 +115,7 @@ func (t *transaction) placeholder(kind, value string) (string, error) {
 }
 
 func (t *transaction) maskText(ctx context.Context, text, field string) (string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := t.scanError(ctx); err != nil {
 		return "", err
 	}
 	if len(text) > 4<<20 || t.processed+len(text) > 32<<20 {
@@ -112,6 +131,16 @@ func (t *transaction) maskText(ctx context.Context, text, field string) (string,
 	if (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && json.Valid([]byte(text)) {
 		return t.maskJSON(ctx, text)
 	}
+	if t.collecting {
+		if !utf8.ValidString(text) {
+			return "", errors.New("local model requires valid UTF-8 text; nothing was sent")
+		}
+		if _, ok := t.modelCache[text]; !ok {
+			t.modelCache[text] = nil
+			t.scanTexts = append(t.scanTexts, text)
+		}
+		return text, nil
+	}
 	found := t.ruleCandidates(text)
 	if t.config.Secrets && secretField(field) && realSecret(text) {
 		found = append(found, span{0, len(text), "SECRET", "field"})
@@ -123,7 +152,7 @@ func (t *transaction) maskText(ctx context.Context, text, field string) (string,
 			}
 		}
 	}
-	if t.config.ModelEnabled {
+	if t.config.ModelMode == ModeStrict || t.modelCache != nil {
 		if !utf8.ValidString(text) {
 			return "", errors.New("local model requires valid UTF-8 text; nothing was sent")
 		}
@@ -133,7 +162,13 @@ func (t *transaction) maskText(ctx context.Context, text, field string) (string,
 		more, ok := t.modelCache[text]
 		if !ok {
 			var err error
-			more, err = t.service.detect(ctx, text, t.config.ModelThreshold)
+			if t.config.ModelMode == ModeSmart {
+				return "", errors.New("privacy scan input changed during preparation; nothing was sent")
+			}
+			more, err = t.service.detectText(ctx, text, t.config.ModelThreshold)
+			if stopped := t.scanError(ctx); stopped != nil {
+				return "", stopped
+			}
 			if err != nil {
 				return "", errors.New("local privacy model could not complete scanning; nothing was sent")
 			}

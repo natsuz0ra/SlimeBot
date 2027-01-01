@@ -116,6 +116,7 @@
         "allow": { "$ref": "#/$defs/stringList" },
         "actions": { "type": "object", "additionalProperties": { "enum": ["mask", "warn", "block"] } },
         "bypassProviderIds": { "$ref": "#/$defs/stringList" },
+        "modelMode": { "enum": ["rules", "smart", "strict"] },
         "modelEnabled": { "type": "boolean" },
         "modelThreshold": { "type": "number" },
         "modelTimeoutSeconds": { "type": "integer" },

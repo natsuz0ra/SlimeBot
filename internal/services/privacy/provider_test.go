@@ -190,10 +190,12 @@ func TestFailClosedAndWarn(t *testing.T) {
 				c.Actions["PASSWORD"] = Warn
 			}
 			if mode == "model_error" {
+				c.ModelMode = ModeStrict
 				c.ModelEnabled = true
 				s.detect = func(context.Context, string, float64) ([]span, error) { return nil, errors.New("bad model") }
 			}
 			if mode == "panic" {
+				c.ModelMode = ModeStrict
 				c.ModelEnabled = true
 				s.detect = func(context.Context, string, float64) ([]span, error) { panic("sensitive input must not enter errors") }
 			}
@@ -325,6 +327,7 @@ func TestKnownValuesAndJSONTypes(t *testing.T) {
 func TestOptionalModelTimeoutAndCache(t *testing.T) {
 	s, _, ctx := setup(t)
 	c, _ := s.GetConfig(ctx)
+	c.ModelMode = ModeStrict
 	c.ModelEnabled = true
 	_ = s.Update(ctx, c)
 	calls := 0
@@ -435,5 +438,33 @@ func TestIncompletePlaceholderInProseOrThinkingDoesNotAbortTurn(t *testing.T) {
 	}
 	if !strings.Contains(thinking.String(), "{{SB_PASSWORD_") || !strings.Contains(result.AssistantMessage.ReasoningContent, "{{SB_PASSWORD_") {
 		t.Fatalf("truncated placeholder in thinking was not preserved: %q", result.AssistantMessage.ReasoningContent)
+	}
+}
+
+func TestLocalScanTimeoutIsActionableAndBlocksSend(t *testing.T) {
+	s, _, ctx := setup(t)
+	c, _ := s.GetConfig(ctx)
+	c.ModelMode = ModeStrict
+	c.ModelEnabled = true
+	c.ModelTimeoutSeconds = 1
+	if err := s.Update(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	s.detect = func(ctx context.Context, _ string, _ float64) ([]span, error) { <-ctx.Done(); return nil, ctx.Err() }
+	next := fakeProvider{run: func(context.Context, llm.ModelRuntimeConfig, []llm.ChatMessage, []llm.ToolDef, llm.StreamCallbacks) (*llm.StreamResult, error) {
+		t.Fatal("sent incomplete scan")
+		return nil, nil
+	}}
+	_, err := s.Wrap(next).StreamChatWithTools(ctx, llm.ModelRuntimeConfig{}, []llm.ChatMessage{{Role: "user", Content: "private sample"}}, nil, llm.StreamCallbacks{})
+	if err == nil || !strings.Contains(err.Error(), "timed out after 1s") || strings.Contains(err.Error(), "private sample") {
+		t.Fatal(err)
+	}
+	c.ModelTimeoutSeconds = MaxModelTimeoutSeconds
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c.ModelTimeoutSeconds++
+	if c.Validate() == nil {
+		t.Fatal("excessive timeout accepted")
 	}
 }

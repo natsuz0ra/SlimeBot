@@ -11,6 +11,10 @@ import (
 const settingKey = "privacy_config"
 
 const (
+	MaxModelTimeoutSeconds   = 900
+	ModeRules                = "rules"
+	ModeSmart                = "smart"
+	ModeStrict               = "strict"
 	defaultMappingTTLMinutes = 24 * 60
 	maxMappingTTLMinutes     = 30 * 24 * 60
 )
@@ -41,6 +45,7 @@ type Config struct {
 	Allow               []string          `json:"allow"`
 	Actions             map[string]Action `json:"actions"`
 	BypassProviderIDs   []string          `json:"bypassProviderIds"`
+	ModelMode           string            `json:"modelMode"`
 	ModelEnabled        bool              `json:"modelEnabled"`
 	ModelThreshold      float64           `json:"modelThreshold"`
 	ModelTimeoutSeconds int               `json:"modelTimeoutSeconds"`
@@ -49,7 +54,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{Secrets: true, Personal: true, Kinds: map[string]bool{}, Words: []string{}, Rules: []Rule{}, Allow: []string{}, Actions: map[string]Action{}, BypassProviderIDs: []string{}, ModelThreshold: 0.8, ModelTimeoutSeconds: 15, MappingTTLMinutes: defaultMappingTTLMinutes}
+	return Config{Secrets: true, Personal: true, Kinds: map[string]bool{}, Words: []string{}, Rules: []Rule{}, Allow: []string{}, Actions: map[string]Action{}, BypassProviderIDs: []string{}, ModelMode: ModeSmart, ModelEnabled: true, ModelThreshold: 0.8, ModelTimeoutSeconds: 15, MappingTTLMinutes: defaultMappingTTLMinutes}
 }
 
 var kindPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,23}$`)
@@ -58,11 +63,16 @@ func (c Config) Validate() error {
 	if len(c.Kinds) > 64 || len(c.Actions) > 64 {
 		return errors.New("too many privacy categories")
 	}
+	switch c.ModelMode {
+	case "", ModeRules, ModeSmart, ModeStrict:
+	default:
+		return errors.New("modelMode must be rules, smart or strict")
+	}
 	if c.ModelThreshold < 0.5 || c.ModelThreshold > 1 {
 		return errors.New("modelThreshold must be between 0.5 and 1")
 	}
-	if c.ModelTimeoutSeconds < 1 || c.ModelTimeoutSeconds > 120 {
-		return errors.New("modelTimeoutSeconds must be between 1 and 120")
+	if c.ModelTimeoutSeconds < 1 || c.ModelTimeoutSeconds > MaxModelTimeoutSeconds {
+		return fmt.Errorf("modelTimeoutSeconds must be between 1 and %d", MaxModelTimeoutSeconds)
 	}
 	if c.MappingTTLMinutes < 1 || c.MappingTTLMinutes > maxMappingTTLMinutes {
 		return fmt.Errorf("mappingTtlMinutes must be between 1 and %d", maxMappingTTLMinutes)
@@ -97,6 +107,13 @@ func (c Config) Validate() error {
 }
 
 func (c Config) normalized() Config {
+	if c.ModelMode == "" {
+		c.ModelMode = ModeRules
+		if c.ModelEnabled {
+			c.ModelMode = ModeStrict
+		}
+	}
+	c.ModelEnabled = c.ModelMode != ModeRules
 	if c.Kinds == nil {
 		c.Kinds = map[string]bool{}
 	}

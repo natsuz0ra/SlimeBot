@@ -10,6 +10,7 @@
 | `storage/data.db.runtime.lock` | 默认数据库的运行时所有权锁。 |
 | `storage/chat_uploads/` | 聊天上传文件。用 `CHAT_UPLOAD_ROOT` 覆盖。 |
 | `storage/privacy/` | 以数据库所在目录为基准的本地隐私保护数据。 |
+| `storage/privacy/model/scan-cache-v1.bin` | 智能模式的加密识别缓存，仅记录片段摘要、命中类别和字节位置。删除本地模型会清理缓存。会话映射的保留设置单独管理。 |
 | `storage/file-checkpoints/` | 主会话文件检查点，位于数据库所在目录。 |
 | `plans/<id>.md` | 计划文档。 |
 | `skills/<name>/SKILL.md` | 本地技能。技能根目录可由 `SKILLS_ROOT` 覆盖，`.external-skill-state.json` 保存外部技能启用状态。 |

@@ -46,11 +46,14 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 		t.finish(err != nil)
 	}()
 	if mask {
-		scanCtx, cancel := context.WithCancel(ctx)
-		if c.ModelEnabled {
-			scanCtx, cancel = context.WithTimeout(ctx, time.Duration(c.ModelTimeoutSeconds)*time.Second)
-		}
+		scanCtx, cancel := scanContext(ctx, c)
 		defer cancel()
+		if err = t.prime(scanCtx, func() error {
+			_, _, e := t.prepare(scanCtx, messages, defs)
+			return e
+		}); err != nil {
+			return nil, err
+		}
 		// Discover values across the entire request first. A credential learned in
 		// a later tool result must also be hidden in an earlier unlabelled sentence.
 		if _, _, err = t.prepare(scanCtx, messages, defs); err != nil {
@@ -75,6 +78,9 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 		}
 		if t.record.Blocked {
 			return nil, ErrBlocked
+		}
+		if err = t.scanError(scanCtx); err != nil {
+			return nil, err
 		}
 		cancel()
 	}
@@ -164,7 +170,12 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 
 func (t *transaction) prepare(ctx context.Context, messages []llm.ChatMessage, defs []llm.ToolDef) ([]llm.ChatMessage, []llm.ToolDef, error) {
 	out := append([]llm.ChatMessage(nil), messages...)
-	for i, m := range messages {
+	for i := range messages {
+		// Collect newest messages first, including repeated input, before tool schemas.
+		if t.collecting {
+			i = len(messages) - 1 - i
+		}
+		m := messages[i]
 		var err error
 		if t.record.Source == "memory" && m.Role == "user" && json.Valid([]byte(m.Content)) {
 			out[i].Content, err = t.maskJSON(ctx, m.Content)

@@ -341,5 +341,8 @@ func (m *LocalModel) Remove() error {
 	for _, name := range []string{"runtime.json", "detector.py"} {
 		_ = os.Remove(filepath.Join(m.dir, name))
 	}
+	if err := os.Remove(filepath.Join(m.dir, smartCacheFile)); err != nil && !os.IsNotExist(err) {
+		return errors.New("cannot remove local scan cache")
+	}
 	return nil
 }

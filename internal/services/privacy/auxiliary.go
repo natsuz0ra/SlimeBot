@@ -3,7 +3,6 @@ package privacy
 import (
 	"context"
 	"errors"
-	"time"
 
 	"slimebot/internal/services/llm"
 )
@@ -43,8 +42,11 @@ func (s *Service) ProtectText(ctx context.Context, cfg llm.ModelRuntimeConfig, t
 	}()
 	if c.ModelEnabled {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(c.ModelTimeoutSeconds)*time.Second)
+		ctx, cancel = scanContext(ctx, c)
 		defer cancel()
+	}
+	if err = t.primeText(ctx, text); err != nil {
+		return "", err
 	}
 	if _, err = t.maskText(ctx, text, ""); err != nil {
 		return "", err

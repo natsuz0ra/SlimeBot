@@ -16,8 +16,8 @@ const (
 	maxMappingBytes        = 4 << 20
 	maxMappingValue        = 64 << 10
 	maxMappingSessionID    = 1024
-	minPlaceholderBytes    = len("{{SB_X_}}") + 32
-	maxPlaceholderBytes    = minPlaceholderBytes + 23
+	minPlaceholderBytes    = len("{{SB_X_}}") + 20
+	maxPlaceholderBytes    = len("{{SB_X_}}") + 32 + 23
 	mappingCleanupInterval = time.Minute
 )
 
@@ -99,7 +99,25 @@ func (s *Service) sweepMappingsLocked(now time.Time, ttl time.Duration) error {
 	if !s.mappingOptions.encrypted {
 		return s.mappingDisk.purge()
 	}
-	return s.mappingDisk.sweep(now, ttl, false)
+	return s.mappingDisk.sweep(now, ttl, false, s.activeMappingNamesLocked())
+}
+
+func (s *Service) activeMappingNamesLocked() map[string]bool {
+	names := make(map[string]bool, len(s.activeTurns)+len(s.mappingLeases))
+	for id := range s.activeTurns {
+		names[mappingName(id)] = true
+	}
+	for id := range s.mappingLeases {
+		names[mappingName(id)] = true
+	}
+	return names
+}
+
+func evictBefore(busy bool, used time.Time, otherBusy bool, otherUsed time.Time) bool {
+	if busy != otherBusy {
+		return !busy
+	}
+	return used.Before(otherUsed)
 }
 
 func (s *Service) cleanupMappings(ctx context.Context) error {
@@ -165,6 +183,29 @@ func (s *Service) DestroySession(sessionID string) error {
 	return nil
 }
 
+// Protect an agent session between model calls while tools are running.
+// Explicit deletion and the configured idle TTL still take precedence.
+func (s *Service) BeginTurn(id string) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || id == "" || (len(s.activeTurns) >= maxActiveScopes && s.activeTurns[id] == 0) {
+		return func() {}
+	}
+	if s.activeTurns == nil {
+		s.activeTurns = make(map[string]int)
+	}
+	s.activeTurns[id]++
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.activeTurns[id] <= 1 {
+			delete(s.activeTurns, id)
+		} else {
+			s.activeTurns[id]--
+		}
+	}
+}
+
 func (s *Service) cacheScopeLocked(id string, state scopeState) {
 	s.scopes[id] = state
 	if len(s.scopes) <= maxMappingScopes {
@@ -172,7 +213,12 @@ func (s *Service) cacheScopeLocked(id string, state scopeState) {
 	}
 	old := ""
 	for candidate, v := range s.scopes {
-		if candidate != id && (old == "" || v.used.Before(s.scopes[old].used)) {
+		if candidate == id {
+			continue
+		}
+		busy := s.activeTurns[candidate] > 0 || s.mappingLeases[candidate] != nil
+		oldBusy := s.activeTurns[old] > 0 || s.mappingLeases[old] != nil
+		if old == "" || evictBefore(busy, v.used, oldBusy, s.scopes[old].used) {
 			old = candidate
 		}
 	}
@@ -247,9 +293,8 @@ func (t *transaction) commitMappingLocked(now time.Time) error {
 	}
 	values := make(map[string]entry, min(len(t.values), maxMappingEntries))
 	valueBytes := 0
-	// A full retained table must not block new requests. Keep new values
-	// first, then fill the remaining budget with existing entries.
-	for _, table := range []map[string]entry{t.newValues, s.scopes[id].values, t.values} {
+	// Prefer new and referenced values over unrelated history under pressure.
+	for _, table := range []map[string]entry{t.newValues, t.referenced, s.scopes[id].values, t.values} {
 		for p, v := range table {
 			if len(values) >= maxMappingEntries {
 				break
@@ -263,7 +308,7 @@ func (t *transaction) commitMappingLocked(now time.Time) error {
 	}
 	state := scopeState{values: values, used: now}
 	if s.mappingOptions.encrypted && t.mappingEpoch == s.mappingEpoch {
-		if err := s.mappingDisk.save(mappingName(id), state, now, s.mappingOptions.ttl); err != nil {
+		if err := s.mappingDisk.save(mappingName(id), state, now, s.mappingOptions.ttl, s.activeMappingNamesLocked()); err != nil {
 			if errors.Is(err, errMappingKeyMissing) || errors.Is(err, errMappingKeyInvalid) || errors.Is(err, errMappingKeyMismatch) {
 				// A new session can still mask in memory during a key outage.
 				s.mappingErr = err
@@ -299,7 +344,7 @@ func (s *Service) prepareMappingSettingsLocked(old, next Config) error {
 	if opts.ttl != previous.ttl && previous.encrypted && opts.encrypted {
 		// Before the settings write, only purge records that are already
 		// expired under the saved policy. This also verifies key readiness.
-		s.mappingErr = s.mappingDisk.sweep(s.now(), previous.ttl, false)
+		s.mappingErr = s.mappingDisk.sweep(s.now(), previous.ttl, false, s.activeMappingNamesLocked())
 		if s.mappingErr != nil {
 			return fmt.Errorf("%w: %v", ErrMappingConfiguration, s.mappingErr)
 		}

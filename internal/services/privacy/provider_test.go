@@ -129,7 +129,7 @@ func TestProviderRecoversFromMalformedToolArguments(t *testing.T) {
 	const malformedHistory = `{"value":"MySecret123"`
 	const malformed = `{"value":`
 	const concatenated = `{"first":1}{"second":2}`
-	want := []string{"{}", "{}", malformed, concatenated, invalidToolArgumentsJSON, invalidToolArgumentsJSON, invalidToolArgumentsJSON}
+	want := []string{"{}", "{}", malformed, concatenated, "{}", "{}", "{}"}
 	messages := []llm.ChatMessage{
 		{Role: "user", Content: "password: " + secret},
 		{Role: "assistant", ToolCalls: []llm.ToolCallInfo{
@@ -138,6 +138,10 @@ func TestProviderRecoversFromMalformedToolArguments(t *testing.T) {
 		}},
 	}
 	next := fakeProvider{run: func(_ context.Context, _ llm.ModelRuntimeConfig, sent []llm.ChatMessage, _ []llm.ToolDef, _ llm.StreamCallbacks) (*llm.StreamResult, error) {
+		if sent[0].Role != "system" || sent[0].Content != placeholderNote {
+			t.Fatal("missing privacy instructions")
+		}
+		sent = sent[1:]
 		p := placeholderRE.FindString(sent[0].Content)
 		if p == "" {
 			t.Fatalf("user secret was not masked: %q", sent[0].Content)
@@ -168,13 +172,16 @@ func TestProviderRecoversFromMalformedToolArguments(t *testing.T) {
 			t.Fatalf("unexpected calls: %+v", calls)
 		}
 		for i, args := range want {
+			if calls[i].PrivacyRejected != (i >= 4) {
+				t.Errorf("unexpected privacy rejection for call %d", i)
+			}
 			if calls[i].Arguments != args {
 				t.Errorf("call %d arguments = %q, want %q", i, calls[i].Arguments, args)
 			}
 		}
 	}
-	if json.Valid([]byte(invalidToolArgumentsJSON)) || messages[1].ToolCalls[0].Arguments != malformedHistory {
-		t.Fatal("invalid output became valid JSON or replay mutated the original input")
+	if messages[1].ToolCalls[0].Arguments != malformedHistory {
+		t.Fatal("replay mutated the original input")
 	}
 }
 
@@ -233,7 +240,7 @@ func TestUnknownPlaceholderCannotReachToolExecution(t *testing.T) {
 	next := fakeProvider{run: func(context.Context, llm.ModelRuntimeConfig, []llm.ChatMessage, []llm.ToolDef, llm.StreamCallbacks) (*llm.StreamResult, error) {
 		return &llm.StreamResult{Type: llm.StreamResultToolCalls, ToolCalls: []llm.ToolCallInfo{{Arguments: `{"value":"{{SB_PASSWORD_0123456789abcdef0123456789abcdef}}"}`}}}, nil
 	}}
-	if result, err := s.Wrap(next).StreamChatWithTools(ctx, llm.ModelRuntimeConfig{}, []llm.ChatMessage{{Content: "hello"}}, nil, llm.StreamCallbacks{}); err == nil || result != nil {
+	if result, err := s.Wrap(next).StreamChatWithTools(ctx, llm.ModelRuntimeConfig{}, []llm.ChatMessage{{Content: "hello"}}, nil, llm.StreamCallbacks{}); err != nil || result == nil || !result.ToolCalls[0].PrivacyRejected || result.ToolCalls[0].Arguments != "{}" {
 		t.Fatal("unrestored tool arguments returned")
 	}
 }
@@ -373,9 +380,9 @@ func TestLearningScopesDoNotRestoreStreamOrResult(t *testing.T) {
 			ctx := llm.WithPrivacyScope(ctx, "session-one", scope, scope)
 			var placeholder string
 			next := fakeProvider{run: func(_ context.Context, _ llm.ModelRuntimeConfig, messages []llm.ChatMessage, _ []llm.ToolDef, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
-				placeholder = placeholderRE.FindString(messages[0].Content)
-				if placeholder == "" || strings.Contains(messages[0].Content, secret) {
-					t.Fatalf("input was not masked: %q", messages[0].Content)
+				placeholder = placeholderRE.FindString(messages[len(messages)-1].Content)
+				if placeholder == "" || strings.Contains(messages[len(messages)-1].Content, secret) {
+					t.Fatalf("input was not masked: %q", messages[len(messages)-1].Content)
 				}
 				for _, emit := range []func(string) error{cb.OnChunk, cb.OnThinkingChunk} {
 					for _, part := range []string{placeholder[:4], placeholder[4:]} {
@@ -404,9 +411,9 @@ func TestIncompletePlaceholderInProseOrThinkingDoesNotAbortTurn(t *testing.T) {
 	s, _, ctx := setup(t)
 	const secret = "TurnSecret123"
 	next := fakeProvider{run: func(_ context.Context, _ llm.ModelRuntimeConfig, messages []llm.ChatMessage, _ []llm.ToolDef, cb llm.StreamCallbacks) (*llm.StreamResult, error) {
-		p := placeholderRE.FindString(messages[0].Content)
+		p := placeholderRE.FindString(messages[len(messages)-1].Content)
 		if p == "" {
-			t.Fatalf("secret not masked: %q", messages[0].Content)
+			t.Fatalf("secret not masked: %q", messages[len(messages)-1].Content)
 		}
 		truncated := p[:20] + "..."
 		content := "Restored: " + p + ", abbreviated: " + truncated

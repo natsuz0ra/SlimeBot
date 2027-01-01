@@ -32,7 +32,7 @@ var (
 	errMappingKeyInvalid  = errors.New("SLIMEBOT_PRIVACY_MAPPING_KEY must be a base64-encoded 32-byte key")
 	errMappingKeyMismatch = errors.New("the deployment key does not match the encrypted privacy mapping store")
 	errMappingStorage     = errors.New("encrypted privacy mapping storage is unavailable")
-	storedPlaceholderRE   = regexp.MustCompile(`^\{\{SB_[A-Z][A-Z0-9_]{0,23}_[0-9a-f]{32}\}\}$`)
+	storedPlaceholderRE   = regexp.MustCompile(`^\{\{SB_[A-Z][A-Z0-9_]{0,23}_(?:[0-9a-f]{32}|[0-9a-f]{20})\}\}$`)
 )
 
 type mappingDisk struct {
@@ -248,7 +248,7 @@ func (d *mappingDisk) readHeader(r io.Reader, name string) ([]byte, time.Time, e
 
 // Cleanup authenticates only the small timestamp headers; values are decrypted
 // only when their session actually needs them.
-func (d *mappingDisk) sweep(now time.Time, ttl time.Duration, room bool) error {
+func (d *mappingDisk) sweep(now time.Time, ttl time.Duration, room bool, active map[string]bool) error {
 	if err := d.ensureReady(); err != nil {
 		return err
 	}
@@ -295,7 +295,7 @@ func (d *mappingDisk) sweep(now time.Time, ttl time.Duration, room bool) error {
 	for len(survivors) > limit {
 		old := 0
 		for i := range survivors {
-			if survivors[i].used.Before(survivors[old].used) {
+			if evictBefore(active[survivors[i].name], survivors[i].used, active[survivors[old].name], survivors[old].used) {
 				old = i
 			}
 		}
@@ -348,7 +348,7 @@ func (d *mappingDisk) load(name string, now time.Time, ttl time.Duration) (scope
 	return scopeState{values: values, used: used}, err
 }
 
-func (d *mappingDisk) save(name string, state scopeState, now time.Time, ttl time.Duration) error {
+func (d *mappingDisk) save(name string, state scopeState, now time.Time, ttl time.Duration, active map[string]bool) error {
 	if err := d.ensureReady(); err != nil {
 		return err
 	}
@@ -358,7 +358,7 @@ func (d *mappingDisk) save(name string, state scopeState, now time.Time, ttl tim
 	}
 	const timeBytes = 8
 	if !exists {
-		if err = d.sweep(now, ttl, true); err != nil {
+		if err = d.sweep(now, ttl, true, active); err != nil {
 			return err
 		}
 	} else {
@@ -408,8 +408,7 @@ func decodeMapping(data []byte) (map[string]entry, error) {
 		if !storedPlaceholderRE.MatchString(p) {
 			return nil, errMappingStorage
 		}
-		// The canonical placeholder stores its uppercase kind before the 32 hex digits.
-		kind := p[len("{{SB_") : pLen-len("_0123456789abcdef0123456789abcdef}}")]
+		kind := p[len("{{SB_"):strings.LastIndexByte(p, '_')]
 
 		n := binary.BigEndian.Uint32(data[pLen:])
 		data = data[pLen+4:]

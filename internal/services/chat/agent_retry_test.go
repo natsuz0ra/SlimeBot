@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"slimebot/internal/services/gemini"
 	llmsvc "slimebot/internal/services/llm"
 	"slimebot/internal/services/openai"
+	"slimebot/internal/services/privacy"
 )
 
 type modelRetryProvider func([]llmsvc.ChatMessage, llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error)
@@ -25,6 +27,43 @@ func (p modelRetryProvider) StreamChatWithTools(_ context.Context, _ llmsvc.Mode
 
 func runModelRetryTurn(ctx context.Context, agent *AgentService, cfg llmsvc.ModelRuntimeConfig, cb AgentCallbacks, opts AgentLoopOptions) (string, error) {
 	return agent.RunAgentLoop(ctx, cfg, "retry-session", []llmsvc.ChatMessage{{Role: "user", Content: "hello"}}, nil, nil, cb, opts)
+}
+
+func TestAgentRecoversAfterUnresolvedToolPlaceholder(t *testing.T) {
+	ctx := t.Context()
+	protection := privacy.NewService(newTestRepo(t), t.TempDir())
+	t.Cleanup(protection.Close)
+	config := privacy.DefaultConfig()
+	config.Enabled = true
+	if err := protection.Update(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	const unknown = "{{SB_PASSWORD_0123456789abcdef0123456789abcdef}}"
+	rounds := 0
+	provider := modelRetryProvider(func(messages []llmsvc.ChatMessage, cb llmsvc.StreamCallbacks) (*llmsvc.StreamResult, error) {
+		rounds++
+		if rounds == 1 {
+			return &llmsvc.StreamResult{Type: llmsvc.StreamResultToolCalls, ToolCalls: []llmsvc.ToolCallInfo{
+				{ID: "bad", Name: "exec", Arguments: `{"command":"` + unknown + `"}`},
+			}}, nil
+		}
+		last := messages[len(messages)-1]
+		if last.Role != "tool" || last.ToolCallID != "bad" || !strings.Contains(last.Content, "privacy placeholder") {
+			t.Fatalf("expected corrective tool result, got %+v", last)
+		}
+		if calls := messages[len(messages)-2].ToolCalls; len(calls) != 1 || calls[0].Arguments != "{}" {
+			t.Fatal("invalid arguments replayed")
+		}
+		return &llmsvc.StreamResult{Type: llmsvc.StreamResultText}, cb.OnChunk("continued")
+	})
+	factory := llmsvc.NewFactory(protection.Wrap(provider))
+	factory.SetPrivacyTurnHook(protection.BeginTurn)
+	answer, err := runModelRetryTurn(ctx, NewAgentService(factory, nil, nil), llmsvc.ModelRuntimeConfig{Provider: llmsvc.ProviderOpenAI}, AgentCallbacks{
+		OnToolCallStart: func(ApprovalRequest) error { t.Fatal("rejected command reached approval"); return nil },
+	}, AgentLoopOptions{})
+	if err != nil || rounds != 2 || answer != "continued" {
+		t.Fatalf("answer=%q rounds=%d err=%v", answer, rounds, err)
+	}
 }
 
 func TestAgentModelRetrySuccessAndExhaustion(t *testing.T) {

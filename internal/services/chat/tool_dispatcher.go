@@ -119,6 +119,9 @@ func (b *toolCallBatch) dispatch(ctx context.Context, calls []llmsvc.ToolCallInf
 }
 
 func (b *toolCallBatch) dispatchCall(ctx context.Context, index int, call llmsvc.ToolCallInfo) error {
+	if call.PrivacyRejected {
+		return b.rejectCall(ctx, call, "This tool did not run. A privacy placeholder was missing or changed. Regenerate only this call using the exact placeholder from the original input. If unavailable, stop and ask for clarification without requesting secrets.")
+	}
 	if b.unavailableTools[call.Name] {
 		return b.rejectCall(ctx, call, "This tool is no longer available in this session.")
 	}

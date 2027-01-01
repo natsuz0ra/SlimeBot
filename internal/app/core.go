@@ -133,6 +133,7 @@ func newCore(cfg config.Config, ownerMode string) (*Core, error) {
 	providerFactory.Register(llmsvc.ProviderAnthropic, privacyService.Wrap(anthropicClient))
 	providerFactory.Register(llmsvc.ProviderGemini, privacyService.Wrap(geminisvc.NewGeminiClient()))
 	providerFactory.SetTextProtector(privacyService.ProtectText)
+	providerFactory.SetPrivacyTurnHook(privacyService.BeginTurn)
 	mcpManager := mcp.NewManager()
 	settingsService := settingssvc.NewSettingsService(repo)
 	agentsService := agentssvc.NewService(sbruntime.GlobalAgentsPath())

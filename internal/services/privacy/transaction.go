@@ -35,11 +35,8 @@ func (t *transaction) scanError(ctx context.Context) error {
 	return ctx.Err()
 }
 
-var placeholderRE = regexp.MustCompile(`(?i)\{\{\s*(SB_[A-Z0-9_]{1,24}_[0-9a-f]{32})\s*\}\}`)
+var placeholderRE = regexp.MustCompile(`(?i)\{\{\s*(` + placeholderBody + `)\s*\}\}`)
 var unresolvedRE = regexp.MustCompile(`(?i)(?:\{\{\s*)?SB_[A-Z0-9_]+_[0-9a-f]{8,}`)
-var toolArgumentsPlaceholderStartRE = regexp.MustCompile(`(?i)\{\{\s*SB_`)
-
-const invalidToolArgumentsJSON = "__invalid_tool_arguments_json__"
 
 type transaction struct {
 	service          *Service
@@ -65,6 +62,8 @@ type transaction struct {
 	mappingLease     *mappingLease
 	mappingUsed      time.Time
 	mappingEpoch     uint64
+	referenced       map[string]entry
+	legacyIDs        map[string]string
 	newValues        map[string]entry
 	newMappingBytes  int
 	mappingCommitted bool
@@ -90,9 +89,25 @@ func (t *transaction) placeholder(kind, value string) (string, error) {
 	for nonce := 0; nonce < 4; nonce++ {
 		h := hmac.New(sha256.New, t.key)
 		fmt.Fprintf(h, "%s\x00%s\x00%d\x00%s", t.scope.SessionID, kind, nonce, value)
-		p := "{{SB_" + kind + "_" + hex.EncodeToString(h.Sum(nil)[:16]) + "}}"
+		// Use a separate part of the digest so new IDs aren't prefixes of old ones.
+		digest := h.Sum(nil)
+		legacy := "{{SB_" + kind + "_" + hex.EncodeToString(digest[:16]) + "}}"
+		if old, ok := t.values[legacy]; ok && old.Value == value {
+			t.reference(legacy)
+			return legacy, nil
+		}
+		p := "{{SB_" + kind + "_" + hex.EncodeToString(digest[16:26]) + "}}"
+		// If history reintroduces the original value after a restart, accept
+		// the corresponding old ID too, without persisting duplicate secrets.
+		if t.legacyIDs == nil {
+			t.legacyIDs = make(map[string]string)
+		}
+		if old, ok := t.values[p]; !ok || old.Value == value {
+			t.legacyIDs[legacy] = p
+		}
 		if old, ok := t.values[p]; ok {
 			if old.Value == value {
+				t.reference(p)
 				return p, nil
 			}
 			continue
@@ -185,6 +200,9 @@ func (t *transaction) maskText(ctx context.Context, text, field string) (string,
 		}
 	}
 	protected := placeholderRE.FindAllStringIndex(text, -1)
+	for _, r := range protected {
+		t.reference(canonicalPlaceholder(placeholderRE.FindStringSubmatch(text[r[0]:r[1]])[1]))
+	}
 	var allowRanges [][2]int
 	for _, f := range found {
 		if t.config.allows(text[f.start:f.end]) {
@@ -374,52 +392,15 @@ func (t *transaction) maskJSON(ctx context.Context, raw string) (string, error) 
 	return string(data), err
 }
 
-func (t *transaction) restoreText(text string) string {
-	started := time.Now()
-	defer func() { t.restoreDuration += time.Since(started) }()
-	return placeholderRE.ReplaceAllStringFunc(text, func(p string) string {
-		body := placeholderRE.FindStringSubmatch(p)[1]
-		cut := strings.LastIndex(body, "_")
-		canonical := "{{" + strings.ToUpper(body[:cut]) + "_" + strings.ToLower(body[cut+1:]) + "}}"
-		if v, ok := t.values[canonical]; ok {
-			t.record.Restored++
-			return v.Value
-		}
-		return p
-	})
-}
-
-func (t *transaction) restore(text string) (string, error) {
-	started := time.Now()
-	defer func() { t.restoreDuration += time.Since(started) }()
-	var restoreErr error
-	unmatched := placeholderRE.ReplaceAllString(text, "")
-	text = placeholderRE.ReplaceAllStringFunc(text, func(p string) string {
-		body := placeholderRE.FindStringSubmatch(p)[1]
-		cut := strings.LastIndex(body, "_")
-		canonical := "{{" + strings.ToUpper(body[:cut]) + "_" + strings.ToLower(body[cut+1:]) + "}}"
-		if v, ok := t.values[canonical]; ok {
-			t.record.Restored++
-			return v.Value
-		}
-		restoreErr = errors.New("a privacy placeholder could not be restored")
-		return p
-	})
-	if restoreErr == nil && unresolvedRE.MatchString(unmatched) {
-		restoreErr = errors.New("an incomplete privacy placeholder could not be restored")
-	}
-	return text, restoreErr
-}
-
 func (t *transaction) restoreJSON(raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "{}", nil
 	}
 	v, err := decodeJSON(raw)
 	if err != nil {
-		// Keep malformed input invalid so the dispatcher rejects only this call.
-		if placeholderRE.MatchString(raw) || unresolvedRE.MatchString(raw) || toolArgumentsPlaceholderStartRE.MatchString(raw) {
-			return invalidToolArgumentsJSON, nil
+		// Don't replay a broken placeholder as malformed JSON on the next turn.
+		if unresolvedRE.MatchString(raw) || encodedPrefixRE.MatchString(raw) {
+			return "", errUnrestored
 		}
 		return raw, nil
 	}
@@ -433,6 +414,9 @@ func (t *transaction) restoreJSON(raw string) (string, error) {
 			return t.restore(x)
 		case map[string]any:
 			for k, w := range x {
+				if unresolvedRE.MatchString(k) || encodedPrefixRE.MatchString(k) {
+					return nil, errUnrestored
+				}
 				next, e := walk(w, depth+1)
 				if e != nil {
 					return nil, e

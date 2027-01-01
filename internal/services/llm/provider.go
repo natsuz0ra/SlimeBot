@@ -22,12 +22,21 @@ type Provider interface {
 // Factory resolves Provider implementations by name.
 // Implementations are registered to avoid import cycles.
 type Factory struct {
-	providers     map[string]Provider
-	textProtector func(context.Context, ModelRuntimeConfig, string) (string, error)
-	observer      RequestObserver
+	providers        map[string]Provider
+	beginPrivacyTurn func(string) func()
+	textProtector    func(context.Context, ModelRuntimeConfig, string) (string, error)
+	observer         RequestObserver
 }
 
 func (f *Factory) SetRequestObserver(observer RequestObserver) { f.observer = observer }
+
+func (f *Factory) SetPrivacyTurnHook(begin func(string) func()) { f.beginPrivacyTurn = begin }
+func (f *Factory) BeginPrivacyTurn(id string) func() {
+	if f != nil && f.beginPrivacyTurn != nil {
+		return f.beginPrivacyTurn(id)
+	}
+	return func() {}
+}
 
 // SetTextProtector protects complete auxiliary input before callers shorten it.
 // Configure it during application wiring, before the factory is shared.

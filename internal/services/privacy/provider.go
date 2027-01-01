@@ -6,7 +6,6 @@ import (
 	"errors"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"slimebot/internal/services/llm"
@@ -83,6 +82,9 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 			return nil, err
 		}
 		cancel()
+		if t.record.Masked > 0 || len(t.referenced) > 0 {
+			messages = withPlaceholderNote(messages)
+		}
 	}
 	if callbacks.OnPrivacy != nil && !t.record.Blocked {
 		if err = callbacks.OnPrivacy(llm.PrivacySummary{Masked: t.record.Masked, Warned: t.record.Warned}); err != nil {
@@ -144,7 +146,7 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 	// turn. Only the display callback above is restored.
 	out.ToolCalls = append([]llm.ToolCallInfo(nil), result.ToolCalls...)
 	for i := range out.ToolCalls {
-		if out.ToolCalls[i].Arguments, err = t.restoreJSON(out.ToolCalls[i].Arguments); err != nil {
+		if err = t.restoreCall(&out.ToolCalls[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -154,6 +156,7 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 		for _, call := range out.ToolCalls {
 			if call.ID != "" && call.ID == out.AssistantMessage.ToolCalls[i].ID && call.Name == out.AssistantMessage.ToolCalls[i].Name {
 				out.AssistantMessage.ToolCalls[i].Arguments = call.Arguments
+				out.AssistantMessage.ToolCalls[i].PrivacyRejected = call.PrivacyRejected
 				matched = true
 				break
 			}
@@ -161,11 +164,40 @@ func (p *provider) StreamChatWithTools(ctx context.Context, cfg llm.ModelRuntime
 		if matched {
 			continue
 		}
-		if out.AssistantMessage.ToolCalls[i].Arguments, err = t.restoreJSON(out.AssistantMessage.ToolCalls[i].Arguments); err != nil {
+		if err = t.restoreCall(&out.AssistantMessage.ToolCalls[i]); err != nil {
 			return nil, err
 		}
 	}
 	return &out, nil
+}
+
+const placeholderNote = "Privacy placeholders beginning with {{SB_ represent real values. Copy each complete placeholder exactly as supplied in replies and tool arguments. The local client restores it before execution. Never invent, shorten, or modify one."
+
+// prepare has already cloned the messages. Keep the note off the persisted
+// transcript and append to the existing system block when available.
+func withPlaceholderNote(messages []llm.ChatMessage) []llm.ChatMessage {
+	if len(messages) > 0 && messages[0].Role == "system" {
+		messages[0].Content += "\n\n" + placeholderNote
+		return messages
+	}
+	return append([]llm.ChatMessage{{Role: "system", Content: placeholderNote}}, messages...)
+}
+
+func (t *transaction) restoreCall(call *llm.ToolCallInfo) error {
+	before := t.record.Restored
+	args, err := t.restoreJSON(call.Arguments)
+	if errors.Is(err, errUnrestored) {
+		t.record.Restored = before
+		// Keep history valid for strict provider APIs. Never retain even a
+		// partially restored argument when another field could not be resolved.
+		call.Arguments = "{}"
+		call.PrivacyRejected = true
+		return nil
+	}
+	if err == nil {
+		call.Arguments = args
+	}
+	return err
 }
 
 func (t *transaction) prepare(ctx context.Context, messages []llm.ChatMessage, defs []llm.ToolDef) ([]llm.ChatMessage, []llm.ToolDef, error) {
@@ -277,9 +309,10 @@ func (t *transaction) maskDescriptions(ctx context.Context, v any, depth int) er
 }
 
 type restoreStream struct {
-	tx      *transaction
-	pending string
-	emit    func(string) error
+	tx           *transaction
+	pending      string
+	emit         func(string) error
+	previousWord bool
 }
 
 func (s *restoreStream) Write(chunk string) error {
@@ -287,24 +320,15 @@ func (s *restoreStream) Write(chunk string) error {
 		return nil
 	}
 	s.pending += chunk
-	cut := len(s.pending)
-	if start := strings.LastIndex(s.pending, "{{"); start >= 0 {
-		tail := s.pending[start:]
-		upper := strings.ToUpper(strings.TrimLeftFunc(tail[2:], unicode.IsSpace))
-		if len(tail) < 128 && !strings.Contains(tail, "}}") && (strings.HasPrefix("SB_", upper) || strings.HasPrefix(upper, "SB_")) {
-			cut = start
-		}
-	}
-	if cut > 0 && s.pending[cut-1] == '{' {
-		cut--
-	}
+	cut := streamCut(s.pending)
 	for cut > 0 && !utf8.ValidString(s.pending[:cut]) {
 		cut--
 	}
 	if cut == 0 {
 		return nil
 	}
-	text := s.tx.restoreText(s.pending[:cut])
+	text, _ := s.tx.restoreAfter(s.pending[:cut], s.previousWord)
+	s.previousWord = identifierByte(s.pending[cut-1])
 	s.pending = s.pending[cut:]
 	return s.emit(text)
 }
@@ -312,7 +336,8 @@ func (s *restoreStream) Finish() error {
 	if s.emit == nil || s.pending == "" {
 		return nil
 	}
-	text := s.tx.restoreText(s.pending)
+	text, _ := s.tx.restoreAfter(s.pending, s.previousWord)
+	s.previousWord = false
 	s.pending = ""
 	return s.emit(text)
 }

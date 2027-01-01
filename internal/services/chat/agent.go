@@ -459,6 +459,7 @@ func (a *AgentService) RunAgentLoop(
 	if scope.SessionID != sessionID {
 		ctx = llmsvc.WithPrivacyScope(ctx, sessionID, scope.RequestID, "agent")
 	}
+	defer a.providerFactory.BeginPrivacyTurn(sessionID)()
 	browserAvailable := opts.allowBrowser && opts.Depth == 0 &&
 		scope.Source != "background" && constants.ClientSurfaceFromContext(ctx) == constants.ClientSurfaceWeb &&
 		!constants.IsMessagePlatformSessionID(sessionID) && a.browserAvailable()

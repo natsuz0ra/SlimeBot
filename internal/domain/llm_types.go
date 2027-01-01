@@ -177,6 +177,8 @@ func (u TokenUsage) IsZero() bool {
 
 // ToolCallInfo describes one tool invocation from the model.
 type ToolCallInfo struct {
+	// Rejected arguments are removed before history is recorded. Only the live dispatcher needs this flag.
+	PrivacyRejected  bool   `json:"-"`
 	ID               string `json:"id"`
 	Name             string `json:"name"`
 	Arguments        string `json:"arguments"`

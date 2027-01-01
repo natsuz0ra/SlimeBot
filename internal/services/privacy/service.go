@@ -68,6 +68,7 @@ type Service struct {
 	mappingDisk     mappingDisk
 	mappingOptions  mappingOptions
 	mappingLeases   map[string]*mappingLease
+	activeTurns     map[string]int
 	mappingEpoch    uint64
 	mappingErr      error
 	mappingWriteErr bool
@@ -221,6 +222,7 @@ func (s *Service) Close() {
 	s.closed = true
 	clear(s.scopes)
 	clear(s.mappingLeases)
+	clear(s.activeTurns)
 	clear(s.ruleCache)
 	s.key = nil
 	s.mappingDisk.aead = nil

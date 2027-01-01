@@ -26,6 +26,7 @@ func TestToolDispatcherRejectsUnknownCommandAndAdmitsAllowedAlias(t *testing.T) 
 		unavailableTools: map[string]bool{"glob__find": true},
 	}
 	calls := []llmsvc.ToolCallInfo{
+		{ID: "private", Name: constants.PlanCompleteTool, Arguments: "{}", PrivacyRejected: true},
 		{ID: "unknown", Name: "file_read__file_path", Arguments: "{}"},
 		{ID: "alias", Name: "file_read", Arguments: "{}"},
 		{ID: "restricted", Name: "grep", Arguments: "{}"},
@@ -40,7 +41,7 @@ func TestToolDispatcherRejectsUnknownCommandAndAdmitsAllowedAlias(t *testing.T) 
 	if !slices.Equal(started, []string{"file_read__read"}) {
 		t.Fatalf("tool starts = %v", started)
 	}
-	want := []string{"use file_read__read", "file_path is required", "restricted agent run", "no longer available"}
+	want := []string{"privacy placeholder", "use file_read__read", "file_path is required", "restricted agent run", "no longer available"}
 	if len(batch.messages) != len(want) {
 		t.Fatalf("tool messages = %+v", batch.messages)
 	}

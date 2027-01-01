@@ -402,6 +402,7 @@ it('shows four web sources and expands the remaining external links', async () =
 
 it('shows web citations only after the final assistant reply finishes', async () => {
   const streaming = ref(true)
+  const failed = ref(false)
   const timeline = ref<ReplyTimelineEntry[]>([
     { id: 'ws-start', kind: 'tool_start', toolCallId: 'ws-1', toolName: 'web_search', command: 'search' },
     { id: 'ws-res', kind: 'tool_result', toolCallId: 'ws-1', toolName: 'web_search', command: 'search', status: 'completed' },
@@ -427,7 +428,7 @@ it('shows web citations only after the final assistant reply finishes', async ()
         isReplyToolCollapsed: () => false, getReplyTimeline: () => timeline.value,
         getReplyToolItem: (_msgId: string, id: string) => id === 'ws-1' ? searchTool : undefined,
         getSubagentChildTools: () => [], isEmptyPlaceholder: () => false,
-        getReplyElapsedMs: () => undefined, isAssistantErrorMessage: () => false,
+        getReplyElapsedMs: () => undefined, isAssistantErrorMessage: () => failed.value,
       } as unknown as ChatMessageContext)
       return () => h(AssistantMessageBody, { item })
     },
@@ -443,6 +444,24 @@ it('shows web citations only after the final assistant reply finishes', async ()
   await nextTick()
   expect(root.querySelector('.web-citations')).not.toBeNull()
   expect(root.querySelectorAll('.web-citations a')).toHaveLength(1)
+
+  // A failed turn can retain progress text after the last search.
+  failed.value = true
+  await nextTick()
+  expect(root.querySelector('.web-citations')).toBeNull()
+
+  // History can carry the error notice without the live error flag.
+  failed.value = false
+  timeline.value = [
+    ...timeline.value.slice(0, 2),
+    { id: 'progress', kind: 'text', content: 'Checking the results.' },
+    { id: 'failure', kind: 'notice', tone: 'error', content: 'Request failed.' },
+  ]
+  item.content = 'Checking the results.'
+  await nextTick()
+  expect(root.textContent).toContain('Checking the results.')
+  expect(root.querySelector('.assistant-error-card')?.textContent).toContain('Request failed.')
+  expect(root.querySelector('.web-citations')).toBeNull()
 
   timeline.value = timeline.value.slice(0, 2)
   item.content = ''

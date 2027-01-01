@@ -247,6 +247,8 @@ const replyText = computed(() => cleanAssistantReply(props.item.content, ctx.get
 const showWebCitations = computed(() => (
   !isStreaming.value
   && webCitations.value.length > 0
+  && !ctx.isAssistantErrorMessage(props.item.id)
+  && !fullTimeline.value.some(entry => entry.kind === 'notice' && entry.tone === 'error')
   && sections.value.output.some(
     row => row.kind === 'entry' && (row.entry.kind === 'text' || row.entry.kind === 'plan' || row.entry.kind === 'html_render'),
   )

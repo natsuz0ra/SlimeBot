@@ -23,9 +23,10 @@ type layer struct {
 	attentionNorm, outputNorm                        normalization
 }
 
-// Model is immutable after loading and safe to use from multiple goroutines.
+// Model weights are immutable. The prediction cache is shared safely across scans.
 // Callers limit concurrency to bound scratch-memory and CPU consumption.
 type Model struct {
+	windows                 windowCache
 	tokenizer               *Tokenizer
 	words, positions, types embedding
 	norm                    normalization

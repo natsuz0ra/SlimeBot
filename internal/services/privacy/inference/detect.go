@@ -2,7 +2,6 @@ package inference
 
 import (
 	"context"
-	"math"
 	"sort"
 	"strings"
 	"unicode"
@@ -46,7 +45,7 @@ func (m *Model) Detect(ctx context.Context, text string, threshold float64) ([]F
 		for i, t := range window {
 			ids[i] = t.ID
 		}
-		logits, err := m.Logits(ctx, ids)
+		scores, err := m.windows.predict(ctx, ids, m.Logits)
 		if err != nil {
 			return nil, err
 		}
@@ -54,18 +53,7 @@ func (m *Model) Detect(ctx context.Context, text string, threshold float64) ([]F
 			if t.Start == t.End {
 				continue
 			}
-			row := logits[i*labels : (i+1)*labels]
-			label := 0
-			for j, v := range row {
-				if v > row[label] {
-					label = j
-				}
-			}
-			var denominator float64
-			for _, v := range row {
-				denominator += math.Exp(float64(v - row[label]))
-			}
-			p := prediction{t, label, min(i, len(window)-1-i), 1 / denominator}
+			p := prediction{t, int(scores.labels[i]), min(i, len(window)-1-i), scores.confidence[i]}
 			key := [2]int{t.Start, t.End}
 			if old, ok := selected[key]; !ok || p.margin > old.margin {
 				selected[key] = p
